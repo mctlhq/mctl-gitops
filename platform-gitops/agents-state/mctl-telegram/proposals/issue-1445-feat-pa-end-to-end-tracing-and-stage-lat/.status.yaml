@@ -1,5 +1,5 @@
-status: implemented
-updated_at: '2026-11-28T22:03:33Z'
+status: rejected
+updated_at: '2026-11-28T22:09:52Z'
 updated_by: mctl-agents[bot]
 execution:
   context_id: ex-1f12c60b5260858a
@@ -47,3 +47,4 @@ completion:
       required_total: 4
       optional_total: 2
   primary_observed: true
+notes: PR was closed without merging.
