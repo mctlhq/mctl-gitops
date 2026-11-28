@@ -1,5 +1,5 @@
 status: implemented
-updated_at: '2026-11-28T22:06:18Z'
+updated_at: '2026-11-28T22:35:45Z'
 updated_by: mctl-agents[bot]
 execution:
   context_id: ex-e46def3dd0d88564
@@ -56,3 +56,4 @@ notes: 'implementer declined to act: Reviewer text 1 and 2 (the only P2) ask for
   token would be rejected and would block the whole branch. The finding is valid,
   so a human should apply those three additions. No other P'
 review_attempts: 1
+merge_owner: human-codeowner
