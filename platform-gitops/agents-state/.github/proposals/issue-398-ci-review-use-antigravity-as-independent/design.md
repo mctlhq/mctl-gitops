@@ -238,11 +238,15 @@ asked for, and later tasks update it rather than restate it.
   not complete the check as successful; where the controller
   already does a step, the task adds tests rather than code.
   Events, dispatches and verdicts that refer to a non-live binding, or replay a
-  consumed run attempt, are ignored for completion. An attempt counts as consumed
-  when a review or check output on the PR already carries its
-  `agy-formal:<run_id>:<attempt>:<head>` marker (the marker the publisher writes
-  today) or its check external id; both are read from GitHub on every tick, so
-  no separate store is needed and a failed read is `UNKNOWN`. Without strict-base policy a
+  consumed run attempt, are ignored for completion. An attempt is keyed strictly on
+  `(run_id, attempt)` and counts as consumed only once it is terminal for this
+  binding: its `agy-formal:<run_id>:<attempt>:<head>` review was self-dismissed,
+  or a completed check output records that `(run_id, attempt)` as revoked. The
+  per-binding check `external_id`, and an `in_progress` check written by
+  `prepare`, never mark an attempt consumed. An unedited App `APPROVED` review
+  that `find_qualifying_agy_reuse` accepts for the live binding is not consumed
+  and still completes the check by reuse. Both signals are read from GitHub on
+  every tick, so no separate store is needed, and a failed read is `UNKNOWN`. Without strict-base policy a
   base move alone is not a binding change: a verdict for the live head and digest
   still completes the check, and a `success` already written is not rewritten
   when only base moves (the external id excludes base by design); readiness against the
