@@ -1,5 +1,5 @@
-status: accepted
-updated_at: '2026-11-28T21:17:39Z'
+status: needs-triage
+updated_at: '2026-11-28T21:36:00Z'
 updated_by: mctl-agents[bot]
 execution:
   context_id: ex-3bf1511ec5d2a52a
@@ -19,8 +19,35 @@ context:
   strategy: deterministic-fixed-order
   strategy_version: 1.0.0
 approval:
-  approved_by: 'dmitrii.mashkov'
+  approved_by: dmitrii.mashkov
   approved_at: '2026-11-28T21:17:39Z'
-  content_digest: 'sha256:70d4bd1c3988cfacffda37cfc4459f876de2b8335f9094880c3276065e080d0a'
-  digest_binding: 'reviewed'
-  approval_ref: 'aar_0b540670c1ef430b99d87be95a773f5f'
+  content_digest: sha256:70d4bd1c3988cfacffda37cfc4459f876de2b8335f9094880c3276065e080d0a
+  digest_binding: reviewed
+  approval_ref: aar_0b540670c1ef430b99d87be95a773f5f
+attempt:
+  id: 693ce6cd59457f035b712be8374bccd01f0dba59af3864288aa6c94015f180e0
+  started_at: '2026-11-28T21:35:38Z'
+  expires_at: '2026-11-28T23:45:38Z'
+  finished_at: '2026-11-28T21:36:00Z'
+failure:
+  code: no-commits
+  stage: agent
+  message: implementer produced no commits
+notes: 'agent: implementer produced no commits'
+completion:
+  api_version: completion.mctl.ai/v1alpha1
+  run_id: mctl-agents-implement-cac15b49
+  authoritative:
+    completion_id: ic-9241b2718abbc002
+    content_hash: sha256:9241b2718abbc002f786873241513ab0a7be566e03ff08ccea21bfdc84248715
+    proposal_digest: sha256:70d4bd1c3988cfacffda37cfc4459f876de2b8335f9094880c3276065e080d0a
+    attempt_id: 693ce6cd59457f035b712be8374bccd01f0dba59af3864288aa6c94015f180e0
+    step: primary
+    outcome: deterministic_failure
+    stop_reason: no_commits
+    head_sha: null
+    verification:
+      required_passed: 0
+      required_total: 4
+      optional_total: 1
+  primary_observed: true
