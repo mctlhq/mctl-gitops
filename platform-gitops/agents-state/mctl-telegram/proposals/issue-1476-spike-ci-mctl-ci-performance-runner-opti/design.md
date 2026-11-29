@@ -1,160 +1,178 @@
 # Design: issue-1476-spike-ci-mctl-ci-performance-runner-opti
 
-Disposition: a research proposal. Approving it authorizes read-only evidence collection and building (not dispatching) one controlled benchmark harness on a scratch branch. Dispatching that harness needs a separate authorization, given only after a runner-minute cap and a queue-regression tolerance are agreed with mctlhq/mctl-gitops#2993. Changing `build.yml`, rulesets, required contexts or runners requires a separate, independently reviewed implementation proposal.
+This is a research design. Its deliverable is a source-pinned evidence report and a ranked,
+gated recommendation. It changes no workflow, ruleset, runner or code. Implementation of
+any option needs a separate, content-bound approval after independent review.
 
 ## Current state
 
-### Workflows (clone HEAD `c74249b9cbd01c88a54e7f86e1431e0f4db116f2`, 2026-11-27)
+Pinned source: clone HEAD `8074a2b7e6bddbc49af745c2982a919a9c022729` (merge of #1567).
 
-- `.github/workflows/build.yml` triggers on `pull_request` to `main` only. It has no `merge_group`, no `push`, no `paths` filter and no `concurrency` block. It defines 16 jobs. All of them use hosted runners (`ubuntu-latest`, plus `macos-latest` and `windows-latest` in the `test-cross-platform` matrix).
-  - `test` (lines 11-172) runs everything serially on one runner, with a `postgres` 17.2 service pinned by digest. The order is:
-    1. Restore `actions/cache` with key `go-race-<os>-<hash(go.sum)>-<sha>`.
-    2. `go vet ./...`, then `go vet -tags livetg ./internal/telegram/`, then `go build ./...`.
-    3. `go test -race -timeout 20m ./...`. The comment at lines 80-83 notes that `internal/pa` and `internal/db` crossed the default 10m per-package timeout on #1421 and #1432.
-    4. The node handshake test.
-    5. The PA S1 gate (`go test -count=1 ./docs -run S1Manifest`).
-    6. Vet and `-race` test of `test/glovo-poc`, then of `provider/glovo`.
-    7. The Postgres no-skip guard, with an `expected=14` floor.
-  - The comments at lines 195-198 and 387-389 record that renaming a required check (for example by adding a matrix) would leave the required context `test` or `docker` pending forever. Any redesign must keep those context names.
-  - `cross-build` and `test-cross-platform` use `setup-go` with its default `cache: true`. The `docker*` jobs use `cache-to: type=gha,mode=max`. Both therefore write PR-scoped caches. The live cache list showed `setup-go-Windows-...` (349 MB), `setup-go-macOS-arm64-...` (417 MB) and many `buildkit-blob-*` entries on `refs/pull/1474/merge`. That contradicts the intent stated for `test` at lines 51-56 ("PR-scoped caches ... only push the repository past its cache quota").
-- `.github/workflows/go-cache.yml` runs on `push` to `main` with `concurrency: go-cache, cancel-in-progress: true`. It warms the cache with `go test -race -count=1 -run '^$' ./...` for the root module only and deletes superseded `go-race-*` keys. It does not warm `test/glovo-poc` or `provider/glovo`. It restores the previous cache before saving a new one, so stale build-cache entries can accumulate across saves.
-- `codeql.yml` (`Analyze (go)`), `agy-review.yml` (reusable `mctlhq/.github` workflow), `claude-review.yml`, `agent-trailer-check.yml` and `sticky-ingress-acceptance.yml` also run on PRs. `release-please.yml` runs on push to `main` and opens the release PR with an App token, so the release PR gets the full `build`.
+### Workflows (read in the clone)
 
-### Components
+- `.github/workflows/build.yml` triggers on `pull_request: branches: [main]` only. It has no `push`, no `merge_group`, no `concurrency` block and no path filters. It runs 16 jobs, all on GitHub-hosted runners:
+  - `test` (ubuntu-latest, with a Postgres 17.2 service container pinned by digest), steps in order: `actions/cache/restore` of `~/.cache/go-build` and `~/go/pkg/mod` (key `go-race-<os>-<hash(go.sum)>-<sha>`, with restore-key prefixes), then `go vet ./...`, `go vet -tags livetg ./internal/telegram/`, `go build ./...`, `go test -race -timeout 20m ./...`, the node Workspace handshake tests, the PA S1 closing gate (`go test -count=1 ./docs -run S1Manifest`), vet and `-race` tests of the nested modules `test/glovo-poc` and `provider/glovo`, and the "postgres-backed tests must not skip" guard (expects at least 14 PASS).
+  - `cross-build`; `test-cross-platform (macos-latest|windows-latest)`, a matrix that was deliberately kept separate so the check named `test` keeps its name; `product-updates` (with `fetch-depth: 0`); `assistant-materialize`; `publish-script`; `agent-worker-self-update`; `gate-889-sampler`; `govulncheck`; `promtool-check`; `lint-grafana-json`; and the image jobs `docker`, `docker-agent-worker`, `docker-glovo-mcp` and `docker-glovo-provider-worker`. All image jobs are no-push and use per-scope `type=gha` caches.
+  - The workflow comments document one constraint every option must keep: converting a required job into a matrix renames its check (for example to `test (ubuntu-latest)`), and the required check `test` or `docker` would then never report.
+- `.github/workflows/go-cache.yml` runs on `push` to main and on `workflow_dispatch`, with `concurrency: go-cache, cancel-in-progress: true`. It warms the root module only: `go test -race -count=1 -run '^$' ./...`. It saves one cache per commit and deletes the superseded `go-race-*` entries because the repository is at its cache quota. The nested modules `test/glovo-poc` (depends on `go.temporal.io/sdk`) and `provider/glovo` are not warmed, and the key hashes only the root `go.sum`.
+- `.github/workflows/codeql.yml` runs on pull_request, push and a schedule. `release-please.yml` runs on push to main and dispatches release-deploy for the Telegram image, the `agent-worker-managed` and `agent-worker-pa` images (`Dockerfile.agent-worker`) and, only when `services/labs/glovo-mcp/values.yaml` exists on gitops main, `glovo-mcp`.
 
-| Component | Module | Image | Shared root packages |
+### Components (S3 inventory, read in the clone)
+
+| Component | Dockerfile | Go module | Release/deploy |
 |---|---|---|---|
-| Telegram MCP | root | `Dockerfile` (`COPY . .`) | all |
-| PA agent worker | root | `Dockerfile.agent-worker` (`COPY . .`) | all |
-| Glovo MCP | root (`cmd/glovo-mcp`, `internal/glovo/...`) | `Dockerfile.glovo-mcp` (`COPY cmd/glovo-mcp`, `COPY internal`) | `internal/auth`, `internal/audit`, `internal/metrics`, `internal/edgectx`, `internal/jsonstrict` (from `go list -deps ./cmd/glovo-mcp`) |
-| Fake-provider worker | nested `provider/glovo` | `Dockerfile.glovo-provider-worker` | none (separate `go.mod`) |
-| Glovo PoC | nested `test/glovo-poc` (Temporal SDK) | none | none |
+| Telegram MCP server | `Dockerfile` | root `go.mod` | release-please, then `services/labs/mctl-telegram` |
+| Agent worker (PA, managed) | `Dockerfile.agent-worker` | root | release-please, then `agent-worker-pa`, `agent-worker-managed` |
+| Glovo MCP facade | `Dockerfile.glovo-mcp` (copies `cmd/glovo-mcp` plus the whole `internal/`) | root | guarded dispatch, skipped while its gitops values are absent |
+| Glovo fake-provider worker | `Dockerfile.glovo-provider-worker` (nested module only) | `provider/glovo/go.mod` | none ("Nothing releases or deploys this image") |
+| Glovo PoC tests | none | `test/glovo-poc/go.mod` | none |
 
-`internal/pa/egress_guard_test.go` asserts import boundaries that involve `internal/glovo/authn` and `internal/glovo/mctlapi`. This test couples PA to the Glovo packages, so Glovo cannot be cleanly separated from PA by path alone.
+`Dockerfile.glovo-mcp` copies the whole `internal/` tree, so the Glovo MCP facade shares the
+root module and its internal packages with Telegram. It is therefore not an independent
+component for CI routing: any `internal/**` change must still build it. Only
+`provider/glovo` and `test/glovo-poc` are module-isolated.
 
-### Measured baseline (read-only, `gh api`, 2026-11-27)
+### Test-code shape (read in the clone)
 
-The sample is the latest 100 runs of `build.yml` (`actions/workflows/build.yml/runs?per_page=100`). All 100 are `pull_request` events, created 2026-11-24T11:54:17Z to 2026-11-27T11:12:39Z. Conclusions: 84 success, 14 failure, 1 cancelled, 1 in progress at the time of listing. Two runs have `run_attempt=2`. Jobs were fetched with `filter=latest` and the analysis was run with a local script. That script, the run list and the job JSON are not committed and must be regenerated (task 1).
+| Package dir | Top-level `func Test` | `t.Parallel()` | `time.Sleep` in tests |
+|---|---|---|---|
+| internal/pa | 380 | 0 | 14 |
+| internal/db | 611 | 0 | 12 |
+| cmd/server | 123 | 0 | 6 |
+| internal/oauth | 392 | 0 | 8 |
 
-| Metric | n | p50 | p90 | p95 | max |
-|---|---|---|---|---|---|
-| Run wall (first job created to last job done) | 100 | 25.0m | 28.9m | 34.6m | 46.0m |
-| `test` execution (successful) | 91 | 23.9m | 26.9m | 27.2m | 29.1m |
-| `test` queue wait | 91 | 0.0m | 5.4m | 9.2m | 16.9m |
-| `test` cache restore step | 91 | 1.9m | 2.6m | 2.7m | 3.2m |
-| `test` `go test -race` step | 91 | 18.6m | 22.6m | 22.8m | 24.2m |
-| `test` serial tail after `go test -race` | 91 | 1.7m | 1.9m | 1.9m | 2.0m |
-| macOS cross-platform | 90 | 7.8m | 10.5m | 11.4m | 13.2m |
-| `docker` | 85+ | 3.0m | 3.5m | 3.5m | 4.0m |
-| `docker-glovo-mcp` | 85+ | 1.5m | 2.0m | 2.1m | 2.3m |
-| `docker-glovo-provider-worker` | 85+ | 1.0m | 1.3m | 1.4m | 1.8m |
+### Measured baseline (read-only GitHub API, collected 2026-11-29)
 
-- Last job to finish: `test` in 97 runs, and `cross-build`, `publish-script` and `macos` in 1 run each. No Glovo job was ever last.
-- Failure counts: `test` 7, macOS 4, `product-updates` 2. macOS was cancelled 6 times. Flake attribution needs reruns of the same SHA, which this sample does not include.
-- The sum of job execution time is about 4603 minutes per 100 runs (mixed OS, unrounded). Of that, `test` accounts for about 23.9m per run.
-- PR #1475, run 45466703355, job 138703397953 (`test`): created 19:06:36, started 19:06:47, completed 19:27:21 (20m34s), so this was the blocking required job. Its steps:
-  - cache restore: 3m01s
-  - vet + vet livetg + build: 30s
-  - `go test -race`: 15m07s
-  - PA S1: 7s
-  - Glovo PoC vet+test: 38s
-  - provider vet+test: 18s
-  - Postgres guard: 19s
-  The macOS job in this run sat queued from 19:06:36 to 19:21:37 with no runner and no steps, and was then cancelled. The reason is not observed.
-- PR #1481, run 45792964722 (release-only diff): `test` ran 09:32:51-10:00:18 (27m27s), with a cache restore of 2m44s and `go test -race` of 21m52s. Both Glovo docker jobs finished by 09:34:01. Glovo did not determine the run's wall clock.
-- Per-package `go test -race` times from the #1475 log (105 `ok` packages, sum 2252s): `internal/pa` 591s, `internal/db` 354s, `cmd/server` 302s, `internal/oauth` 177s, `internal/mcp` 143s, `internal/agentapi` 98s, `internal/web` 66s. `internal/pa` alone is about 65% of the 15m07s step. With `go test`'s default `-p` package parallelism, the step cannot finish faster than its slowest package plus compile time.
-- Test-level parallelism: in `internal/pa` (378 `Test*` functions), `internal/db` (603), `cmd/server` (115), `internal/oauth` (379) and `internal/mcp` (451), `t.Parallel()` appears 0 times. The test files in those packages contain 14, 12, 5, 8 and 1 `time.Sleep` calls respectively.
-- Caches: `go-race-Linux-...-c74249b9` is 4211 MB. Repository cache usage is 12.67 GB in 206 entries (`actions/cache/usage`), which is above the default 10 GB quota, so GitHub is evicting entries.
+Sample: the 100 most recent `build.yml` runs (`gh run list -w build.yml -L 100`), created
+2026-11-26T18:39:27Z to 2026-11-29T20:22:43Z. Coverage of that sample:
 
-### Deployed state checked
+- Events: 100 `pull_request`. There were 0 push and 0 merge_group runs, because the workflow has no such triggers.
+- Run conclusions: 90 success, 10 failure, 0 cancelled. One run was on attempt 2; all others were on attempt 1. Job data was retrieved for 100 of 100 runs, with 0 missing timestamps.
+- Job conclusions:
+  - `test`: 92 success, 8 failure.
+  - `test-cross-platform (macos-latest)`: 93 success, 7 failure.
+  - `product-updates`: 98 success, 2 failure.
+  - Every other job: 100 success.
+  - These failures are not yet classified as real or flaky (task 3).
+- Every job ran in runner group "GitHub Actions" (hosted).
 
-- `$MCTL_GITOPS_ROOT/services/labs/mctl-telegram/values.yaml`: image `ghcr.io/mctlhq/mctl-telegram`, tag `b773df01`. The service is deployed in tenant `labs`.
-- `$MCTL_GITOPS_ROOT/services/labs/{agent-worker-preview,agent-worker-pa-preview,agent-worker-managed-preview,mctl-telegram-preview}` exist and reference this repo's images.
-- `grep -rl glovo $MCTL_GITOPS_ROOT/services`: no matches. No Glovo MCP or fake-provider service appears in gitops. This is consistent with the "no push, nothing deploys this image" comments in `build.yml`.
-- `GET repos/mctlhq/mctl-telegram/branches/main/protection/required_status_checks`: HTTP 403. Not observed.
-- `GET repos/mctlhq/mctl-telegram/rulesets` and `rules/branches/main`: `[]`. Org rulesets and merge-queue settings are not observed. An empty list visible to this token is not proof that there are none.
-- The mctl MCP tools were not called. The CI questions here do not depend on runtime service state.
+Measured latencies, in minutes:
+
+| Measure | p50 | p90 | p95 | max |
+|---|---|---|---|---|
+| Run created to last job done (success runs, n=90) | 27.15 | 34.47 | 36.48 | 66.9 (run-level updatedAt) |
+| `test` execution | 25.3 | 29.15 | 29.67 | 32.28 |
+| `test` queue (created to started) | 0.32 | 8.2 | 9.87 | 16.87 |
+| `go test -race ./...` step | 21.5 | 24.58 | 25.05 | 27.1 |
+| `actions/cache/restore` step | 1.78 | 2.32 | 2.38 | 3.13 |
+| nested-module vet+test (4 steps combined, p50) | about 1.1 | | | |
+| `go vet` + `go build` steps (p50) | about 0.6 | | | |
+| `test-cross-platform (macos-latest)` execution | 7.05 | 10.35 | 11.07 | 17.0 |
+| `docker` execution | 2.85 | 3.32 | 3.45 | 3.93 |
+| `docker-glovo-mcp` execution | 1.45 | 1.92 | 2.0 | 2.15 |
+| `docker-glovo-provider-worker` execution | 0.93 | 1.23 | 1.27 | 1.38 |
+| `product-updates` execution | 1.0 | 1.08 | 1.1 | 1.3 |
+
+Further measured facts:
+
+- **Last-finishing job:** `test` in 90 of 90 successful runs.
+- **Job-minute total:** about 4,866 job-minutes over the 100 runs, so about 48.7 per run. Of each run's total, `test` takes about 25, macOS about 7, and the two Glovo jobs together about 2.4.
+- **Queue wait:** p90 queue wait is 5 to 10 min for every Linux job. That is shared-runner saturation, which correlates with #2993; causation is not established.
+- **Slowest packages in one log:** the `test` job of run 46306164399 (job 141481855631) gives these `ok` timings under `-race` with packages running concurrently: `internal/pa` 929.3 s, `internal/db` 601.4 s, `cmd/server` 564.2 s, `internal/oauth` 303.1 s, `internal/mcp` 246.0 s and `internal/agentapi` 152.5 s. The log shows 108 `ok` packages. These are package wall times. `internal/pa` takes about 77% of the 20 m per-package `-timeout`; the job itself has no explicit `timeout-minutes`, so the 360-minute default applies.
+- **Cache hit:** that same log shows "Cache restored from key: go-race-Linux-221f...-d05079b1...", a restore-key prefix hit from a main commit, not an exact hit. Hit rates across the sample are not yet measured (task 2).
+- **PR #1475 (run 45466703355):** every job was created at 19:06:36Z. `test` ran from 19:06:47 to 19:27:21 (20.6 min) and was the last required job to finish; the owner's 19:20 UTC (20:20 CET) snapshot fell inside it. `docker` finished at 19:09:28 and `product-updates` at 19:07:21. macOS ran from 19:06:36 and was cancelled at 19:21:37; the reason is unknown.
+- **Release PR #1481 (run 45792964722):** `test` ran from 09:32:51 to 10:00:18 (27.5 min). `docker-glovo-mcp` (09:32:55 to 09:34:01) and `docker-glovo-provider-worker` (09:32:55 to 09:33:14) ran in parallel, finished about 26 min before `test`, and so are measured as not on the critical path.
+
+Deployed state checked:
+
+- `$MCTL_GITOPS_ROOT/services/labs/mctl-telegram/values.yaml`: image `ghcr.io/mctlhq/mctl-telegram`, tag `0.156.0`, so the Telegram server deploys to tenant `labs`.
+- `$MCTL_GITOPS_ROOT/services/labs/`: `agent-worker-pa`, `agent-worker-managed`, `mctl-telegram-preview` and the agent-worker preview services exist. No `glovo-mcp` or glovo values.yaml was found under `services/`, which matches the release-please guard skipping the Glovo dispatch.
+- `$MCTL_GITOPS_ROOT/governance/` holds no repo-specific required-check data for mctl-telegram.
+- GitHub `branches/main/protection/required_status_checks`: 403, not readable. GitHub `rules/branches/main`: `[]`, treated as unknown, not as absent.
+- mctl MCP tools were not needed for runtime state. This spike concerns CI, not the deployed runtime.
 
 ## Proposed solution
 
-The spike runs in three phases. Each phase produces evidence, not changes to `main`.
+Run the spike as four read-only research workstreams plus one gated pilot. The pilot needs
+no runner minutes unless it is separately approved.
 
-### Phase R1: full baseline (S0)
+1. **Evidence harness (local, zero runner minutes).** A scratch-only script, kept outside the repo and later attached to the report, does the following:
+   - pulls `gh run list` and `actions/runs/{id}/jobs` for N ≤ 100 `build.yml` runs;
+   - records each run's `head_sha` and workflow file revision;
+   - computes queue, execution and critical-path percentiles per job and per event;
+   - computes stale-run counts (runs superseded by a newer push on the same PR head ref) and cache-hit classes (exact, prefix or miss) parsed from `test` logs;
+   - parses `go test` `ok <pkg> <dur>` lines from the `test` logs of at least 20 runs to rank packages by p50 and p95.
 
-Extend the measurement above into a committed, re-runnable script in a research branch or an attachment to the issue, not in `build.yml`. The script:
-- pins `build.yml` blob SHAs per run (`head_sha`);
-- covers `push` and release (`release-please.yml`, `go-cache.yml`) runs, and `merge_group` runs if any exist;
-- splits queue wait from execution;
-- records the cache-hit outcome of each `test` run (the `Cache restored from key` line, or the restore-step duration as a proxy);
-- runs a per-package and per-test (`go test -json`) profile of `internal/pa`, `internal/db`, `cmd/server` and `internal/oauth` from a trusted run;
-- counts superseded runs: runs on a PR ref that a newer push made obsolete.
+   Raw JSON and the script are attached so a reviewer can reproduce every number.
+2. **Critical-path model (local simulation).** From the per-package durations, simulate:
+   - **(a)** package sharding into K shard jobs (K = 2, 3, 4) with greedy bin packing, each shard paying the measured setup overhead (cache restore about 1.8 min, Postgres container about 0.35 min);
+   - **(b)** isolating `internal/pa` as its own shard;
+   - **(c)** the theoretical floor, which is the slowest single package.
 
-Queue figures are correlated with the #2993 saturation windows. Correlation is not presented as causation.
-
-### Phase R2: controlled benchmark of the Linux critical path (S1)
-
-Candidates are benchmarked on a scratch branch with `workflow_dispatch`, synthetic inputs and no secrets, against the current `test` job as the control. Benchmark protocol:
-
-- Control and candidate runs are interleaved, so each comparison happens under comparable runner conditions. Every sample records its run and job IDs, with execution and queue latency kept separate.
-- Ten repetitions per variant is the starting point. The sample grows while the variance makes p95 unreliable, and every percentile is reported with its uncertainty (for example a bootstrap interval). The target stays a reduction of at least 30% in `test` p95.
-- Before dispatch, a runner-minute cap and a queue-regression tolerance are agreed with #2993, and the benchmark gets its own authorization. Scheduling is coordinated with #2993 and #2931.
-- Capacity impact: each candidate is measured on org-wide runner minutes, queue delay, runner saturation and the failure/flake rate, not only on its own wall clock. A local speedup that pushes the shared queue past the agreed tolerance is rejected.
-- Coverage equivalence: the harness compares an exact test inventory, built from `go test -json` of the control and of the candidate for the Go test suites: package, test and subtest identity, pass/fail/skip status, build tags, the race-enabled package set, and the race, PostgreSQL no-skip, PA S1 and nested-module results. Workflow-level gates that are not `go test` output (CodeQL, govulncheck, product-updates) are compared separately by job and step outcome. An equal or larger test count is not evidence. Negative fixtures (a missing test, changed build tags, a skipped Postgres case, a missing shard) must each make the comparison fail.
-
-Ranked by expected value:
-
-1. **Package-sharded race test behind a stable aggregate `test` gate.** Shards run `go test -race`, and each shard has its own Postgres service and cache restore:
-   - shard A: `internal/pa`
-   - shard B: `internal/db` + `internal/oauth`
-   - shard C: `cmd/server`
-   - shard D: the remaining packages, computed as `go list ./...` minus A-C, so that a new package lands in D automatically
-   - shard E: node handshake + PA S1 + both nested Glovo modules
-
-   Every shard that runs Postgres-backed tests carries its own no-skip guard in its race run. The per-shard floors come from the task 3 inventory and together cover at least today's `expected=14`.
-
-   A final job keeps the required name `test`. It `needs` all shards, runs with `if: always()`, and fails unless every shard's result is `success`: a missing, skipped, cancelled or failed shard fails it. It also checks that the union of packages tested equals `go list ./...` (fail closed). Estimated gain, to be validated: `test` p95 from 27.2m to about 13-15m, bounded by `internal/pa` (591s on #1475) plus restore and compile. Runner minutes rise by roughly 4 restores plus Postgres start-ups per run, about 8-12 extra Linux minutes per run (estimate). This must be weighed with #2993 because it adds concurrent jobs to a saturated org.
-2. **Cache hygiene.** Measured lever: the 4.2 GB restore takes 1.9m at p50.
-   - Rebuild the go-race cache from empty on `main` instead of restore-then-save, to stop accumulation.
-   - Optionally split `~/go/pkg/mod` from `~/.cache/go-build`.
-   - Warm the two nested modules as well.
-   - Stop the PR-scoped `setup-go` and buildkit saves (`cache: false` plus restore-only, or `cache-to` only on `main`), so that the go-race cache is not evicted under the 12.67 GB > 10 GB pressure.
-
-   Estimated gain is 0.5-1.5m on `test`, plus fewer cold-cache outliers. Runner minutes go down.
-3. **Intra-package parallelism (`t.Parallel()`) in `internal/pa` and `internal/db`.** This has the largest long-term ceiling but the highest flake risk: there are zero parallel tests today, there are shared fixtures and sleeps, and the race detector's memory overhead grows with parallelism. The spike only profiles it and lists the candidates.
-4. **Larger hosted runner for `test` only.** This is a cost decision for #2993. The spike measures `-p`/`GOMAXPROCS` scaling on a larger runner, if #2993 authorizes one, and does not buy anything itself.
-
-### Phase R3: scheduling, capacity and selective CI (S2, S3)
-
-- **Stale runs.** Evaluate `concurrency: group: build-${{ github.event.pull_request.number }}, cancel-in-progress: true` for `pull_request` only. Quantify superseded runs from R1. This must not apply to `merge_group`, `push` or release workflows, and `go-cache.yml` keeps its own group. The expected benefit is fewer runner minutes and less org queue pressure, with no per-PR latency change. The risk is a required context appearing as cancelled on an older SHA, which is harmless because the head SHA's run reports.
-- **Selective component CI.** The measurements show it saves runner minutes, not wall clock: the Glovo jobs total about 2.5m and run in parallel. The one serial Glovo cost on the critical path is about 56s of nested-module vet/test inside `test`, and that time is recovered by shard E in option 1 without any path filtering. A dependency-aware matrix is evaluated only as a fixture-tested design, never as path filters on required jobs. The design must handle:
-  - Change-routing fixtures: Telegram-only, Glovo-only, `provider/glovo`-only, a shared dependency (`internal/auth` etc.), release-only (`CHANGELOG.md` + `.release-please-manifest.json`), an unknown path, a rename across components, and merge-group.
-  - Full-build triggers: any unknown or shared path forces the full build, and the aggregate gate always reports.
-
-  A release-only shortcut is considered only if the release PR's tree is byte-identical to a `main` commit whose full build passed. That cannot be proven today because the release PR's merge ref differs, so it is DEFER.
-- **Glovo placement.** Glovo MCP shares five root packages and is referenced by the PA egress-guard test, so extraction to mctlhq/mctl-glovo is not justified by CI time. Recommend keeping it, with documented component boundaries.
-- **Intel Mac mini.** macOS is not on the critical path (p95 11.4m against `test` 27.2m), and per the owner snapshot it is not required. `macos-latest` is Apple Silicon (`setup-go-macOS-arm64` cache key), so an Intel i3 gives darwin/amd64 coverage, which is not a substitute. A persistent self-hosted runner would need ephemeral VMs, a dedicated runner group restricted to trusted `push`/`workflow_dispatch` on `main`, no fork PRs, no credentials or keychain, no LAN access, and no shared cache with PR jobs. Recommend DEFER, pending #2993 and the hardware facts.
-
-### Preliminary recommendation (to be confirmed by R1-R2 evidence and independent review)
-
-- Linux optimization: GO for building the research benchmark, covering option 1 together with option 2; dispatching it needs the separate authorization above. Implementation stays AMEND until the benchmark shows a p95 reduction of at least 30% with its uncertainty, an exact coverage-equivalent test inventory, and a shared-queue impact within the tolerance agreed with #2993.
-- Stale-run scheduling: AMEND. Quantify first, then coordinate with #2993 and #2931.
-- Optional Intel runner: DEFER.
-- Selective component CI: DEFER. It saves minutes only; revisit if #2993 shows minutes, not latency, are the binding constraint.
+   Under the current layout the floor is set by `internal/pa` (about 15.5 min, measured under contention). The model must report that contention-free `internal/pa` time is unknown until measured.
+3. **Ranked options and verdicts** (see Alternatives for the dropped ones):
+   - **O1. Test sharding with a fail-closed aggregate `test` (AMEND to GO after the pilot).**
+     - Mechanism: shard jobs plus one job literally named `test` with `needs: [shards...]`, `if: always()`. It fails unless every `needs.*.result == 'success'`.
+     - Placement: the Postgres service, the no-skip guard (with its floor of at least 14) and the PA S1 gate move together into the shard that holds `internal/db` and `internal/oauth`. The nested modules go into their own shard. `-race` stays on every shard.
+     - Expected gain (estimate, not measured): `test` execution p50 drops from 25.3 to about 17-19 min.
+     - Cost (estimate): about +4-6 runner minutes per run for duplicated setup. Monetary cost is assumed $0 on public standard runners, pending #2993.
+     - Main risks: a renamed required check, a silently dropped package (mitigated by an "every package assigned exactly once" assertion via `go list ./...`), and more queue slots per run under #2993 saturation.
+   - **O2. `internal/pa` and `cmd/server` test-time reduction (AMEND, follow-up implementation).**
+     - Profile per-test durations with `go test -race -json`, locally or in the pilot.
+     - Classify sleeps, real timers and serialized fixtures. Candidates: `t.Parallel()` only where a test shares no global state, and fake clocks in place of `time.Sleep`.
+     - This lowers the O1 floor. It needs per-test review because no test in these packages uses `t.Parallel()` today, and adding it can expose hidden shared state, which is a flake risk.
+   - **O3. Warm the nested modules in `go-cache.yml` (GO for a small follow-up).** Extend the cache key and warm step to `test/glovo-poc` and `provider/glovo`. Expected gain is at most about 1 min. Both modules currently take about 1.1 min in total, so this is low value and low risk.
+   - **O4. `concurrency` on `build.yml` for `pull_request` (AMEND).** Use `group: build-${{ github.event.pull_request.number }}` with `cancel-in-progress: true`. This affects only superseded heads of the same PR; the current HEAD and the push-to-main workflows are untouched. Before any verdict:
+     - quantify stale runs from the evidence harness;
+     - confirm whether merge_group exists (open question);
+     - get #2993 to agree, because it changes queue demand org-wide.
+   - **O5. Selective, component-aware CI (DEFER).**
+     - The Glovo jobs are measured off the critical path, about 26 min before `test` on #1481, and cost about 2.4 runner minutes per run.
+     - `Dockerfile.glovo-mcp` depends on all of `internal/`, so only `provider/glovo` and `test/glovo-poc` could ever be routed away. Any routing must run the full build for unknown paths, `go.mod`/`go.sum`, Dockerfiles, `.github/**`, the toolchain and auth/crypto code.
+     - Release-only PRs (CHANGELOG.md and `.release-please-manifest.json`) could only skip work if the tested tree for that exact merge base were provably identical and current. GitHub required checks give no such evidence today, so this stays DEFER.
+     - Latency gain is near zero; the only saving is runner minutes during saturation.
+   - **O6. Intel Mac mini as a self-hosted runner (DEFER, routed to #2993).**
+     - Need: macOS is not required and not on the critical path (p95 11.07 min against 29.67 min for `test`).
+     - Architecture: `macos-latest` is Apple Silicon arm64 on GitHub today (verify in #2993), and an Intel host cannot replace native arm64 tests.
+     - Security: a persistent host must never run fork or untrusted PR code. It would be limited to trusted triggers, ephemeral or VM-isolated runners, no keychain, home directory or private network access, and a dedicated runner group with hosted fallback.
+     - No registration happens in this spike.
+   - **O7. Larger hosted runners (DEFER, owned by #2993).** Paid larger runners could cut `-race` compile and test time, but they are an infrastructure spend decision and outside the zero-spend budget.
+4. **Target.**
+   - The issue's target is a p95 critical path at or below 25.5 min (30% below 36.48). Queue wait alone contributes up to about 10 min at p95, so O1 by itself is estimated not to reach it.
+   - The proposed target: O1 plus O2 on the execution path, with queue saturation tracked as a #2993 dependency. Execution p95 and queue p95 are reported separately so that no improvement is attributed to the wrong cause.
+   - No improvement is claimed before a controlled validation.
+5. **Gated benchmark design (only after independent review and explicit approval).**
+   - **Budget:** the hard aggregate cap is 100 runner minutes. A baseline `test`-only run costs about 25 min (measured p50), and a 4-shard variant about 50-60 min (estimate), so at most one baseline/variant pair fits. The result is therefore a pilot or feasibility result, not a validated p95.
+   - **Execution:**
+     - a `workflow_dispatch`-only workflow on a non-protected scratch branch, triggered by trusted users only;
+     - synthetic inputs only, no secrets: `permissions: contents: read`, `TEST_DATABASE_URL` only for the local service container, no live Telegram;
+     - `timeout-minutes` on every job, a pre-dispatch budget check that fails closed, and a ledger of runner minutes consumed;
+     - the queue-regression tolerance is agreed with #2993 beforehand (for example, no dispatch while the org queue p90 exceeds the baseline).
+   - **Negative tests:** each injected failure must end with the aggregate red:
+     - a shard fails;
+     - a shard is skipped;
+     - a shard is cancelled;
+     - a shard times out;
+     - a package is left unassigned;
+     - the Postgres no-skip guard is triggered by an unset `TEST_DATABASE_URL`.
+   - **Routing fixtures (for O5, simulated locally on `git diff --name-only` lists):** Telegram-only, Glovo-only (`provider/glovo/**`), shared dependency (`internal/**`), `go.sum`, workflow edit, release-only, unknown path, rename across components, and merge-group context. Every case other than the module-isolated Glovo ones must resolve to a full build.
+   - **Rollback:** the pilot workflow is deleted by reverting its branch. Production `build.yml` is untouched throughout.
 
 ## Alternatives
 
-- **Path filters (`on.pull_request.paths`) on `build.yml`.** Dropped. A filtered-out required check never reports and blocks the PR, or a ruleset bypass produces a false green. Both violate the fail-closed requirement.
-- **Lowering coverage, for example dropping `-race` on slow packages, running the Postgres tests without `-race`, or making nested Glovo modules optional.** Dropped. This is explicitly forbidden by the issue and by the comments in `build.yml`.
-- **A matrix on the existing `test` job.** Dropped. It renames the context to `test (...)` and strands the required check, a trap already documented in `build.yml`. The aggregate-gate job keeps the name.
-- **Extracting Glovo into mctlhq/mctl-glovo now.** Dropped. The CI gain is about 1m serial plus about 2.5m parallel, while the shared root packages and the PA egress-guard coupling would add cross-repo churn.
+- **Convert `test` into a matrix.** Dropped. The workflow comments document that a matrix renames the required check to `test (...)`, after which `test` never reports and every PR blocks. O1's aggregate job keeps the name.
+- **Lower `-race` scope, or move Postgres/PA S1/nested tests to optional jobs.** Dropped. The issue forbids relaxing mandatory checks, and `build.yml` comments explain each of these exists because a skip used to stay green.
+- **Path filters (`on.pull_request.paths`) on `build.yml`.** Dropped. A filtered-out workflow leaves required checks pending, or green-by-absence under rulesets. That is the false-green the issue forbids.
+- **Extract Glovo into mctlhq/mctl-glovo now.** Dropped. The Glovo jobs are measured off the critical path, `Dockerfile.glovo-mcp` depends on the root `internal/` tree, and migration is out of scope. Re-evaluate only with ownership evidence.
 
 ## Platform impact
 
-- This proposal changes no workflow, ruleset, required context, runner or deployment, and cancels no live CI run. The benchmark runs on a scratch branch via `workflow_dispatch` only after its separate authorization. It costs at least 10 repetitions × variants × about 25-40 Linux minutes, more if variance forces a larger sample, and must stay within the runner-minute cap agreed with #2993 and outside saturation windows.
-- Risks, with mitigations:
-  - Benchmark noise from shared runner load: interleave control and candidate runs, report uncertainty per percentile, and grow the sample beyond 10 repetitions when p95 is unreliable.
-  - A sharded gate that silently drops packages or tests: a union-of-packages assertion, an exact test inventory comparison, and negative fixtures.
-  - A local speedup that degrades the shared queue: measure org-wide runner minutes, queue delay and saturation per candidate against the tolerance agreed with #2993.
-  - Benchmark caches poisoning real caches: benchmark caches use a distinct key prefix (`bench-`) and are deleted after the run.
-  - Secrets exposure: no `secrets.*` in the harness, `permissions: contents: read`.
-- Backward compatibility: any later implementation must keep the `test`, `docker` and `product-updates` context names and every guard step listed under Current state.
+- **Migrations and backward compatibility:** none. Research writes only report artifacts; no repo, workflow, ruleset or runner changes.
+- **Resource impact:** historical analysis uses read-only API calls and zero runner minutes. An approved pilot uses at most 100 runner minutes and $0 incremental spend.
+- **Risks and mitigations:**
+  - Misattributing queue saturation to slow tests. Mitigation: report queue and execution separately and correlate with #2993 instead of asserting causation.
+  - Single-log package ranking. Mitigation: at least 20 logs and p50/p95 per package.
+  - A small pilot read as proof. Mitigation: label it "pilot, not validated".
+  - Hidden shared state exposed by `t.Parallel()` (O2). Mitigation: per-test review and repeated `-count` runs locally before any proposal.
+  - Required-check contract drift. Mitigation: the aggregate fail-closed design plus negative tests.
+- **Governance:** research approval (GO_RESEARCH, granted 2026-11-29) is separate from implementation approval. Each of O1 to O4 becomes its own implementation proposal with its own human grant.
