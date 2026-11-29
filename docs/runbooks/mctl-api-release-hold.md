@@ -248,31 +248,26 @@ workflow and the environment secret arrived empty), or a bump approved more
 than 45 minutes after `publish-pr` opened it (the wait gives up; re-running
 the failed `enqueue-bump` job also works while the release run is retained).
 
-### agy-formal-review on bump and window PRs (#3047)
+### Required checks on bump and window PRs (#3096)
 
-`agy-formal-review` is a required check. For `release-bump/*` and release-window
-pull requests the `dispatch-formal-review` job requests it once the head is
-approved, and the enqueue job (`enqueue-bump`, `enqueue-window`) waits for it.
-The dispatch job holds the `mctl-gitops-dispatch` App key from the main-only
-`app-dispatch-main` environment. That App has a second private key in
-`app-dispatch-queue` (used by `agy-formal-queue.yml`); rotate them separately.
+The enqueue jobs (`enqueue-bump`, `enqueue-window`) wait for an approval on the
+exact head and for `cloudflare-plan`, `reserved-hosts` and `validate`. That
+list is `REQUIRED_CHECKS` in `scripts/release-bump-enqueue-wait.sh` and
+`scripts/release-window-enqueue-wait.sh`; keep both in step with ruleset
+`main-protection`. A check the ruleset requires and the list lacks makes the job
+say ready while the queue refuses the entry.
 
-If the dispatch job failed, or the review never reports, request it by hand:
+Not required is not ignored: the jobs still wait for every check run on the head
+to finish, and refuse on any failed one.
 
-```bash
-gh workflow run agy-formal-dispatch.yml --repo mctlhq/.github --ref main \
-  -f repository=mctlhq/mctl-gitops -f pr_number=<N> -f head_sha=<head>
-```
+Leave the enqueue to the job. Do not enqueue by hand while it is still waiting:
+whichever comes second is refused, and the run can go red. The job waits 45
+minutes in total, approval included.
 
-Leave the enqueue to the job. Do not enqueue by hand while it is still waiting
-(`tools/merge-gitops-pr.sh` does): whichever comes second is refused, and the run
-can go red. The job waits 45 minutes in total, approval included. A failed review
-fails the job and the PR does not merge; after a new review succeeds, re-run only
-the failed enqueue job.
-
-If the ruleset stops requiring `agy-formal-review`, remove it from
-`REQUIRED_CHECKS` in both wait scripts and remove the dispatch jobs, or the
-enqueue jobs wait for a check that gates nothing.
+History: `agy-formal-review` was a required check until 2026-11-29. While it
+was, a `dispatch-formal-review` job requested it for bump and window pull
+requests (#3047) and `agy-formal-queue.yml` requested it for queue commits.
+Both were removed with the requirement (#3096).
 
 ### After the fact: release-gate-watch reads the ledger (S4b, #2774)
 
