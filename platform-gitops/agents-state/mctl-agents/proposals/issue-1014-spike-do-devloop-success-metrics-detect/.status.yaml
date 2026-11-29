@@ -1,5 +1,5 @@
 status: review-stuck
-updated_at: '2026-11-18T17:21:06Z'
+updated_at: '2026-11-29T18:36:07Z'
 updated_by: mctl-agents[bot]
 execution:
   context_id: ex-00643983805ac5bc
@@ -62,3 +62,7 @@ notes: 'The platform lost the implementer''s work 3 time(s) in a row (implemente
   is absent (CI checks it out), and the rest of the suite exceeded my 300-600s command
   timeouts, so no failing test was identified. No fix was provable, nothing committed.'
 harness_failures: 3
+github:
+  state: open
+  head_sha: 5436dafa5fb7df5da677ec5bd949a4a84cc2bdc1
+  observed_at: '2026-11-29T18:36:07Z'

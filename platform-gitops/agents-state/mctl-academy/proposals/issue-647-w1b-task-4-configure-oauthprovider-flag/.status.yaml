@@ -1,5 +1,5 @@
 status: implemented
-updated_at: '2026-11-29T18:10:05Z'
+updated_at: '2026-11-29T18:34:51Z'
 updated_by: mctl-agents[bot]
 execution:
   context_id: ex-a1348ccf7cf9d850
@@ -30,3 +30,7 @@ attempt:
   expires_at: '2026-11-29T20:14:03Z'
   finished_at: '2026-11-29T18:10:05Z'
 pr: https://github.com/mctlhq/mctl-academy/pull/648
+github:
+  state: open
+  head_sha: 22cfda8e062ec21a79ac32b48d76d50cd13077bd
+  observed_at: '2026-11-29T18:34:51Z'

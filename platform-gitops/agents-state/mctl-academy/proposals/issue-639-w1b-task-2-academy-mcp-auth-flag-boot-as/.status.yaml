@@ -1,5 +1,5 @@
-status: implemented
-updated_at: '2026-11-29T12:03:47Z'
+status: merged
+updated_at: '2026-11-29T18:34:46Z'
 updated_by: mctl-agents[bot]
 execution:
   context_id: ex-e36193e9c4f00ff8
@@ -30,3 +30,9 @@ attempt:
   expires_at: '2026-11-29T14:07:07Z'
   finished_at: '2026-11-29T12:03:47Z'
 pr: https://github.com/mctlhq/mctl-academy/pull/640
+github:
+  state: merged
+  head_sha: 0055430860540f9b628b8a3b164d29dcd49e1644
+  observed_at: '2026-11-29T18:34:46Z'
+merged_at: '2026-11-29T18:34:46Z'
+merge_commit: df6e55c88cc55ca9cd139db2254fbbb765fc0072
