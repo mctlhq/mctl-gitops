@@ -91,7 +91,8 @@ The verifier is pure apart from an injected `pool`. It imports neither better-au
     AND (t."refreshId" IS NULL OR r.revoked IS NULL)
     AND (t."sessionId" IS NULL OR s."expiresAt" > now())
     AND EXISTS (SELECT 1 FROM "oauthConsent" k
-                WHERE k."clientId" = t."clientId" AND k."userId" = t."userId")
+                WHERE k."clientId" = t."clientId" AND k."userId" = t."userId"
+                  AND k.scopes ? $3::text)   -- the required scope
   ```
 
   Zero rows gives `{ ok: false, status: 401, error: "invalid_token" }`. A row whose `scopes` lacks `academy:progress.read` gives `{ ok: false, status: 403, error: "insufficient_scope" }`. Otherwise the result is `{ ok: true, rowId, authInfo }`, with `authInfo = { token: "redacted", clientId, scopes, resource: new URL(resource), extra: { userId } }`.
@@ -99,7 +100,8 @@ The verifier is pure apart from an injected `pool`. It imports neither better-au
 Why each extra condition is there:
 - The issue requires the consent, client, user, revocation, expiry and resource checks.
 - `confirmation IS NULL`: the endpoint accepts only the `Bearer` scheme, and RFC 9449 §7.1 forbids accepting a DPoP-bound token as a plain bearer.
-- The refresh and session conditions mirror the plugin's own introspection and cleanup, so `/mcp/me` is never more permissive than the AS.
+- The refresh condition mirrors the plugin's own introspection and cleanup. The session condition catches only an **expired** session: deleting a session row clears `sessionId` (`ON DELETE SET NULL`, observed), so a deleted session passes the SQL. Sign-out is covered because 1.7.29 revokes the session-bound access row in its `session.delete.after` hook. The `offline_access` refresh token survives by design (owner decision).
+- The consent scope condition: `POST /oauth2/update-consent` narrows a consent without touching issued tokens (observed).
 
 `resources` must equal exactly the one canonical value. A token for another resource, or for two resources, is refused.
 
@@ -126,7 +128,7 @@ Errors go back as codes. The verifier logs nothing, and the token, the hash and 
 The challenge is built by one function, `challenge(config, error?)`:
 `Bearer resource_metadata="${publicBaseUrl}/.well-known/oauth-protected-resource/mcp/me", scope="academy:progress.read offline_access"`, plus `, error="invalid_token"` or `, error="insufficient_scope"`. RFC 6750 §3 says to send no error code when no credentials were sent.
 
-The scope attribute names both scopes on 401 and 403 because the SDK and the spec treat it as authoritative. Naming only `academy:progress.read` would make every compliant client lose `offline_access`, and with it the refresh token. The *required* scope stays `academy:progress.read` alone, as #637 set.
+The scope attribute names both scopes on 401 and 403 because the SDK and the 2025-11-25 text treat it as authoritative. The 2026-07-28 text says servers SHOULD NOT include `offline_access` there or in the PRM; this is a deliberate deviation, decided by the owner on 2026-11-29 (requirements.md, Open questions). Naming only `academy:progress.read` would make every compliant client lose `offline_access`, and with it the refresh token. The *required* scope stays `academy:progress.read` alone, as #637 set.
 
 In production `registerTools` is undefined, so `tools/list` returns `[]`. Tests inject a synthetic tool, `test_whoami`, with strict `z.object({}).strict()` input. It returns `{ userId: extra.authInfo.extra.userId, extraJson: JSON.stringify(extra) }`. No product tool is added.
 
@@ -159,12 +161,19 @@ The plugin already returns no personal data for Academy tokens. Blocking is defe
 
 `revoke` stays open, because T6 needs it and it reads only the token.
 
+### 3a. Required `resource` (#637 gate)
+
+1.7.29 returns an empty resource policy when `resource` is absent (`resolveResourcePolicy`), so it issues a code, an access token with `resources` NULL and a refresh token. The verifier refuses such a token, but the accepted gate requires refusing the request.
+
+New `server/academy/mcp-resource.mjs` exports a small better-auth plugin, `academy-mcp-resource`, with one `hooks.before` entry built with `createAuthMiddleware`. It matches `ctx.path` equal to `/oauth2/authorize` or `/oauth2/token`, reads `resource` from the query for a GET and from the body for a POST, and throws `APIError("BAD_REQUEST", { error: "invalid_target" })` unless there is at least one value and every value equals `config.resource`. It never redirects. `mcpAuthPlugins` appends it after `oauthProvider`, with the factory injected the same way, so `mcp-auth.mjs` still imports no better-auth. The consent step re-runs authorization internally from the signed query, which was checked on the first request; the implementer must prove that the full consent flow still completes. Matching on the endpoint path inside better-auth avoids a second raw-pathname check in `handleAuthRequest`.
+
 ### 4. Files touched
 
 New:
 - `server/academy/bearer.mjs`
 - `server/academy/mcp-me.mjs`
 - `server/academy/mcp-guards.mjs`
+- `server/academy/mcp-resource.mjs`
 - `tests/academy-mcp-auth-bearer.test.mjs`
 - `tests/academy-mcp-auth-me.test.mjs`
 - `tests/fixtures/app-routes-mcp-auth-on.json`
