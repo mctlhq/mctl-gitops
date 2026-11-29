@@ -1,0 +1,76 @@
+# Tasks: issue-647-w1b-task-4-configure-oauthprovider-flag
+
+- [ ] 1. Move `migrations-staged/oauth/1755200000000_oauth-provider-schema.mjs` to `migrations/` with `git mv`. Keep the timestamp (newest existing is `1755100000000`), rewrite the header to "active", keep the table, index and FK SQL byte-identical, and state in the header that `name`/`uri`/`icon` are operator-set, non-personal client metadata. DoD: `git diff -M` shows a rename with header-only changes before task 2.
+- [ ] 2. (depends on 1) In `up`, add the CHECK constraints `oauthClient_contacts_absent` (`"contacts" IS NULL`), `oauthClient_public_only` (`coalesce("tokenEndpointAuthMethod", '') = 'none'`) and `oauthClient_no_secret` (`"clientSecret" IS NULL`), then `REVOKE ALL` on the seven tables `FROM PUBLIC, academy_readonly`. `down` stays as is. DoD: `bun run migrate` and `bun run migrate:down` both succeed on the CI database shape (with `academy_readonly` present).
+- [ ] 3. (depends on 1) Retire staging:
+  - delete `migrations-staged/`, `scripts/migrate-oauth-staged.mjs`, the `migrate:oauth-staged*` scripts in `package.json` and the `migrations-staged/**/*.mjs` include in `tsconfig.check.json`;
+  - in `.github/workflows/ci.yml`, replace the four staged steps with "Migrate up again after down" (`bun run migrate`) after the existing `bun run migrate:down`, plus a psql check that `pgmigrations_oauth_staged` does not exist.
+
+  DoD: `grep -r "oauth-staged\|migrations-staged" --exclude=CHANGELOG.md` finds nothing.
+- [ ] 4. (depends on 3) Rename `tests/helpers/staged-oauth-db.mjs` to `tests/helpers/oauth-db.mjs` (drop `migrateStaged`), `tests/oauth-staged-migration.test.mjs` to `tests/oauth-migration.test.mjs`, and `tests/oauth-staged-boot-guard.test.mjs` to `tests/oauth-migration-boot.test.mjs`. Update the `test:server` list. DoD: the listed files exist and the old names are gone from `package.json`.
+- [ ] 5. In `server/academy/mcp-auth.mjs`:
+  - extend `MCP_AUTH_INVARIANTS` with `accessTokenTtlSeconds: 900`, `refreshTokenTtlSeconds: 2592000`, `refreshRotation: "every-use"`, `storeTokens: "hashed"`, `tokenEndpointAuthMethods: ["none"]`, `loginPage: "/login"`, `consentPage: "/oauth/consent"` and `blockedAuthPaths` (the plugin's client-writing endpoints);
+  - add the pure `mcpAuthProviderOptions(config)`;
+  - change `mcpAuthPlugins(config, { oauthProvider })` to return `[]` when `config` is undefined and the single plugin otherwise.
+
+  Map each option onto the real 1.7.29 option name by reading the installed package. DoD: the file still has no better-auth import, and the existing `tests/academy-mcp-auth.test.mjs` passes after its `mcpAuthPlugins` expectation is updated for the configured case only.
+- [ ] 6. (depends on 5) In `server/auth.mjs`:
+  - import `oauthProvider` from `@better-auth/oauth-provider` and pass it to `mcpAuthPlugins`;
+  - update the single `[mcp-auth]` boot line;
+  - in `handleAuthRequest`, when `mcpAuth.config` is set, answer every path in `MCP_AUTH_INVARIANTS.blockedAuthPaths` exactly as an unknown `/api/auth` path.
+
+  DoD: with the flag off, the fingerprint equals `tests/fixtures/auth-options-fingerprint.json`.
+- [ ] 7. (depends on 6) Regenerate fixtures with `node scripts/gen-auth-fixtures.mjs`. Teach it to also write `tests/fixtures/auth-options-fingerprint-mcp-auth-on.json` (valid flag-on env) and `tests/fixtures/oauth-provider-endpoints.json` (the plugin's endpoint paths). DoD: the base fixture is byte-unchanged, and the new fixtures contain no secret-looking value.
+- [ ] 8. (depends on 4, 6, 7) Write and update the tests listed below. DoD: `bun run format:check`, `bun run lint`, `bun run typecheck` and `bun run test:server` all pass locally and in CI.
+- [ ] 9. Open the PR on a non-`_` branch:
+  - conventional title, e.g. `feat(auth): flag-gated oauthProvider and activate OAuth tables`;
+  - body with `Refs #637, #634` (no closing keyword);
+  - an explicit "migration runs at the next pod boot after release" paragraph, with the production impact (seven empty tables, no change to existing tables) and the rollback ordering;
+  - the verified revert matrix from design.md.
+
+  DoD: claude-review has no unaddressed P1/P2, and no mctl-gitops file is touched.
+
+## Tests
+
+- [ ] T1. `oauth-migration.test.mjs`: up/down/up through the real boot path. `initDb()` (spawned like the current T8) creates the seven tables. `node scripts/migrate.mjs down` removes exactly them, and the non-OAuth column snapshot is unchanged. `initDb()` again re-creates them. Each step leaves `pgmigrations` with the expected rows, and no `pgmigrations_oauth_staged` exists.
+- [ ] T2. Schema equals the installed 1.7.29 `oauthProvider(...).schema` (the existing `expectedFromModel` and `EXPECTED_FK`, kept). In addition, the three CHECK constraints exist on `oauthClient` by name.
+- [ ] T3-T6. The existing adapter round trip, user-delete cascade, session-delete SET NULL and hashed-token tests, now run on a DB migrated by `migrateMain` only.
+- [ ] T7. Static guard: `scripts/migrate-oauth-staged.mjs` and `migrations-staged/` are absent; no `package.json` script or `ci.yml` step mentions `oauth-staged`.
+- [ ] T8. `initDb()` creates exactly the seven OAuth tables and the `1755200000000_oauth-provider-schema` row.
+- [ ] T9. Static guard:
+  - exactly one `migrations/` file creates `oauth*` tables;
+  - no `migrations/` file matches `/insert\s+into\s+"?oauth/i`;
+  - `server/db.mjs` and `scripts/migrate.mjs` do not reference `migrations-staged`;
+  - the runtime `COPY` lines of the Dockerfile copy `migrations` and never the whole context.
+- [ ] T10. Grants: for each of the seven tables, `has_table_privilege('academy_readonly', t, 'SELECT,INSERT,UPDATE,DELETE')` is false, and `information_schema.column_privileges` has no row for grantee `academy_readonly` on any `oauth%` table.
+- [ ] T11. CHECK refusals: inserting an `oauthClient` with non-null `contacts`, a non-null `clientSecret`, `tokenEndpointAuthMethod` `client_secret_basic` or NULL each fails with `23514`.
+- [ ] T12. Fingerprint (`auth-options-fingerprint.test.mjs`): flag unset, `On` and `true` equal the base fixture. Valid `on` equals the flag-on fixture, which differs from the base only by one `plugin:oauth-provider` entry appended to `plugins`.
+- [ ] T13. Flag off (`academy-flag-off`/`academy-mcp-auth-boot` suites unchanged, plus probe): every `PROBE_PATHS` entry keeps its base status, `/mcp` and `/mcp/me` included.
+- [ ] T14. Flag on (`academy-mcp-auth-on.test.mjs`):
+  - the Hono route table equals `app-routes-mcp-on.json`;
+  - the root well-knowns and `/mcp/me` keep their base statuses;
+  - `/mcp` refuses `Authorization`/`Cookie`;
+  - `/api/auth/oauth2/register` and every `blockedAuthPaths` entry behave like the control path;
+  - exactly one `[mcp-auth]` line is logged.
+- [ ] T15. Flag on, `academy-mcp-auth-provider.test.mjs`, throwaway DB through `initDb()`:
+  - (a) AS metadata has `code_challenge_methods_supported` equal to `["S256"]`, no `registration_endpoint`, `authorization_response_iss_parameter_supported: true`, and `scopes_supported` free of `openid`/`profile`/`email`/`offline_access`;
+  - (b) an authorize/token request with an unknown `resource` gets `invalid_target`, and one with an unknown scope gets `invalid_scope`;
+  - (c) a missing `code_challenge`, `plain`, or a redirect differing by one character is rejected;
+  - (d) a synthetic public client created through `auth.api` completes a code flow, and the stored `oauthAccessToken.token`/`oauthRefreshToken.token` differ from the bearer values and equal the plugin hash;
+  - (e) access-token `expiresAt` is about 900 s ahead and refresh-token `expiresAt` about 30 days ahead;
+  - (f) a refresh returns a new refresh token, and the old row gets `rotatedAt`;
+  - (g) `DELETE /api/account` for that user removes its consent, access and refresh rows, and a second user's rows stay.
+- [ ] T16. Endpoint inventory: the plugin's endpoint paths equal `tests/fixtures/oauth-provider-endpoints.json`, and every client-writing path in it is in `blockedAuthPaths`.
+- [ ] T17. Rollback-order probe: on a throwaway DB with the migration applied, running the runner over a copy of `migrations/` without the new file fails `checkOrder`. This documents revert-matrix cell 2.
+- [ ] T18. `academy-mcp-auth-wiring.test.mjs` still passes, because the new `academy-mcp-auth-provider.test.mjs` is listed in `test:server`.
+
+## Rollback
+
+1. Turn nothing on. The flag stays off, so the provider is never registered in production and the tables stay empty and inert. This is also the first-line mitigation for any doubt about the code.
+2. To remove the code but keep the schema (preferred, low risk): revert the code changes on `main` and keep `migrations/1755200000000_oauth-provider-schema.mjs`, then cut a new release. The boot order check passes, because the file still exists.
+3. To remove the schema too:
+   - while the new image is still running, run `node scripts/migrate.mjs down` deliberately, once, through the maintainer-named operator path (never at boot). It drops the seven tables without CASCADE.
+   - only after that, roll the image back to `0.1.103` (or release a revert that deletes the file).
+
+   Rolling the image back first makes the 0.1.103 boot fail node-pg-migrate's order check, because an applied migration has no file. If that happens, roll forward to the new image, run the down, then roll back.
+4. No GitOps state, Vault secret or client registration needs undoing, because this slice changes none.
