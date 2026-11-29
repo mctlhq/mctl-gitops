@@ -1,5 +1,5 @@
-status: accepted
-updated_at: '2026-11-29T22:14:43Z'
+status: needs-triage
+updated_at: '2026-11-29T23:08:46Z'
 updated_by: mctl-agents[bot]
 execution:
   context_id: ex-d907ad7a42610262
@@ -23,8 +23,48 @@ reopened_from:
   updated_by: mctl-agents[bot]
   updated_at: '2026-11-28T21:38:53Z'
 approval:
-  approved_by: 'dmitrii.mashkov'
+  approved_by: dmitrii.mashkov
   approved_at: '2026-11-29T22:14:43Z'
-  content_digest: 'sha256:ef8b58b335601d663325ee2c452ff3aa81795a6aaecac5b484e353fa8b1a4a2b'
-  digest_binding: 'reviewed'
-  approval_ref: 'aar_4b0465628e0440acaccd4a321e34b15c'
+  content_digest: sha256:ef8b58b335601d663325ee2c452ff3aa81795a6aaecac5b484e353fa8b1a4a2b
+  digest_binding: reviewed
+  approval_ref: aar_4b0465628e0440acaccd4a321e34b15c
+attempt:
+  id: ebe2a9bc303e3a35ba42f552ab6b69cff7fba5fe4b06a8454ea9798f1b3e65f6
+  started_at: '2026-11-29T23:08:20Z'
+  expires_at: '2026-11-30T01:18:20Z'
+  finished_at: '2026-11-29T23:08:44Z'
+failure:
+  code: refused-blocked
+  stage: agent
+  message: 'tasks.md: "Gate: do not start until #1566 has merged, this proposal has
+    been re-pinned to that merge SHA"; no #1566 merge exists in history (HEAD 12043eb,
+    proposal pinned to 8074a2b) and the proposal was not re-pinned.'
+notes: 'agent: tasks.md: "Gate: do not start until #1566 has merged, this proposal
+  has been re-pinned to that merge SHA"; no #1566 merge exists in history (HEAD 12043eb,
+  proposal pinned to 8074a2b) and the proposal was not re-pinned.'
+refusal:
+  kind: blocked
+  reason: 'tasks.md: "Gate: do not start until #1566 has merged, this proposal has
+    been re-pinned to that merge SHA"; no #1566 merge exists in history (HEAD 12043eb,
+    proposal pinned to 8074a2b) and the proposal was not re-pinned.'
+  recommendation: 'Merge #1566, re-pin the proposal to its merge SHA (task 1), re-review
+    and re-approve, then re-run the implementer.'
+  recorded_at: '2026-11-29T23:08:44Z'
+  attempt_id: ebe2a9bc303e3a35ba42f552ab6b69cff7fba5fe4b06a8454ea9798f1b3e65f6
+completion:
+  api_version: completion.mctl.ai/v1alpha1
+  run_id: mctl-agents-implement-218057da
+  authoritative:
+    completion_id: ic-6f150f1a2d4a6ba8
+    content_hash: sha256:6f150f1a2d4a6ba8750e97d62e55b3b05d7af3124a4e7f6fdacbef946ff7f1ee
+    proposal_digest: sha256:ef8b58b335601d663325ee2c452ff3aa81795a6aaecac5b484e353fa8b1a4a2b
+    attempt_id: ebe2a9bc303e3a35ba42f552ab6b69cff7fba5fe4b06a8454ea9798f1b3e65f6
+    step: primary
+    outcome: bounded_refusal
+    stop_reason: implement_refused
+    head_sha: null
+    verification:
+      required_passed: 0
+      required_total: 4
+      optional_total: 1
+  primary_observed: true
