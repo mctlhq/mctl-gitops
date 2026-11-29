@@ -110,6 +110,7 @@ Deployed state checked:
    `mcpAuthPlugins(config, { oauthProvider })` keeps the seam and the file pure. It returns `[]` when `config` is undefined, and `[oauthProvider(mcpAuthProviderOptions(config))]` otherwise. The factory is injected, so `mcp-auth.mjs` still imports no better-auth.
 2. **`server/auth.mjs`.**
    - Add `import { oauthProvider } from "@better-auth/oauth-provider"` and call `...mcpAuthPlugins(mcpAuth.config, { oauthProvider })`.
+   - That import breaks the task-2 guard "T3 no provider import" in `tests/academy-mcp-auth.test.mjs`, which forbids `@better-auth/(oauth-provider|cimd)` anywhere under `server/`. The guard is narrowed, not removed: `@better-auth/oauth-provider` is allowed only in `server/auth.mjs`, the single wiring point, and `@better-auth/cimd` stays forbidden everywhere, since CIMD remains off. A silent deletion would lose the only static check that keeps the provider out of every other module (amendment by the operator review, 2026-11-29).
    - With the flag off, `mcpAuth.config` is undefined and the spread is empty, so `plugins` is identical to today.
    - Change the boot warning to `"[mcp-auth] ACADEMY_MCP_AUTH=on: OAuth provider registered (no client, no public route mounted)."`, still exactly one line.
 3. **Block HTTP client creation in `handleAuthRequest`.**

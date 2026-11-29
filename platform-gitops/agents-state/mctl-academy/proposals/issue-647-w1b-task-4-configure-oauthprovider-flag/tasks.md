@@ -20,6 +20,7 @@
   - in `handleAuthRequest`, when `mcpAuth.config` is set, answer every path in `MCP_AUTH_INVARIANTS.blockedAuthPaths` exactly as an unknown `/api/auth` path.
 
   DoD: with the flag off, the fingerprint equals `tests/fixtures/auth-options-fingerprint.json`.
+  - narrow, do not delete, the existing "T3 no provider import" guard in `tests/academy-mcp-auth.test.mjs` (lines 108-125 on main). It currently forbids `@better-auth/(oauth-provider|cimd)` in every `server/` file, so this task's import turns it red. Replace it with an allow-list: `@better-auth/oauth-provider` may be imported only by `server/auth.mjs`, and `@better-auth/cimd` by no file under `server/`. DoD: the narrowed guard is green on this branch, and goes red if the import is added to any other `server/` file or if any `server/` file imports `@better-auth/cimd`. Record that in the revert matrix.
 - [ ] 7. (depends on 6) Regenerate fixtures with `node scripts/gen-auth-fixtures.mjs`. Teach it to also write `tests/fixtures/auth-options-fingerprint-mcp-auth-on.json` (valid flag-on env) and `tests/fixtures/oauth-provider-endpoints.json` (the plugin's endpoint paths). DoD: the base fixture is byte-unchanged, and the new fixtures contain no secret-looking value.
 - [ ] 8. (depends on 4, 6, 7) Write and update the tests listed below. DoD: `bun run format:check`, `bun run lint`, `bun run typecheck` and `bun run test:server` all pass locally and in CI.
 - [ ] 9. Open the PR on a non-`_` branch:
@@ -62,6 +63,7 @@
   - (g) `DELETE /api/account` for that user removes its consent, access and refresh rows, and a second user's rows stay.
 - [ ] T16. Endpoint inventory: the plugin's endpoint paths equal `tests/fixtures/oauth-provider-endpoints.json`, and every client-writing path in it is in `blockedAuthPaths`.
 - [ ] T17. Rollback-order probe: on a throwaway DB with the migration applied, running the runner over a copy of `migrations/` without the new file fails `checkOrder`. This documents revert-matrix cell 2.
+- [ ] T19. Narrowed provider-import guard (`academy-mcp-auth.test.mjs`, formerly "T3 no provider import"): only `server/auth.mjs` imports `@better-auth/oauth-provider`, and no `server/` file imports `@better-auth/cimd`. Revert matrix: adding the import to `server/app.mjs` turns it red, and so does adding a CIMD import anywhere in `server/`.
 - [ ] T18. `academy-mcp-auth-wiring.test.mjs` still passes, because the new `academy-mcp-auth-provider.test.mjs` is listed in `test:server`.
 
 ## Rollback
