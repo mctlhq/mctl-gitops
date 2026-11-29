@@ -33,6 +33,14 @@ spec:
         argocd/description: '{{`Namespace provisioning for tenant: {{ .path.basename }}`}}'
         # See applicationset-apps.yaml for why (#970).
         argocd.argoproj.io/manifest-generate-paths: '{{`/{{ .path.path }};/platform-gitops/helm-charts/tenant`}}'
+        # Same fix as argo-workflows-config (#3076). Each tenant app manages a
+        # CronWorkflow (`preview-reaper`), whose CRD declares `spec` as an atomic
+        # map with preserve-unknown-fields. Under Argo CD 3.6.2 the client-side
+        # structured-merge diff that ServerSideApply selects predicts the OLD
+        # live spec for such objects, so a template change syncs as a no-op
+        # while the app reads Synced. Diff through a server-side dry-run and
+        # keep the apiserver's answer whole.
+        argocd.argoproj.io/compare-options: ServerSideDiff=true,IncludeMutationWebhook=true
     spec:
       project: platform
       sources:
