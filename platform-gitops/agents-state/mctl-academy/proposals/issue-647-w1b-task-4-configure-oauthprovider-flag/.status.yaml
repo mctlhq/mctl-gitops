@@ -1,10 +1,10 @@
-status: accepted
-updated_at: '2026-11-29T18:02:20Z'
+status: implemented
+updated_at: '2026-11-29T18:10:05Z'
 updated_by: mctl-agents[bot]
 execution:
-  context_id: ex-bf4faae4d609a371
-  trace_id: f99f197e3b16488e29bf52fe54a91c54
-  agent: issue-investigator
+  context_id: ex-a1348ccf7cf9d850
+  trace_id: 98c60b79ba48ca640eb96e660ba8fdfe
+  agent: implementer
   version: ''
 source:
   type: github_issue
@@ -19,8 +19,14 @@ context:
   strategy: deterministic-fixed-order
   strategy_version: 1.0.0
 approval:
-  approved_by: 'dmitrii.mashkov'
+  approved_by: dmitrii.mashkov
   approved_at: '2026-11-29T18:02:20Z'
-  content_digest: 'sha256:d539d13465413e3fe6056f82475ad1fa0364da6b5876b8dc53b437832540ca1d'
-  digest_binding: 'reviewed'
-  approval_ref: 'aar_31fb8544dbd64c55b6b29844fe095d6d'
+  content_digest: sha256:d539d13465413e3fe6056f82475ad1fa0364da6b5876b8dc53b437832540ca1d
+  digest_binding: reviewed
+  approval_ref: aar_31fb8544dbd64c55b6b29844fe095d6d
+attempt:
+  id: d40422384002612d09a211098c019650e3deea35434e5e9d4a419fc0f7b7ce27
+  started_at: '2026-11-29T18:04:03Z'
+  expires_at: '2026-11-29T20:14:03Z'
+  finished_at: '2026-11-29T18:10:05Z'
+pr: https://github.com/mctlhq/mctl-academy/pull/648
