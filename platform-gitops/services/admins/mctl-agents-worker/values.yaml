@@ -42,8 +42,8 @@ strategy:
 replaceOnSync: true
 image:
   repository: ghcr.io/mctlhq/mctl-agents
-  tag: "1.117.2"
-  digest: "sha256:3e2526a58bf13180b46167c28b8226f94741b709112dac189f4d2a903ec42eba"
+  tag: "1.117.3"
+  digest: "sha256:db8a3cacf32664645fea1e06dffd29cfa8047a725d95c332950e2bd75d6c6eaa"
 imagePullSecrets:
   - name: ghcr-credentials
 # Pulled on every eligible node before Recreate stops the old pod: a kubelet
