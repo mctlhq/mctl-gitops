@@ -783,6 +783,16 @@ spec:
           # dir; if it doesn't exist Python's mkstemp / mkdtemp will error.
           - name: TMPDIR
             value: /workdir/clones
+          # The lifecycle rollout stage (ADR-010 section 12, mctlhq/.github#57,
+          # mctl-gitops#1327). Same stage as the base worker. Unset, the module
+          # default is `off`: the claim client makes no HTTP call, the claim is
+          # never written, and every acquire logs `lifecycle-claim: rejected`
+          # with empty epoch/version/claim, which reads like a store refusal.
+          # At `observe` the claim is recorded but advisory: no answer vetoes a
+          # push below `enforce`, so this changes what the store sees, not what
+          # the run does. Roll back by deleting this entry.
+          - name: LIFECYCLE_ROLLOUT_MODE
+            value: observe
           # Auth: OAuth (Claude Pro/Max). Key is parameterized: primary uses
           # claude-code-oauth-token, the fallback step uses
           # claude-code-oauth-token-2. optional:true lets the fallback pod
