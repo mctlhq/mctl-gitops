@@ -1,9 +1,9 @@
 status: proposed
-updated_at: '2026-11-27T10:05:39Z'
+updated_at: '2026-11-29T22:41:38Z'
 updated_by: mctl-agents[bot]
 execution:
-  context_id: ex-4b049646fbc7d2a2
-  trace_id: 84a64ad7c73e00fa80cd003b5f472e79
+  context_id: ex-68bce1994dd2e86a
+  trace_id: 0c93aae6d3c19cc4fa0416877d67d767
   agent: issue-investigator
   version: ''
 source:
@@ -14,7 +14,7 @@ source:
 control:
   requires_human_approval: true
 context:
-  snapshot_id: cs-f531a2f935147b23
-  content_hash: sha256:f531a2f935147b23b6d4c231062e625b13cb214d0dd1ee4642bcf983b88e90c8
+  snapshot_id: cs-43f11c89b3e11c7a
+  content_hash: sha256:43f11c89b3e11c7a90ec05f6719c589eac1545ff88f491ac0ca6411b350bd2ac
   strategy: deterministic-fixed-order
   strategy_version: 1.0.0
