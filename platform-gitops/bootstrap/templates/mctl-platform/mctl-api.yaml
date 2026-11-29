@@ -527,13 +527,14 @@ spec:
             # off. Missing inputs leave the card off with one boot-log error.
             # Rollback: delete this line.
             GLOVO_ACCESS_NOTIFY_ENABLED: "true"
-            # "Google only" guard on the C2 MCP and link resources, shadow
-            # mode (mctl-api >= 4.177.0): one log line and one counter per
-            # sign-in on those resources, nothing is refused. Accepted values
-            # are off and shadow; any other value, enforce included, refuses
-            # the boot because the refusal is not implemented yet.
-            # Rollback: delete this line.
-            GLOVO_GOOGLE_ONLY_MODE: shadow
+            # "Google only" guard on the C2 MCP and link resources, enforce
+            # mode (mctl-api >= 4.184.0): a sign-in on those resources goes
+            # straight to the customer Google sign-in and any other sign-in is
+            # refused. Sessions issued before the switch are not refused. The
+            # boot is refused without the ZITADEL upstream, principal tenant
+            # authorization and the customer Google identity provider.
+            # Rollback: set shadow.
+            GLOVO_GOOGLE_ONLY_MODE: enforce
             # The self-service access page (mctl-api >= 4.180.0): a Google
             # customer records consent and opens or withdraws their own access
             # request in a browser, behind a fresh sign-in of its own ZITADEL
