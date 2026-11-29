@@ -2,16 +2,17 @@
   "$comment": "Non-widening reference for scripts/validate-portal-allowlists.py. tools_total/tools_enabled are the vendored FILE's own counts (every entry in allowlists/<id>.json, counted as committed in this PR) -- NOT the live/catalogue-restricted counts quoted in this proposal's requirements.md (alice 12/12, projects 8/8, tg 30/30, api 75/75, coolify 22/45, seerrsense 5/5). Those two agree for four of six servers; tg and api differ because their files list tools gated by scopes the portal's own OAuth grant does not request (measured 2026-09-25, design.md amendment 5) -- present upstream, absent from the live catalogue, and therefore invisible to a validator with no Cloudflare credential (#1111). See the module docstring of validate-portal-allowlists.py. prompts_total/prompts_enabled, which have no vendored file to read counts from, ARE the live-portal numbers, taken from live-snapshot-2026-09-25.json's catalogue_prompts/updated_prompts exactly as tasks.md's Slice 1 instructs. api was vendored on 2026-09-25 once mctlhq/mctl-api#396 gave every entry a reason: its counts are its file's, 92/77, of which the 75 catalogue tools match live and 2 enabled entries (mctl_get_lifecycle_ownership, mctl_inspect_lifecycle_conflict) are not synced; its prompts_total/prompts_enabled 4/4 are the live catalogue shown with no override (updated_prompts: null). enabled_tools is the sorted list of the tool names counted in tools_enabled: the validator fails any enabled tool not named there, so a read-for-write swap at a constant count is caught (a count alone cannot see it), and it requires len(enabled_tools) == tools_enabled.",
   "servers": {
     "alice": {
-      "tools_total": 12,
-      "tools_enabled": 12,
+      "tools_total": 14,
+      "tools_enabled": 13,
       "enabled_tools": [
         "alice_control_device",
         "alice_control_room",
-        "alice_get_device_history",
         "alice_get_device_state",
         "alice_get_home_summary",
+        "alice_get_my_identity",
         "alice_list_devices",
         "alice_media_control",
+        "alice_play_music",
         "alice_say_phrase",
         "alice_send_command",
         "alice_set_light",
@@ -20,7 +21,7 @@
       ],
       "prompts_total": 0,
       "prompts_enabled": 0,
-      "recorded": "2026-09-25"
+      "recorded": "2026-11-29"
     },
     "api": {
       "tools_total": 123,

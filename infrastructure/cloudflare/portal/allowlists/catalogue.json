@@ -7,13 +7,15 @@
       "alice_say_phrase",
       "alice_set_volume",
       "alice_media_control",
+      "alice_play_music",
       "alice_trigger_scenario",
       "alice_control_device",
       "alice_get_device_state",
       "alice_get_device_history",
       "alice_set_light",
       "alice_control_room",
-      "alice_get_home_summary"
+      "alice_get_home_summary",
+      "alice_get_my_identity"
     ],
     "api": [
       "mctl_abandon_dev_loop",
