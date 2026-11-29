@@ -5,7 +5,7 @@
 
 image:
   repository: ghcr.io/mctlhq/mctl-getmatch
-  tag: "0.1.0"
+  tag: "0.2.1"
 imagePullSecrets:
   - name: ghcr-credentials
 service:
@@ -76,3 +76,4 @@ externalSecret:
     - secretKey: TG_WORKER_TOKEN
       remoteKey: teams/labs/mctl-getmatch
       property: TG_WORKER_TOKEN
+extraContainers: []
