@@ -27,10 +27,11 @@
 #
 # Rollback: delete this directory (nothing runs).
 replicaCount: 0
+# tag is set by release-deploy (component agent-worker-pa) and is not pulled
+# while replicaCount is 0. Keep tag directly under repository: the bump
+# matches the two adjacent lines.
 image:
   repository: ghcr.io/mctlhq/agent-worker
-  # Set by release-deploy (component agent-worker-pa); not pulled while
-  # replicaCount is 0.
   tag: "0.155.0"
 imagePullSecrets:
   - name: ghcr-credentials
