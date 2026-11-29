@@ -25,16 +25,54 @@ env:
   GOOGLE_CLIENT_ID: 509726463121-2k7ig8omd2djdk56rog1ssn2anhq5t36.apps.googleusercontent.com
   TRUST_CF_CONNECTING_IP: "true"
   NEBIUS_MODEL: openai/gpt-oss-120b
+# getmatch.mctl.ai is the public host (concept demo); DNS is the *.mctl.ai
+# wildcard and the host is reserved for this namespace in
+# bootstrap/values.yaml (reservedPlatformHosts). labs-mctl-getmatch.mctl.ai
+# stays as the canonical host.
 ingress:
   enabled: true
   hosts:
+    - getmatch.mctl.ai
     - labs-mctl-getmatch.mctl.ai
   annotations:
     cert-manager.io/cluster-issuer: letsencrypt-prod
   tls:
     - secretName: mctl-getmatch-tls
       hosts:
+        - getmatch.mctl.ai
         - labs-mctl-getmatch.mctl.ai
+# Non-root on a read-only root filesystem. The image pins its user to
+# uid/gid 10001 (Dockerfile); the app writes nothing to disk.
+podSecurityContext:
+  runAsUser: 10001
+  runAsGroup: 10001
 containerSecurityContext:
   runAsUser: 10001
   runAsGroup: 10001
+  runAsNonRoot: true
+  readOnlyRootFilesystem: true
+probes:
+  liveness:
+    path: /healthz
+  readiness:
+    path: /readyz
+# Session signing key, Google OAuth client secret, the LLM key and the
+# read-only Telegram worker token (aud mcp-worker-ro, messages:read).
+envFrom:
+  - secretRef:
+      name: mctl-getmatch-secrets
+externalSecret:
+  targetSecret: mctl-getmatch-secrets
+  data:
+    - secretKey: SESSION_SECRET
+      remoteKey: teams/labs/mctl-getmatch
+      property: SESSION_SECRET
+    - secretKey: GOOGLE_CLIENT_SECRET
+      remoteKey: teams/labs/mctl-getmatch
+      property: GOOGLE_CLIENT_SECRET
+    - secretKey: NEBIUS_API_KEY
+      remoteKey: teams/labs/mctl-getmatch
+      property: NEBIUS_API_KEY
+    - secretKey: TG_WORKER_TOKEN
+      remoteKey: teams/labs/mctl-getmatch
+      property: TG_WORKER_TOKEN
