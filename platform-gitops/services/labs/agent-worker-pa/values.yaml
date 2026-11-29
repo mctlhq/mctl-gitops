@@ -32,8 +32,8 @@ replicaCount: 0
 # matches the two adjacent lines.
 image:
   repository: ghcr.io/mctlhq/agent-worker
-  tag: "0.155.1"
-  digest: "sha256:55d43d93ab18d47c24458631082b9d10199d9f2364db56a80ffa630e29e1a6c6"
+  tag: "0.156.0"
+  digest: "sha256:d4ac4bf7f837e890e4b8d86c14f6d2cc582745c6fcfdc4f71c7aee2719b441b2"
 imagePullSecrets:
   - name: ghcr-credentials
 ingress:
