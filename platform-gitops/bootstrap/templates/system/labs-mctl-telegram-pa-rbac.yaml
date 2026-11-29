@@ -1,0 +1,40 @@
+# ServiceAccount of the production mctl-telegram server once the Personal
+# Assistant runs there (mctlhq/mctl-telegram#1539, stage B). Its projected
+# token, with the dedicated audience "vault", is how the server logs in to
+# Vault's Kubernetes auth method (role pa-telegram) to wrap and unwrap
+# connection keys with the transit key pa-connections (threat model T3:
+# only the service role can call unwrap).
+#
+# It carries no Kubernetes RBAC. Its only power is the Vault role bound to
+# this exact subject, system:serviceaccount:labs:labs-mctl-telegram-pa; the
+# role's policy allows update on transit/encrypt/pa-connections and
+# transit/decrypt/pa-connections and nothing else.
+#
+# Inert until stage B2, which sets serviceAccount.name on the mctl-telegram
+# Deployment and mounts the projected token. Until then no pod uses it.
+#
+# WHY THIS LIVES IN BOOTSTRAP AND NOT IN THE SERVICE'S VALUES
+#
+# The name is an authentication identity (the Vault role binds it), so it
+# stays platform-owned, next to labs-mctl-telegram-canary-rbac.yaml, where
+# update-config's tenant config_patch cannot reach it.
+#
+# Residual worth naming: anyone who can schedule a pod in `labs` can set
+# serviceAccountName to this SA, mount a token for audience "vault" and call
+# unwrap. With a copy of the PA database that yields the linked accounts'
+# OAuth tokens. Scheduling a pod in `labs` takes a merge to this repository,
+# which already controls the server's image and environment, so this adds
+# no new path; the Vault audit log records every unwrap.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: labs-mctl-telegram-pa
+  namespace: labs
+  labels:
+    app.kubernetes.io/name: mctl-telegram
+    app.kubernetes.io/part-of: mctl-platform
+    mctl.me/component: pa
+# No automountServiceAccountToken: false. The server reads the default
+# token to fetch the cluster JWKS that verifies the canary's tokens
+# (internal/auth/k8ssa/jwks.go in mctl-telegram); turning it off would
+# break canary auth the moment B2 switches the Deployment to this SA.
