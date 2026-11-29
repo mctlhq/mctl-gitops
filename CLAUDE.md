@@ -71,10 +71,10 @@ The queue always merges with a merge commit; never use `--admin`.
 
 The queue builds `gh-readonly-queue/main/pr-<N>-<sha>` and runs the
 required checks on that commit: `validate`, `reserved-hosts` and
-`cloudflare-plan` through their `merge_group` triggers, and
-`agy-formal-review` through `agy-formal-queue.yml`, which dispatches the
-formal reviewer in mctlhq/.github for the queue commit. A queue entry whose
+`cloudflare-plan`, through their `merge_group` triggers. A queue entry whose
 checks do not report within 120 minutes is removed from the queue.
+`agy-formal-review` stopped being a required check on 2026-11-29
+(mctlhq/mctl-gitops#3096).
 
 ## Common Operations
 

@@ -37,24 +37,18 @@ set -euo pipefail
 
 : "${REPO:?REPO is required}" "${PR:?PR is required}" "${GITHUB_OUTPUT:?}" "${RUNNER_TEMP:?}"
 WAIT_SECONDS=${WAIT_SECONDS:-2700}
-# enqueue: wait for the approval and every check. dispatch: stop at the approval
-# and say whether the formal review still has to be requested.
-STAGE=${STAGE:-enqueue}
 APP_LOGIN='mctl-gitops-pr[bot]'
 # The required status checks of ruleset main-protection (id 18465404). Keep in
 # step with the ruleset: a check missing here makes this script say ready while
 # the queue still refuses the entry (#3047). tests/test_release_bump_enqueue.py
-# pins the list; agy-formal-review is posted by the reviewer App, the others are
-# job ids tests/test_required_check_job_ids.py guards.
-# The dispatch-formal-review job of the same workflow requests that review: it
-# runs this script with STAGE=dispatch (#3047).
-REQUIRED_CHECKS=agy-formal-review,cloudflare-plan,reserved-hosts,validate
+# pins the list; each name is a job id tests/test_required_check_job_ids.py
+# guards.
+REQUIRED_CHECKS=cloudflare-plan,reserved-hosts,validate
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 
 die() { echo "::error::$*"; exit 1; }
 not_ready() { echo "::notice::$*"; echo "ready=false" >> "$GITHUB_OUTPUT"; exit 0; }
 
-case "$STAGE" in enqueue|dispatch) ;; *) die "STAGE must be enqueue or dispatch (got '${STAGE}')." ;; esac
 [[ "$PR" =~ ^[0-9]+$ ]] || die "no pull request number (got '${PR}'); not enqueueing."
 
 # --- One read of the PR; every later check is pinned to this head. ---------
@@ -101,7 +95,6 @@ python3 "$root/scripts/release-bump-diff-guard.py" < "$RUNNER_TEMP/bump.diff" \
 
 # --- Wait for the approval on head_sha and for green checks. ---------------
 deadline=$((SECONDS + WAIT_SECONDS))
-hinted=0
 while :; do
   # GraphQL variables and jq bindings, not shell expansions.
   # shellcheck disable=SC2016
@@ -132,25 +125,6 @@ while :; do
             --jq '.check_runs[] | {id, name, status, conclusion}'); then
       die "could not read the check runs of ${head_sha}; not enqueueing."
     fi
-    if [ "$STAGE" = dispatch ]; then
-      [ "$(jq -s length <<<"$runs")" = "$total" ] \
-        || die "the check runs of ${head_sha} were not read in full; not dispatching."
-      formal=$(jq -rs '[.[] | select(.name == "agy-formal-review")] | sort_by(.id) | last
-        | if . == null then "absent" else "\(.status) \(.conclusion)" end' <<<"$runs") \
-        || die "could not evaluate the check runs of ${head_sha}; not dispatching."
-      case "$formal" in
-        absent|"completed "*) ;;
-        *) echo "::notice::agy-formal-review on ${head_sha} is already running (${formal})."
-           echo "dispatch=false" >> "$GITHUB_OUTPUT"; exit 0 ;;
-      esac
-      if [ "$formal" = "completed success" ]; then
-        echo "::notice::agy-formal-review already passed on ${head_sha}."
-        echo "dispatch=false" >> "$GITHUB_OUTPUT"; exit 0
-      fi
-      { echo "dispatch=true"; echo "head_sha=${head_sha}"; } >> "$GITHUB_OUTPUT"
-      echo "::notice::#${PR} is approved on ${head_sha}; requesting the formal review (now: ${formal})."
-      exit 0
-    fi
     # No check run of the enqueueing job lives on the PR head (it runs in the
     # release workflow on main), so nothing is excluded: an empty --own-check
     # matches no run, because a run without a name is already "unknown".
@@ -167,11 +141,7 @@ while :; do
         echo "::notice::#${PR} is approved on ${head_sha} and its checks are green."
         exit 0 ;;
       10)
-        echo "waiting for checks: ${verdict}"
-        if [ "$hinted" = 0 ] && [[ "$verdict" == *"agy-formal-review: not reported"* ]]; then
-          echo "::notice::no agy-formal-review on ${head_sha} yet; the dispatch-formal-review job requests it. If that job failed, run: gh workflow run agy-formal-dispatch.yml --repo mctlhq/.github --ref main -f repository=${REPO} -f pr_number=${PR} -f head_sha=${head_sha}"
-          hinted=1
-        fi ;;
+        echo "waiting for checks: ${verdict}" ;;
       *) die "#${PR} is not mergeable: ${verdict}" ;;
     esac
   else
