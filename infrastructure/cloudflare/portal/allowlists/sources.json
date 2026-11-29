@@ -40,8 +40,8 @@
       "repo": "mctlhq/mctl-telegram",
       "path": "docs/portal-allowlist.json",
       "ref": "main",
-      "sha": "29c6c9bc583380fe30528d92ba64ae721feda3eb",
-      "vendored_at": "2026-11-29T15:15:09Z"
+      "sha": "c7c31f6bd13210bc312015d3781ed494a405da73",
+      "vendored_at": "2026-11-29T15:59:36Z"
     }
   }
 }
