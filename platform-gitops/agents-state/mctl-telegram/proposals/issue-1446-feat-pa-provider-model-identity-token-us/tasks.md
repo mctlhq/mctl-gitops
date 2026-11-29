@@ -1,59 +1,129 @@
 # Tasks: issue-1446-feat-pa-provider-model-identity-token-us
 
-Implementation is on HOLD until an owner GO (issue #1446). These tasks are the plan for when it
-is lifted. No provider call, migration execution, deployment or pilot GO is part of them. Gates:
-ADR 0011 and mctlhq/mctl-telegram#1319.
+Gate: do not start until #1566 has merged, this proposal has been re-pinned to that
+merge SHA, the proposal has been independently reviewed, and a fresh owner decision
+bound to its content has been recorded. No deployment, gitops change, preview
+enablement or live provider call is part of any task.
 
-- [ ] 1. Inventory and contract doc: write the "PA usage telemetry" section in `docs/agent-worker.md` (fields, null-not-zero rule per field, the four cost notions: estimate with basis `estimated_list|subscription_shadow`, `verified_billed`, the unchanged settled ledger cost, `unknown`; cost completeness; the statement that shadow estimates are not billed spend; price provenance env vars; capability negotiation; reconciliation of reported vs. settled cost; budget-independence guarantee; known crash gaps and metric/DB consistency limits) — DoD: doc reviewed; field names checked against `internal/audit/redact.go`.
-- [ ] 2. Parse provider identity and usage details in `internal/agentworker/openaiclient.go` and `openaistream.go`: optional cached/reasoning token pointers, `ChatResult.ResponseModel`; one sanitizer (128-byte cap, fixed charset, `invalid`) applied to both returned and configured model strings — DoD: `Prices.Cost` and `UsageReported` unchanged; existing tests pass untouched.
-- [ ] 3. (depends on 2) Add `internal/agentworker/pausage.go` with `PACallUsage`/`PARunUsage`, bounded call list, model match classification (`exact|verified_alias|mismatch|unknown`, aliases only from `AGENT_MODEL_ALIASES`), billing and cost completeness, closed outcome/finish-reason sets — DoD: unit tests for each field's absent/present behaviour.
-- [ ] 4. (depends on 3) Wire the aggregator into `PAWorker.chat()` (one record per provider attempt; failed or interrupted attempts billing `unknown`) and `run()` (parallel to existing `cost`/`costKnown`, never read by them) and extend the `pa worker: job finished` log — DoD: diff shows no change to cost-limit, tool-cap or turn logic.
-- [ ] 5. Add optional env `MODEL_PRICE_VERSION`, `MODEL_PRICE_SOURCE`, `MODEL_PRICING_MODE`, `AGENT_PROVIDER_LABEL`, `AGENT_MODEL_ALIASES` in `cmd/agent-worker/pa_mode.go` with validation — DoD: `pa_mode_test.go` covers defaults, invalid mode refusal and invalid alias entries.
-- [ ] 6. (depends on 3) Transport: add a server switch `PA_USAGE_TELEMETRY_ADVERTISE` (default off) and advertise `usage_telemetry: 1` in the claim response only while it is on; it is turned on only after every server replica runs the headroom-aware reply reader; the worker sends `usage` on reply and abandon reports only when the claim advertised a supported version, otherwise the legacy payload. On the server add `usage` to `replyRequest` in `internal/pa/runloop.go`, read every reply/abandon body with the outer limit `maxReplyBody + paUsageReadHeadroom` on every headroom-aware replica, independent of its advertisement switch (headroom strictly above `paUsageMaxBytes` plus the `,"usage":` wrapper, see design.md section 3; a body above the outer limit follows today's overflow rule), apply today's `maxReplyBody` rule to the reply as if `usage` were absent, and validate `usage` against its own bound (drop and count when malformed or oversized) — DoD: reply with/without/malformed/oversized usage settles identically; `maxReplyBody` and the overflow path are unchanged; with the switch off no claim advertises `usage_telemetry` and the worker sends the legacy payload.
-- [ ] 7. (depends on 6) Schema: additive `pa_usage` columns and `pa_usage_calls` table in `internal/db/pa_jobs.go`; `RecordPAUsage` after the finish/abandon commit, in its own short transaction with `paUsageWriteTimeout`, keyed by the verified token's `(job_id, attempt)`, conditional on a settled row, idempotent, never touching `status`, `cost_usd`, `reported_cost_usd`, `reserved_usd`; failures recovered and counted; purge `pa_usage_calls` in the principal purge — DoD: SQLite and Postgres tests green; a forced storage error leaves the reply response and ledger unchanged.
-- [ ] 8. (depends on 7) Metrics in `internal/metrics/pa.go`: model calls, tokens, cost counter and run-cost histogram (basis and completeness labels), model match, usage missing, usage reports (including `not_negotiated`, `refused`, `write_failed`); `UsageProvider` bounded like `UsageModel`; label-set equality tests — DoD: metrics emitted once per first recorded summary, after its commit.
-- [ ] 9. (depends on 8) Example PromQL (cost per run by basis and completeness, tokens by model, error rate by provider/model/outcome) in the doc from task 1 — DoD: queries use only the new metric names and labels, and none sums shadow estimates as spend.
-- [ ] 10. (before pilot GO) Dashboards and correlation: agree the shared `job_id` + `attempt` correlation and dashboard plan with mctlhq/mctl-telegram#1445 and mctlhq/mctl-gitops#3004 — DoD: one agreed plan, no new metric labels.
+- [ ] 1. Re-pin to the #1566 merge SHA and reconcile overlaps. Diff
+  `internal/pa/runloop.go`, `internal/agentworker/parunner.go`,
+  `internal/db/pa_jobs.go` (`paJobsSchema`) and `internal/metrics/pa.go` against
+  `8074a2b`, and record in the PR description how the call records attach to
+  #1566's trace or spans. — DoD: the PR description names the trace-id field used in
+  the logs and confirms there are no duplicate per-call attributes, no migration
+  ordering conflict and no route-shape conflict.
+- [ ] 2. Capture model identity and the optional token details (depends on 1). Add
+  `ChatResult.Model`, plus `ChatUsage.PromptTokensDetails.CachedTokens` and
+  `CompletionTokensDetails.ReasoningTokens` as pointers, in `openaiclient.go` and
+  `openaistream.go`. Add the bounded sanitiser. — DoD: `Prices.Cost` and the
+  `UsageReported` semantics are unchanged, the existing openaiclient and openaistream
+  tests pass, and new decode tests cover present, absent, null and negative values.
+- [ ] 3. Add price provenance and the provider label (depends on 2). Add
+  `Prices.Source`, plus `MODEL_PRICE_SOURCE` and `AGENT_PROVIDER_LABEL` parsing with
+  validation and defaults, in `cmd/agent-worker/pa_mode.go`. — DoD: invalid values
+  fail at startup with a clear error, defaults keep the current env sets starting,
+  and the docs list both variables.
+- [ ] 4. Add the worker usage recorder (depends on 2, 3). Add `pausage.go`
+  (`PAUsageCall`, `paUsageRecorder`, identity classification, closed outcome and
+  finish sets). Record in `PAWorker.chat()` on every provider attempt. Send `usage`
+  from `reply()` and `reportAbandoned`, and add the `pa worker: model usage` log line.
+  — DoD: `cost`, `costKnown` and the `errPACostLimit` logic of `Run` are textually
+  unchanged, and the recorder's sum equals `cost` whenever `costKnown`.
+- [ ] 5. Add the shared contract in `internal/pa/jobs` (depends on 1). Add
+  `UsageCall`, `MaxUsageCalls`, `ValidateUsage(calls, admittedTurns)`, the closed
+  enum sets, and `Usage` fields on `FinishRequest` and `FailRequest`. — DoD: pure
+  functions with table tests, and a test that ties `MaxUsageCalls` to the worker's
+  `paModelAttempts` and `DefaultMaxToolCalls`.
+- [ ] 6. Add the storage (depends on 5). Create `pa_usage_calls` in `paJobsSchema`
+  for SQLite and Postgres. In `FinishPAJob` and `FailPAJob`, insert inside a
+  savepoint after the existing settle or hold. Return the
+  stored/duplicate/conflict/rejected counts. Add the sweep entry in `pa_convo.go`
+  and the comment in `pa_account.go`. — DoD: the settle and hold SQL and
+  `jobs.Settle` are unchanged, and the migration is idempotent on both dialects.
+- [ ] 7. Wire the server (depends on 5, 6). In `runloop.go`, add
+  `replyRequest.Usage`, allow `usage` on a fail report, grow `maxReplyBody`, validate
+  and pass the records through. Compute the post-commit run summary, the
+  reconciliation and the `pa run usage` log line, through a `UsageObserver`. — DoD:
+  an absent `usage` gives byte-identical responses, and invalid `usage` never
+  changes the HTTP status or the outcome of a reply or fail report.
+- [ ] 8. Add the metrics (depends on 7). Add the collectors in
+  `internal/metrics/pa.go` with closed label sets, the model label via
+  `Registry.UsageModel`, and the provider clamp. — DoD: label-set tests, and a
+  cardinality test under a flood of model strings.
+- [ ] 9. Write the docs (depends on 7, 8). In `docs/runbook.md`, add the cost per run
+  and token aggregate SQL, PromQL, the price provenance, the cost basis definitions
+  and the missing-data behaviour. In `docs/agent-worker.md`, document the `usage`
+  wire field and the env vars. — DoD: the doc tests (`docs/runbook_test.go` and any
+  manifest tests) pass.
 
 ## Tests
 
-The split follows the rule in design.md "Verification tiers": settlement, budget, fencing and
-reply isolation, security and privacy, the null-versus-zero contract and backward compatibility
-are required before merge; crash-timing depth, streaming faults, provider-specific evidence and
-operational artefacts are required before the pilot GO.
+All tests use fake providers (`httptest`) and synthetic ids only. There are no
+live calls.
 
-### Required before merge
-
-- [ ] T1. Fake provider, normal usage: prompt/completion/cached/reasoning recorded; run totals equal the sum of calls and equal `cost_usd`; `usage_consistent=true`; completeness `complete`.
-- [ ] T2. Missing vs zero: usage absent -> all token fields null; usage supplied as all-zero -> the supplied zeros are stored as 0 (not null) but the usage counts as unreported for costing; in both cases basis `unknown`, `cost_usd` null on reply, settlement at full reservation as before, no zero token metric increments; then each of input, output, cached and reasoning absent alone and supplied as 0 alone -> only the absent field is null and a supplied 0 stays 0.
-- [ ] T3. Model identity and redaction of identifiers: configured `zai-org/GLM-5.3-Flash` returned identically -> `exact`; a listed `AGENT_MODEL_ALIASES` pair -> `verified_alias`; an unlisted different string -> `mismatch`; absent -> `unknown`; oversized or invalid-charset returned and configured strings are sanitized before records, logs and labels.
-- [ ] T4. Partial usage across calls: one call with usage, next without -> per-call costs listed, run estimate null, basis `unknown`, completeness `partial`, run ends with `errPACostLimit` exactly as today.
-- [ ] T5. Multiple tool rounds: N rounds produce N+1 model call records with monotonic `seq`; tool cap behaviour unchanged.
-- [ ] T6. Subscription and unversioned pricing: basis `subscription_shadow`, never `verified_billed`; price version `unversioned` when unset; `cost_usd` sent for settlement unchanged.
-- [ ] T7. Idempotency: same summary twice -> one set of rows, metrics incremented once; different summary for the same `(job_id, attempt)` -> ignored, `conflict` counted.
-- [ ] T8. Telemetry failure isolation and budget invariance: table-driven run of existing reply/abandon scenarios with and without usage, with malformed and oversized usage, and with an injected `pa_usage_calls`/`RecordPAUsage` storage error and timeout, asserting the same reply response, identical `pa_usage.status`, `cost_usd`, `reported_cost_usd`, `paWindowSums`, worker outcomes, outbox delivery and fencing/read-only guards (`PA_WRITES_ENABLED=false` paths), and `write_failed` counted.
-- [ ] T9. Fencing and attempt identity: a summary for a fenced or superseded attempt, or for a `(job_id, attempt)` without a settled row, writes nothing and counts `refused`; the identity comes from the token, not the summary.
-- [ ] T10. Redaction and bounded metrics: scrape the metrics registry and capture slog output in a run whose prompt, answer and tool arguments contain sentinel strings and synthetic principal/Telegram ids (personas Alice/Bob); assert none appear, and that model labels stay within the `UsageModel`/`UsageProvider` slots.
-- [ ] T11. Compatibility and negotiation: new worker against a server stub with no capability or an unknown version sends a byte-identical legacy payload; old-shape reply to a new server recorded as `absent`; old/new worker x old/new server all settle identically.
-- [ ] T12. Answer-size semantics: with and without `usage`, an answer at today's limit is accepted and one past it overflows exactly as today; a maximal answer plus a maximal valid `usage` (including the JSON wrapper overhead) fits the outer read limit and keeps the answer's outcome; a maximal answer plus an oversized `usage` that still fits the headroom (between `paUsageMaxBytes` and `paUsageReadHeadroom` minus the wrapper) keeps the answer's outcome and the `usage` is dropped and counted as `oversized`; a body above the outer limit follows today's overflow rule.
-- [ ] T13. Purge: principal deletion removes its `pa_usage_calls` rows, and a summary arriving after the purge writes nothing; a `RecordPAUsage` interleaved with the purge (Postgres, two connections) leaves no orphan `pa_usage_calls` row.
-- [ ] T14. Rollout matrix: claim on an advertising replica, reply on a headroom-aware replica with advertisement off -> a maximal answer plus maximal valid `usage` keeps the answer's outcome.
-
-### Required before pilot GO
-
-- [ ] P1. Crash-between-commit fault matrix: process kill after the settlement commit and before the telemetry write, and after the telemetry write and before metric emission; settlement intact, the row reads "telemetry missing" or metrics lag as documented, never zero usage.
-- [ ] P2. Partial streamed usage: timeout or disconnect mid-stream -> abandon report carries the partial usage, completeness `partial`, hold amount unchanged.
-- [ ] P3. Potentially billed failed attempts: 429, 503, timeout after send and transport error -> attempt records with billing `unknown`, excluded from token totals, run completeness never `complete`.
-- [ ] P4. Alias verification breadth: the aliases the provider routes in use actually return are captured from fake-provider fixtures and reviewed into `AGENT_MODEL_ALIASES`; case, prefix and version variants classify as `mismatch` unless listed.
-- [ ] P5. Dashboards: task 10 is done with mctlhq/mctl-telegram#1445 and mctlhq/mctl-gitops#3004.
-
-All tests use fake providers and in-process servers; no live provider call or deployment.
+- [ ] T1. Normal usage: a single call with prompt and completion tokens, returned
+  `model` equal to configured. The record has identity `match`, basis `estimated`
+  and a cost equal to `Prices.Cost`, and the run reconciles as `match`.
+- [ ] T2. Missing usage: `usage` absent, and also both counts 0. The record has
+  usage NULL and basis `unknown`. The run's estimated cost is NULL, and no stored
+  token column is 0. The reply carries no `cost_usd`, and settlement is still at the
+  full reservation, as in `TestWorkerE2E_UnknownCostSettlesFull`.
+- [ ] T3. Alias and unknown identity: a returned model that differs gives `alias`.
+  Missing or oversized `model` gives `unknown` with a sanitised empty value.
+- [ ] T4. Retry and timeout: 429, then 5xx, then success gives three records with
+  provider_attempt 0..2. The failed records have usage unknown, and admitted turns
+  equal 3. A context deadline gives outcome `deadline` and an abandon report that
+  carries `usage`.
+- [ ] T5. Partial usage: a stream ends without `[DONE]` after a usage chunk. The
+  outcome is `stream_incomplete` and the basis `unknown`, and `known_partial_cost_usd`
+  excludes that call. Cached and reasoning tokens present on one call and absent on
+  another are stored as value and NULL respectively.
+- [ ] T6. Multiple tool rounds and idempotency: three rounds give records with
+  rounds 0..2 and a run total equal to the worker's `cost`. Replaying the same reply
+  after a 503 inserts nothing twice. A direct store call repeating identical
+  records counts `duplicate`, and differing records count `conflict` and leave the
+  stored rows unchanged. A re-claimed job keeps attempt 1 and attempt 2 apart.
+- [ ] T7. Telemetry never changes control. For malformed `usage`, oversized `usage`,
+  more records than admitted turns, and a failing insert (injected): the reply
+  status, outbox row, `pa_usage.cost_usd` and `reported_cost_usd` are identical to
+  the same request without `usage`, and the result counts `rejected`. The existing
+  budget, fencing and read-only tests pass unchanged:
+  - `TestRunLoop_ReportedCostCapped`
+  - `TestPAWorker_CostLimit`
+  - `worker_e2e_test.go`
+  - `write_scope_test.go`
+  - `principal_disable_test.go`
+  - `phase2_inert_test.go`
+- [ ] T8. Non-token and subscription pricing: the server accepts and stores basis
+  `subscription` and `actual` records with a null or present cost, and counts them
+  in `mctl_pa_cost_usd_total{basis}` separately from `estimated`. The worker never
+  emits them.
+- [ ] T9. Metrics: closed label sets equal the constants, and 1,000 distinct
+  returned model strings produce at most `MaxUsageModelLabels + 2` model labels.
+  `mctl_pa_run_cost_usd` observes nothing for a run with an unknown cost under basis
+  `estimated`.
+- [ ] T10. Redaction: in a full worker_e2e run with synthetic message text and a
+  synthetic principal (an existing persona id), the captured slog output, the
+  scraped metrics and the `pa_usage_calls` rows contain neither the text nor the
+  principal id. The new log keys pass through `audit.NewRedactingHandler`
+  unchanged.
+- [ ] T11. Compatibility: an old-shape reply (no `usage`) is handled exactly as on
+  `8074a2b`. A new worker against a server stub that ignores `usage` still replies
+  successfully.
+- [ ] T12. Migration: `paJobsSchema` applied twice, on SQLite and on Postgres (the
+  existing PG test harness), is a no-op the second time. The sweep deletes call rows
+  past `PAUsageRetention` and keeps newer ones.
 
 ## Rollback
-All changes are additive. To roll back: revert the worker image to the previous tag (the server
-then records `absent`), or roll back the server in two steps: first turn `PA_USAGE_TELEMETRY_ADVERTISE` off and wait
-for in-flight claims to drain (lease length), then revert the server image. Reverting the server
-while the switch is on would let a claim advertised by a new replica reply to an old replica
-under the old `maxReplyBody` limit. New columns and the `pa_usage_calls` table can stay in place unused; nothing in
-budget or settlement reads them. If metrics cardinality misbehaves, the new collectors can be
-removed in a follow-up without schema change.
+
+The change is additive and observational.
+- Reverting the PR restores the previous behaviour. Workers stop sending `usage`,
+  and an older server ignores the field anyway, so the worker and the server can be
+  reverted independently and in either order.
+- The `pa_usage_calls` table may stay in place after the revert. It is
+  unreferenced, and it can be dropped manually, or it is emptied by a later sweep
+  once code that sweeps it exists.
+- The `pa_usage` ledger, settlement and budget data are never modified by this
+  change, so there is nothing to repair there.
+- The new metrics disappear on revert, and dashboards built on them (none are part
+  of this change) would show no data.

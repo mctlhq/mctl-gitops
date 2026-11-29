@@ -1,9 +1,9 @@
-status: needs-triage
-updated_at: '2026-11-28T21:38:53Z'
+status: proposed
+updated_at: '2026-11-29T21:51:17Z'
 updated_by: mctl-agents[bot]
 execution:
-  context_id: ex-2244c6b03b66bf26
-  trace_id: c4a1b7ce81f37dd9f002d103658b7745
+  context_id: ex-d907ad7a42610262
+  trace_id: 48316fe5c5607f76995fdb425451c72e
   agent: issue-investigator
   version: ''
 source:
@@ -14,40 +14,11 @@ source:
 control:
   requires_human_approval: true
 context:
-  snapshot_id: cs-13424ff717012f15
-  content_hash: sha256:13424ff717012f1518b6c07e562fecce9a23d23cdb4616b388b551e3191cb0a1
+  snapshot_id: cs-7d6f4fd0627a2dbc
+  content_hash: sha256:7d6f4fd0627a2dbc76f723a424e0dafcc4fe503126549271edf820e82890f3cd
   strategy: deterministic-fixed-order
   strategy_version: 1.0.0
-approval:
-  approved_by: dmitrii.mashkov
-  approved_at: '2026-11-28T21:18:09Z'
-  content_digest: sha256:d42af74daf3c4465adbf2bd9e163c201c60e4b498579bf7145ef2b334dccd81a
-  digest_binding: reviewed
-  approval_ref: aar_de65bae0ad8a47c5ac3c40295ef5704f
-attempt:
-  id: fe360582b7df785eebae03e7554c0ed7914d4ef4c784f15380997ddce800288a
-  started_at: '2026-11-28T21:38:26Z'
-  expires_at: '2026-11-28T23:48:26Z'
-  finished_at: '2026-11-28T21:38:53Z'
-failure:
-  code: no-commits
-  stage: agent
-  message: implementer produced no commits
-notes: 'agent: implementer produced no commits'
-completion:
-  api_version: completion.mctl.ai/v1alpha1
-  run_id: mctl-agents-implement-03a9495e
-  authoritative:
-    completion_id: ic-0e5bb457ca150855
-    content_hash: sha256:0e5bb457ca150855b2e98b45a2a27e9911a1b81aa4639dd46f963b9e84aa0f4f
-    proposal_digest: sha256:d42af74daf3c4465adbf2bd9e163c201c60e4b498579bf7145ef2b334dccd81a
-    attempt_id: fe360582b7df785eebae03e7554c0ed7914d4ef4c784f15380997ddce800288a
-    step: primary
-    outcome: deterministic_failure
-    stop_reason: no_commits
-    head_sha: null
-    verification:
-      required_passed: 0
-      required_total: 4
-      optional_total: 1
-  primary_observed: true
+reopened_from:
+  status: needs-triage
+  updated_by: mctl-agents[bot]
+  updated_at: '2026-11-28T21:38:53Z'
