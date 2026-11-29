@@ -67,7 +67,7 @@ imagePullSecrets:
 # rolling-update block, and was rehearsed on kind only.
 prepull:
   enabled: true
-  ref: "ghcr.io/mctlhq/mctl-agents:1.117.3@sha256:db8a3cacf32664645fea1e06dffd29cfa8047a725d95c332950e2bd75d6c6eaa"
+  ref: "ghcr.io/mctlhq/mctl-agents:1.117.4@sha256:91b120b84797cb672627f9649d12a67216df940a4263fb4e8134a5795cf9b084"
   verifierImage: ghcr.io/mctlhq/mctl-workflow-tools:1.0.0@sha256:5e367f737d4bffaa1b6ea04a29681dc760fd476790f80bf93cbc4571d4ccfe6b
 # --role control since the queue split (ADR-008): this process runs every
 # workflow and every short activity on `mctl-dev-loop`, while
