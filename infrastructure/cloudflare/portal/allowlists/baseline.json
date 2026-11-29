@@ -184,7 +184,7 @@
     },
     "tg": {
       "tools_total": 59,
-      "tools_enabled": 49,
+      "tools_enabled": 51,
       "enabled_tools": [
         "cancel_broadcast",
         "delete_fork",
@@ -203,6 +203,7 @@
         "get_my_identity",
         "get_my_notification_preferences",
         "get_my_send_status",
+        "get_pa_principal_status",
         "get_unread_messages",
         "get_user_audit_log",
         "install_assistant",
@@ -229,6 +230,7 @@
         "set_account_mode",
         "set_account_send",
         "set_my_notification_preferences",
+        "set_pa_principal_disabled",
         "set_reaction",
         "set_send_consent",
         "set_telegram_access",
