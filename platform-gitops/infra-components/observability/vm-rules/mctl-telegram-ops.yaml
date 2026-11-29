@@ -1059,3 +1059,37 @@ spec:
               The sweep of queued Personal Assistant audit events has failed
               for 15 minutes. The events stay queued and are tried again.
             runbook_url: "https://github.com/mctlhq/mctl-telegram/blob/main/docs/runbook.md#mctlpaauditeventsstuck"
+
+    # Production Personal Assistant worker (mctlhq/mctl-telegram#1539, stage D),
+    # scraped by bootstrap/templates/mctl-platform/
+    # mctl-telegram-pa-worker-monitor.yaml. The groups above are preview-only;
+    # this one is production.
+    - name: mctl-telegram-pa-prod-worker
+      rules:
+        - alert: MctlPAWorkerDown
+          # Counts successful scrapes instead of testing `up == 0`: a worker
+          # scaled to 0 or a lost target has no series at all, and a crash loop
+          # (a refused pool token stops the process) can answer one scrape
+          # often enough to keep resetting `for`. 30s scrapes give 20 per 10
+          # minutes; keep the threshold in step with the monitor's interval.
+          # No series is not health: `or vector(0)` makes it fire. Not covered:
+          # a process that serves /metrics but cannot claim or finish jobs.
+          # Setting replicaCount 0 on purpose fires this too; silence it then.
+          expr: |
+            (
+              sum(sum_over_time(up{namespace="labs", service="labs-agent-worker-pa-base-service"}[10m]))
+              or vector(0)
+            ) < 10
+          for: 5m
+          labels:
+            severity: critical
+            service: mctl-telegram
+          annotations:
+            summary: "Production PA worker is down"
+            description: >-
+              Fewer than half of the expected scrapes of the production
+              Personal Assistant worker succeeded in the last 10 minutes, so
+              messages to the bot are waiting or going unanswered. This
+              includes a worker scaled to 0 replicas, a crash loop and a
+              missing scrape target.
+            runbook_url: "https://github.com/mctlhq/mctl-telegram/blob/main/docs/runbook.md#mctlpaworkerdown"

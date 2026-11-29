@@ -1110,3 +1110,105 @@ tests:
               summary: "Provider rate limits are failing a large share of agent jobs"
               description: "More than 2 agent jobs in the last hour, and more than 20 percent of finished jobs, ended on a usage limit or an exhausted provider 429 retry loop."
               runbook_url: "https://github.com/mctlhq/mctl-telegram/blob/main/docs/runbook.md#mctlagentproviderratelimithigh"
+
+  # ---------------------------------------------------- production PA worker
+
+  - interval: 30s
+    name: prod PA worker stays silent while it is up
+    input_series:
+      - series: 'up{namespace="labs",service="labs-agent-worker-pa-base-service",pod="a"}'
+        values: '1x60'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: MctlPAWorkerDown
+        exp_alerts: []
+
+  - interval: 30s
+    name: prod PA worker down fires when scrapes fail
+    input_series:
+      - series: 'up{namespace="labs",service="labs-agent-worker-pa-base-service",pod="a"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: MctlPAWorkerDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: mctl-telegram
+            exp_annotations:
+              summary: "Production PA worker is down"
+              description: "Fewer than half of the expected scrapes of the production Personal Assistant worker succeeded in the last 10 minutes, so messages to the bot are waiting or going unanswered. This includes a worker scaled to 0 replicas, a crash loop and a missing scrape target."
+              runbook_url: "https://github.com/mctlhq/mctl-telegram/blob/main/docs/runbook.md#mctlpaworkerdown"
+
+  - interval: 30s
+    name: prod PA worker down fires with no up series
+    input_series:
+      - series: 'up{namespace="labs",service="labs-agent-worker-pa-preview-base-service"}'
+        values: '1x60'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: MctlPAWorkerDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: mctl-telegram
+            exp_annotations:
+              summary: "Production PA worker is down"
+              description: "Fewer than half of the expected scrapes of the production Personal Assistant worker succeeded in the last 10 minutes, so messages to the bot are waiting or going unanswered. This includes a worker scaled to 0 replicas, a crash loop and a missing scrape target."
+              runbook_url: "https://github.com/mctlhq/mctl-telegram/blob/main/docs/runbook.md#mctlpaworkerdown"
+
+  - interval: 30s
+    name: prod PA worker down fires after the target disappears
+    input_series:
+      - series: 'up{namespace="labs",service="labs-agent-worker-pa-base-service",pod="a"}'
+        values: '1x20 stale'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: MctlPAWorkerDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: mctl-telegram
+            exp_annotations:
+              summary: "Production PA worker is down"
+              description: "Fewer than half of the expected scrapes of the production Personal Assistant worker succeeded in the last 10 minutes, so messages to the bot are waiting or going unanswered. This includes a worker scaled to 0 replicas, a crash loop and a missing scrape target."
+              runbook_url: "https://github.com/mctlhq/mctl-telegram/blob/main/docs/runbook.md#mctlpaworkerdown"
+
+  - interval: 30s
+    name: prod PA worker down fires on a crash loop that answers one scrape in five
+    input_series:
+      - series: 'up{namespace="labs",service="labs-agent-worker-pa-base-service",pod="a"}'
+        values: '1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: MctlPAWorkerDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: mctl-telegram
+            exp_annotations:
+              summary: "Production PA worker is down"
+              description: "Fewer than half of the expected scrapes of the production Personal Assistant worker succeeded in the last 10 minutes, so messages to the bot are waiting or going unanswered. This includes a worker scaled to 0 replicas, a crash loop and a missing scrape target."
+              runbook_url: "https://github.com/mctlhq/mctl-telegram/blob/main/docs/runbook.md#mctlpaworkerdown"
+
+  - interval: 30s
+    name: prod PA worker restart of three minutes stays silent
+    input_series:
+      - series: 'up{namespace="labs",service="labs-agent-worker-pa-base-service",pod="a"}'
+        values: '1x20 0x5 1x40'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: MctlPAWorkerDown
+        exp_alerts: []
+
+  - interval: 30s
+    name: prod PA worker pod replacement stays silent
+    input_series:
+      - series: 'up{namespace="labs",service="labs-agent-worker-pa-base-service",pod="a"}'
+        values: '1x20 stale'
+      - series: 'up{namespace="labs",service="labs-agent-worker-pa-base-service",pod="b"}'
+        values: '_x22 1x40'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: MctlPAWorkerDown
+        exp_alerts: []
