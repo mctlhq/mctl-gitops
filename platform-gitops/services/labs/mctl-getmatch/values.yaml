@@ -25,6 +25,25 @@ env:
   GOOGLE_CLIENT_ID: 509726463121-2k7ig8omd2djdk56rog1ssn2anhq5t36.apps.googleusercontent.com
   TRUST_CF_CONNECTING_IP: "true"
   NEBIUS_MODEL: openai/gpt-oss-120b
+  # The layout the owner publishes with /share is saved here (one small JSON
+  # file), so it survives restarts and deploys. Needs mctl-getmatch >= 0.4.0;
+  # older images ignore it.
+  STATE_DIR: /data
+# One replica with a ReadWriteOnce volume: Recreate stops the old pod before
+# the new one mounts the volume; a rolling update would wait on the attach.
+strategy:
+  type: Recreate
+# One-shot: the live Deployment still carries the defaulted rollingUpdate block,
+# which server-side apply keeps and the API server rejects next to Recreate
+# (see services/admins/mctl-agents-worker). Remove in a follow-up PR once the
+# Deployment is live as Recreate.
+replaceOnSync: true
+persistence:
+  state:
+    size: 1Gi
+extraVolumeMounts:
+  - name: pvc-state
+    mountPath: /data
 # getmatch.mctl.ai is the public host (concept demo); DNS is the *.mctl.ai
 # wildcard and the host is reserved for this namespace in
 # bootstrap/values.yaml (reservedPlatformHosts). labs-mctl-getmatch.mctl.ai
@@ -42,10 +61,12 @@ ingress:
         - getmatch.mctl.ai
         - labs-mctl-getmatch.mctl.ai
 # Non-root on a read-only root filesystem. The image pins its user to
-# uid/gid 10001 (Dockerfile); the app writes nothing to disk.
+# uid/gid 10001 (Dockerfile); the only writable path besides /tmp is the
+# /data volume, which fsGroup makes writable for that group.
 podSecurityContext:
   runAsUser: 10001
   runAsGroup: 10001
+  fsGroup: 10001
 containerSecurityContext:
   runAsUser: 10001
   runAsGroup: 10001
