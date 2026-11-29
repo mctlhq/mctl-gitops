@@ -183,8 +183,8 @@
       "recorded": "2026-09-25"
     },
     "tg": {
-      "tools_total": 50,
-      "tools_enabled": 47,
+      "tools_total": 59,
+      "tools_enabled": 48,
       "enabled_tools": [
         "cancel_broadcast",
         "delete_fork",
@@ -196,6 +196,7 @@
         "forward_messages",
         "get_acquisition_report",
         "get_broadcast",
+        "get_connect_audience_report",
         "get_media",
         "get_messages",
         "get_my_audit_log",
@@ -236,7 +237,7 @@
       ],
       "prompts_total": 0,
       "prompts_enabled": 0,
-      "recorded": "2026-11-15"
+      "recorded": "2026-11-29"
     },
     "argocd": {
       "tools_total": 13,
