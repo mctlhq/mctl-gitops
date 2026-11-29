@@ -568,7 +568,9 @@ reservedPlatformHosts:
   stats.mctl.ai: [admins]
   # mctl-rules public host (services/labs/mctl-rules).
   rules.mctl.ai: [labs]
-  # getmatch pitch demo (services/labs/mctl-getmatch).
+  # Job feed pitch demo (services/labs/mctl-getmatch); getmatch.mctl.ai only
+  # redirects to gm.mctl.ai until it is removed.
+  gm.mctl.ai: [labs]
   getmatch.mctl.ai: [labs]
   # mctl-support public host (services/admins/mctl-support).
   support.mctl.ai: [admins]

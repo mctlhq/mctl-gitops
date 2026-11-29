@@ -21,7 +21,10 @@ resources:
     memory: 512Mi
 env:
   APP_ENV: production
-  PUBLIC_URL: https://getmatch.mctl.ai
+  PUBLIC_URL: https://gm.mctl.ai
+  # The old host answers 308 to PUBLIC_URL (mctl-getmatch >= 0.9.0). Drop it,
+  # with its ingress and reservedPlatformHosts entries, after the transition.
+  REDIRECT_HOSTS: getmatch.mctl.ai
   GOOGLE_CLIENT_ID: 509726463121-2k7ig8omd2djdk56rog1ssn2anhq5t36.apps.googleusercontent.com
   TRUST_CF_CONNECTING_IP: "true"
   NEBIUS_MODEL: openai/gpt-oss-120b
@@ -45,13 +48,15 @@ persistence:
 extraVolumeMounts:
   - name: pvc-state
     mountPath: /data
-# getmatch.mctl.ai is the public host (concept demo); DNS is the *.mctl.ai
-# wildcard and the host is reserved for this namespace in
-# bootstrap/values.yaml (reservedPlatformHosts). labs-mctl-getmatch.mctl.ai
-# stays as the canonical host.
+# gm.mctl.ai is the public host (concept demo); DNS is the *.mctl.ai wildcard
+# and the host is reserved for this namespace in bootstrap/values.yaml
+# (reservedPlatformHosts). getmatch.mctl.ai is kept only to redirect: the demo
+# no longer carries a third-party brand in its host name.
+# labs-mctl-getmatch.mctl.ai stays as the canonical host.
 ingress:
   enabled: true
   hosts:
+    - gm.mctl.ai
     - getmatch.mctl.ai
     - labs-mctl-getmatch.mctl.ai
   annotations:
@@ -59,6 +64,7 @@ ingress:
   tls:
     - secretName: mctl-getmatch-tls
       hosts:
+        - gm.mctl.ai
         - getmatch.mctl.ai
         - labs-mctl-getmatch.mctl.ai
 # Non-root on a read-only root filesystem. The image pins its user to
