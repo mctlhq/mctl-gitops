@@ -76,4 +76,7 @@ externalSecret:
     - secretKey: TG_WORKER_TOKEN
       remoteKey: teams/labs/mctl-getmatch
       property: TG_WORKER_TOKEN
+    - secretKey: ADMIN_GOOGLE_EMAIL
+      remoteKey: teams/labs/mctl-getmatch
+      property: ADMIN_GOOGLE_EMAIL
 extraContainers: []
