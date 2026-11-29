@@ -37,7 +37,10 @@ Data and output
 - WHEN the learner has no attempt rows, THE SYSTEM SHALL return zero counts (`totalAttempted: 0`, every domain with `attemptedQuestions: 0`), not an error.
 - IF the attempt read throws, or returns a value that is not an array of rows each with a string `questionId`, a boolean `correct` and a parseable `attemptedAt`, THEN THE SYSTEM SHALL return the typed error `progress_unavailable` and SHALL never return zero progress for that call.
 - IF the catalogue projection fails to load at boot while either flag is on, THEN THE SYSTEM SHALL refuse to start, as `loadAcademyCatalog` already does.
-- THE SYSTEM SHALL log only the existing `apiErrorLog` fields (method, path, status, error code). It SHALL log no tool argument, user id, token or stats.
+- WHEN a call ends in `progress_unavailable`, THE SYSTEM SHALL write exactly one fixed `console.error` line, `[mcp] academy_get_progress: progress_unavailable`, with no interpolated value and no error message. `apiErrorLog` covers only `/api/*` responses with status 400 or higher, so without this line a failing attempt read is invisible to an operator.
+- THE SYSTEM SHALL log nothing else for a tool call: no tool argument, user id, e-mail, token or stats.
+- IF `ACADEMY_MCP_AUTH` is on and `mountPersonalMcp` has neither a catalogue projection nor the test-only `registerTools` override, THEN THE SYSTEM SHALL refuse to start.
+- THE SYSTEM SHALL count only the questions of the requested course: attempts on another course's questions change no number.
 - THE SYSTEM SHALL make no outbound network request while serving the tool.
 
 Parity (server-recorded attempts only)
@@ -66,7 +69,7 @@ Bounds
 
 ## Open questions
 
-- The original T10-T14 wording lives in `tasks.md` of the #637 directory at mctl-gitops `fb7ca4e`. That commit is not present in the local gitops checkout, so this proposal uses the definitions in the issue body. The reviewer should confirm that they match the commit.
+- The original T10-T14 wording (`tasks.md` of the #637 directory at mctl-gitops `fb7ca4e`) was checked in review. The clauses the first draft did not carry (T10 deleted user and ZITADEL account, T11 code and verifier, T12 100 repetitions) are now in tasks.md. Resolved.
 - The issue's consent-flow e2e test needs a consent step. Task 6 (consent page) is deferred, so the test drives the provider's consent endpoint directly through the existing `tests/helpers/mcp-oauth-flow.mjs` (`makeFlow`), as #650 does. It does not use a UI.
 - `attempts` has no index on `user_id` today: the composite index was dropped in `migrations/1754800000000_drop_attempt_course_id.mjs`. So one call costs a scan of `attempts`, the same as `GET /api/attempts` today. No migration is allowed here, and adding an index is recorded as a prerequisite for G1b-issue. This proposal does not decide it.
 - The typed error code for a missing identity is not named by the issue. This proposal uses `unauthorized`, matching the router's existing 401 code.

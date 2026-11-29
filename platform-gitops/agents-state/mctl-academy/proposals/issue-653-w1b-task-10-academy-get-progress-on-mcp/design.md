@@ -68,8 +68,8 @@ export function registerProgressTool(server, { catalog, getUserAttemptLog }) { .
 - **Handler, `async ({ courseId }, extra)`, in this order:**
   1. `const userId = extra?.authInfo?.extra?.userId`. If it is not a non-empty string, return `typedError("unauthorized")`.
   2. `const scope = catalog.progressScope(courseId)`. If there is none, return `typedError("not_found")`. Both checks run before any database read.
-  3. `let log; try { log = await getUserAttemptLog(userId) } catch { return typedError("progress_unavailable") }`. Nothing is logged here, because the error message could carry SQL details.
-  4. Check the shape of `log`: it must be an array, and every row must have a string `questionId`, a boolean `correct` and an `attemptedAt` (Date or string) with a finite `new Date(x).getTime()`. Otherwise return `typedError("progress_unavailable")`. A partial or corrupt read is never treated as zero progress.
+  3. `let log; try { log = await getUserAttemptLog(userId) } catch { return unavailable() }`. `unavailable()` writes the one fixed line `[mcp] academy_get_progress: progress_unavailable` with `console.error` and returns `typedError("progress_unavailable")`. The caught error is neither logged nor returned, because its message could carry SQL details.
+  4. Check the shape of `log`: it must be an array, and every row must have a string `questionId`, a boolean `correct` and an `attemptedAt` (Date or string) with a finite `new Date(x).getTime()`. Otherwise return `unavailable()`. A partial or corrupt read is never treated as zero progress.
   5. `const stats = calculateProgressStats(scope.questions, log, scope.domainTitles)`.
   6. `return ok({ ...stats, scope: PROGRESS_SCOPE })`.
 - **Dependencies are injected.** `getUserAttemptLog` is passed in, which defaults to the `server/db.mjs` export at the mount site. Tests can then inject a throwing or malformed reader to prove step 3 and step 4.
@@ -79,6 +79,7 @@ export function registerProgressTool(server, { catalog, getUserAttemptLog }) { .
 ### 3. Production registration (`server/academy/mcp-me.mjs`, `server/app.mjs`)
 
 - `mountPersonalMcp(app, deps)` gains `deps.catalog` (the loaded projection) and `deps.getUserAttemptLog`. The production `registerTools` becomes `(server) => registerProgressTool(server, { catalog, getUserAttemptLog })`.
+- `mountPersonalMcp` throws when the auth config is on and it has neither `deps.catalog` nor `deps.registerTools`, so a wiring mistake fails at boot and not on the first call.
 - The existing `deps.registerTools` stays as a test override. When it is set, it replaces the production registration, so the `test_whoami` tests in `academy-mcp-auth-me.test.mjs` keep working.
 - `createPersonalMcpRouter` is unchanged apart from its doc comment. It still registers only what it is given.
 - Update the file header: "registers exactly `academy_get_progress` in production".
@@ -132,4 +133,4 @@ The tests reuse `createThrowawayDb`, `makeFlow`, `pkce`, `writeGeneratedFixture`
   - *Silent zero progress on a DB fault.* A typed `progress_unavailable` plus a shape check, and T-fault tests that inject a throwing and a malformed reader.
   - *Leak of question ids via the anonymous endpoint.* `progressScope` is not used by `mcp.mjs`, and a deep-equal test guards it.
   - *Unbounded history cost.* The cost is measured and stated, and the follow-up is recorded for G1b-issue.
-  - *Logs.* There is no new log line, and T11 scans all console output for tokens, hashes, user ids, e-mails and fixture question text.
+  - *Logs.* The only new log line is the fixed failure line, and T11 scans all console output for tokens, hashes, user ids, e-mails and fixture question text.
