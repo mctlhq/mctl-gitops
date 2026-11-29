@@ -29,15 +29,16 @@ env:
   # file), so it survives restarts and deploys. Needs mctl-getmatch >= 0.4.0;
   # older images ignore it.
   STATE_DIR: /data
-# One replica with a ReadWriteOnce volume: Recreate stops the old pod before
-# the new one mounts the volume; a rolling update would wait on the attach.
+# One replica with a ReadWriteOnce volume: the old pod must stop before the
+# new one mounts it. maxSurge 0 / maxUnavailable 1 does that for one replica.
+# Not Recreate: flipping a live Deployment to Recreate fails Argo CD's
+# server-side diff ("rollingUpdate: Forbidden") before Replace=true can run,
+# so the app sat at sync status Unknown (2026-11-29).
 strategy:
-  type: Recreate
-# One-shot: the live Deployment still carries the defaulted rollingUpdate block,
-# which server-side apply keeps and the API server rejects next to Recreate
-# (see services/admins/mctl-agents-worker). Remove in a follow-up PR once the
-# Deployment is live as Recreate.
-replaceOnSync: true
+  type: RollingUpdate
+  rollingUpdate:
+    maxSurge: 0
+    maxUnavailable: 1
 persistence:
   state:
     size: 1Gi
