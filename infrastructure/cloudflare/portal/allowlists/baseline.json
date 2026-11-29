@@ -184,7 +184,7 @@
     },
     "tg": {
       "tools_total": 59,
-      "tools_enabled": 48,
+      "tools_enabled": 49,
       "enabled_tools": [
         "cancel_broadcast",
         "delete_fork",
@@ -232,6 +232,7 @@
         "set_reaction",
         "set_send_consent",
         "set_telegram_access",
+        "telegram_dashboard",
         "update_fork",
         "update_install"
       ],
