@@ -71,9 +71,11 @@ Tests:
 - Any new environment variable other than `ACADEMY_MCP_AUTH` (in particular no resource-URI override variable).
 - Changes to `/mcp` behaviour, `server/zitadel.mjs`, sign-in flows, sessions or the CSP/security headers.
 
-## Open questions
+## Decisions (formerly open questions, settled in review)
 
-- "Production" for the https assertion is read as `NODE_ENV === "production"`, the same predicate `server/auth.mjs` and `server/db.mjs` use (the Dockerfile sets it). `APP_ENV: production` in the gitops `values.yaml` is not consulted. Should `APP_ENV` also count?
-- The issue describes a "canonical resource URI that is not exactly `${PUBLIC_BASE_URL}/mcp/me`" as a boot failure, but no variable carries a resource URI today. This proposal derives the URI from `PUBLIC_BASE_URL` only and fails boot when `PUBLIC_BASE_URL` is not a bare origin or the derived URI does not round-trip unchanged. No override variable is added. If the owner wants an explicit `ACADEMY_MCP_RESOURCE` that must equal the derived value, that is a small follow-up.
-- The same-origin requirement for `BETTER_AUTH_URL` and `PUBLIC_BASE_URL` goes slightly beyond the issue text. It is how this proposal encodes "discovery served only for Academy's own issuer". Production sets both through Vault and the values were not read, so it is not known whether they are equal today. This does not matter while the flag is off.
-- The exact issuer string (`BETTER_AUTH_URL` vs `${BETTER_AUTH_URL}/api/auth`) and the RFC 8414 metadata path are left to task 4/8, as the #637 design says. Task 2 checks only the origin.
+These are binding for the implementer; none of them is left open.
+
+- **Production predicate:** `NODE_ENV === "production"` only, the predicate `server/auth.mjs` and `server/db.mjs` already use. The Dockerfile sets it, so every deployed image is production. `APP_ENV` is not consulted.
+- **Resource URI:** derived from `PUBLIC_BASE_URL` only, as `${PUBLIC_BASE_URL}/mcp/me`. No `ACADEMY_MCP_RESOURCE` or other override variable is added.
+- **Same origin:** `BETTER_AUTH_URL` and `PUBLIC_BASE_URL` must share one origin when the flag is on. This is how "discovery only for Academy's own issuer" is encoded. Production values are irrelevant while the flag is off, and whoever enables the flag later checks them then.
+- **Issuer string and the RFC 8414 metadata path:** left to tasks 4 and 8. Task 2 checks only the origin.
