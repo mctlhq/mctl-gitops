@@ -96,16 +96,20 @@ env:
   AGENT_PA_BASE_URL: "http://labs-mctl-telegram-preview-base-service.labs.svc:8080"
   # Still required by run() before the PA branch; unused by the PA loop.
   AGENT_API_BASE_URL: "http://labs-mctl-telegram-preview-base-service.labs.svc:8080/api/agent/v1"
-  # Same model, gateway, output cap and shadow prices as
-  # agent-worker-managed-preview; see the reasons there. PA mode refuses a
-  # zero price or an unset output cap: the worker checks the job cost limit
-  # (max_job_cost_usd, sent by the server with each claim) between model
-  # calls, and the cap bounds what one call adds past it.
-  AGENT_MODEL: "zai-org/GLM-5.3-Flash"
+  # Same gateway and output cap as agent-worker-managed-preview; see the
+  # reasons there. The model differs (owner decision 2026-11-29, PA
+  # acceptance mctlhq/mctl-telegram#1323): on a bench with the real PA write
+  # prompt and alice schemas, DeepSeek-V4.1-Flash passed 48/48 at a 2.5 s
+  # median (p90 2.8 s) against 47/48 at 3.6 s for GLM-5.3-Flash. It takes
+  # images too. The shadow prices are its Nebius list prices. PA mode
+  # refuses a zero price or an unset output cap: the worker checks the job
+  # cost limit (max_job_cost_usd, sent by the server with each claim)
+  # between model calls, and the cap bounds what one call adds past it.
+  AGENT_MODEL: "deepseek-ai/DeepSeek-V4.1-Flash-1017"
   AGENT_OPENAI_BASE_URL: "https://gateway.ai.cloudflare.com/v1/6a09f637d20e1f66a8e9d45ebe778058/mctl-telegram/custom-nebius/v1"
   AGENT_OPENAI_MAX_OUTPUT_TOKENS: "16384"
-  MODEL_INPUT_USD_PER_MTOK: "0.15"
-  MODEL_OUTPUT_USD_PER_MTOK: "0.50"
+  MODEL_INPUT_USD_PER_MTOK: "0.30"
+  MODEL_OUTPUT_USD_PER_MTOK: "1.20"
   AGENT_WORKER_CONCURRENCY: "1"
   # Non-secret quota-domain label on mctl_agent_credential_domain, its own
   # value so PA spend is told apart from the managed pool. The key itself is
