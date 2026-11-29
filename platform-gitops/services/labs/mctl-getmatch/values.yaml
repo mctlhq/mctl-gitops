@@ -1,0 +1,40 @@
+# Service: mctl-getmatch
+# Team: labs
+
+# Chart: base-service
+
+image:
+  repository: ghcr.io/mctlhq/mctl-getmatch
+  tag: "0.1.0"
+imagePullSecrets:
+  - name: ghcr-credentials
+service:
+  port: 8080
+backstage:
+  kubernetesId: mctl-getmatch
+resources:
+  requests:
+    cpu: 200m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+env:
+  APP_ENV: production
+  PUBLIC_URL: https://getmatch.mctl.ai
+  GOOGLE_CLIENT_ID: 509726463121-2k7ig8omd2djdk56rog1ssn2anhq5t36.apps.googleusercontent.com
+  TRUST_CF_CONNECTING_IP: "true"
+  NEBIUS_MODEL: openai/gpt-oss-120b
+ingress:
+  enabled: true
+  hosts:
+    - labs-mctl-getmatch.mctl.ai
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+  tls:
+    - secretName: mctl-getmatch-tls
+      hosts:
+        - labs-mctl-getmatch.mctl.ai
+containerSecurityContext:
+  runAsUser: 10001
+  runAsGroup: 10001
