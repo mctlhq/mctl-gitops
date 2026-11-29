@@ -424,10 +424,10 @@ env:
 # replica_id="unknown" and cannot tell one replica's series from another's.
 # Harmless at the current replicaCount of 1; it is a prerequisite for reading
 # anything at all once mctl-telegram runs more than one pod.
-  # Personal Assistant, stage B2 (mctlhq/mctl-telegram#1539, owner GO):
-  # server only, read-only. An allowlisted user can open the bot and link
-  # their own Telegram account through the Mini App; no PA worker runs yet
-  # (stages C/D), so no model call is made. Tools, writes and alice stay off.
+  # Personal Assistant (mctlhq/mctl-telegram#1539, owner GO per stage),
+  # read-only. An allowlisted user can open the bot and link their own
+  # Telegram account through the Mini App; the worker is agent-worker-pa
+  # (stage D). Writes and alice stay off.
   # Bot token, webhook secret and allowlist come from the labs-mctl-telegram-pa
   # ExternalSecret (envFrom below). The server never calls setWebhook: the
   # operator registers the webhook right before this lands.
@@ -452,7 +452,11 @@ env:
   PA_BUDGET_USD_DAY: "20"
   PA_BUDGET_USD_MONTH: "200"
   PA_WEBHOOK_URL: https://tg.mctl.ai/pa/bot/webhook
-  PA_EXTERNAL_TOOLS_ENABLED: "false"
+  # On for the production read-only evals (stage E): the model may call the
+  # pinned tg READ tools on the principal's linked account, each call executed
+  # server-side, and what they return goes to the model provider. Rollback:
+  # "false" (one Recreate restart) removes every tool.
+  PA_EXTERNAL_TOOLS_ENABLED: "true"
   PA_WRITES_ENABLED: "false"
   PA_SERVER_ALICE_ENABLED: "false"
   # The tg server is this instance's own authorization server and MCP
