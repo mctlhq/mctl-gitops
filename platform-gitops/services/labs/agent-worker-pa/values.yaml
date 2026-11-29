@@ -1,0 +1,129 @@
+# Worker: agent-worker-pa
+# Team: labs
+# Chart: base-service (ingress disabled)
+
+# Personal Assistant (PA) worker for the PRODUCTION mctl-telegram instance
+# (mctlhq/mctl-telegram#1539, stage C). A copy of agent-worker-pa-preview
+# with production URLs, started with AGENT_WORKER_PA=true, so it runs only
+# the PA loop: it claims PA jobs from /api/pa/v1/jobs/* on
+# labs-mctl-telegram and calls an OpenAI-compatible model in-process. Every
+# tool call is executed server-side by mctl-telegram, never in this pod.
+#
+# Stage C lands it INERT: replicaCount 0 and no credentials. base-service
+# renders every extraExternalSecrets entry unconditionally, and an
+# ExternalSecret on a Vault path that does not exist yet would leave the
+# Application Degraded, so the three secrets arrive with stage D (owner GO),
+# after the owner has written them:
+#   secret/data/platform/labs/agent-worker-pa/api      token (claim-only
+#     aud=agent-pool, pool_name agent-worker-pa, minted on production)
+#   secret/data/platform/labs/agent-worker-pa/openai-nebius  token (its own
+#     production Nebius key, not the preview one)
+#   secret/data/platform/labs/agent-worker-pa/gateway  token (AI Gateway)
+# run() refuses to start without AGENT_API_TOKEN, so a replica without them
+# would crash-loop; keep replicaCount 0 until then.
+#
+# Image: the release-tagged ghcr.io/mctlhq/agent-worker, bumped by
+# release-deploy on every mctl-telegram release (component agent-worker-pa).
+#
+# Rollback: delete this directory (nothing runs).
+replicaCount: 0
+image:
+  repository: ghcr.io/mctlhq/agent-worker
+  # Set by release-deploy (component agent-worker-pa); not pulled while
+  # replicaCount is 0.
+  tag: "0.155.0"
+imagePullSecrets:
+  - name: ghcr-credentials
+ingress:
+  enabled: false
+resources:
+  # No `claude` CLI subprocess in PA mode; same envelope as
+  # agent-worker-managed-preview.
+  requests:
+    cpu: 50m
+    memory: 64Mi
+    ephemeral-storage: 64Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi
+    ephemeral-storage: 256Mi
+automountServiceAccountToken: false
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000
+  seccompProfile:
+    type: RuntimeDefault
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+probes:
+  startup:
+    path: /healthz
+    port: http
+    initialDelaySeconds: 5
+    periodSeconds: 5
+    failureThreshold: 24
+  readiness:
+    path: /readyz
+    port: http
+    initialDelaySeconds: 15
+    periodSeconds: 5
+  liveness:
+    path: /healthz
+    port: http
+    initialDelaySeconds: 60
+    periodSeconds: 15
+env:
+  # PA loop only (main.go: paMode branches before AGENT_POOL_MODE and the
+  # runner switch are read).
+  AGENT_WORKER_PA: "true"
+  # Stream the model output and post partials to the server's draft route
+  # (mctlhq/mctl-telegram#1431). A job streams only when the server's claim
+  # also says so (PA_STREAMING_ENABLED there), so this alone shows nothing.
+  # Needs an image that carries #1459 (main-5b8edb9 or later).
+  AGENT_PA_STREAMING: "true"
+  # paWorkerFromEnv refuses any runner but openai.
+  AGENT_RUNNER: "openai"
+  # mctl-telegram origin, no path: the PA routes are absolute. Plain http is
+  # accepted only for a host ending in .svc or .svc.cluster.local (or
+  # loopback), because the pool credential and every job token go to it, so
+  # the short Service name alone would be refused at startup.
+  AGENT_PA_BASE_URL: "http://labs-mctl-telegram-base-service.labs.svc:8080"
+  # Still required by run() before the PA branch; unused by the PA loop.
+  AGENT_API_BASE_URL: "http://labs-mctl-telegram-base-service.labs.svc:8080/api/agent/v1"
+  # Same gateway and output cap as agent-worker-managed-preview; see the
+  # reasons there. The model differs (owner decision 2026-11-29, PA
+  # acceptance mctlhq/mctl-telegram#1323): on a bench with the real PA write
+  # prompt and alice schemas, DeepSeek-V4.1-Flash passed 48/48 at a 2.5 s
+  # median (p90 2.8 s) against 47/48 at 3.6 s for GLM-5.3-Flash. It takes
+  # images too. The shadow prices are its Nebius list prices. PA mode
+  # refuses a zero price or an unset output cap: the worker checks the job
+  # cost limit (max_job_cost_usd, sent by the server with each claim)
+  # between model calls, and the cap bounds what one call adds past it.
+  AGENT_MODEL: "deepseek-ai/DeepSeek-V4.1-Flash-1017"
+  AGENT_OPENAI_BASE_URL: "https://gateway.ai.cloudflare.com/v1/6a09f637d20e1f66a8e9d45ebe778058/mctl-telegram/custom-nebius/v1"
+  AGENT_OPENAI_MAX_OUTPUT_TOKENS: "16384"
+  MODEL_INPUT_USD_PER_MTOK: "0.30"
+  MODEL_OUTPUT_USD_PER_MTOK: "1.20"
+  AGENT_WORKER_CONCURRENCY: "1"
+  # Non-secret quota-domain label on mctl_agent_credential_domain: the
+  # production PA's own credential domain (#1539), never shared with preview.
+  AGENT_CREDENTIAL_DOMAIN_ID: "platform/labs/agent-worker-pa/openai-nebius"
+  # Not set on purpose, although agent-worker-managed-preview sets them: the
+  # PA path never reads AGENT_POOL_MODE, AGENT_MAX_TURNS,
+  # AGENT_OPENAI_MIN_INTERVAL or AGENT_SYSTEM_PROMPT (all read only after the
+  # PA branch returns), and AGENT_MAX_BUDGET_USD is parsed but never passed to
+  # the PA worker; the per-job limit comes from the server's claim.
+extraVolumes:
+  - name: agent-tmp
+    emptyDir:
+      sizeLimit: 64Mi
+extraVolumeMounts:
+  - name: agent-tmp
+    mountPath: /tmp
+extraContainers: []
