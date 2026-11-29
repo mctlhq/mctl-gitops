@@ -11,8 +11,16 @@ state. Part 2 is W1b task 4: it registers `@better-auth/oauth-provider`
 (pinned 1.7.29) in `server/auth.mjs`, but only when `ACADEMY_MCP_AUTH=on`. The
 configuration is the narrow one designed in #637: opaque tokens, no DCR or
 CIMD, public PKCE-S256 clients, one resource `${PUBLIC_BASE_URL}/mcp/me`, one
-scope `academy:progress.read`, a 15-minute access TTL, and 30-day refresh
-tokens that rotate on every use.
+data scope `academy:progress.read` plus the protocol scope `offline_access`, a
+15-minute access TTL, and 30-day refresh tokens that rotate on every use.
+
+Amendment 2026-11-29 (operator review of mctl-academy#648, owner decision):
+`@better-auth/oauth-provider` 1.7.29 issues a refresh token only when
+`offline_access` is granted. The original text forbade that scope, so clients
+would have had to re-authorize every 15 minutes. `offline_access` is now
+allowed; `openid`, `profile` and `email` stay forbidden. The rollback text is
+also corrected: node-pg-migrate does not refuse a run that lacks the file of an
+applied migration.
 
 This matters because every later W1b task (personal `/mcp/me` transport,
 bearer verifier, consent page, revocation UI) depends on real tables and a
@@ -45,11 +53,13 @@ Migration activation
 Provider configuration
 
 - WHILE `ACADEMY_MCP_AUTH` is not exactly `on` THE SYSTEM SHALL pass `betterAuth` a `plugins` array whose fingerprint equals the committed base fixture `tests/fixtures/auth-options-fingerprint.json`, and SHALL serve 404, or the same answer as an unknown `/api/auth` path, on every `PROBE_PATHS` entry, `/mcp` and `/mcp/me` included, exactly as today.
-- WHEN `ACADEMY_MCP_AUTH=on` and the configuration validates THE SYSTEM SHALL register exactly one `oauthProvider` plugin, after the existing plugins. Its options SHALL come only from `MCP_AUTH_INVARIANTS` and the validated `mcpAuth.config`: `disableJwtPlugin: true`, `allowDynamicClientRegistration: false`, `storeTokens: "hashed"` stated explicitly, scopes exactly `["academy:progress.read"]`, the resource exactly `${PUBLIC_BASE_URL}/mcp/me`, access-token TTL 900 s, refresh-token TTL 2,592,000 s.
-- WHEN the AS metadata is requested with the flag on THE SYSTEM SHALL advertise `code_challenge_methods_supported` equal to `["S256"]`, omit `registration_endpoint`, report `authorization_response_iss_parameter_supported: true`, and list no scope other than `academy:progress.read`. In particular it SHALL NOT list `openid`, `profile`, `email` or `offline_access`.
-- IF an authorization or token request names a resource other than `${PUBLIC_BASE_URL}/mcp/me`, or a scope other than `academy:progress.read`, THEN THE SYSTEM SHALL reject it with an OAuth error (`invalid_target` / `invalid_scope`) and issue no code or token.
+- WHEN `ACADEMY_MCP_AUTH=on` and the configuration validates THE SYSTEM SHALL register exactly one `oauthProvider` plugin, after the existing plugins. Its options SHALL come only from `MCP_AUTH_INVARIANTS` and the validated `mcpAuth.config`: `disableJwtPlugin: true`, `allowDynamicClientRegistration: false`, `storeTokens: "hashed"` stated explicitly, scopes exactly `["academy:progress.read", "offline_access"]`, the resource exactly `${PUBLIC_BASE_URL}/mcp/me`, access-token TTL 900 s, refresh-token TTL 2,592,000 s.
+- WHEN the AS metadata is requested with the flag on THE SYSTEM SHALL advertise `code_challenge_methods_supported` equal to `["S256"]`, omit `registration_endpoint`, report `authorization_response_iss_parameter_supported: true`, and list exactly the scopes `academy:progress.read` and `offline_access`. It SHALL NOT list `openid`, `profile` or `email`.
+- IF an authorization or token request names a resource other than `${PUBLIC_BASE_URL}/mcp/me`, or a scope other than `academy:progress.read` and `offline_access`, THEN THE SYSTEM SHALL reject it with an OAuth error (`invalid_target` / `invalid_scope`) and issue no code or token.
 - IF an authorization request carries no `code_challenge`, uses `code_challenge_method=plain`, or names a `redirect_uri` that is not byte-equal to a registered one THEN THE SYSTEM SHALL reject it.
 - WHEN a token is issued in a flag-on test THE SYSTEM SHALL store only the plugin's hash in `oauthAccessToken.token` and `oauthRefreshToken.token`, never the bearer value.
+- WHEN a code flow that was granted `offline_access` completes in a flag-on test THE SYSTEM SHALL return a refresh token that expires 2,592,000 s after issue. Without `offline_access` it SHALL return none.
+- IF an already rotated refresh token is presented again THEN THE SYSTEM SHALL answer `invalid_grant` and issue no token.
 - WHEN a refresh token is used in a flag-on test THE SYSTEM SHALL issue a new refresh token and mark the used one rotated.
 - WHILE the flag is on THE SYSTEM SHALL answer any HTTP route of the plugin that creates, updates or registers a client with the same status as an unknown `/api/auth` path, so that clients exist only through server-side code.
 - WHILE the flag is on THE SYSTEM SHALL still mount no `/mcp/me` route and no root `/.well-known/*` route, and `/mcp` SHALL still refuse `Authorization` and `Cookie`.
@@ -73,4 +83,4 @@ Process
 - The 1.7.29 plugin requires `loginPage` and `consentPage`. The consent page belongs to a later task. This proposal sets them to `/login` and `/oauth/consent`, constants in `MCP_AUTH_INVARIANTS`. They are unreachable while the flag is off. Confirm the paths with the consent-page task.
 - The production `pgmigrations` contents could not be queried. The order check assumes they equal the six files in `migrations/` at 0.1.103, which the boot chain implies. The "rename the timestamp" step is therefore a no-op: `1755200000000` is already after `1755100000000`.
 - The `mctl-academy-secrets` Vault contents were not observable. The claim "no flag is on anywhere" rests on `values.yaml`, whose plain `env` has no `ACADEMY_MCP*`, and on the issue owner's statement. Before release, the maintainer should confirm that neither `ACADEMY_MCP` nor `ACADEMY_MCP_AUTH` is set in the secret.
-- Rolling back from this release means running `scripts/migrate.mjs down` deliberately, with this release's image, before any image rollback to 0.1.103 (see design, Platform impact). The repo's MCP-only deployment rule offers no tool for running that command against production. The maintainer must name the deliberate path (an operator exec or a one-off job) before release.
+- Resolved 2026-11-29: rolling back from this release needs only the image rollback to 0.1.103. The down migration is optional (see design, Platform impact), so no production path for running it is required before release.
