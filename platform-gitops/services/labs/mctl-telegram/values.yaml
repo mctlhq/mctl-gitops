@@ -67,6 +67,29 @@ probes:
     initialDelaySeconds: 2
     periodSeconds: 2
     failureThreshold: 3
+# Personal Assistant, stage B2 (mctlhq/mctl-telegram#1539). The pod runs as
+# labs-mctl-telegram-pa (bootstrap/templates/system/labs-mctl-telegram-pa-rbac.yaml),
+# the one identity the Vault role pa-telegram admits; that role's only
+# policy is encrypt/decrypt with transit key pa-connections. The default
+# token stays mounted: the server reads it for the cluster JWKS (canary auth).
+# The Vault login uses a second, projected token with audience "vault", so
+# the default token is never sent to Vault; the kubelet rotates it and the
+# server re-reads the file on every login.
+serviceAccount:
+  create: false
+  name: labs-mctl-telegram-pa
+extraVolumes:
+  - name: vault-token
+    projected:
+      sources:
+        - serviceAccountToken:
+            audience: vault
+            expirationSeconds: 3600
+            path: token
+extraVolumeMounts:
+  - name: vault-token
+    mountPath: /var/run/secrets/vault
+    readOnly: true
 env:
   # Per-file download cap for get_media (default 20 MiB). Lowered to 12 MB
   # (2026-10-04): Claude via the MCP portal drops the connection on a
@@ -188,11 +211,14 @@ env:
   # every scope membership can grant, so it removes no scope from anyone; it
   # drops the groups label and turns scope_ceiling_applied on for the portal.
   # Other dynamically registered clients (tgmcp_*) still have no ceiling.
-  MCP_CLIENT_PROFILES: '[{"client_id":"https://www.town.com/.well-known/oauth-client-id","profile":"core-reply"},{"client_id":"https://agentspodium.com/oauth/mcp/clients/standard-hermes-4f9957/tgprod.json","profile":"core-readonly","scope_ceiling":["telegram:dialogs:read","telegram:messages:read"]},{"client_id":"https://antigravity.google/oauth/client-metadata.json","scope_ceiling":["telegram:dialogs:read","telegram:messages:read","telegram:messages:send","telegram:messages:pin","account:manage"]},{"redirect_uri":"https://claude.ai/api/mcp/auth_callback","scope_ceiling":["telegram:dialogs:read","telegram:messages:read","telegram:messages:send","telegram:messages:pin","account:manage"]},{"client_id_prefix":"https://chatgpt.com/oauth/","scope_ceiling":["telegram:dialogs:read","telegram:messages:read","telegram:messages:send","telegram:messages:pin","account:manage"]},{"client_id":"https://vscode.dev/oauth/client-metadata.json","scope_ceiling":["telegram:dialogs:read","telegram:messages:read","telegram:messages:send","telegram:messages:pin","account:manage"]},{"redirect_uri":"https://mcp.mctl.ai/servers-callback","scope_ceiling":["telegram:dialogs:read","telegram:messages:read","telegram:messages:send","telegram:messages:pin","account:manage","admin:users","admin:users:read","admin:broadcast"]},{"redirect_uri":"https://dash.cloudflare.com/6a09f637d20e1f66a8e9d45ebe778058/one/access-controls/ai-controls/mcp-server/oauth-callback/tg","scope_ceiling":["telegram:dialogs:read","telegram:messages:read","telegram:messages:send","telegram:messages:pin","account:manage","admin:users","admin:users:read","admin:broadcast"]}]'
-  # No OAUTH_PREREGISTERED_CLIENTS: the portal's static client
-  # `cloudflare-portal-mcp` (0.63.0) was retired on 2026-09-26 after the `tg`
-  # upstream moved to automatic (DCR) mode; the portal now holds a pinned DCR
-  # client from OAUTH_DCR_REDIRECT_URIS below (mctlhq/mctl-gitops#1363).
+  MCP_CLIENT_PROFILES: '[{"client_id":"pa-prod","profile":"core-readonly","scope_ceiling":["telegram:dialogs:read","telegram:messages:read"]},{"client_id":"https://www.town.com/.well-known/oauth-client-id","profile":"core-reply"},{"client_id":"https://agentspodium.com/oauth/mcp/clients/standard-hermes-4f9957/tgprod.json","profile":"core-readonly","scope_ceiling":["telegram:dialogs:read","telegram:messages:read"]},{"client_id":"https://antigravity.google/oauth/client-metadata.json","scope_ceiling":["telegram:dialogs:read","telegram:messages:read","telegram:messages:send","telegram:messages:pin","account:manage"]},{"redirect_uri":"https://claude.ai/api/mcp/auth_callback","scope_ceiling":["telegram:dialogs:read","telegram:messages:read","telegram:messages:send","telegram:messages:pin","account:manage"]},{"client_id_prefix":"https://chatgpt.com/oauth/","scope_ceiling":["telegram:dialogs:read","telegram:messages:read","telegram:messages:send","telegram:messages:pin","account:manage"]},{"client_id":"https://vscode.dev/oauth/client-metadata.json","scope_ceiling":["telegram:dialogs:read","telegram:messages:read","telegram:messages:send","telegram:messages:pin","account:manage"]},{"redirect_uri":"https://mcp.mctl.ai/servers-callback","scope_ceiling":["telegram:dialogs:read","telegram:messages:read","telegram:messages:send","telegram:messages:pin","account:manage","admin:users","admin:users:read","admin:broadcast"]},{"redirect_uri":"https://dash.cloudflare.com/6a09f637d20e1f66a8e9d45ebe778058/one/access-controls/ai-controls/mcp-server/oauth-callback/tg","scope_ceiling":["telegram:dialogs:read","telegram:messages:read","telegram:messages:send","telegram:messages:pin","account:manage","admin:users","admin:users:read","admin:broadcast"]}]'
+  # The portal's static client `cloudflare-portal-mcp` (0.63.0) was retired
+  # on 2026-09-26 after the `tg` upstream moved to automatic (DCR) mode; the
+  # portal now holds a pinned DCR client from OAUTH_DCR_REDIRECT_URIS below
+  # (mctlhq/mctl-gitops#1363). The one preregistered client is the PA's: a
+  # public PKCE client with one exact callback on the PA route, bound in
+  # MCP_CLIENT_PROFILES above to core-readonly with a read-only ceiling.
+  OAUTH_PREREGISTERED_CLIENTS: '[{"client_id":"pa-prod","client_name":"Personal Assistant","redirect_uris":["https://tg.mctl.ai/pa/oauth/callback/tg"]}]'
   # Exact redirect URIs a Dynamic Client Registration may claim (0.69.0,
   # mctlhq/mctl-telegram#691): the Cloudflare portal's two callbacks, so the
   # `tg` upstream can run in automatic (DCR) mode (mctlhq/.github#137,
@@ -398,6 +424,53 @@ env:
 # replica_id="unknown" and cannot tell one replica's series from another's.
 # Harmless at the current replicaCount of 1; it is a prerequisite for reading
 # anything at all once mctl-telegram runs more than one pod.
+  # Personal Assistant, stage B2 (mctlhq/mctl-telegram#1539, owner GO):
+  # server only, read-only. An allowlisted user can open the bot and link
+  # their own Telegram account through the Mini App; no PA worker runs yet
+  # (stages C/D), so no model call is made. Tools, writes and alice stay off.
+  # Bot token, webhook secret and allowlist come from the labs-mctl-telegram-pa
+  # ExternalSecret (envFrom below). The server never calls setWebhook: the
+  # operator registers the webhook right before this lands.
+  # Rollback: PA_ENABLED "false" (one Recreate restart); pa_* rows stay.
+  PA_ENABLED: "true"
+  # Production wraps each connection DEK with the Vault transit key
+  # pa-connections (threat model T3); a local KEK is refused outside preview.
+  # http only to *.svc.cluster.local is the accepted F15 residual (owner,
+  # 2026-11-29); Vault TLS is mctlhq/mctl-gitops#3078. If the login fails the
+  # first link fails, not the start.
+  PA_KEK_MODE: transit
+  PA_KEK_TRANSIT_ADDR: http://vault.vault.svc.cluster.local:8200
+  PA_KEK_TRANSIT_MOUNT: transit
+  PA_KEK_TRANSIT_KEY: pa-connections
+  PA_KEK_TRANSIT_AUTH_MOUNT: kubernetes
+  PA_KEK_TRANSIT_ROLE: pa-telegram
+  PA_KEK_TRANSIT_JWT_PATH: /var/run/secrets/vault/token
+  # As on preview (owner, 2026-11-28). Must hold JOB <= DAY <= MONTH and
+  # JOB <= MANAGED_BUDGET_USD_GLOBAL_DAY (unset here, code default 20.00; the
+  # managed runtime is off, so that window counts PA spend only).
+  PA_BUDGET_USD_JOB: "0.25"
+  PA_BUDGET_USD_DAY: "20"
+  PA_BUDGET_USD_MONTH: "200"
+  PA_WEBHOOK_URL: https://tg.mctl.ai/pa/bot/webhook
+  PA_EXTERNAL_TOOLS_ENABLED: "false"
+  PA_WRITES_ENABLED: "false"
+  PA_SERVER_ALICE_ENABLED: "false"
+  # The tg server is this instance's own authorization server and MCP
+  # endpoint; config.LoadPATools refuses to start if these differ from what
+  # it publishes. Linking opens t.me/<PA_BOT_USERNAME>/<PA_MINI_APP_NAME>,
+  # whose BotFather URL is PA_APP_URL.
+  PA_SERVER_TG_ENABLED: "true"
+  PA_BOT_USERNAME: mctl_pa_bot
+  PA_MINI_APP_NAME: link
+  PA_APP_URL: https://tg.mctl.ai/pa/link/app
+  PA_SERVER_TG_CLIENT_ID: pa-prod
+  PA_SERVER_TG_ISSUER: https://tg.mctl.ai
+  PA_SERVER_TG_AUTHORIZATION_ENDPOINT: https://tg.mctl.ai/oauth/authorize
+  PA_SERVER_TG_TOKEN_ENDPOINT: https://tg.mctl.ai/oauth/token
+  PA_SERVER_TG_REVOCATION_ENDPOINT: https://tg.mctl.ai/oauth/revoke
+  PA_SERVER_TG_MCP_URL: https://tg.mctl.ai/mcp
+  PA_SERVER_TG_RESOURCE: https://tg.mctl.ai/mcp
+  PA_SERVER_TG_ALLOWED_HOSTS: tg.mctl.ai
 envValueFrom:
   POD_NAME:
     fieldRef:
@@ -477,6 +550,13 @@ envFrom:
   - secretRef:
       name: "labs-mctl-telegram-bot-start-bridge"
       optional: true
+  # PA bot token, webhook secret and allowlist (stage B1, synced). Not
+  # optional: with PA_ENABLED "true" a missing Secret would fail config.Load
+  # anyway, and a pod stuck in CreateContainerConfigError says why.
+  # allowed-principals must exist in Vault (even empty): a missing property
+  # fails the whole ExternalSecret sync.
+  - secretRef:
+      name: "labs-mctl-telegram-pa"
 extraExternalSecrets:
   # EVENTS_VALKEY_PASSWORD for the telegram-producer Valkey ACL user
   # (XADD to mctl:events:telegram and mctl:events:audit only). Same Vault
