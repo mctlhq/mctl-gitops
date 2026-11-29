@@ -704,6 +704,19 @@ jobs:
           scripts/validate-argocd-project-scope.py --strict default \
             "$tmpdir/bootstrap-eval.yaml:root-app" "$tmpdir/argocd.yaml:argocd-self-managed"
 
+      # Argo CD 3.6.2 + ServerSideApply mis-predicts atomic-spec CRDs (CWFT,
+      # CronWorkflow, ...) as Synced and applies nothing unless the app diffs
+      # server-side (#3076, #3079). Every app deploying an Argo Workflows kind
+      # must carry ServerSideDiff=true; a kind no app covers is a failure too.
+      # See docs/runbooks/argo-workflows-ssd-drift.md. --selftest first.
+      - name: Argo Workflows kinds are deployed with ServerSideDiff
+        run: |
+          set -euo pipefail
+          tmpdir=$(mktemp -d)
+          helm template root platform-gitops/bootstrap -f platform-gitops/bootstrap/values.yaml > "$tmpdir/bootstrap.yaml"
+          python3 -m pip install --quiet pyyaml
+          scripts/validate-argo-workflows-ssd.py --selftest "$tmpdir/bootstrap.yaml"
+
       # AppProject spec.syncWindows guard (proposal issue-2828, 2.1/3.2/8.2).
       # No windows exist today; this keeps a hand-written or tool-authored one
       # from locking root-app (project default), emitting an allow, opening
