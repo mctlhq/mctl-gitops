@@ -122,7 +122,10 @@ autoscaling:
   maxReplicas: 5
   targetCPUUtilizationPercentage: 80
 
-# -- Optional: service account
+# -- Optional: service account. create: true makes one (named `name`, or the
+# fullname). create: false with a `name` runs the pod as that existing
+# ServiceAccount, managed elsewhere; create: false without a name keeps the
+# namespace default.
 serviceAccount:
   create: false
   name: ""
