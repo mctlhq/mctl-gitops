@@ -1,5 +1,5 @@
-status: proposed
-updated_at: '2026-11-29T21:54:22Z'
+status: accepted
+updated_at: '2026-11-29T22:14:26Z'
 updated_by: mctl-agents[bot]
 execution:
   context_id: ex-cedbab3ed237ecbb
@@ -22,3 +22,9 @@ reopened_from:
   status: needs-triage
   updated_by: mctl-agents[bot]
   updated_at: '2026-11-28T21:36:00Z'
+approval:
+  approved_by: 'dmitrii.mashkov'
+  approved_at: '2026-11-29T22:14:26Z'
+  content_digest: 'sha256:a42be25b5cf677b1e6890916853263516b333bf8c018363b3a8571e94065bad1'
+  digest_binding: 'reviewed'
+  approval_ref: 'aar_7600021215ea4f78aae0db5c644b846c'
