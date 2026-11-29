@@ -37,6 +37,10 @@ services:
     release_repo: mctlhq/mctl-agents
   - path: platform-gitops/services/labs/portfolio/values.yaml
     release_repo: mctlhq/portfolio
+  # Production PA worker (mctlhq/mctl-telegram#1539): the agent-worker image
+  # is tagged with every mctl-telegram release.
+  - path: platform-gitops/services/labs/agent-worker-pa/values.yaml
+    release_repo: mctlhq/mctl-telegram
 
   # --- deployed from main, not from releases ---
   - path: platform-gitops/services/labs/mctl-telegram-preview/values.yaml
