@@ -427,7 +427,7 @@ env:
   # Personal Assistant (mctlhq/mctl-telegram#1539, owner GO per stage),
   # read-only. An allowlisted user can open the bot and link their own
   # Telegram account through the Mini App; the worker is agent-worker-pa
-  # (stage D). Writes and alice stay off.
+  # (stage D). Writes stay off.
   # Bot token, webhook secret and allowlist come from the labs-mctl-telegram-pa
   # ExternalSecret (envFrom below). The server never calls setWebhook: the
   # operator registers the webhook right before this lands.
@@ -458,7 +458,25 @@ env:
   # "false" (one Recreate restart) removes every tool.
   PA_EXTERNAL_TOOLS_ENABLED: "true"
   PA_WRITES_ENABLED: "false"
-  PA_SERVER_ALICE_ENABLED: "false"
+  # The alice server, production reads only (owner decision 2026-11-30,
+  # mctlhq/mctl-telegram#1539 stage F; threat model S1-L14): an allowlisted
+  # user can link a smart-home account and the model may call the pinned alice
+  # READ tools on scope iot:view. An alice account is not a Telegram identity,
+  # so the link is bound to whoever completes the sign-in on the authorization
+  # server; the owner accepted that residual. The client is a public PKCE
+  # client registered on the server with one exact callback. Startup fetches
+  # the server's published authorization metadata and refuses to start if it
+  # cannot be read or disagrees with the values below.
+  # Rollback: PA_SERVER_ALICE_ENABLED "false".
+  PA_SERVER_ALICE_ENABLED: "true"
+  PA_SERVER_ALICE_CLIENT_ID: chatgpt_978a773bf25a43e49f46e27edb79242a
+  PA_SERVER_ALICE_ISSUER: https://alice.mctl.ai
+  PA_SERVER_ALICE_AUTHORIZATION_ENDPOINT: https://alice.mctl.ai/oauth/authorize
+  PA_SERVER_ALICE_TOKEN_ENDPOINT: https://alice.mctl.ai/oauth/token
+  PA_SERVER_ALICE_REVOCATION_ENDPOINT: https://alice.mctl.ai/oauth/revoke
+  PA_SERVER_ALICE_MCP_URL: https://alice.mctl.ai/mcp
+  PA_SERVER_ALICE_RESOURCE: https://alice.mctl.ai/mcp
+  PA_SERVER_ALICE_ALLOWED_HOSTS: alice.mctl.ai
   # The tg server is this instance's own authorization server and MCP
   # endpoint; config.LoadPATools refuses to start if these differ from what
   # it publishes. Linking opens t.me/<PA_BOT_USERNAME>/<PA_MINI_APP_NAME>,
