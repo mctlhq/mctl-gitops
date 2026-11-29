@@ -9,27 +9,21 @@
 # labs-mctl-telegram and calls an OpenAI-compatible model in-process. Every
 # tool call is executed server-side by mctl-telegram, never in this pod.
 #
-# Stage C lands it INERT: replicaCount 0 and no credentials. base-service
-# renders every extraExternalSecrets entry unconditionally, and an
-# ExternalSecret on a Vault path that does not exist yet would leave the
-# Application Degraded, so the three secrets arrive with stage D (owner GO),
-# after the owner has written them:
-#   secret/data/platform/labs/agent-worker-pa/api      token (claim-only
-#     aud=agent-pool, pool_name agent-worker-pa, minted on production)
-#   secret/data/platform/labs/agent-worker-pa/openai-nebius  token (its own
-#     production Nebius key, not the preview one)
-#   secret/data/platform/labs/agent-worker-pa/gateway  token (AI Gateway)
-# run() refuses to start without AGENT_API_TOKEN, so a replica without them
-# would crash-loop; keep replicaCount 0 until then.
+# Staged rollout. Stage C landed this inert (replicaCount 0, no credentials).
+# Stage D (owner GO) adds the three credentials and the first replica
+# together. The api and openai-nebius paths were written to Vault before this
+# landed, because base-service renders every extraExternalSecrets entry
+# unconditionally and an ExternalSecret on a missing path would leave the
+# Application Degraded. run() refuses to start without AGENT_API_TOKEN.
 #
 # Image: the release-tagged ghcr.io/mctlhq/agent-worker, bumped by
 # release-deploy on every mctl-telegram release (component agent-worker-pa).
 #
-# Rollback: delete this directory (nothing runs).
-replicaCount: 0
-# tag is set by release-deploy (component agent-worker-pa) and is not pulled
-# while replicaCount is 0. Keep tag directly under repository: the bump
-# matches the two adjacent lines.
+# Rollback: replicaCount 0 and revoke the pool token jti.
+# One replica: AGENT_WORKER_CONCURRENCY below sets how many jobs run at once.
+replicaCount: 1
+# tag is set by release-deploy (component agent-worker-pa). Keep tag directly
+# under repository: the bump matches the two adjacent lines.
 image:
   repository: ghcr.io/mctlhq/agent-worker
   tag: "0.156.0"
@@ -112,7 +106,9 @@ env:
   AGENT_OPENAI_MAX_OUTPUT_TOKENS: "16384"
   MODEL_INPUT_USD_PER_MTOK: "0.30"
   MODEL_OUTPUT_USD_PER_MTOK: "1.20"
-  AGENT_WORKER_CONCURRENCY: "1"
+  # Jobs run in parallel in this pod (1..10). The server holds at most one
+  # claimed PA job per user, so this is the number of users served at once.
+  AGENT_WORKER_CONCURRENCY: "5"
   # Non-secret quota-domain label on mctl_agent_credential_domain: the
   # production PA's own credential domain (#1539), never shared with preview.
   AGENT_CREDENTIAL_DOMAIN_ID: "platform/labs/agent-worker-pa/openai-nebius"
@@ -121,6 +117,51 @@ env:
   # AGENT_OPENAI_MIN_INTERVAL or AGENT_SYSTEM_PROMPT (all read only after the
   # PA branch returns), and AGENT_MAX_BUDGET_USD is parsed but never passed to
   # the PA worker; the per-job limit comes from the server's claim.
+# One ExternalSecret per credential. The pool token and the Nebius key are
+# production's own; only the AI Gateway token is shared with preview (owner
+# decision 2026-11-29).
+envFrom:
+  - secretRef:
+      name: labs-agent-worker-pa-api
+  - secretRef:
+      name: labs-agent-worker-pa-openai
+  - secretRef:
+      name: labs-agent-worker-pa-gateway
+extraExternalSecrets:
+  # The claim-only aud=agent-pool token (pool_name agent-worker-pa), its own
+  # jti so revoking it stops only this worker. It can call
+  # POST /api/pa/v1/jobs/claim only; every later call uses the per-job pa-job
+  # token the claim returns. It expires 90 days after it was minted, so it
+  # must be rotated before then.
+  labs-agent-worker-pa-api:
+    store: vault-backend
+    storeKind: ClusterSecretStore
+    refreshInterval: 1h
+    targetSecret: labs-agent-worker-pa-api
+    data:
+      - secretKey: AGENT_API_TOKEN
+        remoteKey: secret/data/platform/labs/agent-worker-pa/api
+        property: token
+  # Production Nebius Token Factory key, sent through the gateway (byok).
+  labs-agent-worker-pa-openai:
+    store: vault-backend
+    storeKind: ClusterSecretStore
+    refreshInterval: 1h
+    targetSecret: labs-agent-worker-pa-openai
+    data:
+      - secretKey: AGENT_OPENAI_API_KEY
+        remoteKey: secret/data/platform/labs/agent-worker-pa/openai-nebius
+        property: token
+  # cf-aig-authorization bearer for the mctl-telegram AI Gateway (run only).
+  labs-agent-worker-pa-gateway:
+    store: vault-backend
+    storeKind: ClusterSecretStore
+    refreshInterval: 1h
+    targetSecret: labs-agent-worker-pa-gateway
+    data:
+      - secretKey: AGENT_GATEWAY_TOKEN
+        remoteKey: secret/data/platform/labs/agent-worker-managed-preview/gateway
+        property: token
 extraVolumes:
   - name: agent-tmp
     emptyDir:
