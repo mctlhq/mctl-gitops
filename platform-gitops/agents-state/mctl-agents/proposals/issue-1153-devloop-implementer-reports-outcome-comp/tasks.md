@@ -104,7 +104,7 @@ turns the test red (for T3: restoring the assignment in `_note_pushed`).
   matching range containing a merge commit is not pushed; main's own commits
   brought in by a merge are not scanned. Ledger `report` text holding a closing
   reference, an `@name` and a token shape appears nowhere in body, comment or
-  status. A refused follow-up scrub: `_review_feedback_exit_code` gives 55 (merge
+  status. The replacement commit's tree equals the pre-scrub `HEAD^{tree}`. A refused follow-up scrub: `_review_feedback_exit_code` gives 55 (merge
   commit) or 56 (git unreadable) and the shepherd classifies them deterministic
   and harness. Staged but uncommitted changes do not enter the replacement commit.
 - [ ] T9. Complete ledger plus a refusal marker listing `remaining`:

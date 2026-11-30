@@ -193,10 +193,13 @@ with a `head_sha` and the primary has none. Otherwise the table is unchanged.
   text and grammar-checked ids, so the body cannot gain a closing reference.
 - `_scrub_closing_references`, before the initial push and the follow-up push:
   scan `git log --format=%B HEAD --not origin/HEAD [old_head]`. On a match, if
-  that range has no merge commit, `git reset --soft` to the merge base (initial)
-  or `old_head` (follow-up) and create one commit from `HEAD^{tree}` with
-  `git commit-tree` and an orchestrator message, so staged but uncommitted
-  changes are never added. Advisory refutations in the replaced follow-up commit
+  that range has no merge commit, resolve the committed tree first
+  (`tree=$(git rev-parse HEAD^{tree})`), create one commit with `git commit-tree
+  <tree> -p <base>` (base: the merge base on the initial path, `old_head` on the
+  follow-up path) and an orchestrator message, then move the branch to it with
+  `git reset --soft <new commit>`. Resetting before the tree is resolved would
+  push the base tree and drop the agent's changes. Staged but uncommitted changes
+  are never added. Advisory refutations in the replaced follow-up commit
   bodies are lost; that is accepted. If the range has a merge commit, or git
   cannot be read, do not push. The initial path ends `needs-triage` /
   `scope-closing-reference`. The follow-up path must end in a bounded shepherd
