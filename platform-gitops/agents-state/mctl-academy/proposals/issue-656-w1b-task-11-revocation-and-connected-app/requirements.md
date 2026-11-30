@@ -28,8 +28,9 @@ consent or a session meets them. It adds a flag-gated `GET`/`DELETE
 /api/account/connections` and a "Connected apps" dialog in the account menu.
 All tests are synthetic. Production with the flags off answers every request
 exactly as 0.1.106 does. The one production effect is one migration that adds
-functions and triggers and changes one foreign-key action, on tables that are
-empty while the flag is off.
+a grant table, functions and triggers, one of them on `verification`, which sign-in
+uses, and changes one foreign-key action. It refuses to run if any OAuth consent or
+token row exists.
 
 ## User stories
 
@@ -130,41 +131,54 @@ empty while the flag is off.
 
 ### Database-level revocation (G1b-B3), every path
 
+Every authorization code opens one **grant**: a ledger row keyed by the code's
+`verification.identifier`, which the provider copies into
+`authorizationCodeId` on every access and refresh row of that grant, through
+every rotation.
+
+- WHEN an authorization code is stored THE SYSTEM SHALL, in the same statement,
+  require a consent of (`userId`, `client_id`) that covers every requested scope
+  and create the grant row. IF the stored value cannot be read as JSON, or lacks
+  the user, client or scope THEN THE SYSTEM SHALL reject the insert.
+- IF an access or refresh row with a non-null `userId` is inserted without both a
+  consent covering every scope of the row **and** the grant row named by its
+  `authorizationCodeId` THEN THE SYSTEM SHALL reject the insert.
 - WHEN an `oauthConsent` row is deleted by any path (the new route, the
-  provider's `/oauth2/delete-consent`, a cascade from `"user"` or
-  `oauthClient` deletion, or direct SQL) THE SYSTEM SHALL, in the same
-  transaction, delete every access token, refresh token and pending
-  authorization code of that row's (`userId`, `clientId`) pair.
-- WHEN an `oauthConsent` row is updated so that its scopes no longer contain
-  every scope they held before, or so that its `userId` or `clientId` changes,
-  THE SYSTEM SHALL, in the same transaction, delete every token and pending
-  code of the old pair.
-- IF an `oauthAccessToken` or `oauthRefreshToken` row with a non-null `userId`
-  is inserted while no `oauthConsent` row of its (`userId`, `clientId`) holds
-  **every scope of the new row** THEN THE SYSTEM SHALL reject the insert. No
-  token is ever stored without a consent that covers its scopes, so neither a
-  revocation nor a narrowing can be undone by a code exchange or a refresh that
-  races it. The provider's token endpoint then answers an error, never a token.
-- WHEN a token issue runs concurrently with a revocation, an account deletion or
-  a sign-out THE SYSTEM SHALL NOT fail the account deletion, the revocation or
-  the sign-out because of a deadlock.
-- A revocation removes every code that exists when it commits, including a code
-  whose stored JSON the database cannot parse. **Accepted residual** (the owner
-  accepts it by approving this proposal): work already in flight at the moment of
-  the revoke (authorize writing its code, or a refresh or exchange already past
-  the provider's checks) can yield a token only if the same learner grants the
-  same client a new consent covering those scopes before it completes, at most
-  within the 600 s code lifetime. Without a new consent nothing is issued.
-  Closing this window needs a grant ledger, which is not designed or tested here.
+  provider's `/oauth2/delete-consent`, a cascade from `"user"` or `oauthClient`
+  deletion, or direct SQL) THE SYSTEM SHALL, in the same transaction, delete the
+  pair's grant rows, their codes, and its refresh and access rows.
+- WHEN a consent is updated so that its scopes no longer contain every scope they
+  held before, or its `userId` or `clientId` changes, THE SYSTEM SHALL do the
+  same for the old pair.
+- WHEN a grant was removed THE SYSTEM SHALL issue nothing for it afterwards,
+  however long a request that started before the removal stays in flight, and
+  whether or not the learner grants the same client again.
+- WHEN a token issue runs concurrently with a revocation, a narrowing, an account
+  or client deletion, or a sign-out THE SYSTEM SHALL NOT fail the account
+  deletion, the client deletion, the revocation or the sign-out because of a
+  deadlock.
 - WHEN a refresh token of a revoked pair is presented to
   `/api/auth/oauth2/token` THE SYSTEM SHALL answer `invalid_grant`. This holds
   even after the learner later grants a new consent to the same client.
+- WHILE any flag value THE SYSTEM SHALL store every `verification` row that is not
+  an authorization code exactly as before, whatever text the client put in it.
 - WHILE `ACADEMY_MCP_AUTH=on` THE SYSTEM SHALL route
   `/api/auth/oauth2/get-consent`, `/oauth2/get-consents`,
   `/oauth2/update-consent` and `/oauth2/delete-consent` to the existing
   blocked-path answer. The connections route is the single learner-facing
-  surface. The database rules above still hold for any path that is not
-  blocked.
+  surface. The database rules above still hold for any path that is not blocked.
+
+#### Known residual, not accepted by approving this proposal
+
+An authorize request, or a consent submission, that passed its consent check
+**before** a revocation still stores a code if the learner grants the same client
+a consent covering its scopes before that code is inserted. The code keeps the old
+request's PKCE challenge, redirect URI and session, which must still exist at
+exchange. It grants nothing that a fresh authorization under the new consent would
+not. The ledger cannot close this: nothing records which consent the request read.
+No time bound is claimed for it. It is an open G1b blocker that needs a separate,
+explicit owner decision before any real client is connected; approving this
+proposal does not decide it.
 
 ### Session deletion (G1b-B4)
 
@@ -232,6 +246,9 @@ empty while the flag is off.
   `/oauth2/revoke` and stays covered by the existing bearer suite, which must
   pass with the new triggers installed. Tests new in this task are numbered
   `R…` so they do not collide with #637 ids.
+- Removing old grant rows (garbage collection) is deferred while the flags are
+  off. It is needed before real use; age alone is not a safe rule, because a
+  refresh chain can live indefinitely (design.md "Platform impact").
 - There is no "account page" in the client today. The account surface is the
   `UserNav.vue` menu (sign-out, delete account). This proposal puts "Connected
   apps" there as a dialog. It adds no SPA route, so `server/spa.mjs` and its
@@ -249,7 +266,7 @@ empty while the flag is off.
   avoids the provider's rotation-replay path for revoked refresh rows, and it
   keeps no token hash after the learner disconnects. Flagged so the reviewer
   can confirm the deviation.
-- The insert guard rejects token issuance for a client whose consent is never
+- The guard rejects code and token issuance for a client whose consent is never
   stored (for example a client with `skipConsent`). The verifier already
   refuses such tokens, and no such client exists. Task 5 should refuse
   `skipConsent` when it creates clients.
@@ -264,3 +281,14 @@ authorize parameter let a code survive revocation); revocation deletes refresh
 rows first (revoke and sign-out deadlocked); the migration lock statement was
 wrong and now sets `lock_timeout`; the list query was invalid SQL; several tests
 could not fail. The accepted residual above is stated for the owner's decision.
+
+## Amendment 2 (2026-11-30, second independent review)
+
+The residual accepted in Amendment 1 was rejected: consent existence does not
+identify the grant, and the 600 s bound was not demonstrated. This amendment adds a
+grant ledger tied to `authorizationCodeId`, prototyped against provider 1.7.29: all
+40 held exchange and refresh cases against revoke, re-consent and narrowing issued
+nothing. It also removes the substring match on stored codes, replaces the
+migration's row cleanup with a fail-closed check, and makes the lock-order tests
+specific. The Amendment 1 text on the guard, the code sweep and the residual is
+superseded. One narrower residual remains, stated above as undecided.
