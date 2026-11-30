@@ -26,7 +26,7 @@ Delivery rules:
   `worker.py` `short_activities`. DoD: T3; `tests/test_proposal_digest_remote.py`
   unchanged and green; update `tests/test_worker_roles.py` if it pins the list.
 - [ ] 3. (depends on 2) In `workflows/dev_loop.py` add the patch marker,
-  constants, captured `approved_digest`, the gate, the three outcomes, the
+  constants, captured `approved_digest`, the gate, the four outcomes, the
   `dependency_state` query and the two best-effort comments (existing
   `post_issue_comment`, no directive text), per design.md section 3. Register a
   ready fake in `_fake_activities` and in every hand-built activity list that can
