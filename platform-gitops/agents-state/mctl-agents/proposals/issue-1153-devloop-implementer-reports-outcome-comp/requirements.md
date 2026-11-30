@@ -130,7 +130,7 @@ record has no `task_coverage` check, it leaves `scope:` unchanged, and its
 | Issue 3: mechanical fail-closed verifier | slice 1 (T2, T5, T6) |
 | Issue 4: `Refs` when partial; body lists remaining | slice 1 (T3, T7, T8) |
 | Issue 5: continuation plan | slice 1 records it as data (T3). Fresh approval (new revision or resume intent) deferred to S4; decide page deferred to S3 |
-| Replay #1572, one-file diff: partial, `Refs`, continuation lists 1, 3, 4, 5 | slice 1 (T3) |
+| Replay #1572, one-file diff: partial, `Refs`, continuation lists 1, 3, 4, 5, 6, T1-T6 (the issue names 1, 3, 4, 5) | slice 1 (T3) |
 | Same replay with a full diff yields `complete` | slice 1 (T4); see the honest-ledger variant there |
 | Missing or malformed ledger never `complete` | slice 1 (T6) |
 | Brief: bound to the approved digest | slice 1 (T6) |

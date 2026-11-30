@@ -75,7 +75,8 @@ new `_evaluate_scope`, `_scrub_closing_references`.
 - A checkbox line is `^\s*(?:[-*+]|\d+[.)])\s+\[[ xX~/-]?\](?!\()`.
 - An item is a column-0 `-`/`*`/`+` line with `[ ]`, `[x]` or `[X]`, then an id
   `[A-Za-z]{0,3}-?\d+(?:\.\d+)*[a-z]?`, optionally bold, followed by `.`, `:` or
-  ` (`. So `1.`, `T1.`, `R7d.`, `T-1.`, `**T1.**`, `T6 (existing).`.
+  ` (` (the punctuation may sit inside or outside the bold wrapper, so
+  `**T1**.` also matches). So `1.`, `T1.`, `R7d.`, `T-1.`, `**T1.**`, `T6 (existing).`.
 - Any other checkbox line: defect `unparsed_task_line` with line numbers.
   Duplicate id: `duplicate_task_id`. None: `no_items`. Over 256:
   `too_many_items`.
