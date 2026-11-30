@@ -34,7 +34,7 @@ Each test must fail when its guard is removed.
 - T7. `reported` (green; the record is the one the real writer produced in the T1
   run, and an unknown `schema` or a missing field is `record_mismatch`). The asset
   request sends `Accept: application/octet-stream` and the token is not forwarded
-  on redirect. Each red mutation: no release, release without asset, wrong uploader, moved tag SHA, missing agent, non-promoted agent, wrong environment, unrecognised tag name.
+  on redirect. Each red mutation: no release, release without asset, wrong uploader, moved tag SHA, missing agent, non-promoted agent, wrong environment, unrecognised tag name (`1.117.6-rc1` and a name without an `X.Y.Z` prefix are red; `1.0.0-rc1` below the floor is skipped).
 - T8. A record with `preexisting_unverified` is `row_unverified`, exit 1.
 - T9. Exit 2 `unobserved` for: first-page error, later-page error after good pages, non-list body, asset download error, malformed asset JSON, git failure, empty manifest list, malformed ack file, missing floor tag. A complete empty listing is `no_record`, exit 1. `unobserved` plus a red tag exits 2 and prints both.
 - T10. Ack with matching tag and SHA is `acknowledged`; wrong SHA or empty `reason`/`approved_by` is not. `pending` only for a bot-authored release under 60 minutes; red when older or human-authored. Floor comparison is numeric (`1.117.10` above floor `1.117.5`).

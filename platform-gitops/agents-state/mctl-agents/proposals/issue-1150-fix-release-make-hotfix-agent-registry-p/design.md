@@ -60,7 +60,9 @@ HTTP opener for tests.
   non-red verdicts are `reported`, `acknowledged` and `pending`. Only a completely read listing can establish absence.
 - Verdicts and exit codes as in R8-R12; exit 2 outranks exit 1. All verdicts
   are still printed. A name starting with a digit that is not `X.Y.Z` is
-  `unrecognised_tag` unless acknowledged.
+  `unrecognised_tag` unless acknowledged or its leading `X.Y.Z` prefix is
+  numerically lower than the floor (`1.0.0-rc1` is skipped, `1.117.5-hotfix` and
+  a name without such a prefix are not).
 - `.github/release/registry-ack.json`:
   `{"floor": "1.117.5", "acknowledged": [{"tag", "sha", "reason", "approved_by"}]}`,
   changed only by reviewed PR. Unknown keys, wrong types or duplicate tags make

@@ -51,7 +51,7 @@ Release workflow
 
 Publication check (`tools/check_registry_receipts.py`)
 
-- R8. THE SYSTEM SHALL check every `X.Y.Z` tag numerically greater than the reviewed floor in `.github/release/registry-ack.json`, and report one verdict per tag: `reported`, `acknowledged`, `pending`, `no_record`, `row_unverified`, `record_mismatch`, `unrecognised_tag` or `unobserved`.
+- R8. THE SYSTEM SHALL check every `X.Y.Z` tag numerically greater than the reviewed floor in `.github/release/registry-ack.json`, and every other tag whose name starts with a digit unless its leading `X.Y.Z` prefix is numerically lower than the floor (a name without such a prefix is always checked), and report one verdict per tag: `reported`, `acknowledged`, `pending`, `no_record`, `row_unverified`, `record_mismatch`, `unrecognised_tag` or `unobserved`.
 - R9. A tag SHALL be `reported` only if its release carries the asset, uploaded by `github-actions[bot]`, whose `tag`, `git_sha` (the tag's current commit), `environment` and agent set (the manifests in the tag's tree) all match, with every agent `row: created` and `state` either `promoted` or `refused_unbound` (a deliberate `UNBOUND_AGENTS` entry, printed as such).
 - R10. IF a complete release listing shows no release or no asset for the tag THEN the verdict SHALL be `no_record`. A GitHub Release alone SHALL NOT count as evidence. The one exception: a release authored by `mctl-agents[bot]`, published less than 60 minutes ago, without the asset is `pending`.
 - R11. WHEN a reviewed ack entry matches both the tag and its current commit SHA and has a non-empty `reason` and `approved_by`, THE SYSTEM SHALL report `acknowledged`. Acknowledgement SHALL change nothing in the registry.
