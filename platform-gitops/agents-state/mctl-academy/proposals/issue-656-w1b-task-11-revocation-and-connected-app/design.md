@@ -55,13 +55,13 @@ Read from the published tarball (`npm pack @better-auth/oauth-provider@1.7.29`, 
 
 | Path | Today | After this proposal |
 |---|---|---|
-| New `DELETE /api/account/connections/:clientId` | does not exist | transaction: delete consent; the trigger deletes the pair's tokens and codes; orphan sweep |
+| New `DELETE /api/account/connections/:clientId` | does not exist | transaction: delete consent; the trigger deletes the pair's grants, codes and tokens; orphan sweep |
 | Provider `POST /oauth2/delete-consent` | deletes consent; refresh still honoured (B3) | blocked while the flag is on; the trigger would cover it anyway |
 | Provider `POST /oauth2/update-consent` (narrowing) | narrows consent; tokens survive | blocked; the trigger covers any narrowing |
 | Authorize or `/oauth2/consent` re-consent with fewer scopes | updates `scopes`; tokens survive | the update trigger deletes the old pair's tokens |
-| `DELETE FROM "user"` (account deletion) cascade | consent and tokens cascade; pending codes remain (the exchange fails "missing user") | the trigger also deletes the pair's pending codes |
-| `oauthClient` deletion (operator only; HTTP blocked) cascade | consent and tokens cascade | the trigger also deletes pending codes |
-| Direct SQL `DELETE FROM "oauthConsent"` | tokens survive (B3) | the trigger deletes tokens and codes |
+| `DELETE FROM "user"` (account deletion) cascade | consent and tokens cascade; pending codes remain (the exchange fails "missing user") | the grant rows cascade and their trigger deletes the codes |
+| `oauthClient` deletion (operator only; HTTP blocked) cascade | consent and tokens cascade | the grant rows cascade and their trigger deletes the codes |
+| Direct SQL `DELETE FROM "oauthConsent"` | tokens survive (B3) | the trigger deletes grants, codes and tokens |
 
 ### Client
 
@@ -94,120 +94,226 @@ Read from the published tarball (`npm pack @better-auth/oauth-provider@1.7.29`, 
 
 ### 1. Migration `migrations/1755300000000_oauth-revocation.mjs`
 
-The rules live in the database because that is the only layer every path goes through: the provider, cascades, direct SQL and this route. Application code cannot cover a cascade or a direct `DELETE`.
+The rules live in the database because that is the only layer every path goes
+through: the provider, cascades, direct SQL and this route.
 
-**a. Safe JSON helper.**
-`academy_try_jsonb(text) RETURNS jsonb` is `LANGUAGE plpgsql IMMUTABLE`. It
-returns `$1::jsonb` and returns NULL on any exception, so a scan of
-`verification` never raises and account deletion cannot fail on a bad row.
+**The grant fence.** `authorizationCodeId` on every access and refresh row equals
+`verification.identifier` of the code (base64url SHA-256 of the code) and survives
+every rotation (observed across exchange, four rotations, a refresh after sign-out
+and a narrowed-scope refresh; no row had NULL). A ledger row per code is therefore
+a grant generation: revocation deletes it, and nothing can be inserted for it
+again, whatever consent exists later.
 
-**b. Pair revocation function.**
-`academy_oauth_revoke_pair(p_user text, p_client text) RETURNS void` is
-`LANGUAGE plpgsql`, `SECURITY INVOKER`, `SET search_path = public, pg_temp`. In
-this order it runs:
+**Lock order:** user, client, consent, ledger, refresh rows, access rows, code row.
 
-```sql
-DELETE FROM "oauthRefreshToken" WHERE "userId" = p_user AND "clientId" = p_client;
-DELETE FROM "oauthAccessToken"  WHERE "userId" = p_user AND "clientId" = p_client;
-DELETE FROM "verification"
- WHERE "expiresAt" > now() - interval '1 day'   -- bounds the scan; expired codes are dead anyway
-   AND strpos(value, '"type":"authorization_code"') > 0
-   AND CASE WHEN academy_try_jsonb(value) IS NOT NULL THEN
-             academy_try_jsonb(value) ->> 'userId' = p_user
-             AND academy_try_jsonb(value) -> 'query' ->> 'client_id' = p_client
-           ELSE
-             strpos(value, '"userId":' || to_json(p_user)::text) > 0
-             AND strpos(value, '"client_id":' || to_json(p_client)::text) > 0
-           END;
-```
-
-- Refresh rows go first (their access rows cascade), then the remaining access
-  rows. A session delete updates refresh rows and then cascades access rows; the
-  opposite order here deadlocked revoke against sign-out in review.
-- `jsonb` rejects `\u0000`. The provider stores the whole authorize query
-  (`.passthrough()`), so a client can make its own code unparsable. Such a row is
-  matched on the exact `JSON.stringify` text instead, so it cannot survive. The
-  text match can over-match only an unparsable row that deliberately embeds
-  another user's id, and deleting such a code fails closed. For parsable rows the
-  match is on the exact members. Review verified this selection against codes
-  issued by the real provider, including two unparsable ones.
-- `REVOKE ALL ON FUNCTION ... FROM public` keeps `academy_readonly` from calling it.
-
-**c. Consent triggers.**
-
-- `academy_oauth_consent_deleted()` is an `AFTER DELETE ON "oauthConsent" FOR EACH ROW` trigger. When `OLD."userId"` is not NULL it calls `academy_oauth_revoke_pair(OLD."userId", OLD."clientId")`.
-- `academy_oauth_consent_narrowed()` is an `AFTER UPDATE ON "oauthConsent" FOR EACH ROW` trigger. It calls the same function for the OLD pair when any of these holds:
-  - `NEW."userId" IS DISTINCT FROM OLD."userId"`;
-  - `NEW."clientId" IS DISTINCT FROM OLD."clientId"`;
-  - `NOT (NEW.scopes @> OLD.scopes)`.
-
-  Widening a consent keeps the tokens.
-- Both run inside the transaction of the statement that fired them, so a failure rolls the consent change back as well.
-
-**d. Insert guard against races.**
-`academy_oauth_token_requires_consent()` is a `BEFORE INSERT ON "oauthAccessToken"`
-trigger, and also on `"oauthRefreshToken"`, `FOR EACH ROW WHEN (NEW."userId" IS
-NOT NULL)`. It runs:
+`up`, inside the migration transaction. This SQL was prototyped against provider
+1.7.29 on PostgreSQL 17 by a non-superuser owner, and applies, reverts and
+re-applies on a migrated database:
 
 ```sql
-PERFORM 1 FROM "user" WHERE id = NEW."userId" FOR KEY SHARE;
-PERFORM 1 FROM "oauthConsent"
- WHERE "userId" = NEW."userId" AND "clientId" = NEW."clientId"
-   AND scopes @> NEW.scopes
- FOR SHARE;
-IF NOT FOUND THEN
-  RAISE EXCEPTION 'oauth grant revoked' USING ERRCODE = 'P0001';
-END IF;
-```
+SET LOCAL lock_timeout = '5s';
 
-- The user row is locked first. Account deletion locks the user and then the
-  consent; without this line the guard locked them in the opposite order (the FK
-  check) and `DELETE /api/account` failed with `40P01` in review.
-- `scopes @> NEW.scopes` stops an in-flight refresh from restoring scopes that a
-  narrowing removed. Under READ COMMITTED a waiter re-checks the new row version.
+LOCK TABLE "oauthConsent", "oauthRefreshToken", "oauthAccessToken" IN SHARE ROW EXCLUSIVE MODE;
+DO $do$ BEGIN
+  IF EXISTS (SELECT 1 FROM "oauthConsent") OR EXISTS (SELECT 1 FROM "oauthRefreshToken")
+     OR EXISTS (SELECT 1 FROM "oauthAccessToken") THEN
+    RAISE EXCEPTION 'oauth-revocation: OAuth rows exist; refusing to migrate';
+  END IF;
+END $do$;
 
-Serialization argument, under the default READ COMMITTED:
+CREATE TABLE academy_oauth_grant (
+  code_id     text PRIMARY KEY,
+  "userId"    text NOT NULL REFERENCES "user" (id) ON DELETE CASCADE,
+  "clientId"  text NOT NULL REFERENCES "oauthClient" ("clientId") ON DELETE CASCADE,
+  "createdAt" timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX academy_oauth_grant_pair_idx ON academy_oauth_grant ("userId", "clientId");
+CREATE INDEX academy_oauth_grant_client_idx ON academy_oauth_grant ("clientId");
 
-- The revocation's `DELETE` on the consent row takes a row lock. An inserter's `FOR SHARE` on the same row waits for it. When the revocation commits, the inserter re-checks, finds the row gone, and raises.
-- If the inserter locks first, the revocation's `DELETE` waits until the insert commits. The trigger's token `DELETE`s then run with a fresh snapshot (each PL/pgSQL statement in a volatile function takes one) and see the new row.
-- Either order leaves no token without a covering consent. The one window that
-  remains needs a new consent from the same learner (requirements.md, "Accepted
-  residual"): the guard sees that a consent exists, not that this particular
-  grant was never revoked.
-- This covers both in-flight cases in the issue:
-  - **Code exchange.** If the code is deleted before `consumeVerificationValue`, the result is `invalid_grant`. If the code is consumed first, the token insert raises.
-  - **Refresh.** If the old row is deleted first, the result is `invalid_grant` ("session not found"). If the rotation is already past the lookup, the new rows' insert raises.
+-- Lock order: user, client, consent. Raises unless a consent covers p_scopes.
+CREATE FUNCTION academy_oauth_lock_consent(p_user text, p_client text, p_scopes jsonb)
+RETURNS void LANGUAGE plpgsql SET search_path = public, pg_temp AS $f$
+BEGIN
+  PERFORM 1 FROM "user" WHERE id = p_user FOR KEY SHARE;
+  PERFORM 1 FROM "oauthClient" WHERE "clientId" = p_client FOR KEY SHARE;
+  PERFORM 1 FROM "oauthConsent"
+   WHERE "userId" = p_user AND "clientId" = p_client AND scopes @> p_scopes
+   FOR SHARE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'oauth grant revoked' USING ERRCODE = 'P0001';
+  END IF;
+END $f$;
 
-In both cases the provider's token endpoint answers `500 {}` or `invalid_grant`, never a token. A client that retries then gets `invalid_grant`. The issue asks that a failure be an error, and this is one.
+CREATE FUNCTION academy_oauth_register_code()
+RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $f$
+DECLARE v jsonb; u text; c text; s text;
+BEGIN
+  BEGIN
+    v := NEW.value::jsonb;
+    u := v ->> 'userId';
+    c := v -> 'query' ->> 'client_id';
+    s := v -> 'query' ->> 'scope';
+  EXCEPTION WHEN data_exception OR program_limit_exceeded THEN
+    -- replaces the parser error, whose CONTEXT quotes the value
+    RAISE EXCEPTION 'oauth authorization code rejected: unreadable value' USING ERRCODE = 'P0001';
+  END;
+  IF u IS NULL OR c IS NULL OR s IS NULL THEN
+    RAISE EXCEPTION 'oauth authorization code rejected: incomplete value' USING ERRCODE = 'P0001';
+  END IF;
+  PERFORM academy_oauth_lock_consent(u, c, to_jsonb(array_remove(string_to_array(s, ' '), '')));
+  INSERT INTO academy_oauth_grant (code_id, "userId", "clientId") VALUES (NEW.identifier, u, c);
+  RETURN NEW;
+END $f$;
 
-**e. B4: access tokens die with their session.**
+CREATE TRIGGER academy_oauth_register_code BEFORE INSERT ON "verification" FOR EACH ROW
+WHEN (NEW.identifier ~ '^[A-Za-z0-9_-]{43}$'
+      AND starts_with(NEW.value, '{"type":"authorization_code",'))
+EXECUTE FUNCTION academy_oauth_register_code();
 
-```sql
-ALTER TABLE "oauthAccessToken" DROP CONSTRAINT <the sessionId FK>;
+CREATE FUNCTION academy_oauth_token_requires_grant()
+RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $f$
+BEGIN
+  PERFORM academy_oauth_lock_consent(NEW."userId", NEW."clientId", NEW.scopes);
+  PERFORM 1 FROM academy_oauth_grant
+   WHERE code_id = NEW."authorizationCodeId" AND "userId" = NEW."userId" AND "clientId" = NEW."clientId"
+   FOR SHARE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'oauth grant revoked' USING ERRCODE = 'P0001';
+  END IF;
+  RETURN NEW;
+END $f$;
+
+CREATE TRIGGER academy_oauth_requires_grant BEFORE INSERT ON "oauthAccessToken" FOR EACH ROW
+WHEN (NEW."userId" IS NOT NULL) EXECUTE FUNCTION academy_oauth_token_requires_grant();
+CREATE TRIGGER academy_oauth_requires_grant BEFORE INSERT ON "oauthRefreshToken" FOR EACH ROW
+WHEN (NEW."userId" IS NOT NULL) EXECUTE FUNCTION academy_oauth_token_requires_grant();
+
+-- A code never outlives its ledger row, on every deletion path.
+CREATE FUNCTION academy_oauth_grant_deleted()
+RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $f$
+BEGIN
+  DELETE FROM "verification" WHERE identifier = OLD.code_id;
+  RETURN NULL;
+END $f$;
+CREATE TRIGGER academy_oauth_grant_deleted AFTER DELETE ON academy_oauth_grant
+FOR EACH ROW EXECUTE FUNCTION academy_oauth_grant_deleted();
+
+CREATE FUNCTION academy_oauth_revoke_pair(p_user text, p_client text)
+RETURNS void LANGUAGE plpgsql SET search_path = public, pg_temp AS $f$
+BEGIN
+  DELETE FROM academy_oauth_grant WHERE "userId" = p_user AND "clientId" = p_client;
+  DELETE FROM "oauthRefreshToken" WHERE "userId" = p_user AND "clientId" = p_client;
+  DELETE FROM "oauthAccessToken"  WHERE "userId" = p_user AND "clientId" = p_client;
+END $f$;
+
+CREATE FUNCTION academy_oauth_consent_deleted()
+RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $f$
+BEGIN
+  IF OLD."userId" IS NOT NULL THEN
+    PERFORM academy_oauth_revoke_pair(OLD."userId", OLD."clientId");
+  END IF;
+  RETURN NULL;
+END $f$;
+CREATE TRIGGER academy_oauth_consent_deleted AFTER DELETE ON "oauthConsent"
+FOR EACH ROW EXECUTE FUNCTION academy_oauth_consent_deleted();
+
+CREATE FUNCTION academy_oauth_consent_narrowed()
+RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $f$
+BEGIN
+  IF NEW."userId" IS DISTINCT FROM OLD."userId" OR NEW."clientId" IS DISTINCT FROM OLD."clientId"
+     OR NOT (NEW.scopes @> OLD.scopes) THEN
+    PERFORM academy_oauth_revoke_pair(OLD."userId", OLD."clientId");
+  END IF;
+  RETURN NULL;
+END $f$;
+CREATE TRIGGER academy_oauth_consent_narrowed AFTER UPDATE ON "oauthConsent"
+FOR EACH ROW EXECUTE FUNCTION academy_oauth_consent_narrowed();
+
+-- Parent deletions take the consent locks before any cascade touches a token.
+CREATE FUNCTION academy_oauth_lock_consents_of_user()
+RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $f$
+BEGIN
+  PERFORM 1 FROM "oauthConsent" WHERE "userId" = OLD.id ORDER BY id FOR UPDATE;
+  RETURN OLD;
+END $f$;
+CREATE TRIGGER academy_oauth_lock_consents BEFORE DELETE ON "user"
+FOR EACH ROW EXECUTE FUNCTION academy_oauth_lock_consents_of_user();
+
+CREATE FUNCTION academy_oauth_lock_consents_of_client()
+RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $f$
+BEGIN
+  PERFORM 1 FROM "oauthConsent" WHERE "clientId" = OLD."clientId" ORDER BY id FOR UPDATE;
+  RETURN OLD;
+END $f$;
+CREATE TRIGGER academy_oauth_lock_consents BEFORE DELETE ON "oauthClient"
+FOR EACH ROW EXECUTE FUNCTION academy_oauth_lock_consents_of_client();
+
+ALTER TABLE "oauthAccessToken" DROP CONSTRAINT "oauthAccessToken_sessionId_fkey";
 ALTER TABLE "oauthAccessToken" ADD CONSTRAINT "oauthAccessToken_sessionId_fkey"
-  FOREIGN KEY ("sessionId") REFERENCES "session"("id") ON DELETE CASCADE;
+  FOREIGN KEY ("sessionId") REFERENCES "session" ("id") ON DELETE CASCADE;
+
+REVOKE ALL ON academy_oauth_grant FROM public, academy_readonly;
+REVOKE ALL ON FUNCTION
+  academy_oauth_lock_consent(text, text, jsonb), academy_oauth_register_code(),
+  academy_oauth_token_requires_grant(), academy_oauth_grant_deleted(),
+  academy_oauth_revoke_pair(text, text), academy_oauth_consent_deleted(),
+  academy_oauth_consent_narrowed(), academy_oauth_lock_consents_of_user(),
+  academy_oauth_lock_consents_of_client()
+FROM public;
 ```
 
-- The implementer reads the generated constraint name from `pg_constraint` in the migration and does not assume it.
-- `oauthRefreshToken.sessionId` stays SET NULL: `offline_access` survives session end (owner decision 2026-11-29).
-- What follows from this:
-  - Sign-out and any session deletion delete the session-bound access rows in the same statement.
-  - The provider's `session.delete.after` update then matches 0 rows, which is harmless. Its `before` read is unchanged.
-  - Access tokens minted by a refresh while the session lived inherit that `sessionId`, so they are deleted too.
-  - The refresh token survives. Its next use mints an access token with `sessionId` NULL, because `findActiveSessionId` returns undefined.
-- A NULL `sessionId` on an access token now means only one thing: "issued after its session had ended". A deleted session can no longer produce one. This is how the two cases are told apart, and `bearer.mjs` needs no change.
+`down()` (the schema dump is identical to the pre-migration one):
 
-**f. Existing rows.**
+```sql
+SET LOCAL lock_timeout = '5s';
+DROP TRIGGER academy_oauth_register_code ON "verification";
+DROP TRIGGER academy_oauth_requires_grant ON "oauthAccessToken";
+DROP TRIGGER academy_oauth_requires_grant ON "oauthRefreshToken";
+DROP TRIGGER academy_oauth_consent_deleted ON "oauthConsent";
+DROP TRIGGER academy_oauth_consent_narrowed ON "oauthConsent";
+DROP TRIGGER academy_oauth_lock_consents ON "user";
+DROP TRIGGER academy_oauth_lock_consents ON "oauthClient";
+DROP TABLE academy_oauth_grant;
+DROP FUNCTION academy_oauth_lock_consent(text, text, jsonb), academy_oauth_register_code(),
+  academy_oauth_token_requires_grant(), academy_oauth_grant_deleted(),
+  academy_oauth_revoke_pair(text, text), academy_oauth_consent_deleted(), academy_oauth_consent_narrowed(),
+  academy_oauth_lock_consents_of_user(), academy_oauth_lock_consents_of_client();
+ALTER TABLE "oauthAccessToken" DROP CONSTRAINT "oauthAccessToken_sessionId_fkey";
+ALTER TABLE "oauthAccessToken" ADD CONSTRAINT "oauthAccessToken_sessionId_fkey"
+  FOREIGN KEY ("sessionId") REFERENCES "session" ("id") ON DELETE SET NULL;
+```
 
-- One statement deletes access-token rows whose `sessionId` is already NULL **and** whose `refreshId` is NULL: `DELETE FROM "oauthAccessToken" WHERE "sessionId" IS NULL AND "refreshId" IS NULL`. Such a row can only be a code-issued token whose session was deleted before this migration.
-- Rows with a `refreshId` are kept by that statement. Their client can refresh.
-- A second step deletes access and refresh rows with a `userId` that no consent of
-  the pair covers with all their scopes, which the new guard would not allow to be
-  stored.
-- No consent or `verification` row is touched. The expected production count is
-  zero in every table.
+Notes:
 
-**g. `down()`** drops every trigger and function the migration created, and restores the `sessionId` FK to SET NULL. It does not recreate deleted rows (none are expected).
+- **Which rows are codes** is decided in the trigger's `WHEN`: a 43-character
+  base64url identifier **and** a value starting with `{"type":"authorization_code",`.
+  The identifier test is essential: a client controls the start of sign-in state
+  JSON through `additionalData`, and state identifiers are also 43 characters,
+  excluded only by their `:`. A row the trigger misses gets no ledger row, so it
+  can never yield a token (a hand-reordered code was accepted by the provider and
+  got no token).
+- **No parsing in revocation.** Codes are deleted by identifier through the ledger's
+  `AFTER DELETE` trigger, on every deletion path. No substring matching exists, so
+  one learner's revocation cannot touch another learner's code.
+- **Unreadable code values** (for example `%00` in `state` or an extra parameter)
+  are rejected at issuance: the authorize request answers `500 {}` and stores no
+  code. Through the consent submission it also answers 500 but the consent row
+  stays; it opens no grant and the learner can disconnect it.
+- **Parent deletions lock consents first** (`BEFORE DELETE` on `"user"` and
+  `"oauthClient"`). Without it, narrowing or consent deletion against account
+  deletion ended in `40P01`.
+- The route needs no extra locks of its own.
+- **`ON DELETE CASCADE` on `oauthAccessToken.sessionId`** (B4). Sign-out and any
+  session deletion delete the session-bound access rows. `oauthRefreshToken.sessionId`
+  stays SET NULL: `offline_access` survives session end (owner decision 2026-11-29).
+  A NULL `sessionId` on an access row then means only "issued after its session had
+  ended".
+- **Fail-closed on existing rows.** The migration locks the three OAuth tables and
+  raises if any consent, refresh or access row exists. Rows written before it carry
+  no grant row, and an older NULL `sessionId` cannot be told apart from a
+  legitimate one, so nothing is cleaned up or backfilled: production is expected to
+  be empty, and anything else needs a person. An abort leaves the migration
+  unrecorded and the FK unchanged.
 
 ### 2. Route `server/routes/account-connections.mjs`
 
@@ -275,6 +381,11 @@ Tests are listed in tasks.md. The new server tests use `createThrowawayDb()` and
 
 ## Alternatives
 
+- **Consent existence and scope as the only fence (Amendment 1).** Dropped: it
+  does not identify the grant, so old in-flight work succeeds after a revoke and a
+  new consent.
+- **Matching unreadable code values by substring.** Dropped: it can delete another
+  learner's code.
 - **Revoke in application code only: the route deletes consent and tokens, with no triggers.** Dropped:
   - It does not cover the provider's `delete-consent`, cascades or direct SQL. The issue requires "any path".
   - It cannot close the race with an in-flight refresh or code exchange, because the provider's rotation is not transactional (its own TODO). A token minted just after the revoke would survive and come back with a later consent.
@@ -296,27 +407,32 @@ Tests are listed in tasks.md. The new server tests use `createThrowawayDb()` and
 
 ### Migration in production with the flags off
 
-`1755300000000_oauth-revocation.mjs` runs at the first boot of the release, through `initDb()`, as every file in `migrations/` does.
+`1755300000000_oauth-revocation.mjs` runs at the first boot of the release, through
+`initDb()`.
 
-- **What it creates.** It creates the functions and triggers of 1a-1d. It replaces one FK on `oauthAccessToken`.
-- **Locks.**
-  - Dropping and re-adding the foreign key takes `ACCESS EXCLUSIVE` on `session`
-    and on `oauthAccessToken` (observed in `pg_locks`). While the migration holds
-    or waits for it, session reads queue too, so every authenticated request of
-    the old pod can stall.
-  - The migration therefore starts with `SET LOCAL lock_timeout = '5s'`. A
-    timeout fails the boot of the new pod, which the restart retries; the old pod
-    keeps serving.
-  - The validation scan runs over `oauthAccessToken`, expected empty.
-  - `CREATE TRIGGER` takes `SHARE ROW EXCLUSIVE` on the empty OAuth tables.
-- **Existing rows.**
-  - Access tokens with both `sessionId` and `refreshId` NULL are deleted. Such a token outlived a deleted session, and 0 rows are expected.
-  - Token rows that no consent covers with all their scopes are deleted too (1f),
-    0 expected. Nothing else is changed.
-- **Runtime cost with the flag off.**
-  - The consent triggers fire only when `oauthConsent` changes, which never happens with the flag off.
-  - Account deletion fires the consent trigger once per consent row, and there are 0 such rows with the flag off.
-  - The `verification` scan inside the function runs only from the trigger or the route.
+- **Release preflight (mandatory, before a separately authorized release).** Read
+  only, counts only: `oauthConsent`, `oauthRefreshToken` and `oauthAccessToken`
+  must each hold zero rows on the target database. Anything else stops the release.
+- **What it creates.** One table, the functions and triggers above, and one changed
+  FK. **One trigger is on `verification`, which every sign-in writes, with the flags
+  off too.** Its `WHEN` clause keeps non-code rows out of plpgsql; tested with plain
+  sign-in and with forged `additionalData`.
+- **Locks.** Replacing the foreign key takes `ACCESS EXCLUSIVE` on `session` and
+  `oauthAccessToken`, so session reads queue while it holds or waits. `SET LOCAL
+  lock_timeout = '5s'` bounds each **lock wait**, not the migration's total
+  duration. With a held read on `session` the migration failed after about 5.3 s and
+  a new read waited about 5 s behind it. A failed boot is retried by restart while
+  the old pod keeps serving.
+- **Account and client deletion** gain the consent-locking trigger and the ledger
+  cascade. With the flags off both find no rows.
+- **Ledger growth.** One row per issued code, none with the flags off. Before real
+  use a cleanup is needed; the rule that passed removes a row older than one day with
+  no live refresh row, access row or code naming it. It is not part of this task.
+- **Provider coupling.** The fence relies on the plain verification identifier and on
+  `type` being the first member of the stored code. A format change stops all
+  issuance (fails closed), which the full-flow tests catch.
+- **Not guarded:** direct SQL `UPDATE` of token or ledger rows.
+- `skipConsent` clients can no longer obtain a code.
 
 ### Routes and UI with the flags off
 
@@ -328,15 +444,16 @@ Tests are listed in tasks.md. The new server tests use `createThrowawayDb()` and
 ### Account deletion
 
 - It is still one `DELETE FROM "user"`.
-- Cascades now also fire the consent trigger, which deletes the pair's tokens. They are already cascading. It also deletes pending codes, which the cascade did not do before.
-- The JSON helper cannot raise. T9 proves this with a non-JSON `verification.value`
-  with a future `expiresAt` present.
+- Consents are locked first, then the cascades run. The consent trigger and the
+  grant cascade delete the learner's tokens and pending codes, the latter by
+  identifier. No `verification` value is parsed, so an unrelated non-JSON row
+  cannot make deletion fail (T9).
 
 ### Backward compatibility
 
 - With the flag on, the provider's consent endpoints become blocked. They have no caller.
-- Token issuance now requires a consent row. Every real flow creates one first, and the verifier already required it.
-- Test fixtures that insert tokens without a consent must seed one. These are `tests/oauth-migration.test.mjs` T3-T5 and any bearer seeds.
+- Code and token issuance now require a covering consent and a grant row. Every real flow creates the consent first.
+- Synthetic fixtures need a consent, a grant row and `authorizationCodeId`; `skipConsent` clients stop working (tasks.md task 1).
 
 ### Resources
 
@@ -344,15 +461,17 @@ There is no new dependency, no new process, and memory is unchanged. Each revoke
 
 ### Risks and mitigations
 
-- **Deadlock.** The lock order is user, then consent, then refresh rows, then
-  access rows. R22 holds a token issue and runs account deletion, revoke and
-  sign-out against it. The route also retries a deadlock or serialization failure
-  once.
-- **Provider upgrade changes how codes are stored.** If a later version changes the `verification.value` format, the code sweep would match nothing. The guard is R12c (a pending code is unusable after revoke), which fails on such an upgrade. The insert guard also still blocks token creation without consent.
+- **Deadlock.** The lock order above held in 2320 forced interleavings of ordered
+  operation pairs in SQL, with no deadlock and no broken invariant (every token has
+  a grant row, every grant row a consent, every code a grant row), and in 200
+  account deletions raced through the app. R22 pins the cases that fail when a part
+  is removed. The route also retries a deadlock or serialization failure once.
 - **A mistaken trigger blocks issuance for a valid grant.** The synthetic full flow (code exchange, refresh, rotation) must pass with the triggers installed. User-isolation tests cover a second learner and a second client.
 
 ### Rollback
 
-- **Image rollback to 0.1.106.** This is safe with the migration applied. 0.1.106 with the flag off never writes the OAuth tables, so the triggers and the CASCADE are inert. Its `initDb()` logs "No migrations to run!", the behaviour verified for #647.
-- **Down migration.** It is optional. It drops the triggers and functions and restores SET NULL.
-- **Deleted rows.** Rows deleted by step 1f or by revocations are not restored. They are revocations by intent.
+- **Re-applying after `down`** aborts if token rows exist by then.
+- **Image rollback to 0.1.106.** This is safe with the migration applied. 0.1.106 with the flag off never writes the OAuth tables, so the OAuth triggers and the CASCADE are inert; the `verification` trigger still runs and ignores non-code rows. Its `initDb()` logs "No migrations to run!", the behaviour verified for #647.
+- **Down migration.** It is optional. It drops the triggers, functions and the
+  grant table and restores SET NULL.
+- **Deleted rows.** Rows deleted by revocations are not restored. They are revocations by intent.
