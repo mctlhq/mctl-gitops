@@ -100,7 +100,9 @@ prerequisites:
   references after the phrase up to `.` or `;` followed by space or end; if that
   part has none (as after "e.g. "), take them from the rest of the unit.
   References: `#N` (own repo), `repo#N` (`mctlhq/repo`), `owner/repo#N`, GitHub
-  issue or pull URLs. The own issue (`issue-<N>-` in the slug) is ignored. An
+  issue or pull URLs. The own issue (`issue-<N>-` in the slug, matched only in the proposal's own
+  repository, including bare `#<N>`) is ignored; the same number in another
+  repository is not. An
   undeclared one gives `invalid`, `undeclared-gate`, naming it.
 - `evaluate_pr(status_code, payload) -> satisfied | unmet | unknown`, rules as
   in requirements.md. One function for activity and pod.
@@ -137,8 +139,14 @@ A failed content or status read raises. Timeout 2 minutes,
 
 `DEPENDENCY_GATE_PATCH = "dependency-gate"`. Canonical loops capture
 `approved_digest = self._approval_digest` immediately before each
-`_delegated_approve` call (legacy: empty). The block sits after the existing
-post-flip resume gate and before `_gates_passed = True`:
+`_delegated_approve` call (non-canonical: empty). The block sits after the existing
+post-flip resume gate and before `_gates_passed = True`.
+
+`atomic_approve` in the guard below is not the canonical flag (`self._canonical`):
+canonical and non-canonical loops both run the gate. It is False only when
+replaying histories recorded before the `atomic-approve` patch, whose command
+order must not change. Such a loop, if one still runs, keeps today's path, and the
+pod refuses an unready proposal with exit 45, never as success.
 
 ```
 if atomic_approve and slug and workflow.patched(DEPENDENCY_GATE_PATCH):

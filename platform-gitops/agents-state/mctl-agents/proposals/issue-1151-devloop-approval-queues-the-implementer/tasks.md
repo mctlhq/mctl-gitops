@@ -72,7 +72,8 @@ Each entry: assertions; mutation that must turn it red.
 - T2 gate lines: the #1446 sentence without a block, also wrapped over two lines
   and in a blockquote, is `undeclared-gate`, as are "do **not** start until #12"
   and "do not start until e.g. #12"; declared PR passes; fenced, inline-code and
-  own-issue references are ignored. Mutations: remove the gate-line check from
+  own-issue references are ignored, while the same issue number in another
+  repository is `undeclared-gate`. Mutations: remove the gate-line check from
   `assess`; stop the reference search at the first terminator.
 - T3 real activity over mocked HTTP: 403, 404, 500, timeout, non-JSON, missing
   SHA give `unknown`; open, closed, non-default base give `unmet`; wrong status,
