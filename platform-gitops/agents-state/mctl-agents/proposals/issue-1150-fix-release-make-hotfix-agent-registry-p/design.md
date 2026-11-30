@@ -1,264 +1,154 @@
 # Design: issue-1150-fix-release-make-hotfix-agent-registry-p
 
+## Basis and dependencies
+
+- mctl-agents `cbecc0678ff55f86e5baf3c9846967cebcdb2e49`. mctl-api `bd3dd7ea0a235097cec8bcb7e6932abfa9a3b80c` (local checkout, read only; the deployed version was not checked).
+- Contracts: ADR 007 (definition, version, release) is the one extended: publish and promote stay as they are. ADR 025 (review receipts) is unrelated; "publication record" here is not an ADR 025 receipt. ADR 006, 010, 011-*, 021, `orchestrator/implementation_completion.py`, the WorkItem/Execution lifecycle and the review gates: no change. DevLoop replay safety (#1007, patch markers): no workflow code is touched.
+- Siblings #1151 and #1153: code dependency none; shared files none; `.status.yaml` and result fields none; workflow patch points none. Recommended serial order is #1154, #1153 slice 1, #1151 slice 1, this slice; this slice is code-independent and may move earlier. Their runtime changes still reach agent runs only through an image rollout and a registry publication/promotion.
+
+| In flight | Coordination rule |
+|---|---|
+| mctl-agents#990 (open; edits `tools/publish_agent_release.py`, `release-please.yml`, `tests/test_promotion_requires_binding.py`) | Same files: whichever lands second rebases. An agent it adds to `UNBOUND_AGENTS` is recorded as `refused_unbound` (R9). |
+| #992 (draft; `dev_loop.py`, replay fixtures), #1027 (draft; `run_implementer.py`) | no overlap |
+| #1154 (accepted, implementer running at amendment time) | no overlap; re-read shared files on current main |
+| #986 | its PR is #990, rule above |
+| #905 (ADR 025), #1135 (merged, unreleased) | no file overlap expected; not read |
+| #997, #994, #679, #156, #1132 | not read |
+| mctlhq/.github#421, #424, #437 | not read; no new epic |
+
 ## Current state
 
-Three things are deployed separately and can drift apart:
+- `release-please.yml`: `binding-gate` checks bindings; the `release-please` job feeds `.github/release/hold.json` (via `check_hold.py`) into `skip-github-release`. Every shipping step, including "Refresh agent registry", needs `release_created == 'true'`. That step exchanges OIDC for Vault role `mctl-agents-release` and runs the publisher **from the checkout of the tag**.
+- `tools/publish_agent_release.py` reads manifests and prompts from the tag, gates promotion on the gitops binding, POSTs a version without `image_digest`, treats 409 as success without comparing the row, POSTs the promotion without `reason`, and never reads back.
+- The publisher principal is POST-only: `registryPublisherRouteAllowed` rejects every other method, and its comment states it "has no read access to the registry at all" (mctl-api `internal/api/handlers_agent_registry_publisher.go:36-53,77`). `ListAgentVersions` and `ResolveAgentRelease` also require an admin (`handlers_agent_registry.go:191,270`). So 409 comparison, expected-current and resolve read-back are impossible today; adding them would turn every release red.
+- `PromoteRelease` to the already active version is a no-op that writes no promotion row (`internal/agentregistry/store.go`), so a `reason` is stored only when the active version changes.
+- Why 1.117.5 skipped the registry: it was cut by hand under the HOLD, so `release_created` was never true for it; the image was deployed through mctl-gitops directly; nothing else calls the publisher.
+- Observed with read-only GitHub calls on 2026-11-30: tags 1.117.1 to 1.117.5 are not ancestors of main; the releases inspected (1.117.1, 1.117.4, 1.117.5) exist, are authored by a human and have no assets; the release-please release 1.117.0 is authored by `mctl-agents[bot]`; releases are not immutable; there is no 1.118.0 release. So **the existence of a GitHub Release is no evidence of registry publication**.
+- Registry rows and live resolve values were not observed.
 
-1. **The deployed image.** mctl-gitops `release-deploy.yaml` bumps `agent_image` in
-   every `argo-workflows/cluster-templates/cwft-mctl-agents-*.yaml`. The three worker
-   `values.yaml` files are moved by reviewed two-commit PRs (prepull, then
-   tag+digest), and `release-gates.yaml` group `mctl-agents-workers` refuses
-   automated bumps.
-2. **The published registry version.** This is an immutable row created by
-   `POST /api/v1/agents/{agent}/versions`.
-3. **The active binding (v1 release).** This is set by
-   `POST /api/v1/agents/{agent}/releases` and read by
-   `GET /api/v1/agents/{agent}/resolve`.
+## Proposed solution (slice 1)
 
-How the pieces fit in this repo:
+### 1. Publisher tool
 
-- `orchestrator/temporal/activities/registry.py::resolve_agent_release` resolves the
-  v1 release and builds `image_ref` with `_image_ref`. It prefers
-  `repo@image_digest` and falls back to `repo:version`.
-  `orchestrator/temporal/workflows/dev_loop.py` passes that ref as
-  `agent_image` for the investigator (around line 3884), the implementer (around 4496)
-  and in-loop shepherd ticks (around 5318). Since A4 (`registry-required` patch), an
-  unresolvable investigator or implementer fails the run instead of using the CWFT
-  default. **So the registry pin always overrides the CWFT default.** That is
-  why a healthy 1.117.5 rollout still ran the 1.117.0 investigator.
-- `.github/workflows/release-please.yml` is the only writer. The `binding-gate`
-  job runs `tools/check_agent_bindings.py` at the pending release commit. The
-  `release-please` job reads `.github/release/hold.json` through
-  `.github/release/check_hold.py` and feeds `skip-github-release`. Every step after
-  it is gated on `steps.release.outputs.release_created == 'true'`. "Refresh agent
-  registry" exchanges a GitHub OIDC token at Vault role `mctl-agents-release` (bound
-  to this repo and this workflow file), reads the publisher token from
-  `secret/data/platform/mctl-api/registry-publisher`, masks it, and runs
-  `tools/publish_agent_release.py "$TAG"`.
-- `tools/publish_agent_release.py` already does most of what a hotfix needs:
-  - It reads manifests and prompt sources from the tag's tree (`_read_at_tag`, `_tree_paths`).
-  - It computes a length-prefixed `prompt_hash`.
-  - It takes repeatable `--agent` and `--dry-run` arguments.
-  - It gates each agent's promotion on `check_binding_hash.evaluate_promotion`
-    before any write, isolates agents from each other, and reports to
-    `$GITHUB_STEP_SUMMARY`.
+- `Outcome` gains a `row` field (`created` or `preexisting_unverified`) whose default is `None`, meaning not observed, so existing three-argument constructions keep working. Only the literal `created` satisfies R9; a missed argument can never read as `created`.
+- The record path comes from the environment variable `REGISTRY_RECEIPT_PATH`, **not a CLI flag**: the workflow comes from `main` but runs the tool of the tag, and an older tool would fail on an unknown flag and turn the release red. An older tool ignores the variable.
+- A record is written only for a full, successful, non-dry run. A write error is a warning.
+- Promotion payload gains `reason`. A `_redact()` helper removes the token value and `Bearer \S+` from every error detail (HTTP bodies and `repr(exc)`) before truncation and reporting.
+- No new request, no GET, no new mode.
 
-  Its gaps:
-  - It always publishes **and** promotes in one call. There is no publish-only or
-    promote-only mode.
-  - It sends **no `image_digest`**. The comment says the image does not exist yet
-    on the release path.
-  - It treats a publish **409 as success without comparing** the existing row,
-    so a row published from a different SHA or prompt would pass silently.
-  - It **never reads back** `/resolve` after promotion, so a promotion that did not
-    take effect is reported as green.
-  - It has no expected-current (compare-and-set) check and does not record the
-    prior version for rollback.
-  - `ENVIRONMENT` is a hard-coded `production`.
-- `docs/runbooks/agent-yaml-binding-repin.md` "Paths this gate does not cover"
-  already lists a manual `release-deploy.yaml` dispatch and manual
-  `mctl_publish_agent_version`/`mctl_promote_agent` as uncovered paths. No runbook
-  covers a hotfix.
-- Tests: `tests/test_publish_agent_release.py` (prompt hash, globs),
-  `tests/test_promotion_requires_binding.py` (gate, dry run, mixed release),
-  `tests/test_release_hold.py` (hold semantics; asserts every shipping step in
-  `release-please.yml` is gated on `release_created`).
+### 2. `release-please.yml`
 
-**Why the hotfix tag skipped the registry:** 1.117.5 was cut by hand while the
-HOLD was on. Because `skip-github-release` was true, release-please created no
-release, so `release_created` was never true for it. The image was built and
-deployed through mctl-gitops directly. Nothing else in the system calls
-`publish_agent_release.py`, and nothing compares the deployed tag with
-`/resolve`.
+Same job, same gating. `::add-mask::` for the JWT and the Vault token. The
+refresh step gets `REGISTRY_RECEIPT_PATH: ${{ runner.temp }}/agent-registry-receipt.json`.
+A new step directly after it (`if: release_created == 'true'`, default success
+condition, `continue-on-error: true`, `GH_TOKEN: ${{ github.token }}` under the
+existing `contents: write`) runs `gh release upload "$TAG" <file> --clobber`, or
+warns if the file is absent. A lost record is not lost silently: the check
+reports the tag as `no_record`.
 
-Deployed state checked:
-- `$MCTL_GITOPS_ROOT/services/admins/mctl-agents-worker/values.yaml`:
-  `image.tag: "1.117.5"`, `image.digest: sha256:0b06db65...049e`, `strategy.type: Recreate`.
-  The header says the tag is bumped by hand, in reviewed PRs.
-- `$MCTL_GITOPS_ROOT/services/admins/mctl-agents-worker-exec/values.yaml` and
-  `.../mctl-agents-worker-implement/values.yaml`: `image.tag: "1.117.5"`.
-- `$MCTL_GITOPS_ROOT/argo-workflows/cluster-templates/cwft-mctl-agents-investigate.yaml`:
-  default `agent_image: ghcr.io/mctlhq/mctl-agents:1.117.5`.
-- `$MCTL_GITOPS_ROOT/release-gates.yaml`: group `mctl-agents-workers`, `min_tag: "1.117.0"`.
-  It refuses automated bumps.
-- `$MCTL_GITOPS_ROOT/release-bindings.yaml`: `ghcr.io/mctlhq/mctl-agents` may only be
-  released from `mctlhq/mctl-agents`.
-- `$MCTL_GITOPS_ROOT/agent-platform/releases/shadow/`: this is the binding catalog
-  `evaluate_promotion` reads.
-- Repo `.github/release/hold.json`: `hold: true` (DevLoop M1 / #993 blockers).
-  `.release-please-manifest.json`: `1.118.0`.
-- `mctl_resolve_agent(issue-investigator, production)` and
-  `mctl_resolve_agent(implementer, production)` were refused ("outside the investigate
-  scope of this agent run"). `mctl_list_agent_versions(issue-investigator)` was
-  refused too. **The registry state was not observed in this run.** The 1.117.5
-  resolve comes from the issue text only.
+### 3. Publication check
 
-## Proposed solution
+`tools/check_registry_receipts.py`, standard library only, with an injectable
+HTTP opener for tests.
 
-The proposal reuses `tools/publish_agent_release.py` as the single registry writer.
-It adds a scoped dispatch workflow around it and a read-only drift check.
+- Tags and their commits and manifest lists come from the local full clone
+  (`git rev-list -n 1`, `git ls-tree`). An empty manifest list is `unobserved`.
+- Releases come from the paginated `GET /repos/{repo}/releases`; the asset from
+  its API URL with `Accept: application/octet-stream`, and the token added with
+  `add_unredirected_header` so it never reaches the storage redirect target. A
+  wrong uploader or an unknown record schema is `record_mismatch`. The only
+  non-red verdicts are `reported`, `acknowledged` and `pending`. Only a completely read listing can establish absence.
+- Verdicts and exit codes as in R8-R12; exit 2 outranks exit 1. All verdicts
+  are still printed. A name starting with a digit that is not `X.Y.Z` is
+  `unrecognised_tag` unless acknowledged.
+- `.github/release/registry-ack.json`:
+  `{"floor": "1.117.5", "acknowledged": [{"tag", "sha", "reason", "approved_by"}]}`,
+  changed only by reviewed PR. Unknown keys, wrong types or duplicate tags make
+  it `unobserved`. The implementer adds no acknowledgement entry.
+- `.github/workflows/agent-registry-publication.yml`: cron `23 */6 * * *` and
+  `workflow_dispatch`, job guarded by `github.ref == 'refs/heads/main'`,
+  `contents: read`, full clone with `persist-credentials: false`, Telegram
+  notification on `failure() || cancelled()` using the existing secrets.
 
-### 1. Split and harden `tools/publish_agent_release.py`
+### 4. Runbook
 
-- `--mode {all,publish,promote}`. `all` is the default and keeps release-please's
-  current behaviour. `publish` never calls `/releases`. `promote` never calls
-  `/versions` POST. Instead it GETs `/versions` and requires a row equal to the
-  intended provenance.
-- `--environment {production}` replaces the constant. Only `production` is accepted
-  for now; other values exit 2.
-- `--expected-sha SHA`: refuse (exit 2, no writes) if `git rev-list -n 1 <tag>` differs.
-- `--image-digest sha256:...`: included in the publish payload. A new helper
-  `observe_image_digest(tag)` reads the manifest digest of
-  `ghcr.io/mctlhq/mctl-agents:<tag>` through the OCI distribution API (`HEAD
-  /v2/mctlhq/mctl-agents/manifests/<tag>`, `Docker-Content-Digest`), with a
-  `GITHUB_TOKEN` that has `packages: read`. If the two differ, or the read fails,
-  the agent is refused. On the release-please path the image does not exist yet,
-  so `--image-digest` is omitted there and behaviour is unchanged.
-- **409 verification:** on 409, GET `/api/v1/agents/{agent}/versions` and find the
-  row for the version. The 409 counts as a no-op only if `git_sha`, `prompt_hash`,
-  `image_repository` and `image_digest` all match (an absent digest matches only
-  when none was intended). Otherwise the outcome is FAILED with a
-  `provenance_mismatch` detail that names the field. The secret-free values are
-  printed.
-- `--expect-current agent=version` (repeatable, required in `promote` mode on the
-  hotfix workflow): before promoting, GET `/resolve`. If the active version differs
-  from the expected one, refuse (`current_moved`). The observed prior version goes
-  into the outcome, the summary and a `rollback` line
-  (`mctl_rollback_agent` / re-promote `<prior>`).
-- **Read-back after promotion:** a new function `verify_resolve(agent, version, digest)`
-  GETs `/resolve` and `/versions`, then rebuilds the ref with the same
-  `_image_ref` logic. To avoid importing Temporal into a tool, the pure function is
-  extracted to `orchestrator/registry_ref.py` and imported by both
-  `activities/registry.py` and the tool. The outcome is PROMOTED only when the
-  resolve returns the version and the ref names the published digest (or
-  `repo:version` when no digest was published). Otherwise it is FAILED
-  (`resolve_mismatch`).
-- **HOLD guard** (`--hold-file`, `--manifest-version`): the tool gets a function
-  `hold_blocks(version, hold_ok, manifest_version)`. When the hold is on, any
-  version `>= manifest_version` is refused, so the held 1.118.0 cannot be
-  promoted through the hotfix door. The workflow fetches both files from `main`
-  through the API (the same pattern the hold step uses) and passes them in. A read
-  failure counts as a hold.
-- **Secret hygiene:** `_request` already keeps the token in a header only. Error
-  bodies are passed through a `_redact()` that drops anything matching the token
-  value and `Bearer \S+` before truncation to 300 chars. A test asserts that the
-  token never appears in stdout, stderr or the summary.
-- **Audit:** the summary table gains `actor` (`GITHUB_ACTOR`), `run` (URL), `sha`,
-  `digest`, `prior` columns.
+`docs/runbooks/agent-registry-publication.md` (R14), linked from "Paths this
+gate does not cover" in `agent-yaml-binding-repin.md`. Resolving a red tag: the
+owner verifies or performs publication and any per-agent promotion under the
+existing authority, then records an ack entry naming what was checked and which
+agents were deliberately left behind. Rollback today is
+`mctl_rollback_agent`, which returns only to the `from_version` of the latest
+promotion and fails when there is none.
 
-### 2. New workflow `.github/workflows/agent-registry-hotfix.yml` (`workflow_dispatch` only)
+### What slice 1 does not detect
 
-Inputs:
-- `tag` (required)
-- `expected_sha` (required, 40 hex)
-- `agents` (required, comma-separated, validated against the tag's manifests; `all`
-  and empty are rejected)
-- `environment` (choice: `production`)
-- `mode` (choice: `dry-run`, `publish`, `promote`; default `dry-run`)
-- `expected_image_digest` (required for `publish`/`promote`)
-- `expected_current` (required for `promote`: `agent=version,...`)
-- `confirm_agents` (must equal `agents` for `promote`; a typo guard)
-
-Jobs:
-- `plan` (always runs, no secrets beyond `github.token` read scopes): checks out the
-  tag with `fetch-depth: 0` and `persist-credentials: false`, runs
-  `check_agent_bindings.py` limited to the named agents (new `--agent` flag), and
-  runs `publish_agent_release.py --dry-run` with all checks (SHA, digest, hold,
-  current). It writes the plan to the summary. This job does not access Vault.
-- `publish` (`needs: plan`, `if: mode != 'dry-run'`, `environment: agent-registry-publish`):
-  OIDC → Vault role `mctl-agents-registry-hotfix` → publisher token, masked, then
-  `--mode publish`.
-- `promote` (`needs: publish`, `if: mode == 'promote'`,
-  `environment: agent-registry-promote` with required reviewers): this is the owner
-  approval gate. It fetches the credential only after approval and runs
-  `--mode promote --expect-current ...`, which includes the read-back.
-- `concurrency: agent-registry-<environment>`, `cancel-in-progress: false`, so this
-  workflow and the release-please refresh never interleave. release-please.yml joins
-  the same concurrency group for the refresh step by moving it into its own job with
-  that group.
-- Permissions: `contents: read`, `id-token: write`, `packages: read`. No write
-  scopes on GitHub. No tags are created, and the hold file is never touched.
-- A Telegram notification on failure reuses the existing notify pattern.
-
-Promotion therefore requires three things together: a matching gitops binding
-(existing gate), approval of the protected environment (owner), and an
-expected-current CAS. Publishing alone never changes what DevLoop runs.
-
-### 3. Drift check `tools/check_registry_drift.py` (read-only)
-
-For each agent manifest at the given ref, it reports:
-- deployed: the CWFT `agent_image` and worker `image.tag`/`image.digest`, read from
-  mctl-gitops `main` through the contents API, reusing `check_binding_hash._fetch`
-  retries;
-- published: whether a row exists for the deployed tag;
-- active: `/resolve`;
-- pin: an entry in `.github/release/agent-pins.json` (`{"pins": {"agent":
-  {"version": "x", "reason": "..."}}}`, changed only by a reviewed PR).
-
-Verdicts:
-- `ok`: active equals the deployed tag, or equals the pin exactly.
-- `drift`: exit 1.
-- `unobservable`: exit 2, never ok.
-
-v1alpha2 bindings are reported read-only when readable. The check runs as a
-final job of the hotfix workflow, after the "Refresh agent registry" step in
-release-please, and as a manual step on the release checklist. It is how
-"verify effective resolve separately from CWFT readiness" is enforced. Checking
-that a **new DevLoop actually ran the new image** stays a runbook step: read
-`mctl_list_agent_executions` for the next run and compare `agent_version` and the
-image. Automating it would need a run to exist.
-
-### 4. Docs
-
-- A new `docs/runbooks/agent-registry-hotfix.md`. It covers the source-pinned path
-  (tag → SHA → image digest → manifest → prompt hash), authority (who dispatches,
-  who approves, which Vault role, which token), failure modes (409 mismatch, digest
-  mismatch, current moved, resolve mismatch, partial failure, HOLD refusal), and
-  rollback.
-- A release checklist with three explicit columns: deployed image, published
-  version, active binding.
-- `agent-yaml-binding-repin.md` "Paths this gate does not cover" is updated to point
-  at the new workflow.
+- Whether any version is active: a wrong or stale resolve, a later manual promotion or rollback, or a registry that accepted the POSTs and resolves something else.
+- Whether a pre-existing row matches the source (it is only flagged).
+- The image: digest, source revision, what CWFTs or workers declare, what a DevLoop ran.
+- An image deployed with no `X.Y.Z` git tag in this repository, a new tag numbered at or below the floor (for example on an older line), or a deleted tag.
+- A forged record: anyone or any workflow with `contents: write` can upload the asset. This is a detector, not a security boundary.
+- The check not running (schedule disabled or delayed). Detection latency is up to about six hours, and nothing blocks the mctl-gitops deploy.
+- Hand publication, even correct, stays red until acknowledged, because the publisher cannot read it.
 
 ## Alternatives
 
-- **Trigger publication automatically from mctl-gitops when the worker tag
-  changes.** This was rejected. It moves registry authority into a second repo,
-  creates a second writer, and would silently promote every agent. The issue
-  explicitly forbids both.
-- **Let operators keep using `mctl_publish_agent_version` / `mctl_promote_agent`
-  by hand, plus a runbook.** This was rejected. It is the path that failed: no
-  provenance recomputation (the prompt hash was copied by hand historically), no
-  binding gate, no read-back, and no structural check that it happened.
-- **Lift the HOLD temporarily and cut the hotfix through release-please.** This was
-  rejected. release-please would cut from `main` (1.118.0, the held content), not
-  from the hotfix branch, and it publishes and promotes all agents. It also
-  changes HOLD semantics.
-- **Publish and promote in one dispatch without environment approval.** This was
-  rejected. It fails "no bypass of owner approval". Publishing is harmless, but
-  promotion changes production behaviour.
+- Read-back with the publisher token: impossible (POST-only).
+- Treating a GitHub Release as evidence: the 1.117.5 incident has one.
+- Inferring publication from release-please run history: a held release is cut by a later push, so run head and tag commit need not match, and step outputs are not queryable.
+- Treating 409 or a missing record as a release failure: breaks the green release path for older tags and idempotent retry.
+- Hotfix workflow first: needs approval and read prerequisites that do not exist.
+- Lifting the HOLD, or auto-publishing from mctl-gitops: changes HOLD semantics or adds a second writer.
 
 ## Platform impact
 
-- **Migrations:** none in this repo's data. External prerequisites:
-  - a Vault JWT role `mctl-agents-registry-hotfix` (read only the publisher path;
-    bound to repo, workflow file and environment claim);
-  - two GitHub Environments with reviewers;
-  - possibly the publisher principal in mctl-api getting `GET /resolve` and
-    `GET /versions` (see open questions).
-- **Backward compatibility:** `publish_agent_release.py <tag>` with no new flags
-  keeps today's release-please behaviour, plus the 409 verification and the resolve
-  read-back. Both can newly fail a release. That is intended: no false green. A
-  historical row published with no digest still verifies when no digest is
-  intended. `_image_ref` is moved, not changed, so recorded Temporal histories are
-  unaffected (pure helper, not workflow code).
-- **Risks and mitigations:**
-  - Read-back denied by publisher scope → the release-please step turns red. Mitigation:
-    ship the read-back behind detection of a 403 as `unobservable` (exit 2) with a
-    clear message, and land the mctl-api scope change first.
-  - A GHCR digest read needs `packages: read`. A private package read failure refuses
-    publication (fail closed).
-  - The concurrency group delays a release refresh while a hotfix is pending
-    approval. This is acceptable and visible.
-  - Operator error in `expected_current` → refusal, no write.
-- **Resources:** negligible (GitHub-hosted runners, a few HTTP calls per agent).
+- No migration, credential, Vault role, environment or mctl-api change. One new GitHub write: the release job uploads a release asset with its own token.
+- The new schedule and workflow edit are active as soon as they merge to `main`. Nothing in the image or registry changes and no deploy follows: 1.118.0 stays held, and these proposals authorize neither lifting the hold nor a backport, image rollout, publication or promotion. No worker/agent-image version skew arises because no runtime code changes.
+- If the held 1.118.0 release PR (#1003, merge commit `a0c68b7`) is later cut at that commit, its tool predates the record: the release stays green and the check reports `no_record` until the owner acknowledges it. This is intended.
+- If immutable releases are enabled later, uploads fail and tags turn red (fail closed); the design must then be revisited.
+- Rollback: revert the PR. Uploaded assets are inert.
+
+## Incident matrix
+
+| Incident | Coverage |
+|---|---|
+| mctl-telegram#1476 (research proposal reached the implementer; `no_commits`, later `refused-scope`) | Refusal chain not covered; owned by #1153/#1151 and #997. The #1150 issue reports resumes on investigator 1.117.0 returning `proposal-terminal` (not found in the saved #1476 comments): T13 covers the missing publication record behind it; the stale resolve and the resume result are not covered (S2). |
+| mctl-telegram#1446 (queued before its dependency merged; `refused-blocked`) | Dependency gate not covered; #1151. Same stale-investigator note and coverage as #1476. |
+| mctl-telegram#1572 (partial work recorded complete, issue closed) | not covered by this gate; #1153 |
+| mctl-telegram#1584 (amendments accepted by comment; HOLD as text) | not covered by this gate; #1151 for text holds; owner of the content-bound approval half not verified |
+
+## Follow-up slices (not approved by this proposal)
+
+Each needs its own proposal. The constraints are review results that those
+proposals must satisfy.
+
+**S0 prerequisites** (humans and other repositories).
+mctl-api: a separate read-only principal for `GET .../versions` and `GET .../resolve`, passing both the gate and the handler admin checks, with its own Vault path; the publisher stays POST-only. Optional: server-side expected-current on promotion, and a publish-only principal. mctl-gitops: Vault roles bound to `job_workflow_ref` at `refs/heads/main`. GitHub: environments with required reviewers and deployment branches limited to `main`. A recorded live 200 from both GETs precedes any merged code that reads.
+
+**S2 read-based verification** (mctl-agents; needs S0 read principal; carries A2 comparison, A4 pins, resolve and DevLoop image, A5 stale resolve).
+Compare the stored row on 409 (define the digest-less release row versus a hotfix row with digest). Verify intended against resolved for the agents a run promoted, without reading gitops; test the all-GET-403 outcome as unobserved. Update the `_Registry` fake in `test_promotion_requires_binding.py` to serve reads. Separate scheduled drift check against gitops **declared** state: exact files and keys per agent (including v1alpha2 profile references), CWFT versus worker disagreement as its own verdict, agent scope, resolve 404, a reviewed pin file with schema and reasons reflecting current intentional lags; not a gate on a hotfix run. A read-only execution check comparing recorded `version`/`image_ref` of a run started after promotion; no such run is unobserved.
+
+**S3 hotfix workflow** (mctl-agents; needs S0 and S2; carries A2 digest, A3, A4 dry run, single agent, unapproved promotion, partial failure, HOLD).
+All jobs run tooling from `main`; the tag is data read by verified SHA; manifests are extracted for the binding gate, and `--agent` must define whether the unconditional issue-investigator resolver check still runs. Refuse empty or wildcard agent lists. No promote-capable credential before a reviewed environment, and the job refuses if reviewers cannot be verified; the publisher token can promote, so publish needs the same approval unless a publish-only principal exists. A separate read credential for plan and checks. Digest observed through the GHCR token exchange with index-first `Accept` types, and the image revision label must equal the SHA. HOLD: source containment, not a version comparison (`>= manifest` would refuse the legitimate 1.117.1 and says nothing about content), reusing `check_hold.evaluate`, mandatory for the new modes and re-evaluated after approval. `expected_current` is a best-effort precheck until server CAS exists; define the 404 first-promotion sentinel apart from 403/5xx; `reason` carries approver or `unknown`. An explicit rollback mode that handles digest-less rows, changed manifests (re-pin first) and no prior release. Failure semantics of publish-then-promote stated; concurrency only on write jobs, never across an approval wait; if the refresh step moves, update the HOLD and wiring tests (`test_release_hold.py`, `test_promotion_requires_binding.py`, `test_check_binding_hash.py`), job outputs and notifications for failure and cancellation. `id-token` per job only.
+
+**S4 optional** (mctl-gitops): refuse or warn on an mctl-agents bump with no publication record; read-only v1alpha2 binding reporting.
+
+## Open owner decisions
+
+| Decision | Current default |
+|---|---|
+| Floor tag of the check | `1.117.5`; older tags are not evaluated |
+| Cadence of the check and repeat alerts until acknowledged | every 6 hours |
+| Who may approve an acknowledgement entry | ordinary reviewed PR (CODEOWNERS; that file calls itself temporary, so once it is removed no owner review is enforced on an entry that turns a red tag green) |
+| HOLD rule for hotfix publication (containment, or a reviewed per-SHA allow record) | no new publication path exists; nothing changes |
+| Read access shape (S0) | separate read-only principal |
+| Whether publish needs approval, or a publish-only principal (S3) | both publish and promote need approval |
+| Promotion reviewers and self-review prevention (one release owner may deadlock it) | undecided; S3 blocked on it |
+| Which agents are expected to track the deployed tag, and initial pins (S2) | undecided; no drift check yet |
+
+## Unverified
+
+Live registry rows, resolve values, registry id 927 and "binding gate revision
+13" (the shadow binding fixture on gitops `main` also reads 13, marked not
+promotable). Vault roles and policies. GitHub environment, schedule and
+asset-uploader behaviour (platform knowledge, not exercised). Deployed mctl-api
+version. GHCR authentication. No tests were run for this amendment.
