@@ -93,10 +93,8 @@ spec:
             # Repositories the orchestrator DevLoop principal may start or
             # read a DevLoop for (mctlhq/mctl-api#963), exact and
             # case-sensitive, comma-separated. Unset or empty refuses every
-            # repository. Owner decision 2026-12-01: the unarchived mctlhq
-            # repositories. One is held back because a line naming it needs its
-            # own entry in the staged-package check. There is no wildcard, so
-            # add a new repository here.
+            # repository. Owner decision 2026-12-01: every unarchived mctlhq
+            # repository. There is no wildcard, so add a new repository here.
             MCTL_ORCHESTRATOR_DEVLOOP_REPOS: >-
               mctlhq/.github,
               mctlhq/bridge-step0-sandbox,
@@ -110,6 +108,7 @@ spec:
               mctlhq/mctl-design,
               mctlhq/mctl-docs,
               mctlhq/mctl-getmatch,
+              mctlhq/mctl-glovo,
               mctlhq/mctl-gitops,
               mctlhq/mctl-loyalty,
               mctlhq/mctl-pairdesk,

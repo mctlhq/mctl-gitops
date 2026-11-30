@@ -153,6 +153,9 @@ ALLOWED_LINES: dict[str, frozenset[str]] = {
     }),
     # Step W1: inert runtime DB env and the mctl-api ExternalSecrets.
     "platform-gitops/bootstrap/templates/mctl-platform/mctl-api.yaml": frozenset({
+        # The repository name on the orchestrator DevLoop allow-list
+        # (mctlhq/mctl-api#963). A name only: it enables nothing in the product.
+        '              mctlhq/mctl-glovo,',
         '            - mctl-api-glovo-runtime-db',
         '            GLOVO_DB_MIGRATION_ROLE: glovo_migrator',
         '            GLOVO_DB_RUNTIME_ROLE: glovo_runtime',
