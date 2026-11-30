@@ -93,8 +93,36 @@ spec:
             # Repositories the orchestrator DevLoop principal may start or
             # read a DevLoop for (mctlhq/mctl-api#963), exact and
             # case-sensitive, comma-separated. Unset or empty refuses every
-            # repository. Widen one repository at a time, by PR.
-            MCTL_ORCHESTRATOR_DEVLOOP_REPOS: mctlhq/mctl-api
+            # repository. Owner decision 2026-12-01: the unarchived mctlhq
+            # repositories. One is held back because a line naming it needs its
+            # own entry in the staged-package check. There is no wildcard, so
+            # add a new repository here.
+            MCTL_ORCHESTRATOR_DEVLOOP_REPOS: >-
+              mctlhq/.github,
+              mctlhq/bridge-step0-sandbox,
+              mctlhq/mctl-academy,
+              mctlhq/mctl-agent,
+              mctlhq/mctl-agents,
+              mctlhq/mctl-alice,
+              mctlhq/mctl-api,
+              mctlhq/mctl-claude-remote,
+              mctlhq/mctl-coolify-mcp,
+              mctlhq/mctl-design,
+              mctlhq/mctl-docs,
+              mctlhq/mctl-getmatch,
+              mctlhq/mctl-gitops,
+              mctlhq/mctl-loyalty,
+              mctlhq/mctl-pairdesk,
+              mctlhq/mctl-portal,
+              mctlhq/mctl-rules,
+              mctlhq/mctl-support,
+              mctlhq/mctl-telegram,
+              mctlhq/mctl-web,
+              mctlhq/newton-mcp-gateway,
+              mctlhq/pfeifenpatenschaft-backend,
+              mctlhq/portfolio,
+              mctlhq/projects-mcp,
+              mctlhq/seerrsense
             # ERPact site tools (mctl_erpact_*, mctlhq/mctl-api#486) call the ERPact site
             # deployer. The ERPact sites moved to CLO on 2026-11-01 (this cluster's *.mctl.ai is
             # unreachable from RF without VPN), so the deployer is called at its public CLO
