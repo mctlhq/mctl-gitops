@@ -6,9 +6,17 @@
     "argo-workflow": {"policies": ["vault-policy-argo-workflow-teams-rw.hcl"]},
     "eso-mctl-glovo": {"policies": ["vault-policy-eso-mctl-glovo.hcl"]},
     "glovo-db-creds": {"policies": ["vault-policy-glovo-db-creds-read.hcl"]},
-    "eso-mctl-api-control": {"policies": ["vault-policy-eso-mctl-api-control.hcl"]}
+    "eso-mctl-api-control": {"policies": ["vault-policy-eso-mctl-api-control.hcl"]},
+    "pa-telegram": {"policies": ["vault-policy-pa-telegram.hcl"]}
   },
   "expectations": [
+    {"identity": "pa-telegram", "path": "transit/encrypt/pa-connections", "effective": ["update"]},
+    {"identity": "pa-telegram", "path": "transit/decrypt/pa-connections", "effective": ["update"]},
+    {"identity": "pa-telegram", "path": "transit/keys/pa-connections", "effective": []},
+    {"identity": "pa-telegram", "path": "transit/export/encryption-key/pa-connections", "effective": []},
+    {"identity": "pa-telegram", "path": "transit/encrypt/other-key", "effective": []},
+    {"identity": "pa-telegram", "path": "transit/rewrap/pa-connections", "effective": []},
+    {"identity": "pa-telegram", "path": "secret/data/platform/mctl-telegram/pa", "effective": []},
     {"identity": "external-secrets", "path": "secret/data/platform/backstage/ghcr-credentials", "effective": ["read"]},
     {"identity": "external-secrets", "path": "secret/data/platform/r2-loki-argo", "effective": ["read"]},
     {"identity": "external-secrets", "path": "secret/data/platform/github-app", "effective": ["read"]},

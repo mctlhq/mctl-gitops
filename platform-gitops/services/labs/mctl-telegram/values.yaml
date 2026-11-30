@@ -12,8 +12,8 @@ strategy:
   rollingUpdate: null
 image:
   repository: ghcr.io/mctlhq/mctl-telegram
-  tag: "0.142.0"
-  digest: "sha256:1df8c48c13d1bbc03709cef31edc8001f46b31c11fdb30c95235956e08f21e5f"
+  tag: "0.156.0"
+  digest: "sha256:5f1d27f4a660821a22cd117d69172d8648e9ccaa13284c56968393154e0aef21"
 imagePullSecrets:
   - name: ghcr-credentials
 service:
@@ -67,6 +67,29 @@ probes:
     initialDelaySeconds: 2
     periodSeconds: 2
     failureThreshold: 3
+# Personal Assistant, stage B2 (mctlhq/mctl-telegram#1539). The pod runs as
+# labs-mctl-telegram-pa (bootstrap/templates/system/labs-mctl-telegram-pa-rbac.yaml),
+# the one identity the Vault role pa-telegram admits; that role's only
+# policy is encrypt/decrypt with transit key pa-connections. The default
+# token stays mounted: the server reads it for the cluster JWKS (canary auth).
+# The Vault login uses a second, projected token with audience "vault", so
+# the default token is never sent to Vault; the kubelet rotates it and the
+# server re-reads the file on every login.
+serviceAccount:
+  create: false
+  name: labs-mctl-telegram-pa
+extraVolumes:
+  - name: vault-token
+    projected:
+      sources:
+        - serviceAccountToken:
+            audience: vault
+            expirationSeconds: 3600
+            path: token
+extraVolumeMounts:
+  - name: vault-token
+    mountPath: /var/run/secrets/vault
+    readOnly: true
 env:
   # Per-file download cap for get_media (default 20 MiB). Lowered to 12 MB
   # (2026-10-04): Claude via the MCP portal drops the connection on a
@@ -86,6 +109,12 @@ env:
   AUTH_MODE: local-jwt
   AUTH_REQUIRED: "true"
   ALLOW_SEND: "true"
+  # Production Telegram Workspace on the existing /mcp route (mctlhq/mctl-telegram#650,
+  # #1491, 0.150.3+). Exposes read-only Workspace tools and ui://mctl-telegram/workspace-2.html
+  # alongside normal auth, OriginGuard, send gates, and OAuth issuer.
+  # Rollback: set MCP_APPS_ENABLED="false".
+  MCP_APPS_ENABLED: "true"
+  MCP_APPS_WORKSPACE_ONLY: "true"
   LOG_LEVEL: info
   PUBLIC_BASE_URL: https://tg.mctl.ai
   OAUTH_ISSUER_URL: https://tg.mctl.ai
@@ -147,7 +176,16 @@ env:
   # their next sign-in.
   OAUTH_CIMD_ACCEPT: "true"
   OAUTH_CIMD_ADVERTISE: "true"
-  OAUTH_CIMD_ALLOWED_HOSTS: chatgpt.com,claude.ai,vscode.dev,www.town.com
+  # agentspodium.com: hosted Hermes agents (mctl-telegram#1401). Admission is
+  # path-scoped to ONE pod (mctl-telegram 0.144.0, #1404): an entry with a path
+  # admits only client_ids under that prefix, so other pods on the host stay
+  # refused. A profile binds to the EXACT client_id, and an AgentsPodium
+  # client_id ends in the server name chosen in the pod dashboard, so add one
+  # profile per server name. Without a profile a client gets the full user scope
+  # surface (verified on tg-preview), so never admit a path without its profile.
+  # Rollback: drop the entry and the profile record; removing the entry also
+  # cuts off that client's refreshes.
+  OAUTH_CIMD_ALLOWED_HOSTS: "agentspodium.com/oauth/mcp/clients/standard-hermes-4f9957/,antigravity.google,chatgpt.com,claude.ai,vscode.dev,www.town.com"
   # Client tool profiles (mctl-telegram 0.87.0, docs/design/core-profiles.md,
   # runbook "Client tool profiles"): a token minted for a listed client sees
   # only that profile's tools, re-resolved at every refresh. Town is bound by
@@ -157,11 +195,30 @@ env:
   # refused once and must authorize again; they age out by 2026-11-21.
   # Rollback: drop the record; the client returns to its scope surface at its
   # next refresh.
-  MCP_CLIENT_PROFILES: '[{"client_id":"https://www.town.com/.well-known/oauth-client-id","profile":"core-reply"}]'
-  # No OAUTH_PREREGISTERED_CLIENTS: the portal's static client
-  # `cloudflare-portal-mcp` (0.63.0) was retired on 2026-09-26 after the `tg`
-  # upstream moved to automatic (DCR) mode; the portal now holds a pinned DCR
-  # client from OAUTH_DCR_REDIRECT_URIS below (mctlhq/mctl-gitops#1363).
+  # Scope ceilings for the CIMD clients (mctl-telegram 0.146.0 #1426, 0.148.0
+  # #1437). Each lists the five user scopes the client holds today and no
+  # admin:*; a client matched by no record keeps the #1414 default (membership
+  # scopes stripped). The key depends on what is stable for the client:
+  # claude.ai shares one callback, so redirect_uri; vscode.dev has one
+  # client_id, which also covers its loopback callback; ChatGPT mints a
+  # client_id and a callback per connector, so client_id_prefix. The prefix is
+  # safe because a CIMD client_id is the URL the server itself fetched the
+  # document from. An image older than 0.148.0 refuses the client_id_prefix
+  # key and does not start: roll the record back before the image.
+  # The two OAUTH_DCR_REDIRECT_URIS callbacks carry a ceiling as well, so the
+  # pinned portal client (tgdcr_*) is the one dynamically registered client
+  # whose tokens may hold admin scopes, and says so here. The ceiling lists
+  # every scope membership can grant, so it removes no scope from anyone; it
+  # drops the groups label and turns scope_ceiling_applied on for the portal.
+  # Other dynamically registered clients (tgmcp_*) still have no ceiling.
+  MCP_CLIENT_PROFILES: '[{"client_id":"pa-prod","profile":"core-readonly","scope_ceiling":["telegram:dialogs:read","telegram:messages:read"]},{"client_id":"https://www.town.com/.well-known/oauth-client-id","profile":"core-reply"},{"client_id":"https://agentspodium.com/oauth/mcp/clients/standard-hermes-4f9957/tgprod.json","profile":"core-readonly","scope_ceiling":["telegram:dialogs:read","telegram:messages:read"]},{"client_id":"https://antigravity.google/oauth/client-metadata.json","scope_ceiling":["telegram:dialogs:read","telegram:messages:read","telegram:messages:send","telegram:messages:pin","account:manage"]},{"redirect_uri":"https://claude.ai/api/mcp/auth_callback","scope_ceiling":["telegram:dialogs:read","telegram:messages:read","telegram:messages:send","telegram:messages:pin","account:manage"]},{"client_id_prefix":"https://chatgpt.com/oauth/","scope_ceiling":["telegram:dialogs:read","telegram:messages:read","telegram:messages:send","telegram:messages:pin","account:manage"]},{"client_id":"https://vscode.dev/oauth/client-metadata.json","scope_ceiling":["telegram:dialogs:read","telegram:messages:read","telegram:messages:send","telegram:messages:pin","account:manage"]},{"redirect_uri":"https://mcp.mctl.ai/servers-callback","scope_ceiling":["telegram:dialogs:read","telegram:messages:read","telegram:messages:send","telegram:messages:pin","account:manage","admin:users","admin:users:read","admin:broadcast"]},{"redirect_uri":"https://dash.cloudflare.com/6a09f637d20e1f66a8e9d45ebe778058/one/access-controls/ai-controls/mcp-server/oauth-callback/tg","scope_ceiling":["telegram:dialogs:read","telegram:messages:read","telegram:messages:send","telegram:messages:pin","account:manage","admin:users","admin:users:read","admin:broadcast"]}]'
+  # The portal's static client `cloudflare-portal-mcp` (0.63.0) was retired
+  # on 2026-09-26 after the `tg` upstream moved to automatic (DCR) mode; the
+  # portal now holds a pinned DCR client from OAUTH_DCR_REDIRECT_URIS below
+  # (mctlhq/mctl-gitops#1363). The one preregistered client is the PA's: a
+  # public PKCE client with one exact callback on the PA route, bound in
+  # MCP_CLIENT_PROFILES above to core-readonly with a read-only ceiling.
+  OAUTH_PREREGISTERED_CLIENTS: '[{"client_id":"pa-prod","client_name":"Personal Assistant","redirect_uris":["https://tg.mctl.ai/pa/oauth/callback/tg"]}]'
   # Exact redirect URIs a Dynamic Client Registration may claim (0.69.0,
   # mctlhq/mctl-telegram#691): the Cloudflare portal's two callbacks, so the
   # `tg` upstream can run in automatic (DCR) mode (mctlhq/.github#137,
@@ -367,6 +424,75 @@ env:
 # replica_id="unknown" and cannot tell one replica's series from another's.
 # Harmless at the current replicaCount of 1; it is a prerequisite for reading
 # anything at all once mctl-telegram runs more than one pod.
+  # Personal Assistant (mctlhq/mctl-telegram#1539, owner GO per stage),
+  # read-only. An allowlisted user can open the bot and link their own
+  # Telegram account through the Mini App; the worker is agent-worker-pa
+  # (stage D). Writes stay off.
+  # Bot token, webhook secret and allowlist come from the labs-mctl-telegram-pa
+  # ExternalSecret (envFrom below). The server never calls setWebhook: the
+  # operator registers the webhook right before this lands.
+  # Rollback: PA_ENABLED "false" (one Recreate restart); pa_* rows stay.
+  PA_ENABLED: "true"
+  # Production wraps each connection DEK with the Vault transit key
+  # pa-connections (threat model T3); a local KEK is refused outside preview.
+  # http only to *.svc.cluster.local is the accepted F15 residual (owner,
+  # 2026-11-29); Vault TLS is mctlhq/mctl-gitops#3078. If the login fails the
+  # first link fails, not the start.
+  PA_KEK_MODE: transit
+  PA_KEK_TRANSIT_ADDR: http://vault.vault.svc.cluster.local:8200
+  PA_KEK_TRANSIT_MOUNT: transit
+  PA_KEK_TRANSIT_KEY: pa-connections
+  PA_KEK_TRANSIT_AUTH_MOUNT: kubernetes
+  PA_KEK_TRANSIT_ROLE: pa-telegram
+  PA_KEK_TRANSIT_JWT_PATH: /var/run/secrets/vault/token
+  # As on preview (owner, 2026-11-28). Must hold JOB <= DAY <= MONTH and
+  # JOB <= MANAGED_BUDGET_USD_GLOBAL_DAY (unset here, code default 20.00; the
+  # managed runtime is off, so that window counts PA spend only).
+  PA_BUDGET_USD_JOB: "0.25"
+  PA_BUDGET_USD_DAY: "20"
+  PA_BUDGET_USD_MONTH: "200"
+  PA_WEBHOOK_URL: https://tg.mctl.ai/pa/bot/webhook
+  # On for the production read-only evals (stage E): the model may call the
+  # pinned tg READ tools on the principal's linked account, each call executed
+  # server-side, and what they return goes to the model provider. Rollback:
+  # "false" (one Recreate restart) removes every tool.
+  PA_EXTERNAL_TOOLS_ENABLED: "true"
+  PA_WRITES_ENABLED: "false"
+  # The alice server, production reads only (owner decision 2026-11-30,
+  # mctlhq/mctl-telegram#1539 stage F; threat model S1-L14): an allowlisted
+  # user can link a smart-home account and the model may call the pinned alice
+  # READ tools on scope iot:view. An alice account is not a Telegram identity,
+  # so the link is bound to whoever completes the sign-in on the authorization
+  # server; the owner accepted that residual. The client is a public PKCE
+  # client registered on the server with one exact callback. Startup fetches
+  # the server's published authorization metadata and refuses to start if it
+  # cannot be read or disagrees with the values below.
+  # Rollback: PA_SERVER_ALICE_ENABLED "false".
+  PA_SERVER_ALICE_ENABLED: "true"
+  PA_SERVER_ALICE_CLIENT_ID: chatgpt_978a773bf25a43e49f46e27edb79242a
+  PA_SERVER_ALICE_ISSUER: https://alice.mctl.ai
+  PA_SERVER_ALICE_AUTHORIZATION_ENDPOINT: https://alice.mctl.ai/oauth/authorize
+  PA_SERVER_ALICE_TOKEN_ENDPOINT: https://alice.mctl.ai/oauth/token
+  PA_SERVER_ALICE_REVOCATION_ENDPOINT: https://alice.mctl.ai/oauth/revoke
+  PA_SERVER_ALICE_MCP_URL: https://alice.mctl.ai/mcp
+  PA_SERVER_ALICE_RESOURCE: https://alice.mctl.ai/mcp
+  PA_SERVER_ALICE_ALLOWED_HOSTS: alice.mctl.ai
+  # The tg server is this instance's own authorization server and MCP
+  # endpoint; config.LoadPATools refuses to start if these differ from what
+  # it publishes. Linking opens t.me/<PA_BOT_USERNAME>/<PA_MINI_APP_NAME>,
+  # whose BotFather URL is PA_APP_URL.
+  PA_SERVER_TG_ENABLED: "true"
+  PA_BOT_USERNAME: mctl_pa_bot
+  PA_MINI_APP_NAME: link
+  PA_APP_URL: https://tg.mctl.ai/pa/link/app
+  PA_SERVER_TG_CLIENT_ID: pa-prod
+  PA_SERVER_TG_ISSUER: https://tg.mctl.ai
+  PA_SERVER_TG_AUTHORIZATION_ENDPOINT: https://tg.mctl.ai/oauth/authorize
+  PA_SERVER_TG_TOKEN_ENDPOINT: https://tg.mctl.ai/oauth/token
+  PA_SERVER_TG_REVOCATION_ENDPOINT: https://tg.mctl.ai/oauth/revoke
+  PA_SERVER_TG_MCP_URL: https://tg.mctl.ai/mcp
+  PA_SERVER_TG_RESOURCE: https://tg.mctl.ai/mcp
+  PA_SERVER_TG_ALLOWED_HOSTS: tg.mctl.ai
 envValueFrom:
   POD_NAME:
     fieldRef:
@@ -446,6 +572,13 @@ envFrom:
   - secretRef:
       name: "labs-mctl-telegram-bot-start-bridge"
       optional: true
+  # PA bot token, webhook secret and allowlist (stage B1, synced). Not
+  # optional: with PA_ENABLED "true" a missing Secret would fail config.Load
+  # anyway, and a pod stuck in CreateContainerConfigError says why.
+  # allowed-principals must exist in Vault (even empty): a missing property
+  # fails the whole ExternalSecret sync.
+  - secretRef:
+      name: "labs-mctl-telegram-pa"
 extraExternalSecrets:
   # EVENTS_VALKEY_PASSWORD for the telegram-producer Valkey ACL user
   # (XADD to mctl:events:telegram and mctl:events:audit only). Same Vault
@@ -565,6 +698,32 @@ extraExternalSecrets:
       - secretKey: BOT_START_BRIDGE_TOKEN
         remoteKey: secret/data/platform/shared/bot-start-bridge
         property: token
+  # Personal Assistant bot, production (mctlhq/mctl-telegram#1539, stage
+  # B1). Its own bot token (a different bot from the login bot), the
+  # webhook secret and the principal allowlist (comma-separated Telegram user
+  # ids; unset or empty admits nobody). The ids are personal data and this
+  # repository is public, so they live in Vault only. There is no KEK here:
+  # production wraps connection keys with the Vault transit key (threat
+  # model T3), never a local key.
+  # Inert until stage B2: no envFrom references this Secret yet and every PA
+  # flag is off, so nothing reads it. B2 adds it as an optional envFrom and
+  # turns PA on, after this Secret reports synced.
+  labs-mctl-telegram-pa:
+    # Platform-scoped path - cluster store required; tenant-store only resolves this tenant's prefix.
+    store: vault-backend
+    storeKind: ClusterSecretStore
+    refreshInterval: 1h
+    targetSecret: labs-mctl-telegram-pa
+    data:
+      - secretKey: PA_BOT_TOKEN
+        remoteKey: secret/data/platform/mctl-telegram/pa
+        property: bot-token
+      - secretKey: PA_WEBHOOK_SECRET
+        remoteKey: secret/data/platform/mctl-telegram/pa
+        property: webhook-secret
+      - secretKey: PA_ALLOWED_PRINCIPALS
+        remoteKey: secret/data/platform/mctl-telegram/pa
+        property: allowed-principals
 # Reviewer-session recovery. Narrowed on 2026-08-24: this job used to hold the
 # demo/reviewer row (8745115872) open against both session TTLs, and that half
 # is now redundant — the absolute ceiling is waived for

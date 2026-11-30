@@ -34,12 +34,16 @@ replicaCount: 1
 # nothing fails (mctlhq/mctl-agents#1007, B4).
 strategy:
   type: Recreate
-  # Explicit null removes the Deployment's default RollingUpdate settings
-  # when ArgoCD applies this with server-side apply.
-  rollingUpdate: null
+  # The chart drops any rollingUpdate key under Recreate. A null here does NOT clear
+  # the live block: it is a default nobody owns, so server-side apply keeps it and the
+  # API server rejects the pair (2026-11-09, reproduced on kind).
+# One-shot: `kubectl replace` writes the whole object, so the defaulted block goes.
+# Remove this line in a follow-up PR once the Deployment is live as Recreate.
+replaceOnSync: true
 image:
   repository: ghcr.io/mctlhq/mctl-agents
-  tag: "1.117.0"
+  tag: "1.117.5"
+  digest: "sha256:0b06db65408a7fe79654eb94c6287261c767638896bc4439755eb502764c049e"
 imagePullSecrets:
   - name: ghcr-credentials
 # Pulled on every eligible node before Recreate stops the old pod: a kubelet
@@ -63,7 +67,7 @@ imagePullSecrets:
 # rolling-update block, and was rehearsed on kind only.
 prepull:
   enabled: true
-  ref: "ghcr.io/mctlhq/mctl-agents:1.117.0@sha256:6162d8635374efd4d903c5f5b38cb317d05075041d44a0ea6fdf7dbf818ed09a"
+  ref: "ghcr.io/mctlhq/mctl-agents:1.117.5@sha256:0b06db65408a7fe79654eb94c6287261c767638896bc4439755eb502764c049e"
   verifierImage: ghcr.io/mctlhq/mctl-workflow-tools:1.0.0@sha256:5e367f737d4bffaa1b6ea04a29681dc760fd476790f80bf93cbc4571d4ccfe6b
 # --role control since the queue split (ADR-008): this process runs every
 # workflow and every short activity on `mctl-dev-loop`, while

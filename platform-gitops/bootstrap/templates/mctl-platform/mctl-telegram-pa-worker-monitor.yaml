@@ -1,0 +1,44 @@
+# Scrape the PRODUCTION Personal Assistant worker (mctlhq/mctl-telegram#1539,
+# stage D). The preview workers are scraped by
+# mctl-telegram-agent-preview-monitor.yaml.
+#
+# What this gives: `up` for the worker, which was not observable before, and
+# its credential-domain info gauge. Memory and CPU do not depend on this file;
+# they come from the cluster-wide kubelet/cAdvisor scrape.
+#
+# Only mctl_agent_credential_domain is kept. The worker serves the whole
+# shared mctl-telegram metrics registry, so its /metrics also carries
+# zero-valued series of server and managed-runtime families that the PA loop
+# never writes. Several alerts over mctl_agent_* in
+# infra-components/observability/vm-rules/mctl-telegram-ops.yaml have no
+# service selector, so production must not feed them series that mean nothing.
+# Widen the keep filter when the PA worker starts writing a metric of its own.
+# `up` and the other synthetic series are added after metric relabeling and
+# are unaffected.
+#
+# port: http is the worker's health listener, which serves /metrics
+# (cmd/agent-worker/health_server.go). ingress is disabled for this service.
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMServiceScrape
+metadata:
+  name: mctl-telegram-pa-worker
+  namespace: monitoring
+  labels:
+    release: monitoring
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: labs-agent-worker-pa
+      app.kubernetes.io/name: base-service
+  namespaceSelector:
+    matchNames:
+      - labs
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 30s
+      scrapeTimeout: 10s
+      metricRelabelConfigs:
+        - sourceLabels: [__name__]
+          regex: "mctl_agent_credential_domain"
+          action: keep

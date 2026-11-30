@@ -39,8 +39,10 @@ set -euo pipefail
 WAIT_SECONDS=${WAIT_SECONDS:-2700}
 APP_LOGIN='mctl-gitops-pr[bot]'
 # The required status checks of ruleset main-protection (id 18465404). Keep in
-# step with the ruleset; tests/test_release_bump_enqueue.py pins these to the
-# job ids tests/test_required_check_job_ids.py guards.
+# step with the ruleset: a check missing here makes this script say ready while
+# the queue still refuses the entry (#3047). tests/test_release_bump_enqueue.py
+# pins the list; each name is a job id tests/test_required_check_job_ids.py
+# guards.
 REQUIRED_CHECKS=cloudflare-plan,reserved-hosts,validate
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 
@@ -138,7 +140,8 @@ while :; do
         } >> "$GITHUB_OUTPUT"
         echo "::notice::#${PR} is approved on ${head_sha} and its checks are green."
         exit 0 ;;
-      10) echo "waiting for checks: ${verdict}" ;;
+      10)
+        echo "waiting for checks: ${verdict}" ;;
       *) die "#${PR} is not mergeable: ${verdict}" ;;
     esac
   else

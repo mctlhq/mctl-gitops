@@ -28,8 +28,9 @@ a reviewed PR:
              the placeholder.
   c2         switches the C2 code path on (the store ships KILLED), with its
              database, Vault, audit key and the tailnet egress sidecars.
-  allowlist  the pilot gate (principal ids from Vault). Keep on until the
-             cohort gate is decided.
+  allowlist  a static list of principal ids from Vault that narrows who the
+             consent gate admits. An emergency lock: off in normal operation,
+             where consent plus an approved access request is the gate.
   consent    mctl-api's consent read, with the ZITADEL token refresher.
   control    the kill switch endpoint mctl-api calls.
   linkLogin  fresh sign-in on the link routes (two optional variables).
@@ -39,6 +40,9 @@ a reviewed PR:
   linkAttemptsPerHour  a value, not a switch: the service-wide cap on link attempts per hour
              (code, preview and upload each count one). 0 or unset leaves the
              service's own default, 5 x capacity; otherwise a whole number 1..300.
+  keepaliveInterval  a value, not a switch: how often the hosted keepalive refreshes
+             every stored session chain. Empty or unset leaves it off (the
+             service default); otherwise a whole number of hours, like 12h (1h..24h).
   apiConsent mctl-api's side of the consent read (rendered in mctl-api.yaml and
              mctl-api-secrets.yaml, not here).
 Rollback of any switch: set it back to false.
@@ -57,7 +61,7 @@ and must exist first.
 {{- /* gitops-bump / release-deploy rewrite the tag line below (values_path is this file). */}}
 {{- $image := fromYaml `
   repository: ghcr.io/mctlhq/mctl-glovo
-  tag: "0.5.0"
+  tag: "0.9.3"
 ` }}
 {{- $tsImage := "ghcr.io/tailscale/tailscale@sha256:72c1e19e0aedca96b8533bbb0b4368564410ff20b17e53b804eb6c1f04a31be4" }}
 {{- $socatImage := "alpine/socat@sha256:71131702f671a88b3808a70b7330f9679cd9b9933adcafadc191508edfe55bba" }}
@@ -74,6 +78,8 @@ and must exist first.
 {{- if or (lt $capacity 1) (gt $capacity 20) (ne (toString $v.capacity) (toString $capacity)) }}{{ fail "the capacity value must be a whole number from 1 to 20 (the service refuses anything else at boot)" }}{{ end }}
 {{- $linkAttempts := int ($v.linkAttemptsPerHour | default 0) }}
 {{- if or (lt $linkAttempts 0) (gt $linkAttempts 300) (ne (toString ($v.linkAttemptsPerHour | default 0)) (toString $linkAttempts)) }}{{ fail "the linkAttemptsPerHour value must be a whole number from 1 to 300, or 0 for the service default (the service refuses anything else at boot)" }}{{ end }}
+{{- $keepalive := toString ($v.keepaliveInterval | default "") }}
+{{- if and $keepalive (not (regexMatch "^([1-9]|1[0-9]|2[0-4])h$" $keepalive)) }}{{ fail "the keepaliveInterval value must be empty (off) or a whole number of hours from 1h to 24h, like 12h (the service refuses anything else at boot)" }}{{ end }}
 {{- if $v.linkLogin }}
 {{- if not (regexMatch "^[1-9][0-9]*[sm]$" (toString $v.linkMaxAuthAge)) }}{{ fail "the linkMaxAuthAge value must be a whole number of seconds or minutes, like 300s or 5m" }}{{ end }}
 {{- $ageSecs := int (trimSuffix "m" (trimSuffix "s" (toString $v.linkMaxAuthAge))) }}
@@ -643,6 +649,9 @@ spec:
             {{- if $linkAttempts }}
             - {name: GLOVO_C2_CAP_LINK_ATTEMPTS_GLOBAL_HOUR, value: {{ $linkAttempts | quote }}}
             {{- end }}
+            {{- if $keepalive }}
+            - {name: GLOVO_C2_KEEPALIVE_INTERVAL, value: {{ $keepalive | quote }}}
+            {{- end }}
             - {name: GLOVO_VAULT_ADDR, value: "http://vault-active.vault.svc.cluster.local:8200"}
             - {name: GLOVO_VAULT_ROLE, value: {{ $app | quote }}}
             # The sidecar forwarder below, loopback only (http://host:port is
@@ -664,6 +673,14 @@ spec:
             {{- if $v.consent }}
             - {name: GLOVO_CONSENT_API_URL, value: "http://mctl-api.mctl-api.svc:8080"}
             - {name: GLOVO_CONSENT_TOKEN_FILE, value: "/var/run/secrets/mctl-api/token"}
+            # Admission needs the owner's approval on top of consent
+            # (service >= 0.7.0): the consent answer must also say access
+            # "approved". An absent or unknown access state is a refusal with
+            # 503, never a pass. mctl-api went first (its access requirement,
+            # mctl-gitops#3013), so every principal with an active consent
+            # was approved before this line existed.
+            # Rollback: delete this line; consent alone decides again.
+            - {name: GLOVO_C2_REQUIRE_ACCESS, value: "true"}
             {{- end }}
             {{- if $v.control }}
             - {name: GLOVO_C2_CONTROL_ISSUER, value: "https://auth.mctl.ai"}

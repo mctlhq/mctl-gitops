@@ -38,7 +38,7 @@ BASE = ["--set", "mctlGlovo.deploy=true", "--set", "mctlGlovo.c2=true", "--set",
         "--set", "mctlGlovo.consent=true", "--set", "mctlGlovo.control=true",
         # The committed values move as the cutover is lit; pin the switch these cases
         # build on, so a flip of linkLogin or ingress does not change what they prove.
-        "--set", "mctlGlovo.linkLogin=false", "--set", "mctlGlovo.ingress=false", "--set", "mctlGlovo.linkAttemptsPerHour=0"]
+        "--set", "mctlGlovo.linkLogin=false", "--set", "mctlGlovo.ingress=false", "--set", "mctlGlovo.linkAttemptsPerHour=0", "--set", "mctlGlovo.keepaliveInterval="]
 HOSTS = "reservedPlatformHosts:\n  glovo.mctl.ai: [mctl-glovo]\n"
 PROXIES = ["--set", "mctlGlovo.trustedProxies=10.42.0.0/16"]
 failures: list[str] = []
@@ -103,12 +103,12 @@ if v:
     check("mctl-api-glovo-consent" not in v.get("envFromOptionalSecrets", []), "default mctl-api reads the consent Secret")
 check("mctl-api-glovo-consent" not in helm(API_SECRETS, "--set", "mctlGlovo.apiConsent=false").stdout, "default render has the consent ExternalSecret")
 
-# 2. every existing switch on, new ones off: no new surface, capacity 1
+# 2. every existing switch on, new ones off: no new surface, committed capacity
 r = helm(SVC, *BASE)
 check(r.returncode == 0, f"all-existing-switches render failed: {r.stderr[-200:]}")
 ds = docs(r)
 env = server_env(ds)
-check(env.get("GLOVO_C2_CAPACITY") == "1", f"default capacity is {env.get('GLOVO_C2_CAPACITY')!r}, want '1'")
+check(env.get("GLOVO_C2_CAPACITY") == "10", f"committed capacity is {env.get('GLOVO_C2_CAPACITY')!r}, want '10'")
 check(not [k for k in env if k.startswith("GLOVO_LINK")], f"link variables set with the switches off: {[k for k in env if k.startswith('GLOVO_LINK')]}")
 check("Ingress" not in {d["kind"] for d in ds}, "an Ingress renders with the ingress switch off")
 srv = [d for d in ds if d["kind"] == "NetworkPolicy" and d["metadata"]["name"] == "allow-server"][0]
@@ -139,6 +139,36 @@ committed_attempts = yaml.safe_load((ROOT / "platform-gitops" / "bootstrap" / "v
 check(committed_attempts == 15, f"committed link attempts per hour is {committed_attempts!r}, want 15")
 r = helm(SVC, "--set", "mctlGlovo.deploy=true", "--set", "mctlGlovo.c2=true", "--set", "mctlGlovo.allowlist=true", "--set", "mctlGlovo.consent=false", "--set", "mctlGlovo.control=false", "--set", "mctlGlovo.linkLogin=false", "--set", "mctlGlovo.ingress=false")
 check(r.returncode == 0 and server_env(docs(r)).get("GLOVO_C2_CAP_LINK_ATTEMPTS_GLOBAL_HOUR") == "15", "committed render does not carry the 15 an hour cap")
+
+# 3c. hosted keepalive: empty keeps it off (no variable), whole hours 1h..24h are
+# rendered, anything else is refused at render time.
+check("GLOVO_C2_KEEPALIVE_INTERVAL" not in server_env(docs(helm(SVC, *BASE))), "keepalive variable set with the value empty")
+for n in ("1h", "12h", "24h"):
+    r = helm(SVC, *BASE, "--set", f"mctlGlovo.keepaliveInterval={n}")
+    check(r.returncode == 0 and server_env(docs(r)).get("GLOVO_C2_KEEPALIVE_INTERVAL") == n, f"keepalive {n} not rendered")
+for bad in ("0h", "25h", "30m", "12", "1.5h", "abc"):
+    fails(SVC, *BASE, "--set", f"mctlGlovo.keepaliveInterval={bad}", why="keepaliveInterval value must be empty")
+committed_ka = yaml.safe_load((ROOT / "platform-gitops" / "bootstrap" / "values.yaml").read_text())["mctlGlovo"].get("keepaliveInterval")
+check(committed_ka == "12h", f"committed keepalive interval is {committed_ka!r}, want 12h")
+r = helm(SVC, "--set", "mctlGlovo.deploy=true", "--set", "mctlGlovo.c2=true", "--set", "mctlGlovo.allowlist=true", "--set", "mctlGlovo.consent=false", "--set", "mctlGlovo.control=false", "--set", "mctlGlovo.linkLogin=false", "--set", "mctlGlovo.ingress=false")
+check(r.returncode == 0 and server_env(docs(r)).get("GLOVO_C2_KEEPALIVE_INTERVAL") == "12h", "committed render does not carry the 12h keepalive")
+
+# 3d. the static principal list is off in the committed values (emergency lock
+# only): the gate is consent plus an approved access request. The committed
+# render must carry both halves of that gate and nothing of the list; with the
+# list off and consent off too the chart refuses to render.
+committed = yaml.safe_load((ROOT / "platform-gitops" / "bootstrap" / "values.yaml").read_text())["mctlGlovo"]
+check(committed.get("allowlist") is False, f"committed allowlist is {committed.get('allowlist')!r}, want false")
+check(committed.get("consent") is True, f"committed consent is {committed.get('consent')!r}, want true")
+r = helm(SVC)
+env = server_env(docs(r)) if r.returncode == 0 else {}
+check(r.returncode == 0, f"committed render failed: {r.stderr[-200:]}")
+check(bool(env.get("GLOVO_CONSENT_API_URL")), "committed render has no consent source while the list is off")
+check(env.get("GLOVO_C2_REQUIRE_ACCESS") == "true", f"committed render require-access is {env.get('GLOVO_C2_REQUIRE_ACCESS')!r}, want true")
+check("mctl-glovo-access" not in r.stdout and "GLOVO_C2_ALLOWED_PRINCIPALS" not in r.stdout, "committed render still carries the static principal list")
+r = helm(SVC, "--set", "mctlGlovo.allowlist=true")
+check(r.returncode == 0 and "GLOVO_C2_ALLOWED_PRINCIPALS" in r.stdout and r.stdout.count("name: mctl-glovo-access") >= 3, "turning the list back on does not render its secret and envFrom")
+fails(SVC, "--set", "mctlGlovo.consent=false", why="needs an access gate")
 
 # 4. link login
 r = helm(SVC, *BASE, "--set", "mctlGlovo.linkLogin=true")
@@ -222,7 +252,7 @@ check(v is not None, f"apiConsent render failed: {r.stderr[-200:]}")
 if v:
     env = v["env"]
     check(env.get("GLOVO_CONSENT_ENABLED") == "true", "consent not enabled on mctl-api")
-    check(env.get("GLOVO_C2_CAPACITY") == "1", "mctl-api capacity differs from the default 1")
+    check(env.get("GLOVO_C2_CAPACITY") == "10", "mctl-api capacity differs from the committed 10")
     check("GLOVO_CONSENT_SERVICE_SUBJECT" not in env and "GLOVO_CONSENT_SERVICE_PROVIDER" not in env,
           "a reader identity is a literal in the public repo")
     check("mctl-api-glovo-consent" in v["envFromOptionalSecrets"], "the consent Secret is not read by mctl-api")

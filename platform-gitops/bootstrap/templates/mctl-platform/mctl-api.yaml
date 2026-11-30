@@ -10,17 +10,12 @@ spec:
     - repoURL: https://github.com/mctlhq/mctl-api.git
       # Pinned to a commit, not `main` (mctlhq/mctl-gitops#2528, hold P7): a
       # chart change merged to mctl-api main must not reach production without
-      # a GitOps change. a91f7fb4 is the 4.171.0 release commit (image live).
-      # With the current bootstrap values it renders the same objects as
-      # c5e5d6f9 (the 4.164.0 pin) except two things (helm template diff of
-      # the chart at the two commits): a new DEVLOOP_BEARER_APPROVE_ENABLED
-      # env with an empty value (the chart default; empty parses as off, so
-      # the live break-glass-off behaviour is unchanged) and one YAML comment.
-      # The chart also gains the extraContainers / extraVolumes /
-      # extraVolumeMounts slots (mctlhq/mctl-api bf7b27c, since 4.169.0) that
-      # apiC2Control needs, empty here. Move this pin in a reviewed PR, at a
-      # release commit whose image is deployed.
-      targetRevision: a91f7fb4a92e835f5f562f2cbab3ac2e2519c530
+      # a GitOps change. ddb6f57e is the 4.180.0 release commit (image live).
+      # The chart differs from the previous pin a91f7fb4 (4.171.0) only by the
+      # optional secret slot of the self-service access page (mctl-api#1201),
+      # empty by default. Move this pin in a reviewed PR, at a release commit
+      # whose image is deployed.
+      targetRevision: ddb6f57e6755b3a6977f265606c76e73120e789c
       path: helm
       helm:
         releaseName: mctl-api
@@ -54,7 +49,7 @@ spec:
 
           image:
             repository: ghcr.io/mctlhq/mctl-api
-            tag: "4.173.1"
+            tag: "4.184.2"
 
           ingress:
             enabled: true
@@ -269,11 +264,12 @@ spec:
             # mctlhq/mctl-api#693). ACCEPT resolves an https:// client_id from
             # the document at that URL and shows a consent page; ADVERTISE
             # announces client_id_metadata_document_supported in discovery, and
-            # clients that prefer CIMD (ChatGPT, Codex, Claude, VS Code) switch
-            # to it with no DCR fallback. So the allowlist names every
-            # CIMD-capable client in use, exact hosts only: chatgpt.com covers
-            # ChatGPT and Codex. A client off the list gets 400 on its next
-            # authorization; existing sessions keep refreshing either way.
+            # clients that prefer CIMD (ChatGPT, Codex, Claude, VS Code,
+            # Antigravity) switch to it with no DCR fallback. So the allowlist
+            # names every CIMD-capable client in use, exact hosts only:
+            # chatgpt.com covers ChatGPT and Codex. A client off the list gets
+            # 400 on its next authorization; existing sessions keep refreshing
+            # either way.
             # Proven end to end with ChatGPT (private_key_jwt, refresh) on
             # 2026-10-18 against a local 4.105.0. When enabled, no live session
             # used a URL-shaped client_id.
@@ -286,7 +282,7 @@ spec:
             # path, so only that one document can be fetched from it). Added
             # for the C2 link step so the helper needs no registration of its
             # own; see the C2 cutover runbook, step 9.
-            OAUTH_CIMD_ALLOWED_HOSTS: "chatgpt.com,claude.ai,vscode.dev,glovo.mctl.ai"
+            OAUTH_CIMD_ALLOWED_HOSTS: "antigravity.google,chatgpt.com,claude.ai,vscode.dev,glovo.mctl.ai"
             # Access-token audience, step B of mctlhq/mctl-api#805 (runbook
             # docs/access-token-signing.md). Since 4.125.0 every minted token
             # carries `aud` and a foreign `aud` is refused; aud-less HS256
@@ -516,6 +512,38 @@ spec:
             # Quoted: the release gate parses this block as YAML, and an
             # unquoted inline directive is not a scalar there.
             GLOVO_C2_CAPACITY: "{{ int .Values.mctlGlovo.capacity }}"
+            # Access by approval (mctl-api >= 4.176.0): a slot is counted per
+            # approved access request, and the C2 grant needs approved access
+            # on top of consent. On the first start with this on, every
+            # principal with an active consent gets an approved row once
+            # (decided by "backfill"), so nobody already admitted is cut off.
+            # This goes before the service-side requirement, never after it.
+            # Rollback: delete this line (approved rows stay).
+            GLOVO_ACCESS_REQUIRED: "true"
+            # Owner card for a new access request (mctl-api >= 4.177.0): one
+            # Telegram card through the mctl-web Worker bridge, carrying a
+            # one-time link to the MFA decision page. The Worker side is on
+            # since mctl-web#267; the emails have their own switch and stay
+            # off. Missing inputs leave the card off with one boot-log error.
+            # Rollback: delete this line.
+            GLOVO_ACCESS_NOTIFY_ENABLED: "true"
+            # "Google only" guard on the C2 MCP and link resources, enforce
+            # mode (mctl-api >= 4.184.0): a sign-in on those resources goes
+            # straight to the customer Google sign-in and any other sign-in is
+            # refused. Sessions issued before the switch are not refused. The
+            # boot is refused without the ZITADEL upstream, principal tenant
+            # authorization and the customer Google identity provider.
+            # Rollback: set shadow.
+            GLOVO_GOOGLE_ONLY_MODE: enforce
+            # The self-service access page (mctl-api >= 4.180.0): a Google
+            # customer records consent and opens or withdraws their own access
+            # request in a browser, behind a fresh sign-in of its own ZITADEL
+            # client. The owner's decision stays on the MFA page. Needs the
+            # secret slot of this page below, SELF_URL and the extra ingress
+            # path above; if an input is missing the page stays off and the pod
+            # logs it as disabled at Error level.
+            # Rollback: delete this line.
+            GLOVO_ACCESS_SELF_UI_ENABLED: "true"
             {{- end }}
             {{- if .Values.mctlGlovo.linkLogin }}
             # The account-link RFC 8707 resource (mctl-api >= 4.170.0, its
@@ -663,6 +691,12 @@ spec:
           # Secret (mctl-gitops#2730). Optional refs. Chart slot from
           # mctl-api#1095 (4.164.0). Rollback: delete this line and the flag.
           releaseApprovalUISecret: mctl-api-oidc-zitadel
+
+          # Client id and secret of the self-service access page,
+          # written by zitadel-iac into the same Secret (mctl-gitops#3019).
+          # Optional refs. Chart slot from mctl-api#1201 (4.180.0).
+          # Rollback: delete this line and the page flag.
+          glovoAccessSelfUISecret: mctl-api-oidc-zitadel
           {{- if .Values.usageWriter.enabled }}
 
           # The usage-writer token (mctlhq/.github#50), from the

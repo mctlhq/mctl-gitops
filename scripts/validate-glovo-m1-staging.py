@@ -57,6 +57,9 @@ SECRET_SHAPED = re.compile(r"(ghp_|github_pat_|hvs\.|AKIA|-----BEGIN)")
 # neighbouring line without a Glovo or assistants reference (an ingress
 # `paths:` entry such as `- /mcp`) needs no entry, and listing one would be a
 # dead entry. The self-test pins this both ways.
+# Only a line that matches LEAK needs an entry (see leak_guard below): lines of
+# a listed file that do not name the connector pass without one, so an entry
+# set is normally much smaller than the diff that introduced it.
 ALLOWED_LINES: dict[str, frozenset[str]] = {
     # Step D1: the Basket canary managed roles (mctlhq/mctl-api#1006).
     "platform-gitops/infra-components/data/cnpg/shared/cluster.yaml": frozenset({
@@ -104,9 +107,17 @@ ALLOWED_LINES: dict[str, frozenset[str]] = {
         '    GLOVO_BASKET_UI_CLIENT_SECRET = zitadel_application_oidc.mctl_api_glovo_basket.client_secret',
         '  name       = "mctl-api-glovo-basket"',
         '  redirect_uris               = ["https://api.mctl.ai/glovo/basket/approvals/callback"]',
+        # The access decision page callback on the release approval client
+        # (mctl-api 4.176.0).
+        '    "https://api.mctl.ai/glovo/access-approvals/callback",',
         '# The Glovo basket approval page (mctl-api#1006): an MCP client shows the',
         '# basket owner a link to api.mctl.ai/glovo/basket/approvals/{id}, and the',
         'resource "zitadel_application_oidc" "mctl_api_glovo_basket" {',
+        # The self-service access page client.
+        '  name       = "mctl-api-glovo-access"',
+        '  redirect_uris               = ["https://api.mctl.ai/glovo/access/callback"]',
+        '    GLOVO_ACCESS_SELF_UI_CLIENT_ID     = zitadel_application_oidc.mctl_api_access_self.client_id',
+        '    GLOVO_ACCESS_SELF_UI_CLIENT_SECRET = zitadel_application_oidc.mctl_api_access_self.client_secret',
     }),
     "platform-gitops/helm-charts/zitadel-iac/iac/tests/mctl_api.tftest.hcl": frozenset({
         '      "GLOVO_BASKET_UI_CLIENT_ID",',
@@ -120,6 +131,7 @@ ALLOWED_LINES: dict[str, frozenset[str]] = {
         '    condition     = zitadel_application_oidc.mctl_api_glovo_basket.name == "mctl-api-glovo-basket"',
         '    condition     = zitadel_application_oidc.mctl_api_glovo_basket.project_id == "mctl-api-project" && zitadel_application_oidc.mctl_api_glovo_basket.org_id == "100000000000000001"',
         '    condition     = zitadel_application_oidc.mctl_api_glovo_basket.redirect_uris == tolist(["https://api.mctl.ai/glovo/basket/approvals/callback"])',
+        '    condition     = zitadel_application_oidc.mctl_api_release_approval.redirect_uris == tolist(["https://api.mctl.ai/release/approvals/callback", "https://api.mctl.ai/release/window-approvals/callback", "https://api.mctl.ai/glovo/access-approvals/callback"])',
         '    error_message = "The Glovo basket keys must carry the mctl-api-glovo-basket client\'s credentials, never another flow\'s."',
         '    error_message = "The client is named mctl-api-glovo-basket."',
         '    error_message = "The only redirect URI must be https://api.mctl.ai/glovo/basket/approvals/callback."',
@@ -128,6 +140,12 @@ ALLOWED_LINES: dict[str, frozenset[str]] = {
         '    values = { client_id = "glovo-basket-client-id", client_secret = "glovo-basket-client-secret" }',
         '# The client of the Glovo basket approval page (mctl-api#1006). The same',
         'run "glovo_basket_client_is_a_confidential_pkce_web_client" {',
+        # The self-service access page client.
+        '    condition     = zitadel_application_oidc.mctl_api_access_self.name == "mctl-api-glovo-access"',
+        '    condition     = zitadel_application_oidc.mctl_api_access_self.redirect_uris == tolist(["https://api.mctl.ai/glovo/access/callback"])',
+        '      "GLOVO_ACCESS_SELF_UI_CLIENT_ID",',
+        '      "GLOVO_ACCESS_SELF_UI_CLIENT_SECRET",',
+        '    condition     = nonsensitive(kubernetes_secret_v1_data.mctl_api_oidc.data["GLOVO_ACCESS_SELF_UI_CLIENT_ID"]) == "access-self-client-id" && nonsensitive(kubernetes_secret_v1_data.mctl_api_oidc.data["GLOVO_ACCESS_SELF_UI_CLIENT_SECRET"]) == "access-self-client-secret"',
     }),
     "platform-gitops/helm-charts/zitadel-iac/values.yaml": frozenset({
         '#   Glovo basket approval page, in the MCTL API project): no new action; a',
@@ -154,12 +172,18 @@ ALLOWED_LINES: dict[str, frozenset[str]] = {
         '            GLOVO_C2_KILLSWITCH_ENABLED: "true"',
         # C2 link step: the product host joins the CIMD allowlist, so the link
         # helper's client document is accepted (no per-owner registration).
-        '            OAUTH_CIMD_ALLOWED_HOSTS: "chatgpt.com,claude.ai,vscode.dev,glovo.mctl.ai"',
+        '            OAUTH_CIMD_ALLOWED_HOSTS: "antigravity.google,chatgpt.com,claude.ai,vscode.dev,glovo.mctl.ai"',
         # C2 owner-only cutover wiring (mctlhq/mctl-gitops#2777): mctl-api's
         # consent routes and the shared cohort size, behind apiConsent.
         '            {{- if .Values.mctlGlovo.apiConsent }}',
         '            GLOVO_CONSENT_ENABLED: "true"',
+        # The self-service access page: its switch and its chart slot.
+        '            GLOVO_ACCESS_SELF_UI_ENABLED: "true"',
+        '          glovoAccessSelfUISecret: mctl-api-oidc-zitadel',
         '            GLOVO_C2_CAPACITY: "{{ int .Values.mctlGlovo.capacity }}"',
+        '            GLOVO_ACCESS_REQUIRED: "true"',
+        '            GLOVO_ACCESS_NOTIFY_ENABLED: "true"',
+        '            GLOVO_GOOGLE_ONLY_MODE: enforce',
         '            - mctl-api-glovo-consent',
         # The link resource of the account-link token (this PR), behind linkLogin.
         '            {{- if .Values.mctlGlovo.linkLogin }}',
@@ -246,6 +270,7 @@ ALLOWED_LINES: dict[str, frozenset[str]] = {
         '            - {name: GLOVO_C2_ENABLED, value: "true"}',
         '            - {name: GLOVO_C2_CAPACITY, value: {{ $capacity | quote }}}',
         '            - {name: GLOVO_C2_CAP_LINK_ATTEMPTS_GLOBAL_HOUR, value: {{ $linkAttempts | quote }}}',
+        '            - {name: GLOVO_C2_KEEPALIVE_INTERVAL, value: {{ $keepalive | quote }}}',
         '            - {name: GLOVO_LINK_TRUSTED_PROXIES, value: {{ $v.trustedProxies | quote }}}',
         '            - {name: GLOVO_LINK_RESOURCE, value: {{ printf "https://%s/link" $v.host | quote }}}',
         '            - {name: GLOVO_LINK_MAX_AUTH_AGE, value: {{ toString $v.linkMaxAuthAge | quote }}}',
@@ -254,6 +279,7 @@ ALLOWED_LINES: dict[str, frozenset[str]] = {
         '            - {name: GLOVO_EGRESS_PROXY, value: "http://127.0.0.1:3128"}',
         '            - {name: GLOVO_CONSENT_API_URL, value: "http://mctl-api.mctl-api.svc:8080"}',
         '            - {name: GLOVO_CONSENT_TOKEN_FILE, value: "/var/run/secrets/mctl-api/token"}',
+        '            - {name: GLOVO_C2_REQUIRE_ACCESS, value: "true"}',
         '            - {name: GLOVO_C2_CONTROL_ISSUER, value: "https://auth.mctl.ai"}',
         '            - {name: GLOVO_C2_CONTROL_JWKS_URL, value: "https://auth.mctl.ai/oauth/v2/keys"}',
     }),

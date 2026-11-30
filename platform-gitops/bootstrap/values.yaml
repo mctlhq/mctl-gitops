@@ -568,6 +568,10 @@ reservedPlatformHosts:
   stats.mctl.ai: [admins]
   # mctl-rules public host (services/labs/mctl-rules).
   rules.mctl.ai: [labs]
+  # Job feed pitch demo (services/labs/mctl-getmatch); getmatch.mctl.ai only
+  # redirects to gm.mctl.ai until it is removed.
+  gm.mctl.ai: [labs]
+  getmatch.mctl.ai: [labs]
   # mctl-support public host (services/admins/mctl-support).
   support.mctl.ai: [admins]
   # ZITADEL, plus the usual identity-provider aliases so none of them can be
@@ -727,7 +731,12 @@ obiSpike:
 mctlGlovo:
   deploy: true
   c2: true
-  allowlist: true
+  # Off (owner decision 2026-11-24, design decision D3): the static list is
+  # an emergency lock, not the normal gate. Admission is the recorded consent
+  # plus an access request the owner approved on the decision page, both read
+  # from mctl-api on every call. To lock the service down to named principals
+  # again, set this back to true (the Vault field must hold their ids first).
+  allowlist: false
   consent: true
   control: true
   # mctl-api's side of the consent read (the consent routes, their cap and the
@@ -757,7 +766,13 @@ mctlGlovo:
   # The cohort size, read by BOTH the service and mctl-api's consent slots: one
   # value so the two cannot drift. A whole number, 1..20. Raising it is an
   # owner decision with its own reviewed PR, never a rider on another change.
-  capacity: 1
+  # 10 (owner decision 2026-11-23, ahead of the two-principal proof): the cohort
+  # wide caps scale with it (requests 12 a minute -> 120, decrypts 10 an hour ->
+  # 100, keepalive budget 4 -> 40 an hour) and a size of ten reproduces the
+  # design defaults exactly. It admits nobody by itself: a slot is taken only
+  # when the owner approves an access request. The per-principal caps do not
+  # scale. Rollback: set it back to 1.
+  capacity: 10
   # Link attempts per hour for the whole service: the one-time code, the preview
   # and the upload each count one, so a single link takes three. Left to the
   # default (5 x capacity, which is 5 an hour for one user) a retry or two
@@ -767,3 +782,13 @@ mctlGlovo:
   # 0 for the service default. Reached by the pod through its environment, so
   # changing it rolls the pod.
   linkAttemptsPerHour: 15
+  # Hosted keepalive (service 0.5.0): every interval the service refreshes
+  # each stored session chain through the same coordinator path as a tool call,
+  # so a chain does not expire while nobody reads. The first round runs a minute
+  # after the pod starts, with jitter. A refused chain is marked needs_relink
+  # and logged with an alert marker; nothing runs while the kill
+  # switch is on. The real refresh-chain lifetime is not measured, so 12h sits
+  # inside the 6-12h range that is safe against a day-long lifetime. Empty
+  # leaves it off; a whole number of hours 1h..24h. Single replica only. Reached
+  # by the pod through its environment, so changing it rolls the pod.
+  keepaliveInterval: "12h"

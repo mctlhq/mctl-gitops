@@ -16,6 +16,33 @@ on:
   merge_group:
     types: [checks_requested]
 
+# Push runs on main share one group and supersede each other (#2931). Every
+# agents-state commit lands directly on main and starts this whole workflow
+# (12 jobs). On 2026-11-22 agents pushed every ~3 minutes, so 19 push runs for
+# already-superseded commits sat queued and held the org's 20 hosted-runner
+# slots (free plan), starving the merge queue and every other repo's CI.
+# Validating the newest main tree covers everything an older push changed;
+# a cancelled run only means a newer commit is being validated instead.
+# Per-commit release-gate reporting does not depend on this: release-gate-watch
+# runs per SHA and is never cancelled.
+#
+# Pull requests are grouped by PR number with cancellation (mctlhq/mctl-gitops
+# #2993): a new head supersedes the checks of the previous head, which would
+# otherwise keep 12 jobs queued on the shared runner pool. Required checks are
+# evaluated on the latest head, so merging is unaffected.
+#
+# Merge groups keep a group per run (no cancellation): a merge-group check must
+# report on exactly the commit the queue tests, and a shared group would cancel
+# the check of position 1 when position 2 starts.
+concurrency:
+  group: >-
+    ${{ github.event_name == 'push'
+        && format('validate-manifests-push-{0}', github.ref)
+        || github.event_name == 'pull_request'
+        && format('validate-manifests-pr-{0}', github.event.pull_request.number)
+        || format('validate-manifests-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
@@ -380,13 +407,37 @@ jobs:
           python3 tests/test_release_bump_supersede.py
           python3 tests/test_release_bump_apply.py
 
+      - name: Workflow concurrency groups (superseded runs, never a release)
+        # mctlhq/mctl-gitops#2993: PR checks and main-sha preview builds are
+        # superseded by a newer run; merge-group checks and releases always
+        # resolve to a per-run group. The test pins every expression.
+        run: python3 tests/test_workflow_concurrency.py
+
+      - name: Self-hosted runners only on trusted events (allowlist)
+        # mctlhq/mctl-gitops#2993, ADR 0004: a job that may run on a
+        # self-hosted runner is allowed only under push to main and
+        # workflow_dispatch; unresolvable runs-on and unreviewed external
+        # reusable workflows fail closed.
+        run: python3 tests/test_self_hosted_trigger_allowlist.py
+
+      - name: CI queue latency report (fixture numbers, failed read is exit 2)
+        # mctlhq/mctl-gitops#2993: scripts/ci-queue-latency.py feeds the ADR 0004
+        # measurements. The test also mutates the script and wants each mutant red.
+        run: python3 tests/test_ci_queue_latency.py
+
       - name: Release window PR-opener (wiring, input binding, insert script)
         # Proposal issue-2828, 8.2: release-window-pr.yml opens a release-window/*
-        # pull request with the App token and nothing else. The test pins its
-        # triggers, environment, input checks before the token, single push
-        # target and absence of enqueue or merge, with mutants for each; the
-        # insert script's selftest runs inside it.
-        run: python3 tests/test_release_window_pr.py
+        # pull request with the App token (open-pr) and queues it for merge
+        # (enqueue-window), the owner's MFA approval being the only review.
+        # The test pins its triggers, environment, input checks before the
+        # token, single push target, no enqueue in open-pr and the enqueue-window
+        # wiring, with mutants for each; the insert script's selftest runs
+        # inside it. The second test runs the wait script itself with a fake gh:
+        # every guard that decides what may enter the merge queue.
+        run: |
+          python3 tests/test_release_window_pr.py
+          python3 tests/test_release_window_enqueue.py
+          python3 tests/test_release_window_removal.py
 
       - name: Tenant-class templates and Secret readers, by credential name
         run: |
@@ -652,6 +703,19 @@ jobs:
             "$tmpdir/bootstrap.yaml:root-app" "$tmpdir/argocd.yaml:argocd-self-managed"
           scripts/validate-argocd-project-scope.py --strict default \
             "$tmpdir/bootstrap-eval.yaml:root-app" "$tmpdir/argocd.yaml:argocd-self-managed"
+
+      # Argo CD 3.6.2 + ServerSideApply mis-predicts atomic-spec CRDs (CWFT,
+      # CronWorkflow, ...) as Synced and applies nothing unless the app diffs
+      # server-side (#3076, #3079). Every app deploying an Argo Workflows kind
+      # must carry ServerSideDiff=true; a kind no app covers is a failure too.
+      # See docs/runbooks/argo-workflows-ssd-drift.md. --selftest first.
+      - name: Argo Workflows kinds are deployed with ServerSideDiff
+        run: |
+          set -euo pipefail
+          tmpdir=$(mktemp -d)
+          helm template root platform-gitops/bootstrap -f platform-gitops/bootstrap/values.yaml > "$tmpdir/bootstrap.yaml"
+          python3 -m pip install --quiet pyyaml
+          scripts/validate-argo-workflows-ssd.py --selftest "$tmpdir/bootstrap.yaml"
 
       # AppProject spec.syncWindows guard (proposal issue-2828, 2.1/3.2/8.2).
       # No windows exist today; this keeps a hand-written or tool-authored one
@@ -1009,6 +1073,15 @@ jobs:
         run: |
           python3 -m pip install --quiet pyyaml
           python3 tests/test_argocd_rbac_policy_render.py
+
+      - name: Unit-test the allow-argocd-mcp-to-server NetworkPolicy render
+        # labs/argocd-mcp reaches argocd-server :8080 only through this rule;
+        # the namespaceSelector and podSelector must stay in ONE from element
+        # (AND), or the whole labs namespace is admitted. Needs helm (installed
+        # above in this job); the test skips without it.
+        run: |
+          python3 -m pip install --quiet pyyaml
+          python3 tests/test_argocd_mcp_netpol_render.py
 
       - name: Check the ADR rubric stays frozen and Stage A honest (issue-903)
         # T6/T7: weights sum to 100 and agree with the ADR's Markdown table,
