@@ -27,8 +27,8 @@
 replicaCount: 1
 image:
   repository: ghcr.io/mctlhq/agent-worker-preview
-  tag: "main-930d203"
-  digest: "sha256:f37fc27047fef2f71dc5b45ec168084c1820b50e65722cd5818dc9f41b41c8c1"
+  tag: "main-a278aea"
+  digest: "sha256:510e2674035e80a44359989f60cf6d541242df7cbe7771a5db563df3cba2542e"
   # tag is auto-bumped by mctl-telegram's preview-deploy.yml on every push to
   # main (mctl-telegram#1094: its dispatch skips until this file exists on
   # main, then bumps it) — do not hand-pin it.
