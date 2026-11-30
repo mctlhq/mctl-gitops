@@ -111,10 +111,10 @@ promotion and fails when there is none.
 
 | Incident | Coverage |
 |---|---|
-| mctl-telegram#1476 (research proposal reached the implementer; `no_commits`, later `refused-scope`) | Refusal chain not covered; owned by #1153/#1151 and #997. The #1150 issue reports resumes on investigator 1.117.0 returning `proposal-terminal` (not found in the saved #1476 comments): T13 covers the missing publication record behind it; the stale resolve and the resume result are not covered (S2). |
+| mctl-telegram#1476 (research proposal reached the implementer; `no_commits`, later `refused-scope`) | Refusal chain not covered by this gate; pre-approval implementability is #997 and refusal typing is #1135. #1151 and #1153 do not cover it. The #1150 issue reports resumes on investigator 1.117.0 returning `proposal-terminal` (not found in the saved #1476 comments): T13 covers the missing publication record behind it; the stale resolve and the resume result are not covered (S2). |
 | mctl-telegram#1446 (queued before its dependency merged; `refused-blocked`) | Dependency gate not covered; #1151. Same stale-investigator note and coverage as #1476. |
 | mctl-telegram#1572 (partial work recorded complete, issue closed) | not covered by this gate; #1153 |
-| mctl-telegram#1584 (amendments accepted by comment; HOLD as text) | not covered by this gate; #1151 for text holds; owner of the content-bound approval half not verified |
+| mctl-telegram#1584 (amendments accepted by comment; HOLD as text) | not covered by this gate; not covered by #1151 (a merge hold is not a start gate) or #1153; no owning issue identified for text holds or amendment acceptance |
 
 ## Follow-up slices (not approved by this proposal)
 
