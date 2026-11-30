@@ -2,189 +2,129 @@
 
 ## Context
 
-The Personal Assistant (PA) worker (`internal/agentworker/parunner.go`) runs every
-model call of a job against an OpenAI-compatible provider. Today it keeps one
-float, the run's estimated cost (`Prices.Cost` over `prompt_tokens` and
-`completion_tokens`). It sends that float, or nothing at all, as `cost_usd` on
-`POST /api/pa/v1/jobs/reply`. The server (`internal/pa/runloop.go`,
-`internal/db/pa_jobs.go` `FinishPAJob`) records it as `pa_usage.reported_cost_usd`
-and settles `pa_usage.cost_usd` through `jobs.Settle`. Some things are never
-recorded or exposed: the model the provider actually served, the token counts, the
-cached and reasoning tokens, the number of provider attempts, per-call finish and
-error status, and the price provenance. An abandoned run reports no usage at all.
-Operators therefore cannot tell what a run cost, which model served it, or whether
-the ledger agrees with the provider.
+Issue mctlhq/mctl-telegram#1446 (part of #1312, supports Phase 3 telemetry #1324)
+asks for a PA-specific telemetry contract for model calls. For each Personal
+Assistant run, operators need to know which model was configured and which one the
+provider says answered, how many input/output/cached/reasoning tokens were reported
+(only when the provider supplied them), how many provider attempts were made, how
+each call and the run ended, and what the run cost. Cost must state its basis
+(estimated from a versioned list price, actual billed, unknown, or
+subscription-backed) and missing usage must never be shown as zero.
 
-Issue #1446 (part of #1312, supporting the Phase 3 telemetry in #1324) asks for a
-PA-specific telemetry contract. It is not a billing system or a new provider
-integration. It should capture configured versus returned model identity,
-per-call tokens (only when the provider supplied them), attempts, outcome and cost.
-Every cost must be labelled estimated, actual, unknown or subscription, and missing
-data must never be written as zero. Run totals must reconcile with the existing
-`pa_usage` ledger without double counting. The telemetry is purely observational:
-it must not change authorization, budget reservations, settlement, fencing or the
-read-only guards (ADR 0011, #1317, #1319). Implementation is gated. It may start
-only after the tracing successor #1566 has merged and this proposal has been
-re-pinned to that merge SHA, independently reviewed and freshly approved.
+Today the worker (`internal/agentworker/parunner.go`) sums a list-price estimate
+from `prompt_tokens`/`completion_tokens`, reports it as `cost_usd` on
+`/api/pa/v1/jobs/reply`, and the server settles `pa_usage` through `jobs.Settle`.
+No model identity, token count, attempt count or cost basis is recorded anywhere.
+This proposal adds observational telemetry on top of that path. It must not change
+any budget, settlement, fencing, authorization or read-only guard (ADR 0011, #1092
+ledger, #1319 gate). It is not a billing system and not a new provider
+integration. The tracing successor #1566 is already merged (merge commit
+`c125d7f3cc1cfbf86d03ad1be8c79cecab720c31`, the HEAD this proposal is pinned to);
+implementation still needs an independent review and a fresh content-bound owner
+approval of this proposal.
 
 ## User stories
 
-- AS a platform operator I WANT the cost per PA run and the token totals per model
-  SO THAT I can see spend and compare it with the budget ledger.
-- AS a platform operator I WANT to see when the provider served a different model
-  than the configured one, or did not say which model it served, SO THAT gateway
-  aliasing or a silent model swap is visible.
-- AS a budget owner I WANT missing usage to show as unknown rather than zero SO
-  THAT no run looks free when its spend was never reported.
-- AS a security reviewer I WANT the telemetry to hold no prompt, response text,
-  credential, Telegram identifier or principal identifier SO THAT ADR 0011's
-  privacy guarantees hold.
-- AS a maintainer I WANT the telemetry to leave the budget, settlement and fencing
-  code paths unchanged SO THAT an observability change cannot weaken a control.
+- AS a platform operator I WANT per-run cost, token totals and model identity in
+  bounded metrics and in the run's structured log line SO THAT I can see what PA
+  runs cost by provider/model/outcome and follow one run through its trace id.
+- AS a platform operator I WANT every cost figure labelled with its basis and price
+  source SO THAT an estimate is never mistaken for a billed amount and missing usage
+  is never mistaken for a free run.
+- AS a reviewer of the budget ledger I WANT the worker's usage report stored next to
+  the settled `pa_usage` row SO THAT run totals can be reconciled with the ledger
+  without double counting retries or duplicate replies.
+- AS the PA principal I WANT telemetry to carry no prompt, answer, credential or
+  Telegram identifier SO THAT my private data stays out of metrics and logs.
 
 ## Acceptance criteria (EARS)
 
 Model identity
-- WHEN the provider response (non-streaming body, or any streamed chunk) carries a
-  top-level `model` string THE SYSTEM SHALL record it as the call's returned model,
-  bounded to 128 bytes of printable ASCII. Any other value is recorded as unknown.
-- WHEN the returned model equals the configured `AGENT_MODEL` THE SYSTEM SHALL
-  classify the call's model identity as `match`. WHEN they differ it SHALL classify
-  it as `alias`. WHEN no model was returned it SHALL classify it as `unknown`.
-- THE SYSTEM SHALL record the provider as a fixed, configured label
-  (`AGENT_PROVIDER_LABEL`, default `openai_compatible`). It SHALL NOT derive the
-  provider from the base URL.
+- WHEN the provider response (non-streamed or streamed) carries a top-level `model`
+  field THE SYSTEM SHALL record it as the returned model of that call and classify
+  it against the configured `AGENT_MODEL` as `same`, `different` or `absent`.
+- IF the provider response carries no `model` field THEN THE SYSTEM SHALL record the
+  returned model as `absent` and SHALL NOT substitute the configured model for it.
+- THE SYSTEM SHALL sanitize a returned model string (printable ASCII, at most 128
+  bytes) before it reaches a log, and SHALL bound it as a metric label through
+  `metrics.Registry.UsageModel` so that a provider cannot grow series without limit.
 
-Tokens
-- WHEN the provider supplies `usage.prompt_tokens` and `usage.completion_tokens`
-  THE SYSTEM SHALL record them as the call's input and output tokens.
-- WHEN the provider supplies `usage.prompt_tokens_details.cached_tokens` or
-  `usage.completion_tokens_details.reasoning_tokens` THE SYSTEM SHALL record them.
-- IF a token field is absent, negative or not an integer THEN THE SYSTEM SHALL
-  record it as NULL (unknown) and SHALL NOT record 0.
-- IF `usage` is absent, or reports zero tokens in both directions (the existing
-  `UsageReported=false` rule) THEN THE SYSTEM SHALL mark the call's usage as
-  unknown.
+Token usage
+- WHEN the provider reports `usage` THE SYSTEM SHALL record `prompt_tokens` and
+  `completion_tokens`, and SHALL record
+  `prompt_tokens_details.cached_tokens` and
+  `completion_tokens_details.reasoning_tokens` only when those fields are present.
+- IF a token field is absent THEN THE SYSTEM SHALL treat it as unknown (no sample,
+  no log field, NULL in storage) and SHALL NOT record zero for it.
+- WHILE a run has any model call whose usage was not reported (including a failed
+  or retried provider attempt) THE SYSTEM SHALL mark the run's usage coverage as
+  `partial` (some calls reported) or `missing` (none reported), never `complete`.
 
-Calls, attempts and outcome
-- WHEN the worker makes a provider attempt behind an admitted `/turn` THE SYSTEM
-  SHALL produce exactly one call record. The record carries a per-attempt sequence
-  number, the tool round, the provider attempt index within the model call, the
-  outcome (`ok`, `provider_rate_limit`, `provider_server`, `provider_request`,
-  `provider_error`, `stream_incomplete`, `deadline`) and the finish reason from a
-  closed set (`stop`, `tool_calls`, `length`, `content_filter`, `other`, `none`).
-- IF a provider attempt fails, times out, or a stream ends without `[DONE]` THEN THE
-  SYSTEM SHALL record that call with usage unknown and cost basis `unknown`, even
-  where partial usage was seen.
+Attempts, outcomes and cost
+- WHEN a provider attempt ends THE SYSTEM SHALL count it once by configured model,
+  returned-model class, outcome (`ok`, `error`, `timeout`, `cancelled`,
+  `rate_limited`, `server_error`) and usage presence (`reported`, `unreported`).
+- WHEN a model call's usage is reported THE SYSTEM SHALL compute its estimated cost
+  with the existing `Prices.Cost` and label it with cost basis `estimated` and the
+  configured price source.
+- WHEN a run finishes or is abandoned THE SYSTEM SHALL log one line
+  (`pa worker: job finished`) carrying the trace id, attempt totals, token totals
+  that are fully known, estimated cost, cost basis, price source, coverage and
+  model identity, and SHALL omit any total that is not fully known.
+- IF `MODEL_PRICING_BASIS=subscription` is set THEN THE SYSTEM SHALL label cost
+  telemetry `subscription` while still reporting the same list-price estimate as
+  `cost_usd`, so that the budget figure is unchanged.
+- THE SYSTEM SHALL never emit the cost basis `actual` unless a measured billed amount
+  is available; no such source exists in this proposal, so `actual` is reserved.
 
-Cost
-- WHEN a call's usage is known THE SYSTEM SHALL record its estimated cost using
-  exactly the arithmetic of `Prices.Cost` today, together with the price source and
-  version (`MODEL_PRICE_SOURCE`, default `env:MODEL_INPUT_USD_PER_MTOK/MODEL_OUTPUT_USD_PER_MTOK`)
-  and the input and output prices applied.
-- THE SYSTEM SHALL label every call cost and run cost with exactly one basis:
-  `estimated` (tokens times list price), `actual` (a billed amount the provider
-  returned), `unknown` (usage missing), or `subscription` (no per-token price
-  applies). The PA path supports only `estimated` and `unknown` today. `actual` and
-  `subscription` are reserved enum values that the server accepts and the worker
-  does not emit.
-- IF any call of a run has unknown usage THEN THE SYSTEM SHALL record the run's
-  estimated cost as unknown (NULL, basis `unknown`). It SHALL still record the
-  partial sum separately as `known_partial_cost_usd`.
-
-Reconciliation and idempotency
-- WHEN the worker sends a reply or an abandon report THE SYSTEM SHALL let it
-  include the run's call records (`usage` array, at most `jobs.MaxUsageCalls`
-  entries). The server SHALL store them in the same transaction that settles or
-  holds the `pa_usage` row.
-- WHILE storing call records THE SYSTEM SHALL key them by `(job_id, attempt, seq)`
-  under a unique index. A repeated delivery of an identical record SHALL be a
-  no-op. A repeated delivery with different values SHALL be dropped and counted as
-  `conflict`. It SHALL NOT overwrite the stored record.
-- WHEN a run's records are stored THE SYSTEM SHALL compare the sum of the known
-  call costs with `pa_usage.reported_cost_usd`. It SHALL record the result
-  (`match` within 1e-9 USD, `mismatch`, `unknown`) in a bounded metric and in the
-  run summary log.
-- IF the call records are malformed, exceed the bound, or number more than the
-  turns the server admitted for the attempt (`pa_jobs.turns`) THEN THE SYSTEM SHALL
-  drop all of them and count `rejected`. It SHALL accept the reply or abandon
-  report exactly as it would without the field.
+Server ledger and reconciliation
+- WHEN `/api/pa/v1/jobs/reply` carries the optional `usage` object and the job
+  settles THE SYSTEM SHALL store it in the same `pa_usage` row update that settles
+  the reservation, in new nullable telemetry columns.
+- IF the `usage` object is absent or malformed THEN THE SYSTEM SHALL settle the job
+  exactly as today and SHALL leave the telemetry columns NULL/empty; a malformed
+  usage object SHALL NOT turn a valid reply into a refusal.
+- WHEN a job settles THE SYSTEM SHALL count the settled amount once by settle basis
+  (`reported`, `capped`, `floor`, `reservation`) and by usage coverage, and SHALL
+  count reported tokens by direction and bounded model.
+- WHEN a duplicate or stale reply arrives for an already settled attempt THE SYSTEM
+  SHALL neither change the stored telemetry nor increment any counter again.
 
 Invariants
-- WHILE telemetry is recorded THE SYSTEM SHALL keep the following unchanged:
-  `jobs.Settle`, the `pa_usage` reservation, settle, hold and release transitions,
-  `paBudget` window sums, the worker's `errPACostLimit` check, `/turn` and
-  `/tool-call` admission, run fencing (`runGate`, `beginRunningLocked`), consent
-  checks and the read-only and approval guards.
-- WHILE the worker sends no `usage` field (an older worker) THE SYSTEM SHALL behave
-  exactly as it does today.
-- WHILE the server does not know the `usage` field (a newer worker against an older
-  server) THE SYSTEM SHALL keep replies accepted. The field is ignored as an
-  unknown JSON key.
-- THE SYSTEM SHALL NOT store or emit prompts, response text, tool arguments or
-  outputs, credentials, tokens, Telegram identifiers or the principal in call
-  records, metrics or the new log lines. `pa_usage_calls` SHALL have no principal
-  column.
-
-Metrics, logs and queries
-- THE SYSTEM SHALL expose bounded Prometheus series:
-  - `mctl_pa_model_calls_total{provider,model,identity,outcome}`
-  - `mctl_pa_model_tokens_total{provider,model,kind}`, where kind is
-    input|output|cached_input|reasoning
-  - `mctl_pa_model_usage_unknown_total{provider,model}`
-  - `mctl_pa_run_cost_usd{basis}` (histogram)
-  - `mctl_pa_cost_usd_total{provider,model,basis}`
-  - `mctl_pa_usage_reconcile_total{result}`
-  - `mctl_pa_usage_records_total{result}`, where result is
-    stored|duplicate|conflict|rejected
-  The model label is bounded by the existing `Registry.UsageModel` mechanism, and
-  every other label is a closed set.
-- WHEN a run ends THE SYSTEM SHALL emit one worker log line `pa worker: model usage`
-  per call and one server log line `pa run usage` per run. The lines carry job_id,
-  attempt and the trace correlation that #1566 provides, and nothing else that
-  identifies a person.
-- THE SYSTEM SHALL let an operator query the cost per run and the token aggregates
-  from `pa_usage_calls` joined to `pa_usage` on `(job_id, attempt)`. The SQL is
-  documented in `docs/runbook.md`.
-- WHEN the retention sweep runs THE SYSTEM SHALL delete `pa_usage_calls` rows on the
-  `PAUsageRetention` schedule that applies to `pa_usage`.
+- WHILE telemetry is recorded THE SYSTEM SHALL compute `cost_usd` on the worker,
+  `jobs.Settle`, `paWindowSums`, reservation holds, the worker's cost-limit and
+  tool-cap checks, `/turn` admission and attempt fencing exactly as before.
+- THE SYSTEM SHALL never put prompts, response text, tool arguments or results,
+  credentials, principal ids, conversation ids, or Telegram identifiers in a
+  telemetry metric label, log field or telemetry column.
 
 ## Out of scope
 
-- Any change to budget amounts, reservation, `jobs.Settle`, `SettleFactor`, the
-  per-turn floor or the decision whether a run may continue.
-- Pricing cached or reasoning tokens differently. They are observed only, and
-  `Prices.Cost` stays as it is.
-- Ingesting provider- or gateway-billed amounts (Cloudflare AI Gateway or Nebius
-  billing APIs). The `actual` basis is reserved, not implemented.
-- Managed-runtime (`agent_usage`) changes, and the claude runner's subscription
-  accounting.
-- Tracing infrastructure. That belongs to #1566. This proposal only consumes the
-  correlation that #1566 provides.
-- Deployment, preview enablement, pilot activation, gitops value changes and live
-  provider calls. CI uses fake providers only.
-- Dashboards and alerts in mctl-gitops.
+- Any change to budget limits, `jobs.Settle`, `SettleFactor`, `MinTurnUSD`,
+  reservation or hold semantics, `MaxJobCostUSD`, or the worker's stop conditions.
+- Pricing cached or reasoning tokens differently (the budget estimate stays the
+  current two-price formula).
+- Fetching billed amounts from the Cloudflare AI Gateway or the provider.
+- Changes to the managed/own agent runtime ledger (`agent_usage`,
+  `RecordAgentJobUsage`) or its metrics, other than reusing `UsageModel`.
+- Gitops value changes, deployment, preview enablement, pilot activation, live
+  provider calls, or dashboards/alerts in mctl-gitops.
+- A new billing system or provider integration.
 
 ## Open questions
 
-- The #1566 trace contract is not merged in the clone examined (`8074a2b`). This
-  proposal correlates by `job_id` plus `attempt` and adds the #1566 trace id
-  attribute once that contract exists. It must be re-pinned to the #1566 merge SHA
-  before implementation, as the issue requires. If #1566 changes the
-  runloop/agentworker request shapes or adds a DB migration, task 1 must
-  reconcile against it.
-- Is `alias` the correct label for any returned model string that differs from the
-  configured one? Providers often return a dated or canonical form of the same
-  model. This proposal records the raw returned string (bounded) and keeps the
-  classification strict. It does not keep a normalisation table.
-- Is a reconciliation tolerance of 1e-9 USD acceptable, given that both sides use
-  the same float arithmetic? Or should the tolerance be relative?
-- Loki and live provider responses were not observed for this proposal. It is
-  unknown whether the Cloudflare AI Gateway `custom-nebius` route returns a
-  top-level `model`, `prompt_tokens_details.cached_tokens` or
-  `completion_tokens_details.reasoning_tokens`. The design treats all three as
-  optional and records them as unknown when absent. Whether that is the case should
-  be confirmed later, under a separate GO, and not by this change.
-- Should `MODEL_PRICE_SOURCE` be required, rather than defaulted, when
-  `AGENT_WORKER_PA=true`? This proposal defaults it, so that existing deployments
-  keep starting.
+- The issue lists "actual billed amount" as a basis. Neither the OpenAI-compatible
+  response nor the Cloudflare gateway path in use is read for a billed figure today.
+  This proposal reserves `actual` and never emits it; a later issue can add a source.
+- Cached input tokens are billed by most providers at a discount. The budget estimate
+  keeps charging them at the full input price (conservative, budget unchanged). Is a
+  separate cached price wanted for telemetry only? Assumed no for this proposal.
+- Price provenance: the proposal adds optional `MODEL_PRICE_SOURCE` (free-form,
+  bounded, e.g. `nebius-list-2026-11`); unset it defaults to `env`. The deployed
+  values (`labs/agent-worker-pa-preview`, `labs/agent-worker-pa`) do not set it, and
+  setting it is a separate gitops change not authorized here.
+- Whether the returned `model` from the Nebius gateway differs from the configured
+  id in practice was not observed (no live call is allowed); the classifier handles
+  both.
+- Deployed service logs were not queried in this run (see design.md); the
+  description of the current log line is from code.
