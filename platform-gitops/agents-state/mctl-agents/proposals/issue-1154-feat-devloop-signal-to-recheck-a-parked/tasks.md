@@ -58,10 +58,10 @@ Tests that count history events or depend on server behaviour (T1, T9, T14, T18,
 - [ ] T13. Concurrent approve and amendment: approve and refresh in the same task. Approve wins, the pre-flip `_ensure_fresh_grant` still supersedes if the digest changed afterwards, and the refresh outcome is `already_decided`.
 - [ ] T14. Unknown id: the CLI and client call against a non-existent workflow id returns not-found, and no workflow is started (list workflows before and after, `start_local`). The closed-run and unknown-id messages are pinned, and a repeated update id on a closed run returns the original result. A client deadline with no worker polling is reported as `pending`, and the retry with the same id returns the result once the worker is back.
 - [ ] T15. Cadence: with refreshes accepted more often than the park interval, the hourly supersede check and the issue-state read still happen on schedule, in the main park and the re-approval park (a closed issue still ends the loop). Guard: the absolute `next_tick_at`.
-- [ ] T16. Tick/refresh race: a refresh accepted while the hourly check is in flight and that tick supersedes returns `superseded/grant_replaced` with old and new refs, one new request only. The same for a transition. A `held` refresh is not processed twice. Guard: the attempt comparison.
+- [ ] T16. Tick/refresh race: a refresh accepted while the hourly check is in flight and that tick supersedes returns `superseded/grant_replaced` with old and new refs, one new request only. The same for a transition, and for the re-approval park where the new grant is requested before the refresh is processed (it resolves at once, not at park exit). A `held` refresh is not processed twice. Guard: the attempt comparison.
 - [ ] T17. Env switch under the **sandboxed** runner: unset and `true` accept; `false` and any other value refuse with `disabled`. A history that contains a refresh replays green with `false`. Guard: the module-level read.
 - [ ] T18. Bounds: oversized `requested_by`, `reason` and update id are refused with `invalid_request` and add no history events. Guard: each bound.
-- [ ] T19. Deadline: a loop that receives refreshes expires at the same time as one that receives none.
+- [ ] T19. Deadline: in both parks, a loop that receives refreshes (including one close to the deadline) expires at the same time as one that receives none.
 
 ## Rollback
 

@@ -113,7 +113,7 @@ There is one helper, `async def _run_pending_refresh(self, target_repo) -> None`
 
 **State of a pending refresh.** `accepted` -> (`held`) -> resolved.
 - The wake predicate term is true only for state `accepted`.
-- The helper acts only on state `accepted`. If `_approval_attempt` differs from the recorded attempt (the hourly tick or a transition replaced the grant meanwhile), it moves the refresh to `held` with reason `grant_replaced` and reads nothing.
+- The helper acts only on state `accepted`. If `_approval_attempt` differs from the recorded attempt (the hourly tick or a transition replaced the grant meanwhile), it reads no digest and answers `superseded` with reason `grant_replaced`. If the replacement has already been requested (`_grant_refresh` is False and `_requested_ref` is set), it resolves immediately with `new_ref = self._requested_ref`; otherwise it moves the refresh to `held`. The first case is real in the re-approval park, whose loop top requests the new grant before the next wait, so no later request would come to resolve a `held` refresh.
 - Otherwise it calls `_supersede_grant_if_stale(target_repo, self._approval_slug)`: `"fresh"` resolves `unchanged`; `"unreadable"` resolves `unknown`; `"superseded"` moves to `held`. `"capped"` cannot occur because of the `supersede_budget` check; if it ever does, the loop ends with its existing result and the refresh resolves `not_applicable/park_ended`.
 - A `held` refresh is never processed again by the helper. It is resolved only after the next `_request_canonical_approval`: `superseded` with `new_ref = self._requested_ref`. If that request ended the loop (refused or unavailable), it resolves `superseded` with an empty `new_ref`, and the loop keeps its existing end result.
 - The helper never answers `no_bound_grant` for an accepted refresh.
@@ -121,7 +121,7 @@ There is one helper, `async def _run_pending_refresh(self, target_repo) -> None`
 **Tick cadence.** The park keeps an absolute `next_tick_at`.
 - Whenever today's code would start a new `park_interval` timer (park start, after a timeout tick, after a transition wake), it sets `next_tick_at = workflow.now() + park_interval`. So a history without a refresh issues the same commands with the same durations.
 - After a wake caused only by a refresh, `next_tick_at` is not moved, and the next `wait_condition` uses `timeout = max(next_tick_at - workflow.now(), 1 s)`. A tick that became due while the refresh's activities ran fires on that 1 s timer.
-- `approval_deadline` and `last_issue_read` are not touched by a refresh.
+- `approval_deadline` and `last_issue_read` are not touched by a refresh. In the main park today's timer is a full `park_interval` and may end after `approval_deadline`; `next_tick_at` is that same instant, so a refresh does not move the park's end. This proposal does not change that behaviour.
 
 **Main park, order of handling.** The wake predicate gains `or <a refresh in state accepted>`.
 1. On `TimeoutError`, the existing issue-state read and hourly supersede run unchanged. A refresh accepted during those activities is handled on the immediately following wake.
@@ -130,7 +130,7 @@ There is one helper, `async def _run_pending_refresh(self, target_repo) -> None`
 4. Then the existing `_grant_refresh` branch runs `_request_canonical_approval`, which posts the comment and the decide notification exactly as the hourly path does, and resolves a `held` refresh.
 5. A wake that was caused only by a refresh `continue`s the loop; it must not fall through to the existing `break`.
 
-**Re-approval park.** `_await_reapproval` gets a keyword argument `refreshable=True` that adds the same predicate term, and `_await_canonical_reapproval` runs the same helper and state machine. After handling a refresh it sets `ticked = True`, so the loop top requests a new grant only when `_grant_refresh` is set. Without this, an `unchanged` or `unknown` refresh would fall into `not (ticked and not self._grant_refresh)` and request a grant. Its tick keeps an absolute `next_tick_at` by the same rule.
+**Re-approval park.** `_await_reapproval` gets a keyword argument `refreshable=True` that adds the same predicate term, and `_await_canonical_reapproval` runs the same helper and state machine. After handling a refresh it sets `ticked = True`, so the loop top requests a new grant only when `_grant_refresh` is set. Without this, an `unchanged` or `unknown` refresh would fall into `not (ticked and not self._grant_refresh)` and request a grant. Its tick keeps an absolute `next_tick_at` by the same rule, set to `workflow.now() + wait`, where `wait` is today's value already limited by the remaining deadline and by `GRANT_FRESHNESS_INTERVAL`. After a refresh the timeout is also limited by the remaining deadline: `max(min(next_tick_at, deadline) - workflow.now(), 1 s)`, so a refresh never lets the park sleep past its deadline.
 
 **Exit paths.** Every park exit resolves any pending refresh as `not_applicable/park_ended` (or the more specific reason above) and clears `_refresh_park`: return, break, expiry and abandon. A `finally` in `run` covers any other exit, so no Update handler is left running at completion. The SDK warns on that condition, and the tests assert that the warning is absent.
 
@@ -153,7 +153,7 @@ Measured with a prototype on a 1.31.0 server; T9 asserts the ceilings.
 
 ### 5. Authority and caller contract
 
-- **What the Update can do.** The Update carries no authority and can only cause a re-read and a re-request; it never decides. `requested_by` is logged in `GRANT_REFRESH ...` with control characters removed. It is never compared against anything and is not stored in the outcome.
+- **What the Update can do.** The Update carries no authority and can only cause a re-read and a re-request; it never decides. `requested_by` is logged in `GRANT_REFRESH ...`; it, `reason` and the update id have control characters removed before any log line. It is never compared against anything and is not stored in the outcome.
 - **Who can send it.** This Temporal deployment has no client authentication or authorizer (mctl-gitops `docs/runbooks/temporal-client-auth.md`). Anything the NetworkPolicy `platform-gitops/infra-components/data/temporal/networkpolicy.yaml` admits can send it: pods in the `temporal` namespace (including the web UI), pods in the `mctl-api` namespace, the three mctl-agents workers, and one tenant pod allowed there. These callers can already signal `approve` or terminate workflows, so the Update grants no new power; it cannot approve and cannot start a workflow. Restricting who may call is enforced for the HTTP path in mctl-api only.
 - Add `cli.py refresh-approval <workflow_id> --by --reason [--id]` using `client.get_workflow_handle(id).execute_update(...)`, which never starts a workflow.
 - **mctl-api contract**, for the separate mctl-api issue:
