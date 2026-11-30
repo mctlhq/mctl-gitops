@@ -427,7 +427,7 @@ env:
   # Personal Assistant (mctlhq/mctl-telegram#1539, owner GO per stage),
   # read-only. An allowlisted user can open the bot and link their own
   # Telegram account through the Mini App; the worker is agent-worker-pa
-  # (stage D). Writes stay off.
+  # (stage D). Writes: see PA_WRITES_ENABLED below.
   # Bot token, webhook secret and allowlist come from the labs-mctl-telegram-pa
   # ExternalSecret (envFrom below). The server never calls setWebhook: the
   # operator registers the webhook right before this lands.
@@ -457,11 +457,20 @@ env:
   # server-side, and what they return goes to the model provider. Rollback:
   # "false" (one Recreate restart) removes every tool.
   PA_EXTERNAL_TOOLS_ENABLED: "true"
-  PA_WRITES_ENABLED: "false"
-  # The alice server, production reads only (owner decision 2026-11-30,
+  # Writes (mctlhq/mctl-telegram#1539 stage F, owner GO 2026-11-30; preview
+  # evals A1-A12 passed, mctlhq/mctl-telegram#1323). Offered: media control,
+  # volume, light and play music on the alice server only; an approved action
+  # reaches real devices. They need the consent to actions and an alice
+  # connection with iot:control (link again after this lands); each call needs a
+  # tap on its card unless a standing permission covers it. Expected start line:
+  # "pa writes on ... gate=true"; a start check that refuses stops the process.
+  # Rollback: this flag back to "false".
+  PA_WRITES_ENABLED: "true"
+  # The alice server on production, reads (owner decision 2026-11-30,
   # mctlhq/mctl-telegram#1539 stage F; threat model S1-L14): an allowlisted
   # user can link a smart-home account and the model may call the pinned alice
-  # READ tools on scope iot:view. An alice account is not a Telegram identity,
+  # READ tools on scope iot:view; writes see PA_WRITES_ENABLED above. An alice
+  # account is not a Telegram identity,
   # so the link is bound to whoever completes the sign-in on the authorization
   # server; the owner accepted that residual. The client is a public PKCE
   # client registered on the server with one exact callback. Startup fetches
