@@ -1367,6 +1367,11 @@ spec:
       targetRevision: main
       path: platform-gitops/infra-components/observability/alertmanager-access
 
+    # Loki's NetworkPolicy: the list of its in-cluster clients.
+    - repoURL: https://github.com/mctlhq/mctl-gitops.git
+      targetRevision: main
+      path: platform-gitops/infra-components/observability/loki-access
+
     - repoURL: https://github.com/mctlhq/mctl-gitops.git
       targetRevision: main
       path: platform-gitops/infra-components/observability/vm-rules

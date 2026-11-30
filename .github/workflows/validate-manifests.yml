@@ -1083,6 +1083,15 @@ jobs:
           python3 -m pip install --quiet pyyaml
           python3 tests/test_argocd_mcp_netpol_render.py
 
+      - name: Unit-test the loki-ingress NetworkPolicy render
+        # The policy must stay a source of the monitoring Application, select
+        # the Loki pod and list exactly its clients. Needs helm (installed
+        # above in this job) and fetches the loki-stack chart; the test fails
+        # rather than skips when it cannot render.
+        run: |
+          python3 -m pip install --quiet pyyaml
+          python3 tests/test_loki_ingress_netpol.py
+
       - name: Check the ADR rubric stays frozen and Stage A honest (issue-903)
         # T6/T7: weights sum to 100 and agree with the ADR's Markdown table,
         # every score cell is null before any candidate is deployed, and no
