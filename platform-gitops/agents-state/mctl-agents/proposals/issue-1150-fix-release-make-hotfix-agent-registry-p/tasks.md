@@ -1,36 +1,55 @@
 # Tasks: issue-1150-fix-release-make-hotfix-agent-registry-p
 
-- [ ] 1. Extract `_image_ref` from `orchestrator/temporal/activities/registry.py` into `orchestrator/registry_ref.py`. Re-import it in the activity under the same name. — DoD: `tests/test_workflow_replay.py` and the existing registry tests pass unchanged, and the activity signature is unchanged.
-- [ ] 2. Add `--mode {all,publish,promote}`, `--environment`, `--expected-sha` and `--image-digest` to `tools/publish_agent_release.py`, and send `image_digest` when it is given. (depends on 1) — DoD: with no new flags the behaviour equals today's. `publish` mode never calls `/releases`. `promote` mode never POSTs `/versions`. A SHA mismatch exits 2 before any request.
-- [ ] 3. Add `observe_image_digest(tag)` (OCI `HEAD` manifest, `Docker-Content-Digest`) and refuse the agent when the observed digest differs from `--image-digest` or cannot be read. (depends on 2) — DoD: unit tests with an injected httpx transport cover match, mismatch, 401/404/5xx.
-- [ ] 4. On publish 409, GET `/versions` and compare `git_sha`, `prompt_hash`, `image_repository` and `image_digest`. Only a full match is a no-op, otherwise FAILED `provenance_mismatch`. (depends on 2) — DoD: tests for an identical retry, each differing field, and a missing row.
-- [ ] 5. Add `--expect-current agent=version` (CAS against `/resolve`, prior version recorded) and `verify_resolve` read-back after promotion using `registry_ref._image_ref`. (depends on 1, 2) — DoD: `current_moved` and `resolve_mismatch` outcomes fail the run. The prior version appears in the summary with a rollback hint. A 403 on a read is `unobservable`, never success.
-- [ ] 6. Add the HOLD guard `hold_blocks()` with the `--hold-file` and `--manifest-version` inputs. A read failure counts as a hold. — DoD: while the hold is on, a version >= the manifest version is refused. Lower hotfix versions are allowed. The tool never writes the hold file.
-- [ ] 7. Add `_redact()` for error bodies, and audit columns (actor, run, sha, digest, prior) in `_report`. — DoD: a test injects a token-echoing error body and asserts the token is absent from stdout, stderr and the summary.
-- [ ] 8. Add `--agent` filtering to `tools/check_agent_bindings.py`. — DoD: an existing full-run test is unchanged, and a filtered run checks only the named agents.
-- [ ] 9. Add `tools/check_registry_drift.py` and `.github/release/agent-pins.json` (initially `{"pins": {}}`). (depends on 1) — DoD: verdicts are `ok`/`drift`/`unobservable` with exit codes 0/1/2. A pin matches only its exact version. v1alpha2 state is reported read-only when it can be read.
-- [ ] 10. Add `.github/workflows/agent-registry-hotfix.yml` with the `plan`, `publish` (env `agent-registry-publish`) and `promote` (env `agent-registry-promote`) jobs, a final drift-check job, a concurrency group `agent-registry-production`, and least-privilege permissions. (depends on 2-9) — DoD: `workflow_dispatch` only. Inputs are validated (no `all`/empty agents, `confirm_agents == agents` for promote). Vault is accessed only in the publish/promote jobs. The token is masked.
-- [ ] 11. In `.github/workflows/release-please.yml`, put "Refresh agent registry" in the same concurrency group and run `check_registry_drift.py` for the released tag after it. (depends on 5, 9) — DoD: `tests/test_release_hold.py` still passes. A resolve mismatch fails the job and triggers the existing Telegram notification.
-- [ ] 12. Write `docs/runbooks/agent-registry-hotfix.md` (path, authority, failure modes, rollback, release checklist with deployed image / published version / active binding). Update "Paths this gate does not cover" in `docs/runbooks/agent-yaml-binding-repin.md`. — DoD: the runbook explains why 1.117.5 skipped the registry, and states that external prerequisites (Vault role, environments, mctl-api read scope) must exist before first use.
-- [ ] 13. Track the external prerequisites as linked issues: the Vault role `mctl-agents-registry-hotfix` in mctl-gitops, the publisher read scope in mctl-api, and the GitHub Environment reviewers. — DoD: issues are filed and referenced from the runbook. None of them is activated by this change.
+Basis: mctl-agents `cbecc0678ff55f86e5baf3c9846967cebcdb2e49`; ADR 007.
+Dependencies: #1151 none in code, #1153 none in code. #990 edits the same
+publisher tool and release workflow; rebase if it lands first. Re-read both on
+current main.
+
+Scope: slice 1 only. Do not add registry reads, GETs, credentials, Vault roles,
+publish or promote modes, or HOLD changes, and do not edit `hold.json`,
+`check_hold.py` or workflow code under `orchestrator/`.
+
+PR linkage: the implementation PR must use `Refs mctlhq/mctl-agents#1150`, never
+`Closes`; the issue stays open for the follow-up slices. Today the implementer
+chooses the keyword itself (`run_implementer.py` `_issue_reference_line`), so
+the operator must verify `closingIssuesReferences` is empty before merge.
+
+- [ ] 1. In `tools/publish_agent_release.py` add the defaulted `Outcome.row` field, mark a 409 as `preexisting_unverified` ("existing row not compared"), write the publication record to `REGISTRY_RECEIPT_PATH` under R1-R3 (unbound quiet refusals as `refused_unbound`), and add the "resolve and running images not verified" summary line. Tests T1, T2.
+- [ ] 2. In the same tool send `reason` on promotion and add `_redact()` for every error detail. Change `tests/test_promotion_requires_binding.py::test_a_matching_binding_is_promoted`: assert `version` and `environment` exactly, the payload key set exactly `{version, environment, reason}` and a non-empty `reason`; change no other assertion in that file. (depends on 1) Tests T3, T4.
+- [ ] 3. In `.github/workflows/release-please.yml` mask the JWT and Vault token, set `REGISTRY_RECEIPT_PATH` on "Refresh agent registry", and add the upload step after it (design section 2). Keep the job layout. Tests T5, T6.
+- [ ] 4. Add `tools/check_registry_receipts.py` and `.github/release/registry-ack.json` (`floor` `1.117.5`, empty `acknowledged`). (depends on 1) Tests T7-T10, T13.
+- [ ] 5. Add `.github/workflows/agent-registry-publication.yml` (design section 3). (depends on 4) Test T11.
+- [ ] 6. Write `docs/runbooks/agent-registry-publication.md` (R14, every verdict, "What slice 1 does not detect", the 1.118.0 note) and link it from `docs/runbooks/agent-yaml-binding-repin.md`. (depends on 4, 5) Check T12.
 
 ## Tests
 
-- [ ] T1. Single-agent hotfix: `--agent issue-investigator --mode publish` at a tag publishes only that agent with the digest, and makes no `/releases` call.
-- [ ] T2. Single-agent promote with a matching binding, matching row, expected current and successful read-back → PROMOTED. Other agents are untouched.
-- [ ] T3. Deliberate older pin: the drift check with a pin `shepherd=1.117.0` passes when resolve is 1.117.0 and fails when resolve is 1.117.5 or 1.116.0.
-- [ ] T4. Duplicate/retry: a 409 with an identical row is a no-op success. A 409 with a different `git_sha`, `prompt_hash` or digest is FAILED. A re-run of promote for an already-active version passes the CAS only when `expected_current` names it.
-- [ ] T5. Partial failure: with two agents, where one has a digest mismatch, the other is still published and the exit is 1. Promote then processes only agents with a verified row.
-- [ ] T6. HOLD: with the hold on and manifest 1.118.0, tag 1.118.0 is refused and tag 1.117.6 is allowed. An unreadable hold file is a hold.
-- [ ] T7. Unapproved promotion: a workflow structure test asserts that the `promote` job uses `environment: agent-registry-promote`, that Vault login appears only after that environment is declared, and that no job other than publish/promote references the publisher Vault path. A tool test asserts that a `promote` without `--expect-current` exits 2.
-- [ ] T8. SHA pin: a tag moved to a different commit than `--expected-sha` exits 2 with no HTTP calls.
-- [ ] T9. Read-back: a resolve returning the old version, or a ref without the digest, is FAILED `resolve_mismatch`. A 403 on resolve is `unobservable`.
-- [ ] T10. Secret hygiene: the token is never present in any output stream or the summary.
-- [ ] T11. Dry run: every mode under `--dry-run` makes zero write requests (transport records methods) and prints SHA, digest, prompt hash, verdict and current version per agent.
-- [ ] T12. Backward compatibility: `publish_agent_release.py <tag>` with no new flags produces the same request sequence as today plus the read-back GETs.
+Each test must fail when its guard is removed.
+
+- T1. A full successful run writes a record with every field and agent. No record for: dry run, `--agent`, one failed or refused bound agent, unset variable. An unwritable path keeps exit 0 and warns.
+- T2. The summary states that resolve and running images were not verified. A 409 yields `preexisting_unverified` and the "not compared" text, still promotes and exits 0; a 201 yields `created`. A 409 on an unbound agent also yields `preexisting_unverified`. An unbound refusal yields `refused_unbound`.
+- T3. The promotion payload `reason` holds tag, SHA, actor and run URL; missing environment values read `unknown`.
+- T4. Error bodies and exceptions echoing the token or a `Bearer` value leave neither in stdout, stderr, annotations or summary.
+- T5. The upload step script run with a fake `gh`: uploads when the file exists; exits 0 with a warning and no upload when it does not (older tool at the tag). Structure: gated on `release_created`, directly after the refresh step, `continue-on-error`, same variable value in both steps, and the tool is passed no new flag.
+- T6. The refresh step script run with fake `curl` and `uv` emits `::add-mask::` for the JWT, Vault token and publisher token.
+- T7. `reported` (green; the record is the one the real writer produced in the T1
+  run, and an unknown `schema` or a missing field is `record_mismatch`). The asset
+  request sends `Accept: application/octet-stream` and the token is not forwarded
+  on redirect. Each red mutation: no release, release without asset, wrong uploader, moved tag SHA, missing agent, non-promoted agent, wrong environment, unrecognised tag name (`1.117.6-rc1` and a name without an `X.Y.Z` prefix are red; `1.0.0-rc1` below the floor is skipped).
+- T8. A record with `preexisting_unverified` is `row_unverified`, exit 1.
+- T9. Exit 2 `unobserved` for: first-page error, later-page error after good pages, non-list body, asset download error, malformed asset JSON, git failure, empty manifest list, malformed ack file, missing floor tag. A complete empty listing is `no_record`, exit 1. `unobserved` plus a red tag exits 2 and prints both.
+- T10. Ack with matching tag and SHA is `acknowledged`; wrong SHA or empty `reason`/`approved_by` is not. `pending` only for a bot-authored release under 60 minutes; red when older or human-authored. Floor comparison is numeric (`1.117.10` above floor `1.117.5`).
+- T11. Workflow structure: triggers are exactly schedule and `workflow_dispatch`; permissions exactly `contents: read`; main-only guard; full clone; no `id-token`, Vault, `MCTL_TOKEN` or mctl-api reference; notify on failure or cancellation.
+- T12. Review check: the runbook covers R14, including the four-fact checklist.
+- T13. Incident replay: floor `1.117.4`, tag `1.117.5` with a human-authored release and no asset is `no_record`, exit 1.
+
+Existing tests that must pass unmodified (none is expected to break):
+`tests/test_release_hold.py`, `tests/test_publish_agent_release.py`,
+`tests/test_check_binding_hash.py`,
+`tests/test_check_agent_bindings.py`, `tests/test_authoring_canary.py`. The one
+expected break is the payload assertion named in task 2; the `_Registry` fake in
+`tests/test_promotion_requires_binding.py` needs no change because no read is added.
 
 ## Rollback
 
-- Code: revert the PR. release-please returns to the current publish-and-promote step, and the new workflow file disappears. No data migration is involved.
-- Registry: versions are immutable and stay published, which is harmless. To undo a promotion, use the prior version recorded in the run summary: `mctl_rollback_agent` (it reverts to the audited `from_version`) or a hotfix-workflow `promote` of that exact prior version with `expected_current` set to the bad one. Both go through owner approval.
-- If the read-back or drift check produces false failures (for example the publisher lacks read scope), set the check to report-only in a reviewed PR. Do not remove it.
+Revert the PR. The release path returns to today's behaviour and the scheduled
+check disappears. Uploaded assets and registry rows are unaffected.

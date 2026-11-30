@@ -2,71 +2,96 @@
 
 ## Context
 
-The agent registry is what DevLoopWorkflow reads to choose an agent's image.
-`orchestrator/temporal/activities/registry.py::resolve_agent_release` calls
-`GET /api/v1/agents/{agent}/resolve?environment=production` (the v1 contract),
-and `orchestrator/temporal/workflows/dev_loop.py` passes the resolved
-`image_ref` to each run as `agent_image`. That value overrides the CWFT default
-`agent_image`. Only one path writes the registry: the "Refresh agent registry"
-step of `.github/workflows/release-please.yml`, which runs
-`tools/publish_agent_release.py <tag>` and only when
-`steps.release.outputs.release_created == 'true'`. While
-`.github/release/hold.json` says `hold: true` (as it does now, holding 1.118.0),
-release-please cuts no release. A hand-cut hotfix tag (1.117.5) that is then
-deployed through mctl-gitops PRs (mctl-gitops#3105/#3106) never reaches that
-step. So workers and CWFTs ran 1.117.5 while
-`resolve(issue-investigator, production)` still returned 1.117.0, and new
-DevLoops ran the old investigator even though the rollout looked healthy. An
-operator fixed it with a manual publish and promotion.
+DevLoopWorkflow pins each agent step to the image the agent registry resolves
+(`orchestrator/temporal/activities/registry.py::resolve_agent_release`; the ref
+is passed as `agent_image` in `dev_loop.py`), and that overrides the CWFT
+default. The only automated writer of the registry is the "Refresh agent
+registry" step of `.github/workflows/release-please.yml`, gated on
+`release_created`. While `.github/release/hold.json` says `hold: true`,
+release-please cuts nothing, so a hand-cut hotfix tag never reaches that step.
+Hotfix 1.117.5 was deployed to workers and CWFTs while
+`resolve(issue-investigator, production)` still returned 1.117.0 (issue record).
 
-The issue asks for an explicit, reviewed, source-pinned hotfix publication path
-that reuses `tools/publish_agent_release.py`. Publish and promote must be
-separate steps, with a dry run and owner-controlled promotion. The issue also
-asks for verification that tells the deployed image, the published registry
-version and the active binding apart, so a release cannot report green when
-the intended registry update is missing. Deliberate per-agent pins and the HOLD
-semantics must stay as they are.
+The full goal is a reviewed hotfix publication path with separate publish and
+owner-approved promotion, plus verification of deployed image, published
+version, active binding and the image a new DevLoop really ran. The read and
+approval parts need prerequisites that do not exist: the publisher principal
+cannot read the registry at all. This proposal approves **slice 1 only**.
+
+## Slice 1 in one sentence
+
+The release path leaves a durable publication record on the GitHub Release it
+published, and a scheduled read-only check on `main` turns red for any newer
+tag that has no such record, so a hotfix tag that skipped the registry no longer
+looks like a successful release.
+
+A publication record means "the publisher's POSTs were accepted". It never
+means that the version is active or that anything runs it.
 
 ## User stories
 
-- AS a release owner I WANT to publish one or more named agents at an exact hotfix tag without cutting a release-please release SO THAT a hotfix reaches the registry without lifting the HOLD.
-- AS a release owner I WANT promotion to be a separate, approved, per-agent step SO THAT publishing never activates a version and no agent is promoted by accident.
-- AS an operator I WANT a dry run that shows, for each agent, the exact tag, commit SHA, image digest, prompt hash, binding verdict and current active version SO THAT I can review the change before any registry write.
-- AS an operator I WANT a drift check that compares the deployed image, the published versions and the effective resolve per agent, with an allowlist of deliberate pins, SO THAT a missing registry update fails loudly instead of looking healthy.
-- AS an auditor I WANT every publication and promotion to record the GitHub actor, the run, the tag and SHA, and the prior active version SO THAT any change can be traced and rolled back to an exact version.
+- AS a release owner I WANT a red signal for a tag whose registry publication nobody recorded SO THAT a hand-cut hotfix cannot pass as released.
+- AS an operator I WANT the output to say what was not verified (existing rows, effective resolve, running image) SO THAT I do not read it as proof of activation.
+- AS an auditor I WANT each release-path promotion to carry the tag, SHA, actor and run in the registry's promotion reason SO THAT a promotion can be traced.
 
-## Acceptance criteria (EARS)
+## Acceptance criteria (EARS), slice 1
 
-- WHEN an operator dispatches the hotfix registry workflow THE SYSTEM SHALL require an explicit tag, an explicit non-empty list of agent names, an environment and a mode (`dry-run`, `publish` or `promote`), and SHALL refuse a wildcard or empty agent list.
-- WHEN the workflow runs in any mode THE SYSTEM SHALL resolve the tag to its commit SHA, compare it with the `expected_sha` input, and stop without any registry write if they differ.
-- WHEN the workflow publishes an agent THE SYSTEM SHALL send the version, `git_sha`, `manifest_json` read from the tag's tree, `prompt_hash` from `publish_agent_release.prompt_hash`, `image_repository`, and an `image_digest` that equals both the `expected_image_digest` input and the digest the image registry reports for `ghcr.io/mctlhq/mctl-agents:<tag>`.
-- IF the digest observed in the image registry differs from `expected_image_digest`, or cannot be read THEN THE SYSTEM SHALL refuse to publish that agent and SHALL exit non-zero.
-- WHEN a publish returns HTTP 409 (version already exists) THE SYSTEM SHALL read the existing version row and treat it as an idempotent success only if `git_sha`, `prompt_hash`, `image_repository` and `image_digest` all equal the intended values, and SHALL report FAILED otherwise.
-- WHILE in `publish` mode THE SYSTEM SHALL NOT call the releases (promotion) route.
-- WHEN the workflow runs in `promote` mode THE SYSTEM SHALL wait for approval of the protected GitHub Environment `agent-registry-promote` before it obtains a publisher credential.
-- WHEN promoting an agent THE SYSTEM SHALL require a matching binding from `check_binding_hash.evaluate_promotion`, an existing published row equal to the intended provenance, and a current active version equal to that agent's `expected_current` input. If any of these fails, that agent is refused.
-- WHEN a promotion call succeeds THE SYSTEM SHALL read back the effective resolve for that agent and environment and SHALL report FAILED unless the resolved version equals the promoted version and the resolved image reference names the published digest.
-- IF one agent fails or is refused THEN THE SYSTEM SHALL still process the remaining agents independently and SHALL exit non-zero after all of them have been reported.
-- WHILE `.github/release/hold.json` on `main` is not an explicit `hold: false` THE SYSTEM SHALL refuse to publish or promote any tag whose version is greater than or equal to the version in `.release-please-manifest.json` on `main`, and SHALL never read-modify the hold file.
-- THE SYSTEM SHALL never print or write the publisher token, the Vault token or the OIDC JWT to logs, the job summary or annotations.
-- WHEN the release-please "Refresh agent registry" step completes THE SYSTEM SHALL run the same effective-resolve verification for every agent it promoted and SHALL fail the step if any resolve does not match.
-- WHEN the registry drift check runs THE SYSTEM SHALL report, for each agent, the deployed image (CWFT `agent_image` and worker `image.tag`/`image.digest` read from mctl-gitops), the effective resolve, and the allowlisted pin if there is one. It SHALL exit 1 when an agent's resolve differs from the deployed tag and that agent has no pin, and exit 2 when a source could not be read.
-- WHILE an agent is listed in the deliberate-pin allowlist with a version and a reason THE SYSTEM SHALL accept that agent's resolve only at exactly that version.
-- WHEN any job in the workflow writes the job summary THE SYSTEM SHALL record the GitHub actor, run URL, tag, SHA, digest, per-agent outcome and the prior active version of each promoted agent.
+Publisher tool (`tools/publish_agent_release.py`)
+
+- R1. WHEN the environment variable `REGISTRY_RECEIPT_PATH` is set AND the run is not a dry run AND has no `--agent` filter AND would exit 0, THE SYSTEM SHALL write a JSON record with `schema`, `tag`, `git_sha`, `environment`, `run_url`, `actor`, `resolve_verified: false` and, per agent of the tag, `state`, `row` and `prompt_hash`. In every other case it SHALL write no record.
+- R2. WHEN a version publish returns HTTP 409, THE SYSTEM SHALL record `row: preexisting_unverified`, SHALL say in the log and job summary that the existing row was not compared, and SHALL otherwise behave as today.
+- R3. IF the record cannot be written THEN THE SYSTEM SHALL warn and SHALL keep the exit code it would have had.
+- R4. WHEN the tool sends a promotion THE SYSTEM SHALL include a `reason` naming the tag, SHA, actor and run URL, with `unknown` for any value it does not have.
+- R5. THE SYSTEM SHALL NOT print the publisher token, or any `Bearer` value, in error details, annotations, the job summary or the record. WHEN the release workflow obtains the OIDC JWT or the Vault token THE SYSTEM SHALL mask it immediately.
+- R6. THE SYSTEM SHALL state in the job summary that effective resolve and running images were not verified.
+
+Release workflow
+
+- R7. WHEN "Refresh agent registry" succeeds for a created release THE SYSTEM SHALL upload the record as the release asset `agent-registry-receipt.json`. IF the record is absent (for example the tag's tool predates it) or the upload fails THEN THE SYSTEM SHALL warn and SHALL NOT fail the release job. HOLD handling and the existing step gating SHALL be unchanged.
+
+Publication check (`tools/check_registry_receipts.py`)
+
+- R8. THE SYSTEM SHALL check every `X.Y.Z` tag numerically greater than the reviewed floor in `.github/release/registry-ack.json`, and every other tag whose name starts with a digit unless its leading `X.Y.Z` prefix is numerically lower than the floor (a name without such a prefix is always checked), and report one verdict per tag: `reported`, `acknowledged`, `pending`, `no_record`, `row_unverified`, `record_mismatch`, `unrecognised_tag` or `unobserved`.
+- R9. A tag SHALL be `reported` only if its release carries the asset, uploaded by `github-actions[bot]`, whose `tag`, `git_sha` (the tag's current commit), `environment` and agent set (the manifests in the tag's tree) all match, with every agent `row: created` and `state` either `promoted` or `refused_unbound` (a deliberate `UNBOUND_AGENTS` entry, printed as such).
+- R10. IF a complete release listing shows no release or no asset for the tag THEN the verdict SHALL be `no_record`. A GitHub Release alone SHALL NOT count as evidence. The one exception: a release authored by `mctl-agents[bot]`, published less than 60 minutes ago, without the asset is `pending`.
+- R11. WHEN a reviewed ack entry matches both the tag and its current commit SHA and has a non-empty `reason` and `approved_by`, THE SYSTEM SHALL report `acknowledged`. Acknowledgement SHALL change nothing in the registry.
+- R12. IF the release listing (any page), an asset download, a git read or the ack file fails or is malformed, or the floor tag is not present locally, THEN THE SYSTEM SHALL report `unobserved` and exit 2, never `reported` and never `no_record`. Otherwise it SHALL exit 1 if any tag is red and 0 if none is.
+- R13. THE check SHALL run on a schedule and on manual dispatch, only on `main`, with `contents: read`, no OIDC token, no Vault access and no mctl-api call, and SHALL notify on failure or cancellation.
+
+Documentation
+
+- R14. A runbook SHALL explain why hotfix tags skipped the registry, the authority and failure modes of the current paths, how to resolve each verdict, rollback, and a release checklist that lists deployed image, published version, active binding and executed DevLoop image as four separate facts.
+
+## Acceptance matrix (issue and research brief)
+
+| Item | Status |
+|---|---|
+| A1 document source-pinned path, authority, failure modes, why tags skipped | slice 1 (R14, T12) |
+| A2 immutable publication of exact tag/SHA/manifest/prompt hash | slice 1 records them for the release path (T1); verification against the stored row deferred to S2 |
+| A2 image digest provenance | deferred to S3 |
+| A2 idempotent retry and fail-closed mismatch | slice 1: a 409 is never counted as verified (T2, T8); row comparison deferred to S2 |
+| A2 no secrets in logs | slice 1 (T4, T6) |
+| A3 auditable actor | slice 1, release path only (T3); approver deferred to S3 |
+| A3 scoped promotion, explicit authorization, least privilege, no approval bypass | deferred to S3; slice 1 adds no promotion path or credential (T11) |
+| A3 rollback to exact prior version/binding | deferred to S3 |
+| A4 dry run, single-agent hotfix, unapproved promotion | deferred to S3 |
+| A4 deliberate older pins | deferred to S2; slice 1 reads no pins and changes none |
+| A4 duplicate/retry | slice 1 (T2, T8) |
+| A4 partial failure | slice 1: no record (T1, T7); per-agent hotfix behaviour deferred to S3 |
+| A4 HOLD | slice 1: unchanged, existing `tests/test_release_hold.py`; hotfix HOLD rule deferred to S3 |
+| A4 verify effective resolve | deferred to S2 |
+| A4 verify actual new DevLoop image separately from CWFT readiness | deferred to S2 |
+| A5 runbook and checklist | slice 1 (T12) |
+| A5 no false green when the intended registry update is missing | slice 1 for a tag with no publication record (T7, T13); a stale resolve behind an existing record deferred to S2 |
+| Brief: pinned SHA, contracts, sibling and in-flight rules, incidents | design.md "Basis and dependencies", "Incident matrix" |
+| Brief: "could not observe" distinct, red and green | slice 1 (T7, T9) |
 
 ## Out of scope
 
-- Any actual workflow dispatch, registry write, promotion, deployment or HOLD change. This proposal only designs the tooling.
-- Writing v1alpha2 ReleaseBindings (`mctl_bind_agent_release`). DevLoop reads the v1 resolve, so this path manages v1 publish/promote only. v1alpha2 state is reported read-only when it can be read.
-- Building or tagging images. The hotfix tag and its image must already exist (built through mctl-gitops `release-deploy.yaml`).
-- Changing the reviewed two-PR worker rollout in mctl-gitops or `release-gates.yaml`.
-- Changing DevLoop decide-page approval of proposals.
-- A second registry mechanism or a new mctl-api endpoint, except the read-scope question below.
+Any dispatch, registry write by a human or agent, promotion, deployment or HOLD
+change as part of this work. v1alpha2 ReleaseBinding writes. Image builds.
+mctl-gitops rollout and `release-gates.yaml`. DevLoop workflow code.
 
-## Open questions
+## Open owner decisions
 
-- The publisher principal (`secret/data/platform/mctl-api/registry-publisher`) is described as "confined to the three publication routes". The read-back needs `GET /resolve` and `GET /versions`. If mctl-api does not let that principal read them, the publisher scope needs a read-only widening (mctl-api change), or a separate read-only token. Proposed: widen the publisher to the two GETs, since they disclose nothing secret. This needs confirmation.
-- The Vault JWT role `mctl-agents-release` is bound to `release-please.yml`. The new workflow needs its own role (proposed: `mctl-agents-registry-hotfix`, bound to the new workflow file and to the `environment` claim `agent-registry-promote` / `agent-registry-publish`). That is a Vault/mctl-gitops change outside this repo.
-- Who are the required reviewers of the `agent-registry-promote` GitHub Environment? Proposed: repository admins only (the release owners), with self-review prevented.
-- The operator reported "binding gate revision 13" for the manual fix, which suggests a v1alpha2 binding was also touched. Should the hotfix path eventually append v1alpha2 binding revisions too? Proposed: no for now. Report them read-only and decide later.
-- `mctl_resolve_agent` and `mctl_list_agent_versions` were refused in this investigation run (outside its scope), so the current registry rows could not be observed here. The issue states that production resolve was restored to 1.117.5 at 21:41:04Z.
+Listed with defaults in design.md.
