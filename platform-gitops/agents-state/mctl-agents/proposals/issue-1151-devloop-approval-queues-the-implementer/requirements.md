@@ -2,168 +2,163 @@
 
 ## Context
 
-An approved DevLoop proposal goes straight from the approve flip to the
-implementer, even when the proposal says it must not start yet. In
-`orchestrator/temporal/workflows/dev_loop.py` (`DevLoopWorkflow.run`), the
-sequence after the human decision is: `_ensure_fresh_grant` ->
-`_delegated_approve` (flip to `accepted`, grant consumed) -> `_resolve("implementer")`
--> the `work-context-resume` re-approval gate -> `_implement`. Nothing in that
-path reads the prerequisites a proposal declares. On 2026-11-29, mctl-telegram
-proposal `issue-1446-...` said in `tasks.md` "do not start until #1566 has
-merged ...". Both proposals were approved seconds apart, and an implementer
-run was queued for #1446 while #1566 was still unmerged. The out-of-order PR
-was stopped only by an operator who set it to draft and added `steward:escalated`.
+An approved DevLoop proposal goes from the approve flip to the implementer with
+nothing reading what the proposal says about start order
+(`DevLoopWorkflow.run` in `orchestrator/temporal/workflows/dev_loop.py`: flip ->
+`_end_canonical_execution` -> implementer resolve -> resume re-approval gate ->
+`_implement`).
 
-This proposal adds a narrow enforcement point between grant consumption and
-implementer dispatch:
+Record of 2026-11-29: the `tasks.md` of mctl-telegram proposal `issue-1446-...`
+carried the line `Gate: do not start until #1566 has merged, ...`. It was
+approved at about 22:14Z together with #1566 and an implementer run was queued
+while #1566 was unmerged. The #1446 record shows the implementer then declined
+with no commits (`refused-blocked`, comment of 2026-11-29T23:08Z) and the
+proposal went to `needs-triage`. A model noticing the sentence was the only
+automated stop; #1151 also reports a manual draft plus `steward:escalated`.
 
-- the proposal declares its prerequisites in a machine-readable block that the
-  content digest covers;
-- the investigator refuses a free-text gate that has no structured counterpart;
-- after the flip, the loop parks in a typed `waiting_for_dependency` state
-  until every prerequisite is satisfied;
-- a read that fails counts as `unknown` and blocks;
-- if the content changes while the loop waits (for example a re-pin to the
-  merge SHA), the consumed approval no longer covers it and a fresh
-  content-bound approval is needed;
-- the human sees the dependency state when deciding.
+Slice 1 (this proposal, mctl-agents only) adds a deterministic gate between
+grant consumption and implementer dispatch, and the same check on the paths that
+reach the implementer without that gate.
 
 ## User stories
 
 - AS a platform owner I WANT to approve a proposal now and have it run only
-  after its declared prerequisite merges SO THAT approval records "I accept
-  this content" and is not read as "start now".
-- AS a platform owner I WANT a prerequisite whose state cannot be read to block
-  SO THAT an API error or a 403 never releases an out-of-order implementer.
-- AS a platform owner I WANT a re-pinned proposal to need a fresh decision SO
-  THAT my approval is never reused for content I did not see.
-- AS an operator I WANT the loop to report `waiting_for_dependency` with the
-  blocking refs SO THAT I can tell a parked loop from a stuck or failed one
-  without labelling PRs by hand.
-- AS the issue-investigator I WANT a validation error when I write a
-  free-text gate with no structured prerequisite SO THAT a gate a human
-  reads is also a gate the machine enforces.
+  after its declared prerequisite PR merges.
+- AS a platform owner I WANT anything not observed as satisfied to block.
+- AS a platform owner I WANT an approval never to be reused for changed content.
+- AS an operator I WANT every way out of the gate to name a supported recovery.
 
 ## Acceptance criteria (EARS)
 
+"Gate line" means a sentence or list item in `tasks.md`, outside code fences and
+inline code, containing `do not start until|before`, `don't start until|before`
+or `must not start until|before` (any case, emphasis markers ignored), followed
+by at least one issue or PR reference other than the proposal's own issue, in the
+same sentence, or, when that sentence has none, later in the same paragraph or
+list item.
+
 Declaration
 
-- THE SYSTEM SHALL read a proposal's prerequisites only from one fenced
-  `yaml` block under a `## Prerequisites` heading in the proposal's `tasks.md`.
-  The block holds a top-level `prerequisites:` list. Each entry has `ref`
-  (`owner/repo#N`), `kind` (`issue` | `pr`), `required_state` (`merged`),
-  `repin` (`required` | `none`) and `pinned_merge_sha` (40-hex or empty).
-- WHEN `tasks.md` has no `## Prerequisites` section THE SYSTEM SHALL treat the
-  proposal as having no prerequisites. This keeps every proposal written before
-  this change runnable as it is.
-- IF the `## Prerequisites` section is present but its block is missing, is not
-  valid YAML, or has an entry with an unknown key, a bad `ref`, an unsupported
-  `kind`/`required_state`/`repin` value, or a malformed `pinned_merge_sha`, THEN
-  THE SYSTEM SHALL evaluate the proposal's prerequisites as `unknown` and SHALL
-  NOT read them as empty.
-- WHEN the investigator publishes a proposal whose `requirements.md`,
-  `design.md` or `tasks.md` contains a free-text start gate that names an issue
-  or PR (e.g. "do not start until #N", "must not start before #N merges",
-  "blocked on #N") AND `tasks.md` declares no prerequisite with that ref, THE
-  SYSTEM SHALL refuse to publish. The investigate result has
-  `outcome_reason="prerequisite-undeclared"` and names the unmatched refs.
-- WHEN the investigator publishes a proposal whose `## Prerequisites` block is
-  malformed THE SYSTEM SHALL refuse to publish with
-  `outcome_reason="prerequisite-malformed"`.
-- THE SYSTEM SHALL tell the investigator, in its prompt, to emit the block
-  whenever it writes a start gate, and to resolve a bare `#N` to `owner/repo#N`.
+- THE SYSTEM SHALL read prerequisites only from one fenced `yaml` block under a
+  `## Prerequisites` heading in the proposal's `tasks.md`, holding
+  `prerequisites:`, a list of 1 to 10 distinct entries, each exactly
+  `pr: mctlhq/<repo>#<number>`. The only required state is "merged".
+- IF any of these hold THEN THE SYSTEM SHALL report the declaration `invalid`,
+  never `none`:
+  - more than one `## Prerequisites` heading, or its block is missing,
+    unterminated, not valid YAML, empty, or has any other key, value type or
+    owner (including `kind`, `repin`, `pinned_merge_sha`, `issue`), a repeated
+    entry, or a repeated mapping key at any level;
+  - another heading (ATX or setext, numbering and emphasis stripped) that starts
+    with "prerequisite", or that contains it and has a fenced block or a `pr:`
+    line in its section;
+  - outside the canonical block, fenced or not, a line starting (after an
+    optional list dash) with `prerequisites:`, or a list line
+    `- pr: <owner>/<repo>#<number>`.
+- WHEN none of these hold, there is no canonical section and there is no gate
+  line THE SYSTEM SHALL treat the proposal as declaring none.
+- IF a gate line names a reference that is not a declared `pr:` entry THEN THE
+  SYSTEM SHALL report the declaration `invalid` (`undeclared-gate`).
+- WHEN the investigator publishes a proposal with an `invalid` declaration THE
+  SYSTEM SHALL state the reason and the blocking effect in the investigate log
+  and in the proposal comment on the issue, before any decision. The prompt
+  SHALL give the block format.
 
-Gate at approve -> implement
+Gate between approve and implement
 
-- WHEN a DevLoop's approve flip has succeeded THE SYSTEM SHALL evaluate the
-  proposal's prerequisites before the implementer is resolved or submitted.
-- WHILE any prerequisite is `unmet` or `unknown` THE SYSTEM SHALL keep the loop
-  in the `waiting_for_dependency` state, SHALL NOT submit
-  `IMPLEMENTATION_OPERATION`, and SHALL NOT count the wait as a failure.
-- WHILE the loop is in `waiting_for_dependency` THE SYSTEM SHALL expose, through
-  a `dependency_state` workflow query, the state, each blocking ref, that ref's
-  evaluated status (`unmet` | `unknown` | `waiting_for_repin` | `satisfied`),
-  the reason, and the time of the last check.
-- WHILE the loop is in `waiting_for_dependency` THE SYSTEM SHALL re-evaluate the
-  prerequisites on a bounded backoff (first 5 minutes, then doubling up to a
-  1-hour cap) and immediately when a `recheck_dependencies` signal arrives. It
-  SHALL still honour `abandon`.
-- WHEN every prerequisite evaluates `satisfied` AND the proposal content digest
-  still equals the digest the consumed grant was bound to THE SYSTEM SHALL
-  proceed to the implementer exactly once.
-- IF the proposal content digest differs from the digest the consumed grant was
-  bound to, at any check during or after the wait, THEN THE SYSTEM SHALL NOT
-  submit the implementer. It SHALL end the loop with the typed outcome
-  `dependency_content_changed`, which names the approved and current digests,
-  and it SHALL NOT reuse the approved digest for the changed content.
-- IF the wait reaches `DEPENDENCY_WAIT_DEADLINE` (14 days) THEN THE SYSTEM SHALL
-  end the loop with the typed, non-failure outcome `dependency_wait_expired`,
-  naming the blocking refs, and SHALL leave the proposal `accepted`.
+- WHEN the approve flip has succeeded, and after any resume re-approval, THE
+  SYSTEM SHALL evaluate the proposal before the implementer is submitted.
+- THE SYSTEM SHALL submit the implementer only when, in one evaluation: the
+  proposal status is `accepted`; the digest of the proposal files equals the
+  recorded `approval.content_digest` and, for a canonical loop, the digest the
+  consumed grant was bound to; the declaration is `none` or valid; every entry
+  is `satisfied`; the source issue is observed open; and the loop's approval has
+  not been cleared by a resume.
+- THE SYSTEM SHALL await no activity between the last approval check and the
+  implementer submit; after a wait it SHALL resolve the implementer release
+  before that last evaluation, and SHALL submit and record the execution with
+  that release.
+- THE SYSTEM SHALL report an entry `satisfied` only when GitHub answers 200 with
+  `merged: true`, a 40-hex `merge_commit_sha` and a base branch equal to the
+  repository's default branch. An observed open, closed-unmerged or
+  non-default-base PR is `unmet`. Every other answer (403, 404, 5xx, timeout,
+  non-JSON, missing field) is `unknown`. Both block.
+- IF the proposal files or status cannot be read, including a failure of the
+  first evaluation, THEN THE SYSTEM SHALL block and keep waiting; it SHALL NOT
+  fail the loop and SHALL NOT read the failure as "no prerequisites".
+- WHILE blocked on `unmet`, `unknown`, or unreadable files, status or source
+  issue THE SYSTEM SHALL stay in
+  `waiting_for_dependency`, re-evaluate after 5 minutes, doubling to a 1 hour
+  cap and honour `abandon`.
+- THE SYSTEM SHALL expose, through a `dependency_state` query updated on every
+  evaluation and before every exit, a state (`not_evaluated`,
+  `waiting_for_dependency`, `ready`, `ended`), the ending outcome or reason, refs,
+  statuses, since and last-checked.
+- WHEN a resume clears the approval during the wait or during any gate activity
+  THE SYSTEM SHALL require the existing re-approval before any submit.
+- IF that re-approval ends the loop for any reason other than an operator abandon
+  THEN THE SYSTEM SHALL end with outcome `dependency_reapproval_ended`, keeping
+  the original reason in `ended`.
+- IF the source issue is observed closed THEN THE SYSTEM SHALL end the loop with
+  the existing `source issue closed (<reason>)` result and submit nothing. This
+  ending is not restartable by `start`, as today.
+- IF the status or digest condition fails in two consecutive evaluations THEN THE
+  SYSTEM SHALL end the loop with outcome `dependency_proposal_changed`.
+- IF the approved content has an `invalid` declaration THEN THE SYSTEM SHALL end
+  the loop at once with outcome `dependency_declaration_invalid`, because only a
+  content change can fix it.
+- IF the wait reaches 14 days THEN THE SYSTEM SHALL end the loop with outcome
+  `dependency_wait_expired`.
+- Each of the four `dependency_*` endings SHALL be a completed run with
+  `implement` null and `ended` starting `abandoned: dependency gate: `, so the
+  existing CLI and mctl-api restart rules accept it.
+- WHEN the loop first waits on `unmet`, `unknown` or unreadable (not on a single
+  `changed` observation), and on each `dependency_*` ending, THE SYSTEM SHALL
+  post a best-effort issue comment naming the refs or reason and the recovery.
 
-Fail-closed read
+Paths outside the loop gate
 
-- IF reading a prerequisite fails (transport error, non-200 HTTP status
-  including 403/404, an unparseable payload, an ambiguous or missing proposal
-  for an `issue` ref, or a missing merge commit SHA on a merged PR) THEN THE
-  SYSTEM SHALL evaluate that prerequisite as `unknown`, which blocks.
-- THE SYSTEM SHALL treat a prerequisite as `satisfied` only when its PR is
-  observed merged with a 40-hex merge commit SHA, and, when `repin: required`,
-  only when `pinned_merge_sha` equals that SHA.
-- WHEN a prerequisite with `repin: required` is merged but `pinned_merge_sha`
-  does not equal the merge SHA THE SYSTEM SHALL evaluate it as
-  `waiting_for_repin`, which blocks.
-
-Paths outside the DevLoop
-
-- WHEN `find_stranded_accepted` scans an accepted proposal whose prerequisites
-  are not all `satisfied` THE SYSTEM SHALL skip it, giving the reason, and
-  SHALL NOT submit an implement run for it.
 - WHEN `run_implementer._implement_one` is asked to implement an accepted
-  proposal whose prerequisites are not all `satisfied` THE SYSTEM SHALL refuse
-  before the model is called. It SHALL NOT write a durable `blocked` marker, so
-  a later sweep can pick the proposal up once the prerequisites are met.
+  proposal that is not ready THE SYSTEM SHALL refuse before any claim or model
+  call, write nothing to `.status.yaml`, and, if nothing else in the batch
+  succeeded, exit non-zero so no run records it as success.
+- WHEN the implement sweep finds a stranded proposal whose `tasks.md` declares
+  prerequisites (valid, even if satisfied), is `invalid`, or cannot be read THE
+  SYSTEM SHALL NOT submit it, SHALL log the reason, and SHALL continue with the
+  other candidates. The sweep result SHALL count those held.
 
-Visibility
+Compatibility
 
-- WHEN the DevLoop sends the decide notification for a proposal with declared
-  prerequisites THE SYSTEM SHALL include each ref and its evaluated status in
-  the message text, together with the line "approving now; implementation runs
-  after the prerequisites are met".
+- THE SYSTEM SHALL leave unchanged the command stream of any history recorded
+  past the insertion point without the new patch marker.
+- A proposal declaring none SHALL proceed on the first successful evaluation.
+
+## Acceptance matrix (issue #1151)
+
+| Item | Where |
+| --- | --- |
+| Expected 1, machine-readable list written by the investigator | slice 1, `pr` entries merged only (T1, T11); issue refs deferred to S3 |
+| Expected 1, re-pin flag | deferred to S2; `repin` is `invalid` in slice 1 (T1) |
+| Expected 1, free-text gate without counterpart is an error | slice 1 for gate lines in `tasks.md` (T2, T11); other wording not detected |
+| Expected 2, a gate whose prerequisite has no PR yet | not parked: ends `dependency_declaration_invalid` unless amended before deciding (T6); S3 |
+| Expected 2, gate after grant consumption, parked, not a failure | slice 1 (T4) |
+| Expected 3, fail-closed read | slice 1 (T3, T5) |
+| Expected 4, re-check on merge | slice 1 by polling (T4); event trigger deferred to S4 |
+| Expected 4, changed content needs fresh approval | slice 1: old grant refused, operator recovery (T6, T7); automated path deferred to S2 |
+| Expected 5, decide page shows state | deferred to S5; slice 1 gives query, issue comments (T4, T11) |
+| Test: unmerged prerequisite, grant consumed, nothing queued | slice 1 (T4) |
+| Test: read failure blocks, red without the check | slice 1 (T3, T5) |
+| Test: merge, content unchanged, proceeds once | slice 1 (T4) |
+| Test: re-pin changes content, fresh approval, old grant refused | refusal slice 1 (T6, T9); restart eligibility slice 1 (T6); re-pin declaration deferred to S2 |
+| Test: free-text gate flagged at proposal time | slice 1 (T11) |
+| Brief: bounded waiting; replay safety | slice 1 (T6, T8) |
+| Brief: re-check triggers | polling slice 1; signal deferred to S4 |
+| Brief: text-only HOLD gates (no reference) | not covered; open owner decision 4 |
 
 ## Out of scope
 
-- Auto-approval, or automatic re-approval after a re-pin.
-- A second DevLoop, or a second approval or grant framework. Grant binding
-  semantics are unchanged: the intent hash, `artifact_hash` and
-  `PROPOSAL_DIGEST_FILES` stay as they are.
-- Rendering the dependency state on the mctl-api / mctl-web decide page itself.
-  This repo exposes the data (workflow query and notification text). The page
-  change is a follow-up in the repo that owns the page.
-- Ordering inside one proposal (#997) and the opt-in cross-repo closeout chain
-  (#994).
-- Automatically re-pinning a proposal to the merge SHA.
-- Prerequisite states other than `merged`.
-
-## Open questions
-
-- Re-approval after a content change: the loop's own `we_` has ended once the
-  grant is spent (`_end_canonical_execution`). So this proposal ends the loop
-  with `dependency_content_changed` and does not park for a second grant. The
-  proposal stays `accepted`, but the implementer refuses it through the
-  existing `BLOCKED_APPROVAL_DIGEST_MISMATCH` check. Recovery is the existing
-  remedy: re-publish as `proposed` and re-trigger. Whether mctl-api's restart
-  rule (today only "abandoned before implement" restarts on the same workflow
-  id) should also restart on `dependency_content_changed` is a decision for
-  mctl-api. Until then the operator abandons the loop before it ends, or
-  re-triggers by hand.
-- `kind: issue` is resolved through the prerequisite issue's DevLoop proposal
-  in agents-state (`find_proposal_slug` + `get_pr_state`). An issue fixed by a
-  hand-written PR has no proposal, so it evaluates `unknown` and blocks. The
-  author must then declare `kind: pr`. Is that acceptable, or should an issue
-  closed as `completed` with a linked merged PR also count?
-- The free-text gate lint is a pattern match. A false positive costs one failed
-  investigate run, and a false negative is the status quo. The exact phrase
-  list is a judgment call for review.
-- The worker's GitHub token must be able to read PRs in every repo a
-  prerequisite names. This is assumed for `mctlhq/*` repos (the worker already
-  reads gitops and target repos). A foreign repo evaluates `unknown` and blocks.
+- Auto-approval, automatic re-approval or re-pin, a second DevLoop or approval
+  framework, any change to grant binding, `PROPOSAL_DIGEST_FILES` or
+  `.status.yaml` schema.
+- Ordering inside one proposal (#997) and the cross-repo closeout chain (#994).
+- Gating the review-feedback path, which works on an existing PR.
