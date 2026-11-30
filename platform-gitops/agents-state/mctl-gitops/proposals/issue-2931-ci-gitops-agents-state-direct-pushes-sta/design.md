@@ -1,4 +1,4 @@
-# Design: agents-state separate repository, approval reconciliation and merge-queue monitoring (revision 3)
+# Design: agents-state separate repository, approval reconciliation and merge-queue monitoring (revision 4)
 
 ## Decision record / architecture
 
@@ -35,7 +35,7 @@ Record a concrete threat model, data classification, approved visibility, audit 
 
 | Component | Existing evidence | Required change |
 |---|---|---|
-| CWFT writers | `mctl-gitops/platform-gitops/argo-workflows/cluster-templates/cwft-mctl-agents-{investigate,implement,approve,shepherd,reconcile,run}.yaml` have `commit-and-push` to GitOps `main`, serialized by `mctl-gitops-main-writes` | Identify all producer paths (including incident-responder cron), route operational commits to isolated repo with CAS and branch-specific credential; keep GitOps templates controlled by PR |
+| CWFT writers | `mctl-gitops/platform-gitops/argo-workflows/cluster-templates/cwft-mctl-agents-{investigate,implement,approve,shepherd,reconcile,run}.yaml` have `commit-and-push` to GitOps `main` under `mctl-gitops-main-writes`; `cronworkflow-mctl-agents-incidents.yaml` is the producer of the incident class quarantined by R19; `wft-lifecycle-bootstrap.yaml` also references the tree. The mutex does not serialize all writers of `main` | Identify all producer paths (including incident-responder cron), route operational commits to isolated repo with CAS and branch-specific credential; keep GitOps templates controlled by PR |
 | Approve / implement | `mctl-agents/orchestrator/proposal_state.py` `PROPOSAL_DIGEST_FILES` and `approval_digest_verdict`; `mctl-gitops/docs/runbooks/proposal-approval-content-digest.md` and CWFT approve | Make digest source immutable `specs` commit; enforce digest/proposal/grant match on accept and implement; reject missing/unresolved digest |
 | Temporal reconcile | `mctl-agents/orchestrator/temporal/activities/gitops_state.py` `TREE_URL` currently points to `GITOPS_REPO/main:AGENTS_STATE_PREFIX`; refs to `proposals.py` and `pr_state.py` | Introduce versioned state locator and authenticated new-repo tree/blob reader; preserve cache correctness and pagination/truncation error semantics |
 | API GitOps reader | `mctl-api/internal/gitops/reader.go` `Reader` clones a configured GitOps repository | Inventory downstream `ListHumanInputRequests`, proposals, decision UI, cache/freshness and add a separate state reader; never repoint global GitOps reader used for tenant state |
@@ -46,6 +46,8 @@ Record a concrete threat model, data classification, approved visibility, audit 
 | Human-input direct reader | `mctl-agents/orchestrator/temporal/activities/human_input.py` gets `human-input/request.json` via hard-coded GitOps repo/prefix; `mctl-api/internal/api/handlers_human_input.go` resolves records from `GitReader.ListHumanInputRequests` | Add epoch-aware state resolver and typed unknown/unavailable rather than silent empty; do not expose confidential requests in public repo |
 | Incident responder / legacy authorization | `mctl-agents/orchestrator/run_incident_responder.py` 1–24 produces `incident-*` with `status: accepted`; `orchestrator/proposal_state.py` ~245–340 requires verified execution authority distinct from status | Preserve visible accepted state, but quarantine/deny execution without grant; no implicit autonomy by moving files |
 | Independent review receipts (currently non-gating) | `mctl-agents/docs/adr/025-independent-review-receipts.md` 12–17 and 50–56 defines a proposed, currently unwired receipt contract with `gitops_commit` provenance | Version receipt source-provenance to explicit repository/ref/SHA/digest; preserve backward compatibility for existing sealed receipts; do not assert an enforced receipt gate |
+| Review and merge policy on the tree | `.github/CODEOWNERS` line 62 (`.status.yaml` owner review) and `.github/workflows/auto-merge.yml` `protected_re` (blocks automatic merge of `.status.yaml`) | These guards disappear with the move; the state repository needs equivalents before cutover, covered by T4 |
+| Other CI, validators, runbooks | `.github/workflows/{validate-manifests,argocd-freshness}.yml`; `scripts/validate-{agents-state-approval,argo-workflows-ssd,generated-app-scope,glovo-m1-staging}.py`; `docs/runbooks/{mctl-api-release-hold,glovo-m1,glovo-basket-canary,proposal-approval-content-digest}.md`; `docs/plans/sync-window-write-path.md`; `platform-gitops/agent-platform/{policy.yaml,execution-profiles/*}`; `applicationset-apps.yaml`; `tests/test_cwft_*`, `tests/test_auto_merge_protected_paths.py` | Seed list from `git grep agents-state` at `d2b74820`; not proof of completeness (R2) |
 | Other clients | `mctl-agents/config/settings`, `run_issue_investigator.py`, `run_implementer.py`, `run_shepherd.py`, CLI, human-input handlers, scheduler and dashboard (not exhaustively inspected) | Enumerate exact env/arg/config literals and owners with `git grep` and tests; UNKNOWN is blocking, not evidence of absence |
 
 Evidence above is confirmed as repository references at review time, not an exhaustive deployed runtime inventory. `mctl-gitops#2931` includes observed stale queue groups, 22+ bot pushes and shared hosted-runner congestion. PR #2935 (stale `push` validation cancellation) was **MERGED 2026-11-23 01:22:19 UTC**, so it is a deployed-code mitigation dependency to verify in representative queue/runner telemetry; do not duplicate it or mistake it for eliminating direct state pushes.
@@ -87,7 +89,18 @@ If the current mctl-api grant ledger cannot store a durable command prior to spe
 
 - Runtime writer identity installed **only** in the dedicated private state store; it may update `runtime` only after effective branch restrictions are proven (or via a mediated service under option B). It must have no permission in `mctl-gitops` or to protected specs and no admin. Use deny tests against both protected proposal ref and GitOps main. Document whether policy must be enforced by branch rulesets, a mediated writer API, or a dedicated second repo for reviewed content if current GitHub permissions cannot uphold the separation.
 - Candidate-proposal author can open a PR against protected `specs` but cannot merge it. Independent reviewer credentials are separate. GitHub-hosted CI guards review and immutable grant/digest binding.
-- GitOps credential used for approved configuration changes remains governed by existing PR / Merge Queue. Revoke the old P6 deploy key after cutover; link the permission inventory and rollback to #2543.
+- GitOps credential used for approved configuration changes remains governed by existing PR / Merge Queue. The Argo secret `mctl-gitops-deploy-key` is shared with non-agent platform templates (`tests/fixtures/gitops-write-credential-holders.yaml`), and CI bumps use a second deploy key under the same wildcard `DeployKey` bypass. Cutover removes only the agent templates' mounts (the ledger shrinks by those rows). It does **not** revoke the key or the bypass: that would stop deploy, rollback, retire, tenant, domain, database and skill operations. Removal belongs to #2543 after every remaining writer has a replacement.
+
+**Reader identities (R23, to be confirmed):**
+
+| Consumer | Needs `specs` | Needs runtime status | Needs human-input payloads |
+|---|---|---|---|
+| mctl-api reader and decide | yes | yes | yes, the human-input route only |
+| Temporal activities | yes | yes | only the activity that handles requests |
+| CLI (operator) | yes | yes | on explicit operator request |
+| CI validators | yes | status only | no |
+
+If GitHub cannot scope reads below the repository (inference: repository-level read grants cannot exclude paths), human-input payloads need their own store or a mediated reader. This is a research gate.
 - Deny force-push, branch deletion and bypass outside explicitly reviewed exception; do not treat `git add` scoping as an authorization boundary. Require durable logs without leaking tokens.
 
 ### 4. Phased migration and rollback
@@ -115,13 +128,13 @@ Do not rewrite legacy status to make it look approved. Inventory counts by each 
 
 **Phase C — bounded writers cutover:** freeze only affected workloads after acknowledging any spent-but-unreconciled grants, migrate their command IDs and epoch fences; do not switch until old API human-input reads can no longer show false-empty. Then temporarily quiesce only affected state writers at approved boundary; drain/reconcile outstanding approvals and attempts; final immutable snapshot + compare; activate versioned locator and state writer identity; preserve audit/proposal SHAs and marker to reject late legacy writes. Existing read-only DevLoop remains safe or explicitly held. Verify fresh Investigator, Approve (synthetic approval only), Implementer gate (must not start on unapproved), Shepherd, Reconcile and Incident Responder in **test** environment. No production owner grants are fabricated.
 
-**Phase D — remove old authority:** verify GitOps main has **zero** direct bot state commits during representative activity, CI volume declines, cache/decide consistency, and queue throughput improves; revoke legacy main-write deploy key / bypass through #2543; stop reliance on legacy tree and validators only when equivalent new policy checks have proved active; record owner post-cutover sign-off.
+**Phase D — remove old authority:** verify GitOps main has **zero** direct bot state commits during representative activity, CI volume declines, cache/decide consistency, and queue throughput improves; remove the agent templates' mounts of the shared deploy key (the key itself and the bypass stay until #2543 replaces every other writer); stop reliance on legacy tree and validators only when equivalent new policy checks have proved active; record owner post-cutover sign-off.
 
 **Rollback:** before C, switch readers back to legacy without data loss. At/after C, pause writers/implementation, reconcile new status into a verified, explicitly authorized recovery store, restore client locator only after parity and approval revalidation. **Never** silently enable old direct GitOps-main bot pushes as a rollback strategy; if no safe audited path exists, fail closed and require new owner decision. Test recovery with pending grant, concurrent status transition and digest amendment. Document whether a rollback is one-way at each phase.
 
 ### 5. Merge queue monitoring and CI-load behavior
 
-Build a read-only monitor whose implementation matches actual GitHub API fields and required permissions (research gate). Query merge queue state, merge_group workflow runs/check SHA history and main push audit. Correlate a head's rebuild sequence and direct commits, without asserting causality from timestamps alone. Recover prior progress timestamps from durable GitHub evidence (not process memory). Poll approximately every **5 min**; alert:
+Build a read-only monitor whose implementation matches actual GitHub API fields and required permissions (research gate). Query merge queue state, merge_group workflow runs/check SHA history and main push audit. Correlate a head's rebuild sequence and direct commits, without asserting causality from timestamps alone. Recover prior progress timestamps from a durable store the monitor owns: a state record on its own alert issue or check run, written on each evaluation, keyed by queue-entry id, with queue timeline events as the cross-check (not process memory). A missing or unreadable record is `unknown`. A scheduled hosted job competes for the same runner pool it watches, so the monitor host is a research gate. Poll approximately every **5 min**; alert:
 1. same queue entry rebuilt 3+ times without advancing;
 2. queued entries with no meaningful completion/advance for **15 min**;
 3. direct bot push to protected branch correlated with invalidated merge-group SHA/checks.
@@ -152,4 +165,101 @@ All three docs amended on a branch and merged docs-only through normal PR/Merge 
 3. Where should an approval grant live durably, how is second-factor binding preserved, and how are previously issued/consumed grants reconciled? Which paths are non-reversible?
 4. What is safe agent-status freshness lag, failure budget, transition concurrency and max backfill size? Provide measurements and bounded limits.
 5. Can the native merge-queue GraphQL/API fields proposed in revision 1 actually be read with the intended token, with pagination/rate limits? Prove with sandbox/read-only query before coding.
-6. #2935 merged on 2026-11-23 01:22:19 UTC; measure actual queue/CI/hosted-runner effect and guard against duplicate changes.
+6. #2935 merged on 2026-11-23 01:22:19 UTC; measure actual queue/CI/hosted-runner effect and guard against duplicate changes. Later runner and cancellation work to account for: #2993 (closed), #2995, #3040 (ADR 0004), #3058 (closed).
+7. How does GitHub's merge queue treat a cancelled check of the live group, or a failure on a superseded SHA? Not stated in the documentation read; sandbox experiment pending.
+8. How does a revised proposal get a new grant after its DevLoop completed (section 11)?
+
+## 7. Baseline, 2026-11-22T23:45Z to 2026-11-29T23:45Z
+
+Sources: repository activity API (matches 673 first-parent commits), rule suites, 8230 Actions runs, check runs, PR queue timelines. 866 skipped runs were not fetched and count as zero job-minutes; 8 unfinished jobs are excluded as unknown. Queue settings throughout: build 1, merge 1, `ALLGREEN`, 120 min.
+
+- 525 direct pushes, 146 queue merges, 2 admin PR merges. All 525 direct pushes show rule-suite result `bypass`; that each used a deploy key is inferred (the only standing bypass actor is `DeployKey`).
+- 336 merge-group builds, 185 of them rebuilds. All 207 direct pushes that landed during an active entry appear in a later base. That every direct push invalidates the active group is inferred. First moving push of a rebuild: preview 81, agent state 75, release 17, deploy-service 12.
+- Entries: 146 merged, 4 `failed_checks`, 1 manual, 1 conflict, 0 timeouts. Rebuilds per merge p50 0, p95 5, max 36.
+- Enqueue to merge p50 11.9, p95 130.6, max 145.5 min. Head time with no rebuild p50 6.2; with rebuilds p50 15.3, p95 62.0.
+- Job-minutes: 32,309 total. Superseded merge-group 3,997 (12.4%). Superseded push-to-main 5,232 (16.2%), of which 3,045 cancelled; the rest completed and did check their SHA, so not all of it is waste.
+- Final-build and merge-group runner queue wait (one third sample): p50 0.6, p95 7.0 min. The organization's hosted-job concurrency limit is a second factor.
+- Example, 2026-11-29: release PR #3114 was enqueued 23:08:28Z and merged 2026-11-30T00:28:59Z (80.5 min), about the first 24 min behind #3113 (build 1). In that interval first-parent `main` had 21 direct pushes (9 agent state, 8 preview bumps, 4 other deploys or bumps) and one other queue merge (#3115 at 23:43Z). Release run 46319113634 failed at 23:51Z with "release-bump pull request #3114 did not merge within 50 minutes" (#2837). Direct bot pushes and serial queueing together caused it, not agent commits alone. Whether the released version reached production was not checked.
+
+Static counterfactual (drops a rebuild only if all pushes in its interval belong to the removed class; ignores changed timing):
+
+| Scenario | Rebuilds | Merges with 1+ | p95 rebuilds |
+|---|---|---|---|
+| baseline | 185 | 28.8% | 5 |
+| no agent state | 112 | 24.7% | 4 |
+| no preview | 106 | 23.3% | 3 |
+| neither | 31 | 15.8% | 1 |
+
+### 7a. Agent Blocked Time (merge-queue side, proxy)
+
+Definition: per PR, time its entries spent in the queue, clipped to the window (149 PRs). A queued PR is not necessarily a waiting agent; pre-enqueue review and checks and everything outside GitHub are excluded. Total **62.85 PR-hours**, per PR p50 12.4, p95 113.6 min. Each moment has one cause.
+
+| Cause | PR-hours | Share | p50 / p95 min, affected PRs |
+|---|---|---|---|
+| waiting behind another entry | 34.38 | 54.7% | 10.8 / 126.3 |
+| own checks running | 17.02 | 27.1% | 6.2 / 10.9 |
+| rebuild after agent-state push | 3.59 | 5.7% | 7.3 / 31.3 |
+| rebuild after preview push | 2.93 | 4.7% | 5.4 / 29.4 |
+| rebuild after release push | 1.00 | 1.6% | 3.7 / 9.6 |
+| rebuild after deploy-service push | 0.88 | 1.4% | 4.3 / 8.2 |
+| runner wait, final build (upper bound 6.14 h) | 1.61 | 2.6% | 0.1 / 3.3 |
+| unknown | 1.45 | 2.3% | not computed |
+
+Counting what the head was doing while others waited behind it, about 23.9 h (38%) of queued time is linked to rebuilds (inferred): preview 12.2, agent state 8.4, release 2.1, deploy-service 1.2.
+
+DevLoop side (not computed): human approval and human input have data (`action_approval_requests`, `human_input_deliveries`); CI waits come from GitHub; mutex and session-limit waits have partial or no end timestamps; Temporal history is retained 30 days and Argo objects 1 to 7 days. Smallest addition: a backfill over existing ledgers, then one append-only blocked-interval record (unit, cause, reference, start, nullable end, observation) extending mctl-api#331 / mctl-agents#389 rather than adding a second state surface.
+
+## 8. Audit of direct-push sources
+
+| Source | Path class | Pushes |
+|---|---|---|
+| `release-deploy.yaml` `publish-direct` | preview bump | 326 |
+| same | release bump | 53 |
+| `cwft-mctl-agents-investigate` | agent state | 42 |
+| `cwft-mctl-agents-approve` | agent state | 23 |
+| `cwft-mctl-agents-implement` | agent state | 23 |
+| `cwft-mctl-agents-shepherd` | agent state | 20 |
+| `cwft-mctl-agents-run` | agent state | 7 |
+| `cwft-mctl-agents-reconcile` | agent state | 2 |
+| `tpl-git-commit` | deploy-service 28, other 1 | 29 |
+
+`gitops-bump.yaml` had no runs in the window. Only `mctl-api` is on the PR bump route. Mapping of a push to a workflow is inferred from commit author, message and workflow code. The 326 preview pushes came from 97 source SHAs (3 pushes for 56, 4 for 38, 2 for 3).
+
+## 9. Image bump options, ranked
+
+Every option keeps required checks and the ruleset unchanged unless stated, and needs its own GO. Rebuild effects are inferences until measured.
+
+| Rank | Option | Effect | Cost | Risk and what can break | Reversibility |
+|---|---|---|---|---|---|
+| 1 | **Coalesce preview bumps (quick win):** `mctl-telegram` sends one dispatch for the shared agent-worker preview image with several `values_path` entries | up to 4 pushes per SHA become 2, roughly 130 fewer pushes per window (estimate from 97 SHAs) | low, one repository | one bad file fails all; `component_name` guard and presence check must stay fail-closed; end-to-end run with three paths unverified | revert one PR |
+| 2 | `release-deploy` accepts several images per commit | up to 4 become 1 (about 97 preview pushes per window) | medium | per-image gate, binding and digest; diff guard file limit; touches the production release path | revert |
+| 3 | Preview tag and digest in a separate source read by an ApplicationSet generator (not a Helm values file, which could override env or security settings) | removes the whole preview class | high | AppProject sources, webhook, freshness check, preflight and gate paths; with `prune: true` a generator error is destructive; lab proof first | repoint and copy tags |
+| 4 | PR route for all releases | removes the 53 direct release pushes; stronger gates | medium | longer serial queue; `await-bump` and enqueue timeouts (#2837); glob bumps need guard coverage (unverified); coordinate with #2543 | remove list lines |
+| 5 | Managed drain: collect bumps, one commit per interval | pushes bounded by the interval | high | durable store, ledger and gate per bump on the final tree, lost or reordered bumps | disable collector |
+| 6 | Hold preview pushes while the queue is non-empty (interim only, with expiry) | removes most preview rebuilds if the queue drains | low to medium | starvation, check-then-push race, held runner; unreadable queue is unknown, not empty; never hold releases or rollbacks | trivial |
+| 7 | PR route for previews | direct preview pushes become queue entries (about 14 per day) | low | queue and runner load, cannot supersede; not recommended | revert |
+| 8 | Preview branch inside this repository | same queue effect as 3 for `main` | medium | same key and bypass, the objection the owner raised against a state branch; not recommended | repoint |
+
+Rank 1 is the quick win because it is cheap and reversible, **not** because its effect on rebuilds is known: most rebuild intervals contained a single push, and back-to-back pushes may already collapse into one rebuild. Measure K2 before and after. Platform operations (deploy-service) are left to the #2543 broker work.
+
+## 10. Safe cancellation of superseded runs
+
+Today `merge_group` runs are never cancelled (pinned by `tests/test_workflow_concurrency.py`); superseded push and PR validation runs already cancel (#2935, #2993) and superseded preview runs per component (#2995). Cancellation saves runner time; it does **not** reduce rebuilds.
+
+| Design | Verdict |
+|---|---|
+| Change aggregate `if: always()` to `!cancelled()` | **Unsafe:** a skipped required job reports success (GitHub documentation on job conditions) |
+| Group by `head_ref` or `head_sha` | Useless, unique per base |
+| One group per `base_ref` with cancel-in-progress | Conditional and unverified: only with build 1; a late older event can cancel the live group; cancels non-required jobs of a merged SHA |
+| Reaper: cancel only when the run's queue ref is proven absent (404) | Safest by construction, unproven. Any other read error means do nothing. Runs from `main` or an App, never from `merge_group` |
+| Early exit: a heavy job checks its own ref first and **fails** on proven 404 | Low privilege, unverified; saves only jobs not yet started |
+
+**Sandbox plan (results pending).** An isolated organization, `mctl-labs`, holding only a public repository with synthetic workflows on GitHub-hosted runners and no credentials from this organization. Mirror: build 1, merge 1, `ALLGREEN`, required checks `validate`, `cloudflare-plan`, `reserved-hosts`. Known deviations: no required approval (single actor), admin bypass instead of a deploy key for direct pushes. Scenarios: baseline with direct pushes; cancel a superseded group; cancel the live group; each design at build 1 and 2; dequeue, queue jump and head change; the `!cancelled()` mutation must show fail-open; the reaper must not cancel on 403, 429 or 5xx. Evidence: run ids, SHAs, timestamps, outcomes, job-minutes saved. Afterwards disable Actions and archive. A bounded GitOps PR follows only after review and a separate GO.
+
+## 11. Gap: revised proposal after a completed DevLoop
+
+The run for this issue is `Completed` while `.status.yaml` is `proposed`. Inferred cause: the canonical approval wait (7 days minus 5 minutes, `dev_loop.py` line 326 at `mctl-agents@cbecc067`) expired, which returns normally and writes nothing. Intake and `use_temporal` start refuse a completed run (restart only after abandoned, refused or failed approval, `start.py`). A work-item `resume` execution request can start a new run, but it re-investigates, and the investigator rewrites the proposal triplet of a `proposed` item (code reading, not exercised). A completed run has no open execution, so there is no grant to decide. Review receipts are advisory. **No supported way was found to obtain a new grant for already revised proposal bytes without regenerating them.** Recorded on mctlhq/.github#437; related mctl-api#404, mctl-agents#748, mctl-api#753. Do not trigger `resume` for this issue while revisions exist only here.
+
+## 12. Autonomy
+
+State writes must not queue behind releases or each other (R25-R27); releases must stay resumable (R28); one agent's burst must not delay another's required checks on the shared runner pool (K3 and the blocked-time metric).

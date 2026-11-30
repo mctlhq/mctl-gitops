@@ -1,10 +1,12 @@
-# Stop mctl-agents state writes starving GitOps Merge Queue — revision 3
+# Stop mctl-agents state writes starving GitOps Merge Queue — revision 4
 
 ## Decision and problem statement
 
 **Owner decision (2026-11-23, mctl-gitops#2931): GO_RESEARCH / DESIGN for options 2 + 4.** The target is a separately permissioned repository, provisionally `mctlhq/mctl-agents-state`, for agent-generated proposal and operational state; merge-queue starvation monitoring is required. This is **not** approval to implement, merge or deploy. The separate-repository migration is **in scope**, not a follow-up. Batch commits, increased queue parallelism and queue-aware push deferral are not substitutes.
 
 Observed 2026-11-22: many `chore(agents)` direct commits to `mctl-gitops/main` invalidated merge-group heads (#2923), blocked #2924/#2927, and triggered numerous heavyweight `validate-manifests.yml` push jobs across the organization's shared GitHub-hosted runner quota. See #2931 evidence and follow-up comment on hosted runners, plus mitigation PR #2935 (MERGED 2026-11-23 01:22 UTC). A red workflow alone is not a reliable page to the operator. We must eliminate direct agent-state pushes to `mctl-gitops/main` and provide actionable alerts, while preserving content-bound human approval.
+
+Measured 2026-11-22T23:45Z to 2026-11-29T23:45Z (`design.md` section 7): 525 of 673 updates of `main` were direct pushes, there were 185 merge-group rebuilds, and every one followed a moved `main`. Preview image bumps (326 pushes) are a larger source than agent state (117). A static estimate says removing agent-state pushes alone drops about 39% of rebuilds. The separate state repository therefore stays the chosen Stage 1, and it is **not sufficient on its own** to meet the targets below. Revision 4 adds image-bump isolation, safe cancellation of superseded CI, a baseline, an Agent Blocked Time metric and autonomy requirements to the research and design scope. Context: Long-running Autonomous Execution (mctlhq/.github#437): agents must not block each other through operational-state or release updates.
 
 ## Scope and invariants
 
@@ -45,11 +47,14 @@ Observed 2026-11-22: many `chore(agents)` direct commits to `mctl-gitops/main` i
 
 ### Permissions and security
 
-- R10. THE SYSTEM SHALL use least-privilege, independently scoped GitHub credentials for runtime status, reviewed proposal publication and GitOps configuration. A negative authorization test SHALL prove runtime identity cannot update `mctl-gitops/main`, protected specs, force-push or delete refs. Default visibility SHALL be private for potentially sensitive operational/human-input data unless classified otherwise; if branch protections cannot be effectively enforced for the chosen private repository/account tier, the architecture SHALL require a mediated writer or separately protected authority store before GO_IMPLEMENT. Retire old P6 deploy-key bypass via #2543 only after proven safe cutover.
+- R10. THE SYSTEM SHALL use least-privilege, independently scoped GitHub credentials for runtime status, reviewed proposal publication and GitOps configuration. A negative authorization test SHALL prove runtime identity cannot update `mctl-gitops/main`, protected specs, force-push or delete refs. Default visibility SHALL be private for potentially sensitive operational/human-input data unless classified otherwise; if branch protections cannot be effectively enforced for the chosen private repository/account tier, the architecture SHALL require a mediated writer or separately protected authority store before GO_IMPLEMENT. The Argo deploy key (`mctl-gitops-deploy-key`) is **shared** with non-agent platform templates (deploy, rollback, retire, tenant, domain, database, skill and promote operations; see `tests/fixtures/gitops-write-credential-holders.yaml`). Cutover SHALL remove only the agent templates' use of it. Revoking that key or the `DeployKey` bypass is owned by #2543 and is possible only after every remaining writer has a replacement.
 - R11. THE SYSTEM SHALL protect force-pushes, branch deletion and unreviewed approval-material edits; map GitHub App / deploy-key repository-level capabilities, ruleset bypass actors, and CI enforcement with tests of effective permissions, not merely template `git add` path guards.
 - R12. THE SYSTEM SHALL preserve `proposal_id → reviewed specs SHA/digest → authenticated owner grant → grant lifecycle/command ID → durable status transition → implementation attempt/PR` across stores. Because the mctl-api grant is consumed before Argo submit and Git state is committed separately, the design SHALL specify durable recovery for spent-but-unsubmitted, submitted-but-uncommitted, and committed-but-unconfirmed outcomes; missing/ambiguous reconciliation SHALL block execution.
 
 ### Queue and CI observability
+
+- R23. THE SYSTEM SHALL give every consumer of the state repository its own read identity scoped to what it needs; a consumer that does not process human-input payloads SHALL NOT be able to read them. A shared read token for the API reader, Temporal activities, CLI and CI is not acceptable, and each consumer's read scope SHALL have a test.
+- R24. BEFORE starting work the Implementer SHALL itself verify that the grant transition is `reconciled`, and the attempt lease SHALL be keyed on `command_id`, so two concurrent loops cannot both pass the check.
 
 - R13. WHEN a queue entry is rebuilt at least **3 times** without progressing THE SYSTEM SHALL emit a deduplicated actionable alert naming head PR, affected queued PRs, original and rebuilt merge-group SHA(s), offending push SHA, bot identity and workflow correlation (or explicitly `unknown` when attribution is unavailable).
 - R14. WHEN entries wait but **no meaningful queue progress occurs for 15 minutes** THE SYSTEM SHALL alert; age alone is not equivalent to progress. Monitoring SHALL distinguish healthy long-running checks from repeated invalidation and shall have an explicit false-positive policy.
@@ -61,14 +66,49 @@ Observed 2026-11-22: many `chore(agents)` direct commits to `mctl-gitops/main` i
 ## Exclusions
 
 - No implementation in this revision; these are design and acceptance documents only.
-- No wholesale changes to release image bumps, GitOps desired state or queue-policy bypass.
+- Image-bump isolation is in research and design scope since revision 4; no change to any release, preview or bump path is authorized by this document. No change to GitOps desired state and no queue-policy bypass.
 - Queue-aware deferral is an optional short-lived mitigation only if separately justified with expiry, risk, proof of no approval latency regression, and its own GO. It cannot satisfy R1 or R10, and is not part of the required end state.
 - Do not change `max_entries_to_build` or queue timeout as the primary repair; settings may be evaluated separately after evidence.
 
 ## Evidence and unresolved design gates
 
-- **Source-pinned review anchors (observed for revision 3, further full inventory remains required):** `mctl-agents@eec4fdd865491d89d221a2bd2b8ed40fab65ef23/orchestrator/proposal_state.py` distinguishes `approval_requirement_met` from `execution_authorization` (around 245–340); `orchestrator/run_incident_responder.py` 1–24 creates legacy `accepted` incident records without owner grant; `orchestrator/temporal/activities/proposals.py` 48–50 fixes `GITOPS_REPO` and prefix; `mctl-api/internal/api/handlers_write.go` 626–635 spends a grant before submission; `mctl-gitops/platform-gitops/argo-workflows/cluster-templates/cwft-mctl-agents-approve.yaml` 681–820 commits state separately; `mctl-api/internal/gitops/reader.go` 1873–1890 returns a nil result when a root is missing; `mctl-api/internal/api/handlers_human_input.go` 170–179 reads requests through that reader.
+- **Source-pinned anchors (re-read for revision 4):** at `mctl-agents@cbecc067`: `orchestrator/proposal_state.py` line 69 `approval_requirement_met` and line 304 `execution_authorization`; `orchestrator/run_incident_responder.py` line 20 (incident records with `status: accepted`); `orchestrator/temporal/activities/proposals.py` lines 48-49 (`GITOPS_REPO`, `AGENTS_STATE_PREFIX`); `docs/adr/025-independent-review-receipts.md` line 52 (`gitops_commit`). At `mctl-api@bd3dd7ea`: `internal/api/handlers_write.go` line 629 spends the grant and line 668 submits; `internal/gitops/reader.go` lines 1879-1889 return `nil, nil` when the root is missing; `internal/api/handlers_human_input.go` line 176 reads through it. At `mctl-gitops@d2b74820`: `cwft-mctl-agents-approve.yaml` takes the `mctl-gitops-main-writes` mutex (line 683) and pushes (line 795).
+
 - **Verified repo anchors:** `mctl-api/internal/gitops/reader.go` maintains a GitOps mono-repo clone; `mctl-api/internal/api/handlers_devloop_decide.go` binds decisions to approval/context/content digests; `mctl-agents/orchestrator/temporal/activities/gitops_state.py` reads the GitHub tree under the GitOps repo; `mctl-agents/orchestrator/proposal_state.py` defines the 4-file digest; `mctl-gitops/scripts/validate-agents-state-approval.py` directly validates the old tree; the CWFTs commit status into GitOps (`design.md` inventory).
 - **Review-receipt compatibility:** `mctl-agents/docs/adr/025-independent-review-receipts.md` 50–56 models proposal receipt provenance as `gitops_commit`; that ADR states its full independent review gate is proposed/not wired (12–17, 99–123). Migration SHALL version provenance/ref fields without pretending the ADR is an active authorization gate.
 - **To verify before GO_IMPLEMENT:** exhaustive repository-wide usages beyond those anchors, exact REST/GraphQL scopes, whether GitHub native rulesets can enforce both branch roles with current GitHub plan, real approval/decide workflow compatibility, recovery when an approval is pending across cutover, rollback after a protected proposal revision changes.
 - **Related:** mctl-gitops#2931, #2543, #2935, mctlhq/.github#351, and `docs/runbooks/proposal-approval-content-digest.md`.
+
+## Revision 4 requirements: releases, CI, autonomy
+
+- R25. THE SYSTEM SHALL record state writes with a bounded, measured latency, and SHALL NOT make an operational state write wait on the merge queue, on a repository-wide mutex, or on another agent's unrelated write.
+- R26. Conflict handling SHALL be scoped per proposal; one proposal's retries SHALL NOT delay another's.
+- R27. A crashed writer's claim SHALL be released after a bounded time with an auditable record.
+- R28. A slow queue SHALL NOT strand a release permanently: a bump that exceeds its wait SHALL remain resumable without a new tag (related: #2837).
+- R29. THE SYSTEM SHALL measure Agent Blocked Time (p50, p95, total hours, by cause) with coverage published next to every value; an unreadable or expired source is `unknown`, never zero.
+- R30. Any change to image-bump routing SHALL keep the release ledger gate, the required checks and the `main-protection` ruleset at least as strict, and SHALL have its own owner GO.
+- R31. Cancellation of superseded runs SHALL NOT cancel a run of the live merge group and SHALL NOT let a skipped or cancelled required check count as success. An unreadable queue ref means "do nothing". No design is accepted before it is proven in an isolated sandbox, including a deliberate mutation that shows the fail-open case.
+- R32. A revised proposal whose DevLoop has completed SHALL have an explicit, supported way to obtain a new digest-bound human grant, or the gap SHALL stay recorded as a blocker for GO_IMPLEMENT of this proposal.
+
+## Acceptance criteria and KPIs — staged targets approved by the owner on 2026-11-30
+
+Evaluated only after at least 50 queue merges; a partial read means "not evaluated", never a pass or zero. Report pushes per class and the number of merges. Stage 1 = agent state off this repository. End state = preview bumps also stop invalidating the queue.
+
+| # | Approved criterion | Baseline (7 days, 146 merges) | Stage 1 | End state |
+|---|---|---|---|---|
+| K1 | enqueue-to-merge p95, min | 130.6 | <=60 | <=30 |
+| K2 | merge-group rebuilds per 7 days (mean per merge) | 185 (1.27) | about 112 (0.77) | about 31 (0.21) |
+| K3 | superseded merge-group job-minutes per merge | 27.4 | <=17 | <=5 |
+| K4 | current required checks cancelled by automation | not applicable today | 0 | 0 |
+| K5 | manual queue interventions | not measured | measure first | measure first, no target yet |
+
+K2 targets come from a static counterfactual (`design.md` section 7); compare the per-merge value when the merge count differs from the baseline. There is no generic "-80%" target: that reduction is reachable only when **both** agent state and preview bumps are removed.
+
+Note on K1: the baseline p95 is dominated by the start of the window (137 min for entries added before 2026-11-24T06:00Z, n=65; 41 min after, n=81). Report both windows with every evaluation so that earlier changes are not mistaken for the effect of this work.
+
+Informational, not approved targets: enqueue-to-merge p50 11.9 min; merges with at least one rebuild 28.8%; PR blocked time in queue p95 113.6 min (proxy); agent-state pushes 117 (R1 requires 0 after cutover). No security gate may be weakened (R30).
+
+## Open owner decisions
+
+1. The recorded monitor thresholds (3 rebuilds, 15 minutes) would have alerted on routine merges on 2026-11-29 (4 to 7 builds, 16 to 24.5 minutes). They stay as recorded until the owner changes them.
+2. Whether the preview-bump coalescing slice gets its own GO before the state migration.
