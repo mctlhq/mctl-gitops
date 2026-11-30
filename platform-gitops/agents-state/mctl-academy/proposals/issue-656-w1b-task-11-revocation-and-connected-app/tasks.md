@@ -9,7 +9,8 @@ One PR in mctlhq/mctl-academy. The body uses `Refs #656`, `Refs #637` and `Refs 
   - It changes `oauthAccessToken.sessionId` to ON DELETE CASCADE. The FK name is looked up in `pg_constraint`, never assumed.
   - It runs the one-off `DELETE ... WHERE "sessionId" IS NULL AND "refreshId" IS NULL`.
   - It starts with `SET LOCAL lock_timeout = '5s'`.
-  - It also deletes token rows with a `userId` that no consent of the pair covers.
+  - It also deletes token rows with a `userId` that no consent of the pair covers
+    with all their scopes (design.md 1f).
   - It runs `REVOKE ALL ON FUNCTION ... FROM public`.
   - `down()` restores the previous schema exactly.
   - A header comment cites the 1.7.29 source lines (`handleRefreshTokenGrant`, `invalidateRefreshFamily` TODO, `createVerificationValue` value shape, `isSessionBoundRefreshToken`).
@@ -105,6 +106,11 @@ All server tests use a throwaway DB with every migration applied, the flag on in
     by account deletion.
   - (d) Refresh held, consent narrowed to `offline_access`, release: no token with
     the removed scope is stored.
+  - (e) Code exchange **without** `offline_access`, which inserts only an access
+    row: hold it with the same kind of trigger on `oauthAccessToken`, revoke, then
+    release; and separately narrow the consent instead of revoking. No access row
+    is stored and the answer carries no token. This is the test of the guard on
+    `oauthAccessToken`.
 - [ ] R22. Lock order: with a token issue held at the same point, run each of
   `DELETE /api/account`, a revoke and `POST /api/auth/sign-out` against it, and a
   revoke against a sign-out. None ends in a deadlock or a 500; run each
@@ -160,7 +166,8 @@ For each negative test, the PR lists the check that was removed and shows the re
 | Refresh-first delete order | R22 (revoke against sign-out) |
 | Unparsable-row branch of the code sweep | R12c (`%00`) |
 | Retry on `40P01`/`40001` | R20 |
-| BEFORE INSERT guard | R12a, R12b |
+| BEFORE INSERT guard on `oauthRefreshToken` | R12a, R12b |
+| BEFORE INSERT guard on `oauthAccessToken` | R12e |
 | Code sweep in `academy_oauth_revoke_pair` | R12c |
 | `ON DELETE CASCADE` on `oauthAccessToken.sessionId` | R8b |
 | `academy_try_jsonb` exception handler | T9 |
