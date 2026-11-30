@@ -78,7 +78,7 @@ Cross-repo invariants: `approved.digest == digest(specs SHA)`, `approved.proposa
 2. `spent_pending_submission`: grant is consumed and a durable command/intent exists **before** attempting dispatch. Its nonce may not be spent again by another command. Implementer remains blocked.
 3. `submitted`: verified Argo/Temporal submission id recorded; uncertain HTTP/dispatch responses reconcile by stable operation id against actual platform execution state, not a fresh grant or second run.
 4. `state_committed`: a conditional runtime commit recorded exact approved grant, specs SHA/digest, transition id and immutable evidence; no automatic promotion from a lone `accepted` text field.
-5. `reconciled`: a read-after-write check confirms command, status, issued grant, lease and (if applicable) Temporal submission agree. Only then may downstream authorization consider the record, and it must still reverify grant plus digest at execution boundary.
+5. `reconciled`: a read-after-write check confirms command, status, issued grant and (if applicable) Temporal submission and any pre-existing workflow lease agree. Only then may downstream authorization consider the record, and it must still reverify grant plus digest at execution boundary. The implementer attempt lease keyed on `command_id` (R24) is acquired only **after** `reconciled` is confirmed; it is not an input to this state.
 6. `unknown/quarantined`: grant spent but dispatch failed or unknown; dispatch succeeded but Git CAS failed; state committed but acknowledgment lost; conflicting approval actor/epoch; missing provenance. Retry reconciliation with bounded schedule, and alert/escalate if uncertain. **No auto-refund/reissue, no fabrication of approval, no implementation while unresolved.**
 
 If the current mctl-api grant ledger cannot store a durable command prior to spending, that is a **separate explicit implementation dependency** to be designed and tested before write cutover. A compensating retry cannot recreate human authority. Owner-controlled recovery decides whether to reissue a grant only after proof of no conflicting implementation. Pending decide-page links bind their original revision and fail closed after amendment or epoch switch unless an audited migration record proves exact equivalence.
@@ -166,7 +166,7 @@ All three docs amended on a branch and merged docs-only through normal PR/Merge 
 4. What is safe agent-status freshness lag, failure budget, transition concurrency and max backfill size? Provide measurements and bounded limits.
 5. Can the native merge-queue GraphQL/API fields proposed in revision 1 actually be read with the intended token, with pagination/rate limits? Prove with sandbox/read-only query before coding.
 6. #2935 merged on 2026-11-23 01:22:19 UTC; measure actual queue/CI/hosted-runner effect and guard against duplicate changes. Later runner and cancellation work to account for: #2993 (closed), #2995, #3040 (ADR 0004), #3058 (closed).
-7. How does GitHub's merge queue treat a cancelled check of the live group, or a failure on a superseded SHA? Not stated in the documentation read; sandbox experiment pending.
+7. How does GitHub's merge queue treat a cancelled check of the live group, or a failure on a superseded SHA? Observed in the sandbox (section 10): cancelling the live group removes the entry or, with force-cancel, can hang the queue; cancelling a superseded run did no harm. Behaviour at queue timeout is still unobserved.
 8. How does a revised proposal get a new grant after its DevLoop completed (section 11)?
 
 ## 7. Baseline, 2026-11-22T23:45Z to 2026-11-29T23:45Z
@@ -244,17 +244,33 @@ Rank 1 is the quick win because it is cheap and reversible, **not** because its 
 
 ## 10. Safe cancellation of superseded runs
 
-Today `merge_group` runs are never cancelled (pinned by `tests/test_workflow_concurrency.py`); superseded push and PR validation runs already cancel (#2935, #2993) and superseded preview runs per component (#2995). Cancellation saves runner time; it does **not** reduce rebuilds.
+Today `merge_group` runs are never cancelled (pinned by `tests/test_workflow_concurrency.py`); superseded push and PR validation runs already cancel (#2935, #2993) and superseded preview runs per component (#2995). Cancellation saves runner time; it does **not** reduce rebuilds, so **none of the designs below fixes starvation**.
 
-| Design | Verdict |
-|---|---|
-| Change aggregate `if: always()` to `!cancelled()` | **Unsafe:** a skipped required job reports success (GitHub documentation on job conditions) |
-| Group by `head_ref` or `head_sha` | Useless, unique per base |
-| One group per `base_ref` with cancel-in-progress | Conditional and unverified: only with build 1; a late older event can cancel the live group; cancels non-required jobs of a merged SHA |
-| Reaper: cancel only when the run's queue ref is proven absent (404) | Safest by construction, unproven. Any other read error means do nothing. Runs from `main` or an App, never from `merge_group` |
-| Early exit: a heavy job checks its own ref first and **fails** on proven 404 | Low privilege, unverified; saves only jobs not yet started |
+### Sandbox results, 2026-11-30
 
-**Sandbox plan (results pending).** An isolated organization, `mctl-labs`, holding only a public repository with synthetic workflows on GitHub-hosted runners and no credentials from this organization. Mirror: build 1, merge 1, `ALLGREEN`, required checks `validate`, `cloudflare-plan`, `reserved-hosts`. Known deviations: no required approval (single actor), admin bypass instead of a deploy key for direct pushes. Scenarios: baseline with direct pushes; cancel a superseded group; cancel the live group; each design at build 1 and 2; dequeue, queue jump and head change; the `!cancelled()` mutation must show fail-open; the reaper must not cancel on 403, 429 or 5xx. Evidence: run ids, SHAs, timestamps, outcomes, job-minutes saved. Afterwards disable Actions and archive. A bounded GitOps PR follows only after review and a separate GO.
+Public repository `mctl-labs/merge-queue-sandbox` (isolated organization, synthetic jobs, GitHub-hosted runners, no credentials from this organization), now archived with Actions disabled. Mirrored: build 1, merge 1, `ALLGREEN`, 120 min timeout, required checks `validate`, `cloudflare-plan`, `reserved-hosts`. Minutes are summed job minutes per merge group; an uncancelled superseded group used about 16.1. GitHub removed the old queue ref at once but did **not** cancel its runs.
+
+| Design | Verdict | Minutes per superseded group | Evidence (merge-group SHA or PR) |
+|---|---|---|---|
+| Manual cancel of a run proven superseded | Safe when supersession is proven | 4.5, 7.0 when cancelled promptly | `8dba6a4b`, `2af6446c`, `26e91091`, `974a74cf` |
+| Cancel or force-cancel the **live** group | **Unsafe** | n/a | cancel removes the entry (`failed_checks`: #6, #8; force on `validate`: #9); force-cancel of `cloudflare-plan` left the required check unreported and the queue hung about 6-7 min until a rerun (#10) or a new direct push (#46) |
+| One concurrency group per `base_ref`, build 1 | Unverified for production: clean in all trials, latent hazard | 6.0-9.7 | #16-#19, #40-#45; also cancels non-required jobs on just-merged SHAs |
+| Same, build 2 | **Unsafe** (2 of 2) | n/a | a later-delivered older run cancelled a newer one: #21 `bf643e12`, #22 `24aaeb2e` ejected |
+| Early exit on proven 404 only | Queue unharmed, but fails non-required jobs of merged SHAs | 9.8 | `5c17383e`, `9b30d248` |
+| Early exit on 404 **and** SHA not already on `main` | Safe in sandbox | 9.6-9.8 | superseded `ad0fc0b1`, `33b5d85b`; merged `a1b1e8ef`, `4d7be0d2` green |
+| Reaper with the same guard | Safe in sandbox, with the conditions below | 10.2-10.9; the reaper run costs about 1.1 | `520d755c`, `c5ff528d`, `305f8372`, `69f06497`; merged `fa75b88e`, `5aee68fd`, `890a215e` green |
+| Required aggregate without `if` | **Unsafe, fail-open** (2 of 2) | n/a | `validate` was `skipped` after a failing shard and the PR **merged**: #13 `4215c2f5`, #15 `eec2da3a`. Control with `always()` was removed (#12) |
+| Required aggregate with `!cancelled()` | Did not pass the gate in 2 trials; general property unverified | n/a | concluded `cancelled`, entry removed: #11, #14 |
+
+Prototype of both guards: `scripts/queue_ref.py` in the archived sandbox repository (reference only, not production code).
+
+Conditions for a reaper: run it only from `main` (it holds `actions: write`), never from PR-controlled `merge_group` code; any read other than a proven 404 (401, 403, 429, 5xx, malformed body, failed later page) means do nothing; it triggers only on pushes, so dequeue, close and jump are not reaped until the next push; it needs a runner itself and can queue behind the backlog. Negative reads ran against a stub API (12 tests, 7 mutants all red); live, only a real 401 and a connection/TLS failure were provoked.
+
+User actions: dequeue removes the entry and builds a successor group; a queue jump supersedes the old head group; changing the head of a queued PR through the contents or refs API was refused (409, 422); a `git push` was not tried.
+
+Limits of transfer: synthetic sleep jobs (so interrupting real long-running steps is unverified), no required approval, direct pushes by admin bypass through the contents API, pushes 45-70 s apart and at most two per round, polling resolution 10-15 s, behaviour at queue timeout not observed. The run listed-before-ref-visible case was never observed and is untested. The early-exit poll shares the repository `GITHUB_TOKEN` rate limit; exhaustion reads as unknown (safe, saves nothing). GitHub behaviour here is empirical and may change.
+
+Recommendation: if the saving is wanted, the guarded reaper from `main`, optionally with guarded early exit for dequeue and jump. Never force-cancel merge-group runs. Keep every required aggregate on `if: always()` (`validate` and `cloudflare-plan` do today; `reserved-hosts` has no `needs`). Any GitOps change needs its own review and GO; the starvation fix remains removing the direct pushes.
 
 ## 11. Gap: revised proposal after a completed DevLoop
 
