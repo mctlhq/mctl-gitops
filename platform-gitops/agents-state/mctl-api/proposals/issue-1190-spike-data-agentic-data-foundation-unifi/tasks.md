@@ -43,7 +43,7 @@ independent review.
   - Cover the metric-definition record and the DevLoop edges.
   - DoD: every field maps to an existing column or is marked NEW (logical); no rule keys on
     `(source_ref, predicate)`; `obs_id` is never used as a fence.
-- [ ] 4. Write `threat-model.md`. Include the R3 threats plus the design section 10 additions:
+- [ ] 4. Write `threat-model.md`. Include the complete threats and controls in design section 10, including:
   - GUC/role escalation;
   - aggregate hints;
   - shared upstream ingestion and embeddings, and spoofed headers;
@@ -129,8 +129,8 @@ independent review.
   evidence, each marked PLANNED/UNMEASURED. Depends on 1-8. DoD: no empty cell.
 - [ ] 10. Write `README.md`.
   - Give the slice plan with scope, exit criteria, cost and "separate approval required".
-  - Give the review procedure: full-document Claude and Agy technical reviews against the exact R4
-    revision and digest; no reuse of the R3 verdict; no formal independent PASS without a
+  - Give the review procedure: full-document Claude and Agy technical reviews against the exact R4.1
+    revision and digest; no reuse of the R3/R4 verdict; no formal independent PASS without a
     version-bound receipt from an enrolled reviewer and a satisfied Review Gate; no merge or
     implementer while the gate is missing (mctl-agents#986, #905).
   - DoD: no S0 task creates compiled or executed code.
@@ -167,8 +167,7 @@ independent review.
   measuring. DoD: N21 passes; any drift aborts.
 - [ ] 19b. Implement the SQL boundary (roles, FORCE RLS, invoker views, catalog proof, harness-owned
   transaction). Depends on 11. DoD: H11, H12 and N15 pass, including the parser-bypassed cases.
-- [ ] 19c. Implement E0-as-is, E0c and E1 on one ground truth. DoD: M1-M11 give exact answers or
-  exact abstentions; N12 and N13 pass; the unattributed cases abstain with no hints.
+- [ ] 19c. Implement E0-as-is, E0c and E1 on one ground truth. DoD: applicable M1-M11 give exact answers or exact abstentions; N/A cells have reasons and capability gaps; N12 and N13 pass where applicable; full-ledger tenant abstention is uniform, scoped metric separately labelled, and admin-only unattributed cases tested.
 - [ ] 20. Implement E2: the Ossie round-trip with the pinned converter, and stubbed catalog steps.
   DoD: N14 and N18 pass; output is labelled "stubbed, not a model-quality benchmark".
 - [ ] 21. Implement the upstream isolation checks: per-tenant instances, the proxy that strips

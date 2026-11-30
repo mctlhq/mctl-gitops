@@ -228,7 +228,7 @@ Harness owns BEGIN READ ONLY, one parameterized allowlisted statement over exten
 - The stub endpoints accept only these keys and record every request.
 - The egress probe asserts that no external host is reachable.
 
-**Limits and cleanup** are as in R3: `--cpus`, `--memory`, `--pids-limit`, wall-clock kill, cgroup v2
+**Limits and cleanup**: `--cpus`, `--memory`, `--pids-limit`, wall-clock kill, cgroup v2
 `memory.peak` and `cpu.stat`, and cleanup restricted to this run's label plus a sentinel re-check.
 
 ### 7. Candidates
@@ -352,15 +352,15 @@ answerability are never authorization.
 
 | Query | A | B | C-Fuseki / C-Oxigraph | D-Graphiti |
 |---|---|---|---|---|
-| Q1-Q3, Q8-Q11 | APPLICABLE | APPLICABLE | APPLICABLE | Q5-style temporal only; others NOT_APPLICABLE (memory semantics) |
+| Q1-Q3, Q8-Q11 | APPLICABLE | APPLICABLE | APPLICABLE | NOT_APPLICABLE (memory semantics) |
 | Q4 metric definitions | NOT_APPLICABLE (no certified definition store in mctl-api; .github#339) | APPLICABLE (fixture-loaded) | APPLICABLE | NOT_APPLICABLE |
 | Q5 temporal memory | NOT_APPLICABLE (`NoopMemoryStore`) | APPLICABLE | APPLICABLE | APPLICABLE (PARTIAL_COVERAGE) |
 | Q6 public docs | NOT_APPLICABLE (corpus is in mctl-docs) | APPLICABLE | APPLICABLE | NOT_APPLICABLE |
 | Q7 PA preference | NOT_APPLICABLE (no PA preference store) | APPLICABLE | APPLICABLE | APPLICABLE (PARTIAL_COVERAGE) |
 | RDF-01..04 | NOT_APPLICABLE (non-RDF track) | NOT_APPLICABLE (non-RDF track) | APPLICABLE; charge external OWL/SHACL where needed | NOT_APPLICABLE |
 
-  The semantic matrix follows the same rules. E0-as-is is NOT_APPLICABLE for tenant-sliced M1 and
-  M10 (no tenant slice). A NOT_APPLICABLE cell for A is never a hard-gate failure and never a PASS.
+  The semantic matrix follows the same rules. E0-as-is and E0c are NOT_APPLICABLE for tenant-sliced M1 and
+  M10 (no tenant slice); their missing coverage is an explicit required-use-case gap if the owner requires it. A NOT_APPLICABLE cell for A is never a hard-gate failure and never a PASS.
   The decision compares the shared applicable subset. The gaps table states what a projection would
   add and is input for the owners (.github#339, mctl-telegram#1488, mctl-docs#237), not an automatic
   adoption trigger.
@@ -460,7 +460,7 @@ Kill: hard-gate failure; unpinned dependency; unbudgeted model call; substitutio
 - **Counting candidate A's missing stores as failures.** Rejected: that would bias the decision
   toward a graph. NOT_APPLICABLE plus a separate gaps table.
 - **Adopting Fuseki, Oxigraph, Graphiti or Auto Ontology now, or a physical medallion lake.**
-  Rejected, as in R3.
+  Rejected because no measured comparative evidence or owner-authorized adoption exists.
 
 ## Platform impact
 - **Migrations**: none. S0 is Markdown and YAML under `docs/research/`. Later slices create schemas,
@@ -474,7 +474,7 @@ Kill: hard-gate failure; unpinned dependency; unbudgeted model call; substitutio
   - Reaching production: resolved-address equality, zero-dial tests, env refusal, sentinel checks.
   - The SQL boundary being bypassed: the catalog proof and parser-bypassing tests.
   - Overclaiming erasure: separate physical labels, with UNKNOWN by default.
-  - Unreviewed PR #3063 and R4 fixes: full-document review against the exact R4 digest is required.
+  - Unreviewed PR #3063 and R4 fixes: full-document review against the exact R4.1 candidate digest is required.
   - Pin drift: pins are refreshed at the start of each slice; R3 pins are marked HISTORICAL.
 
 ## Open questions

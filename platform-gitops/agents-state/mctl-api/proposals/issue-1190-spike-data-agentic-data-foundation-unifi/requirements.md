@@ -339,8 +339,7 @@ slice needs its own proposal and approval.
   it.
 - THE SYSTEM SHALL stop at proposed.
 - THE SYSTEM SHALL request a full-document Claude technical review and a full-document Agy technical
-  review against the exact R4 revision and digest. A diff-only review SHALL NOT satisfy this. The R3
-  verdict SHALL NOT be reused.
+  review against the exact R4.1 candidate revision and digest. A diff-only review SHALL NOT satisfy this. No R3/R4 verdict SHALL be reused.
 - THE SYSTEM SHALL claim no formal independent PASS until an enrolled independent reviewer has
   recorded a version-bound receipt and the Review Gate is satisfied.
 - THE SYSTEM SHALL promote no manual assertion to independent, merge no PR and start no implementer
