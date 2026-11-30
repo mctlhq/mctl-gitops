@@ -8,6 +8,8 @@ One PR in mctlhq/mctl-academy. The body uses `Refs #656`, `Refs #637` and `Refs 
   - It adds `academy_try_jsonb`, `academy_oauth_revoke_pair`, the AFTER DELETE and AFTER UPDATE consent triggers, and the BEFORE INSERT guard on `oauthAccessToken` and `oauthRefreshToken`.
   - It changes `oauthAccessToken.sessionId` to ON DELETE CASCADE. The FK name is looked up in `pg_constraint`, never assumed.
   - It runs the one-off `DELETE ... WHERE "sessionId" IS NULL AND "refreshId" IS NULL`.
+  - It starts with `SET LOCAL lock_timeout = '5s'`.
+  - It also deletes token rows with a `userId` that no consent of the pair covers.
   - It runs `REVOKE ALL ON FUNCTION ... FROM public`.
   - `down()` restores the previous schema exactly.
   - A header comment cites the 1.7.29 source lines (`handleRefreshTokenGrant`, `invalidateRefreshFamily` TODO, `createVerificationValue` value shape, `isSessionBoundRefreshToken`).
@@ -15,7 +17,15 @@ One PR in mctlhq/mctl-academy. The body uses `Refs #656`, `Refs #637` and `Refs 
     - `EXPECTED_FKS["oauthAccessToken.sessionId"]` becomes `c`.
     - T5 becomes "deleting a session deletes the access row and keeps the refresh row with sessionId NULL".
     - T3-T5 seed an `oauthConsent` row before inserting tokens.
-    - Up, then down, then up runs clean on a throwaway DB.
+    - Up, then down, then up runs clean on a throwaway DB. T1 of that file runs
+      `down` once and must now step down through the new migration.
+  - Existing tests that the new rules break are updated, keeping their coverage:
+    bearer T7(f) calls `/oauth2/update-consent` (narrow the consent in SQL
+    instead); seeds in the bearer `insertRow`, `-me` and `-progress` suites insert
+    the consent before the token; verifier states that can no longer be stored
+    (no consent, narrowed consent) are built with the guard disabled in that test
+    only. `academy-mcp-auth-bearer` (d) comment about session deletion is updated.
+    No existing assertion is removed without a replacement.
 - [ ] 2. Block the provider consent endpoints (depends on nothing). — DoD:
   - `MCP_AUTH_INVARIANTS.blockedAuthPaths` in `server/academy/mcp-auth.mjs` gains `/oauth2/get-consent`, `/oauth2/get-consents`, `/oauth2/update-consent` and `/oauth2/delete-consent`, with a comment.
   - `/oauth2/consent` stays open.
@@ -46,55 +56,89 @@ One PR in mctlhq/mctl-academy. The body uses `Refs #656`, `Refs #637` and `Refs 
 
 All server tests use a throwaway DB with every migration applied, the flag on in-process, and synthetic clients seeded server-side with their `oauthClientResource` link, as in `tests/helpers/mcp-oauth-flow.mjs`. "Usable" means `/mcp/me` accepts the access token, or `/api/auth/oauth2/token` with `grant_type=refresh_token` returns 200.
 
-- [ ] T6. Token storage: after a Connected-apps revoke and a new grant, no `oauthAccessToken.token` or `oauthRefreshToken.token` equals a bearer value, and the GET body contains no bearer and no stored hash. This asserts on the raw response text.
+- [ ] T6 (#637, existing). Revocation through `/oauth2/revoke` still gives 401 for
+  the access token, and revoking the refresh token kills the grant's access
+  tokens, with the new triggers installed.
+- [ ] R6. Token storage and fields: after a revoke and a new grant, no stored
+  `token` equals a bearer value, and the raw GET body contains no bearer and no
+  stored hash. With an injected pool that returns extra columns (a hash, a user
+  id), the response still has exactly the four fields.
 - [ ] T7. Next-use revocation through Connected apps:
   - Learner A completes a code flow with `offline_access` and holds access token AT1 and refresh token RT1.
   - `DELETE /api/account/connections/<client>` returns 204.
   - Then: AT1 gets 401 at `/mcp/me`; RT1 gets `invalid_grant`; the pair has no rows in `oauthConsent`, `oauthAccessToken` or `oauthRefreshToken`.
   - After A grants the same client again, RT1 and AT1 are **still** refused. This is the B3 revival case.
-- [ ] T7b. B3 through paths other than the route: a direct `DELETE FROM "oauthConsent"` (standing in for the provider's `delete-consent`, which task 2 blocks) and a cascade from `oauthClient` deletion each leave RT1 is refused and the pair's tokens are gone. The same holds for a consent `UPDATE` that drops `academy:progress.read`. An `UPDATE` that only widens scopes keeps the tokens usable.
-- [ ] T7c. The four provider consent endpoints return the blocked answer with the flag on.
-- [ ] T8b. B4:
+- [ ] R7d. Orphan sweep: with the guard disabled in this test, seed a refresh row
+  of a pair that has no consent; the route's revoke removes it.
+- [ ] R7b. B3 through paths other than the route: a direct `DELETE FROM "oauthConsent"` (standing in for the provider's `delete-consent`, which task 2 blocks) and a cascade from `oauthClient` deletion each leave RT1 is refused and the pair's tokens are gone. The same holds for a consent `UPDATE` that drops `academy:progress.read`. An `UPDATE` that only widens scopes keeps the tokens usable.
+- [ ] R7c. The four provider consent endpoints return the blocked answer with the flag on.
+- [ ] R8b. B4:
   - A direct `DELETE FROM "session"` deletes the access row bound to it, at once. Its next use is 401, with no TTL wait.
   - The `offline_access` refresh token survives with `sessionId` NULL.
   - A refresh yields an access token with `sessionId` NULL that is usable.
   - A real `POST /api/auth/sign-out` behaves the same way: the owner decision is unchanged.
-- [ ] T9. Account deletion with OAuth rows: a learner with a consent, AT, RT, a pending code, and an unrelated `verification` row whose `value` is not JSON. `DELETE /api/account` returns 200. Every OAuth row of the learner and the pending code are gone. The non-JSON row of another identifier remains.
-- [ ] T10. Transactionality: install a test-only `BEFORE DELETE ON "oauthRefreshToken"` trigger that raises, then revoke. The answer is 500 `revocation_failed`, and the consent, AT, RT and pending code are all still present. Repeat with an injected pool whose second query throws (route-level failure): same result, and the pool client is released.
-- [ ] T11. Idempotency:
+- [ ] T9. Account deletion with OAuth rows: a learner with a consent, AT, RT, a
+  pending code, and an unrelated `verification` row with a future `expiresAt` whose
+  `value` is not JSON. `DELETE /api/account` returns 200. Every OAuth row of the
+  learner and the pending code are gone; AT then gets 401 and RT `invalid_grant`.
+  No row of another user is touched, and the non-JSON row remains.
+- [ ] R10. Transactionality: an injected pool fails the query whose SQL text
+  contains `academy_oauth_revoke_pair`, after the consent `DELETE` has run. The
+  answer is 500 `revocation_failed`, and the consent, AT, RT and pending code are
+  all still present; the pool client is released as broken.
+- [ ] R11. Idempotency:
   - A double revoke gives 204 and 204.
   - Revoking an unknown `clientId` gives 204.
   - Revoking a client that only learner B has connected gives 204, and B's grant is still usable.
   - All three bodies are empty and byte-identical.
   - Two concurrent revokes of the same pair (`Promise.all`) both give 204 and leave no rows.
-- [ ] T12. Races:
-  - (a) Revoke concurrent with refresh. Hold a refresh mid-flight with a test-only `pg_sleep` in a BEFORE INSERT trigger on `oauthRefreshToken`, revoke, then release. The refresh answers non-2xx with no token in the body, or, if it committed first, its new tokens are deleted. In both cases no row of the pair remains, and RT1 and any new RT are refused.
-  - (b) Revoke concurrent with code exchange, the same way on `oauthAccessToken`. The same result holds, and the pending code is unusable.
-  - (c) A pending code issued before the revoke and exchanged after it gets `invalid_grant`.
-- [ ] T13. CSRF and session, for GET and DELETE:
+- [ ] R12. Races. A held request is held by a test-only `BEFORE INSERT` trigger on
+  `oauthRefreshToken` that waits on an advisory lock and whose name sorts
+  **before** the guard trigger; the test asserts it is blocked before acting.
+  - (a) Refresh held, revoke, release: the refresh answers non-2xx with no token,
+    and no row of the pair remains; RT1 is refused.
+  - (b) Code exchange held the same way (on `oauthRefreshToken`, not the access
+    insert, where the provider's own checks would hide a missing guard).
+  - (c) A pending code issued before the revoke gets `invalid_grant` when
+    exchanged **after the learner grants the client again**, including codes issued
+    with a `%00` in `state` and in an extra parameter. The same codes are removed
+    by account deletion.
+  - (d) Refresh held, consent narrowed to `offline_access`, release: no token with
+    the removed scope is stored.
+- [ ] R22. Lock order: with a token issue held at the same point, run each of
+  `DELETE /api/account`, a revoke and `POST /api/auth/sign-out` against it, and a
+  revoke against a sign-out. None ends in a deadlock or a 500; run each
+  interleaving deterministically, not by repetition alone.
+- [ ] R13. CSRF and session, for GET and DELETE:
   - A foreign `Origin` gets 403.
   - `Sec-Fetch-Site: cross-site` gets 403.
   - Missing `Origin` with no session gets 401.
   - Missing `Origin` with a session is accepted, which documents the account-deletion parity.
   - `POST`/`PUT`/`PATCH` with `text/plain`, `application/x-www-form-urlencoded` and `multipart/form-data` get the catch-all 404 and revoke nothing.
   - A malformed `clientId` gets 400.
-- [ ] T14. IDOR:
+- [ ] R20. Retry: an injected pool failing once with `40P01` gives 204; failing
+  twice gives 500.
+- [ ] R21. The DELETE rate limit (30 per 10 minutes), list ordering, one item per
+  client for duplicate consents, `Cache-Control: no-store`, "Unnamed app",
+  pending-code removal when a client is deleted, a consent `userId` or `clientId`
+  change, and the accessible names of the list and buttons.
+- [ ] R14. IDOR:
   - A's GET lists only A's connections, with exactly the four fields per item.
   - A's DELETE with B's `clientId`, with B's consent id, or with `?userId=`, `?user_id=` or a JSON body `{"userId":B}` leaves B's grant usable.
   - No B data appears in any response.
-- [ ] T15. User isolation: revoking (A, C1) leaves (B, C1) and (A, C2) usable through both access and refresh.
-- [ ] T16. Flag off:
+- [ ] R15. User isolation: revoking (A, C1) leaves (B, C1) and (A, C2) usable through both access and refresh.
+- [ ] R16. Flag off:
   - GET and DELETE on `/api/account/connections` and `/api/account/connections/x` get 404 `{"error":"not_found"}`.
   - `/api/sign-in-options` is byte-identical to the 0.1.106 body.
   - `DELETE /api/account` is unchanged.
   - Security headers on these responses are unchanged.
-- [ ] T17. List errors: an injected pool that throws on the GET query gets 500 `connections_unavailable`, never 200 `[]`.
-- [ ] T18. Client unit tests (Vitest):
+- [ ] R17. List errors: an injected pool that throws on the GET query gets 500 `connections_unavailable`, never 200 `[]`.
+- [ ] R18. Client unit tests (Vitest):
   - Shape validation rejects malformed bodies.
   - The dialog shows the error state, not the empty state, on a failed load.
   - The client name `<img src=x onerror=alert(1)>` renders as literal text.
   - The menu item is absent for a guest, for `connectedApps` absent, and for a failed `/api/sign-in-options`.
-- [ ] T19. Playwright (`e2e/connected-apps.spec.ts`, client config, mocked `/api/*`):
+- [ ] R19. Playwright (`e2e/connected-apps.spec.ts`, client config, mocked `/api/*`):
   - Open the dialog from the account menu using the keyboard only.
   - The list shows the name, plain-language scopes and the consent time.
   - Disconnect asks for confirmation. Cancel keeps the item, and confirm sends DELETE and removes it.
@@ -109,24 +153,29 @@ For each negative test, the PR lists the check that was removed and shows the re
 
 | Check removed | Test that must fail |
 |---|---|
-| AFTER DELETE consent trigger | T7b, T9 (pending code) |
-| AFTER UPDATE consent trigger | T7b (narrowing) |
-| BEFORE INSERT guard | T12a, T12b |
-| Code sweep in `academy_oauth_revoke_pair` | T12c |
-| `ON DELETE CASCADE` on `oauthAccessToken.sessionId` | T8b |
+| AFTER DELETE consent trigger | R7b, T9 (pending code) |
+| AFTER UPDATE consent trigger | R7b (narrowing) |
+| Scope condition in the guard | R12d |
+| User row lock in the guard | R22 (account deletion) |
+| Refresh-first delete order | R22 (revoke against sign-out) |
+| Unparsable-row branch of the code sweep | R12c (`%00`) |
+| Retry on `40P01`/`40001` | R20 |
+| BEFORE INSERT guard | R12a, R12b |
+| Code sweep in `academy_oauth_revoke_pair` | R12c |
+| `ON DELETE CASCADE` on `oauthAccessToken.sessionId` | R8b |
 | `academy_try_jsonb` exception handler | T9 |
-| Transaction (statements in autocommit) | T10 |
-| Orphan sweep call in the route | T7 (seed an orphan RT without consent) |
-| `requireSameOrigin` on the router | T13 |
-| `WHERE "userId" = $1` in GET or DELETE | T14, T15 |
-| Field mapper (spread the row instead) | T6, T14 |
-| `res.ok` check in the client | T19 (500 on DELETE) |
-| Text rendering (switch to `v-html`) | T18 |
-| Flag gate on mount | T16 |
-| Consent endpoints in `blockedAuthPaths` | T7c |
+| Transaction (statements in autocommit) | R10 |
+| Orphan sweep call in the route | R7d |
+| `requireSameOrigin` on the router | R13 |
+| `WHERE "userId" = $1` in GET or DELETE | R14, R15 |
+| Field mapper (spread the row instead) | R6 (extra columns) |
+| `res.ok` check in the client | R19 (500 on DELETE) |
+| Text rendering (switch to `v-html`) | R18 |
+| Flag gate on mount | R16 |
+| Consent endpoints in `blockedAuthPaths` | R7c |
 
 ## Rollback
 
 - Revert the PR, or roll the image back to 0.1.106. Both are safe with the migration applied. With the flags off, 0.1.106 never writes the OAuth tables, so the triggers and the CASCADE FK are inert. Its `initDb()` finds no pending migration and boots, as verified for #647.
-- To remove the schema objects as well, run the migration's `down()`. It drops the four triggers and three functions and restores `oauthAccessToken.sessionId` to ON DELETE SET NULL. Rows deleted by revocations or by the one-off NULL-session cleanup (0 expected) are not restored. Those deletions were revocations by intent.
+- To remove the schema objects as well, run the migration's `down()`. It drops every trigger and function the migration created and restores `oauthAccessToken.sessionId` to ON DELETE SET NULL. Rows deleted by revocations or by the one-off NULL-session cleanup (0 expected) are not restored. Those deletions were revocations by intent.
 - No configuration, GitOps or Vault state is changed by this task, so there is nothing else to undo.

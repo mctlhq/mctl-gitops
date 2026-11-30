@@ -70,7 +70,8 @@ empty while the flag is off.
 - WHEN a request with a valid better-auth session passes the same-origin guard
   THE SYSTEM SHALL answer `200` with `Cache-Control: no-store` and a body
   `{"connections":[{"clientId","clientName","scopes","consentedAt"}]}`. The list
-  holds exactly the caller's `oauthConsent` rows joined to `oauthClient`,
+  holds exactly the caller's `oauthConsent` rows joined to `oauthClient`, one item per
+  client (the union of its consents' scopes and the earliest consent time),
   ordered by `consentedAt` descending, then `clientId`.
 - THE SYSTEM SHALL emit exactly these fields per item: `clientId` (the public
   client identifier, which is also the revoke handle), `clientName`
@@ -87,6 +88,8 @@ empty while the flag is off.
 
 ### Revoke (`DELETE /api/account/connections/:clientId`)
 
+- (An empty segment or a `..` segment never reaches the handler and gets the
+  catch-all `404`; `%2F` reaches it as `/` and gets `400`.)
 - WHEN a signed-in learner revokes a `clientId` THE SYSTEM SHALL, in one
   database transaction, delete the caller's `oauthConsent` row for that client
   and delete every `oauthAccessToken` and `oauthRefreshToken` row, and every
@@ -99,7 +102,8 @@ empty while the flag is off.
   concurrent revoke. The response SHALL be identical in every one of these
   cases and SHALL NOT reveal whether the client or any other learner's grant
   exists.
-- IF `clientId` is empty, longer than 255 characters, or contains a character
+- IF a `clientId` that reaches the handler is longer than 255 characters or
+  contains a character
   outside `[A-Za-z0-9._~-]` THEN THE SYSTEM SHALL answer `400
   {"error":"invalid_client_id"}` and touch no row.
 - IF any statement of the revocation fails, or the transaction cannot commit,
@@ -121,7 +125,8 @@ empty while the flag is off.
   SHALL NOT revoke anything. The request falls through to the existing
   `/api/*` catch-all `404`.
 - THE SYSTEM SHALL rate-limit `DELETE` with the existing `rateLimit()`
-  middleware, as `POST /api/reports` does.
+  middleware with its own bucket of 30 requests per 10 minutes per IP, so a
+  learner can disconnect several apps in a row.
 
 ### Database-level revocation (G1b-B3), every path
 
@@ -135,10 +140,22 @@ empty while the flag is off.
   THE SYSTEM SHALL, in the same transaction, delete every token and pending
   code of the old pair.
 - IF an `oauthAccessToken` or `oauthRefreshToken` row with a non-null `userId`
-  is inserted while no `oauthConsent` row exists for its (`userId`,
-  `clientId`) THEN THE SYSTEM SHALL reject the insert, so a code exchange or a
-  refresh that races a revocation cannot leave a token behind. The provider's
-  token endpoint then answers an error, never a token.
+  is inserted while no `oauthConsent` row of its (`userId`, `clientId`) holds
+  **every scope of the new row** THEN THE SYSTEM SHALL reject the insert. No
+  token is ever stored without a consent that covers its scopes, so neither a
+  revocation nor a narrowing can be undone by a code exchange or a refresh that
+  races it. The provider's token endpoint then answers an error, never a token.
+- WHEN a token issue runs concurrently with a revocation, an account deletion or
+  a sign-out THE SYSTEM SHALL NOT fail the account deletion, the revocation or
+  the sign-out because of a deadlock.
+- A revocation removes every code that exists when it commits, including a code
+  whose stored JSON the database cannot parse. **Accepted residual** (the owner
+  accepts it by approving this proposal): work already in flight at the moment of
+  the revoke (authorize writing its code, or a refresh or exchange already past
+  the provider's checks) can yield a token only if the same learner grants the
+  same client a new consent covering those scopes before it completes, at most
+  within the 600 s code lifetime. Without a new consent nothing is issued.
+  Closing this window needs a grant ledger, which is not designed or tested here.
 - WHEN a refresh token of a revoked pair is presented to
   `/api/auth/oauth2/token` THE SYSTEM SHALL answer `invalid_grant`. This holds
   even after the learner later grants a new consent to the same client.
@@ -210,12 +227,11 @@ empty while the flag is off.
 
 ## Open questions
 
-- The #637 test texts T6, T7 and T9 at mctl-gitops `fb7ca4e` could not be
-  read: the object is not in the local checkout. This proposal takes them from
-  the #637 design text: T7 is next-use revocation after a Connected-apps
-  revoke, T9 is account deletion with OAuth rows present, and T6 is hashed
-  token storage. The reviewer should check tasks.md T-list against the
-  original text.
+- The #637 T-list was checked in review against mctl-gitops `fb7ca4e`: T7 and
+  T9 are carried as written there. #637 T6 is revocation through
+  `/oauth2/revoke` and stays covered by the existing bearer suite, which must
+  pass with the new triggers installed. Tests new in this task are numbered
+  `R…` so they do not collide with #637 ids.
 - There is no "account page" in the client today. The account surface is the
   `UserNav.vue` menu (sign-out, delete account). This proposal puts "Connected
   apps" there as a dialog. It adds no SPA route, so `server/spa.mjs` and its
@@ -237,3 +253,14 @@ empty while the flag is off.
   stored (for example a client with `skipConsent`). The verifier already
   refuses such tokens, and no such client exists. Task 5 should refuse
   `skipConsent` when it creates clients.
+
+## Amendment 1 (2026-11-30, independent review before approval)
+
+An independent review ran the proposed SQL on PostgreSQL 17 with provider 1.7.29.
+Changed: the insert guard checks scopes and locks the user row before the
+consent (a narrowing could be undone, and account deletion could deadlock); the
+code sweep no longer depends on parsing client-controlled JSON (a `%00` in any
+authorize parameter let a code survive revocation); revocation deletes refresh
+rows first (revoke and sign-out deadlocked); the migration lock statement was
+wrong and now sets `lock_timeout`; the list query was invalid SQL; several tests
+could not fail. The accepted residual above is stated for the owner's decision.
