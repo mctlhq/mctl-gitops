@@ -98,10 +98,11 @@ run "mctl_api_accepts_the_consent_reader_audience_for_that_subject_only" {
     error_message = "The consent reader's subject must be a service subject pinned to the MCTL API project audience, and no other subject listed."
   }
   # mctl-api refuses to boot when a service subject is also a
-  # subject_audiences key, so the entry must not carry that key at all.
+  # subject_audiences key. The entry may carry both maps for different
+  # subjects.
   assert {
-    condition     = !contains(keys(nonsensitive(jsondecode(kubernetes_secret_v1_data.mctl_api_oidc.data["MCTL_OIDC_PROVIDERS"]))[0]), "subject_audiences")
-    error_message = "The entry must not carry subject_audiences alongside service_subjects (mctl-api refuses to boot)."
+    condition     = !contains(keys(try(nonsensitive(jsondecode(kubernetes_secret_v1_data.mctl_api_oidc.data["MCTL_OIDC_PROVIDERS"]))[0].subject_audiences, {})), "consent-reader-user")
+    error_message = "The consent reader must not also be a subject_audiences key (mctl-api refuses to boot)."
   }
   # The entry keeps its customers_org_id: the reader is a per-subject
   # exception inside it, not a replacement of the customers enforcement.

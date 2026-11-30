@@ -431,6 +431,10 @@ run "oauth_upstream_client_reaches_the_mctl_api_secret" {
     target = zitadel_machine_user.c2_consent_reader
     values = { id = "consent-reader-user" }
   }
+  override_resource {
+    target = zitadel_machine_user.orchestrator_devloop
+    values = { id = "orchestrator-user-id" }
+  }
 
   assert {
     condition     = kubernetes_secret_v1_data.mctl_api_oidc.metadata[0].name == "mctl-api-oidc-zitadel" && kubernetes_secret_v1_data.mctl_api_oidc.metadata[0].namespace == "mctl-api"
@@ -506,14 +510,15 @@ run "oauth_upstream_client_reaches_the_mctl_api_secret" {
   assert {
     condition = nonsensitive(jsondecode(kubernetes_secret_v1_data.mctl_api_oidc.data["MCTL_OIDC_PROVIDERS"])) == [
       {
-        name             = "zitadel"
-        issuer           = "https://auth.mctl.ai"
-        audiences        = ["api-client-id"]
-        customers_org_id = "customers-org-id"
-        service_subjects = { "consent-reader-user" = "mctl-api-project" }
+        name              = "zitadel"
+        issuer            = "https://auth.mctl.ai"
+        audiences         = ["api-client-id"]
+        customers_org_id  = "customers-org-id"
+        service_subjects  = { "consent-reader-user" = "mctl-api-project" }
+        subject_audiences = { "orchestrator-user-id" = ["mctl-api-project"] }
       },
     ]
-    error_message = "MCTL_OIDC_PROVIDERS must stay the single `zitadel` entry with the API application's audience and the customers org id, plus the C2 consent reader as a service subject pinned to the project audience."
+    error_message = "MCTL_OIDC_PROVIDERS must stay the single `zitadel` entry with the API application's audience and the customers org id, plus the C2 consent reader as a service subject and the project audience for the orchestrator machine user only."
   }
 }
 
