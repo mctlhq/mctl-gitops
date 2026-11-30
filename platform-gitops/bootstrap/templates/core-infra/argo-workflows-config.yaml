@@ -3,6 +3,20 @@ kind: Application
 metadata:
   name: argo-workflows-config
   namespace: argocd
+  annotations:
+    # Diff through a real server-side dry-run apply, and keep exactly what the
+    # apiserver returns. The ClusterWorkflowTemplate / CronWorkflow CRDs
+    # declare `spec` as `x-kubernetes-map-type: atomic` with
+    # preserve-unknown-fields. Since the Argo CD 3.6.2 upgrade (2026-11-21),
+    # the client-side structured-merge diff that ServerSideApply selects
+    # predicts the OLD live spec for those objects. Every CWFT therefore read
+    # Synced while git moved on, and nothing was applied after 2026-11-15:
+    # live mctl-agents-* CWFTs stayed on mctl-agents:1.117.1, and deploy-service
+    # lacked 0bc5c06fd. `kubectl apply --server-side --dry-run=server` against
+    # the same manifest returns the new spec, so the apiserver's answer is the
+    # one to compare against. IncludeMutationWebhook keeps that answer whole
+    # instead of rebuilding it from the live object.
+    argocd.argoproj.io/compare-options: ServerSideDiff=true,IncludeMutationWebhook=true
   finalizers:
     - resources-finalizer.argocd.argoproj.io
 spec:

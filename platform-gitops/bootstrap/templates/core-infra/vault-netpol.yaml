@@ -65,6 +65,29 @@ spec:
           podSelector:
             matchLabels:
               app.kubernetes.io/name: mctl-api
+        # The C2 cluster service's server pod logs in via auth/kubernetes
+        # (transit encrypt/decrypt of linked sessions). The server pod only:
+        # its migration Job and the egress sidecars never call Vault, and
+        # neither does anything else in that namespace.
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: mctl-glovo
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: mctl-glovo
+              app.kubernetes.io/component: server
+        # The production mctl-telegram server logs in via auth/kubernetes as
+        # labs-mctl-telegram-pa (role pa-telegram) to wrap and unwrap
+        # Personal Assistant connection keys with transit key pa-connections
+        # (mctlhq/mctl-telegram#1539). Its pod only: the preview instance
+        # (labs-mctl-telegram-preview) uses a local KEK and never calls Vault.
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: labs
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: labs-mctl-telegram
+              app.kubernetes.io/name: base-service
         # Workflows authenticate via auth/kubernetes/login (provision-database,
         # create-tenant, tpl-vault-write). Workflow pods only, not the Argo
         # server or controller.

@@ -5,7 +5,8 @@
 
 image:
   repository: ghcr.io/mctlhq/mctl-alice
-  tag: "2.13.1"
+  tag: "2.20.3"
+  digest: "sha256:2fb4de900698bf18ef866c97eec6fb4ef8a6189b1437e95af70d2ce6d1956de6"
 imagePullSecrets:
   - name: ghcr-credentials
 service:
@@ -44,11 +45,11 @@ containerSecurityContext:
   readOnlyRootFilesystem: true
 resources:
   requests:
-    cpu: 50m
-    memory: 192Mi
+    cpu: 100m
+    memory: 256Mi
   limits:
-    cpu: 250m
-    memory: 384Mi
+    cpu: 500m
+    memory: 1024Mi
 env:
   NODE_OPTIONS: "--network-family-autoselection-attempt-timeout=5000"
   PORT: "8080"

@@ -221,22 +221,29 @@ spec:
         # counts when the wait starts, and the slow call counts when it ends
         # 30s later. It cannot last the 15m "for", so the rule would not have
         # fired.
+        #
+        # `namespace` is kept in every aggregation. mctl-agent reads the
+        # tenant and the service from the alert's namespace and pod labels;
+        # with neither, it filed the 2026-11-23 firing as
+        # "platform/HighToolLatency" and looked for logs in the wrong
+        # tenant. The job name already differs per deployment, so this does
+        # not split any series that was one before.
         - alert: HighToolLatency
           expr: |
             (
               (
-                sum by (job, tool) (increase(mctl_tool_invocation_duration_seconds_count[1h]) and on (job, pod) (up offset 1h))
-                - sum by (job, tool) (increase(mctl_tool_invocation_duration_seconds_bucket{le="5"}[1h]) and on (job, pod) (up offset 1h))
+                sum by (job, namespace, tool) (increase(mctl_tool_invocation_duration_seconds_count[1h]) and on (job, pod) (up offset 1h))
+                - sum by (job, namespace, tool) (increase(mctl_tool_invocation_duration_seconds_bucket{le="5"}[1h]) and on (job, pod) (up offset 1h))
                 - (
-                    sum by (job, tool) (increase(mctl_telegram_flood_wait_events_total[1h]) and on (job, pod) (up offset 1h))
+                    sum by (job, namespace, tool) (increase(mctl_telegram_flood_wait_events_total[1h]) and on (job, pod) (up offset 1h))
                     or
-                    0 * sum by (job, tool) (increase(mctl_tool_invocation_duration_seconds_count[1h]) and on (job, pod) (up offset 1h))
+                    0 * sum by (job, namespace, tool) (increase(mctl_tool_invocation_duration_seconds_count[1h]) and on (job, pod) (up offset 1h))
                   )
               )
-              / sum by (job, tool) (increase(mctl_tool_invocation_duration_seconds_count[1h]) and on (job, pod) (up offset 1h))
+              / sum by (job, namespace, tool) (increase(mctl_tool_invocation_duration_seconds_count[1h]) and on (job, pod) (up offset 1h))
             ) > 0.05
-            and on (job, tool)
-            sum by (job, tool) (increase(mctl_tool_invocation_duration_seconds_count[1h]) and on (job, pod) (up offset 1h)) >= 20
+            and on (job, namespace, tool)
+            sum by (job, namespace, tool) (increase(mctl_tool_invocation_duration_seconds_count[1h]) and on (job, pod) (up offset 1h)) >= 20
           for: 15m
           labels:
             severity: warning
@@ -409,3 +416,36 @@ spec:
               rejected" log lines for the error, and Telegram's token
               endpoint and JWKS reachability.
             runbook_url: "https://github.com/mctlhq/mctl-telegram/blob/main/docs/runbook.md#loginpathsignals"
+
+        - alert: MctlTelegramOAuthClientRejected
+          # An MCP client tried to register (RFC 7591 DCR) with a redirect_uri
+          # host that is not in OAUTH_ALLOWED_IMPLICIT_HOSTS. The client's UI
+          # only says "problem connecting to this MCP server" (Grok, 2026-11-21),
+          # and nothing on our side noticed: the rejection was an INFO audit
+          # line. The remedy is a values edit by a human (add the host to
+          # OAUTH_ALLOWED_IMPLICIT_HOSTS and, for a browser client, to
+          # ALLOWED_ORIGINS), so this is routed to Telegram only.
+          # Only redirect_host_not_allowed: the other rejection reasons are
+          # malformed or hostile requests, not a client we would want to admit.
+          # The counter has no host label (closed label set, by design), so the
+          # host is read from the log line named below.
+          expr: |
+            sum by (job) (
+              increase(mctl_oauth_client_registrations_total{outcome="rejected",reason="redirect_host_not_allowed"}[15m])
+            ) > 0
+          for: 0m
+          labels:
+            severity: warning
+          annotations:
+            summary: "mctl-telegram: an MCP client was refused at registration (redirect host not allowed)"
+            description: >-
+              Someone tried to add https://tg.mctl.ai/mcp in an MCP client whose
+              redirect_uri host is not allowlisted, so registration was
+              rejected with redirect_host_not_allowed. Find the host in the
+              labs/mctl-telegram logs: the line "oauth: client_registration
+              audit" with outcome=rejected carries client_name and
+              redirect_host. If the client should be admitted, add the host to
+              OAUTH_ALLOWED_IMPLICIT_HOSTS (and its origin to ALLOWED_ORIGINS
+              if it connects from a browser) in
+              platform-gitops/services/labs/mctl-telegram/values.yaml. If not,
+              ignore.
