@@ -112,19 +112,25 @@ All server tests use a throwaway DB with every migration applied, the flag on in
     is stored and the answer carries no token. This is the test of the guard on
     `oauthAccessToken`.
 - [ ] R22. Lock order. Each interleaving is forced by a test-only trigger that waits
-  on an advisory lock; the test asserts the second operation is blocked on a lock
-  before releasing, so a run in which the two never contend fails. None ends in a
-  deadlock or a 500.
+  on an advisory lock. In (a), (b) and (d) the test asserts the second operation is
+  blocked on a lock before releasing, so a run in which the two never contend
+  fails. No case ends in a deadlock or in a 500 from the account deletion, the
+  revoke or the sign-out.
   - (a) `DELETE /api/account` against a held token issue, and (b) a revoke against
     a held token issue: the hold is a `BEFORE INSERT` trigger on
     `oauthRefreshToken` whose name sorts **after** the guard, so the guard has
     already taken its locks and the foreign-key checks have not run yet. This is
     unlike R12, whose hold sorts before the guard.
-  - (c) `POST /api/auth/sign-out` against a held token issue, held the same way.
+  - (c) `POST /api/auth/sign-out` while a token issue is held the same way. The
+    held request has locked no session row, so the sign-out is not expected to
+    block: it answers success before the release, and afterwards no token row
+    names the deleted session. This is a behaviour check, not part of the revert
+    matrix.
   - (d) A revoke against a sign-out: hold the sign-out in a trigger on the
-    `oauthRefreshToken` update that clears `sessionId`, and assert at that point
-    that the session's access row still exists (the order this test relies on).
-    Then start the revoke, assert it is blocked, and release.
+    `oauthRefreshToken` update that clears `sessionId`. The trigger itself checks,
+    inside the same transaction, that the session's access row is not deleted yet
+    (the order this test relies on) and fails the test otherwise. Then start the
+    revoke, assert it is blocked, and release.
 - [ ] R13. CSRF and session, for GET and DELETE:
   - A foreign `Origin` gets 403.
   - `Sec-Fetch-Site: cross-site` gets 403.
