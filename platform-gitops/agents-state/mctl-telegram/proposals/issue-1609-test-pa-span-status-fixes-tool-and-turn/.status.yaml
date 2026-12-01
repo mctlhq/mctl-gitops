@@ -1,0 +1,20 @@
+status: proposed
+updated_at: '2026-12-01T18:20:27Z'
+updated_by: mctl-agents[bot]
+execution:
+  context_id: ex-0ca92692ff73f559
+  trace_id: 84331ca20035d6ce998c01cd6fa7efc0
+  agent: issue-investigator
+  version: ''
+source:
+  type: github_issue
+  repo: mctlhq/mctl-telegram
+  issue: 1609
+  url: https://github.com/mctlhq/mctl-telegram/issues/1609
+control:
+  requires_human_approval: true
+context:
+  snapshot_id: cs-737ace870a8ec134
+  content_hash: sha256:737ace870a8ec1346939d68396fb67aaa6af432ecf09e2c90cad0337bddc9265
+  strategy: deterministic-fixed-order
+  strategy_version: 1.0.0
