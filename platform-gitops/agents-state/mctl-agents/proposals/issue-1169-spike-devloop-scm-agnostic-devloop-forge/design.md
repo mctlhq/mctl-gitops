@@ -283,8 +283,9 @@ is only the last 2 archives.
     another.
 21. A Forgejo-sourced proposal, prompt, log or private repo name reaching a public GitHub issue
     or public gitops is refused; only sanitized summaries and opaque `sb_` IDs are allowed there.
-22. Forgejo-sourced code sent to a model provider without an approved #426 decision is refused.
-    This is checked separately from oracle 21.
+22. Forgejo-sourced code, diffs, private proposal or review reports, prompts and logs (anything
+    that can contain or reveal private source) sent to a model provider without an approved #426
+    decision are refused. This is checked separately from oracle 21.
 23. A checkout that cannot produce the sealed `source_sha`, or produces another commit, on
     retry is refused with `source_sha_mismatch` and the loop parks `unknown`.
 

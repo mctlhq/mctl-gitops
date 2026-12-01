@@ -3,10 +3,10 @@
 Scope of these tasks: slice F0 only, and it is **documentation only**. The single file written is
 `docs/spikes/1169-forgejo-source-provider.md` in mctlhq/mctl-agents. No Python module, no test
 file, no workflow, no mctl-gitops, mctl-api or .github change, no Forgejo configuration,
-credential, runner, deployment or agent run. Issue #1169 authorizes planning only. F1-F4 each
-need a separate owner GO and a separate proposal; approving this proposal does not authorize any
-of them. The owner's approval of this proposal is the explicit GO for exactly one docs-only
-implementer run (the single file above) and for nothing else.
+credential, runner or deployment. Issue #1169 authorizes planning only. This proposal stays
+`proposed` until the owner approves it. That approval is the explicit GO for exactly one
+docs-only implementer run (the single file above, opening one PR) and for nothing else: no other
+agent run, no F1-F4, no fixture. F1-F4 each need a separate owner GO and a separate proposal.
 
 Hard rule for the implementer: if a task seems to need anything other than editing that one
 markdown file, stop and report it. Do not create code to satisfy a task.
@@ -65,7 +65,8 @@ markdown file, stop and report it. Do not create code to satisfy a task.
   doc states that F1 is not authorized by this slice.
 - [ ] 8. (depends on 7) Open a docs-only PR in mctlhq/mctl-agents containing only
   `docs/spikes/1169-forgejo-source-provider.md`, and request an independent review (#281
-  process). Stop at proposed for the owner decision.
+  process). After that PR is open and reviewed, the implementer stops; the spike outcome goes to
+  the owner for a separate decision.
   — DoD: `git diff --name-only origin/main...HEAD` lists exactly that one path. No F1+ work
   starts without a recorded owner GO.
 
