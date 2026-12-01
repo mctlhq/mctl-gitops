@@ -252,7 +252,11 @@ The pseudocode is the S1f2 and S1g end state.
 `DEPENDENCY_GATE_PATCH = "dependency-gate"`. Canonical loops capture
 `approved_digest = self._approval_digest` and `approved_ref =
 self._requested_ref` immediately before each `_delegated_approve` call
-(non-canonical: both empty). The block sits after the existing
+(non-canonical: both empty). A re-approval after the flip makes no
+`_delegated_approve` call (`_await_canonical_reapproval` with `after_flip` only
+asks for and awaits a grant), so both captured values stay those of the flip and
+still match `.status.yaml` although the loop then holds a newer grant. They are
+never re-captured from it. The block sits after the existing
 post-flip resume gate and before `_gates_passed = True`.
 
 `atomic_approve` in the guard below is not the canonical flag (`self._canonical`):
@@ -329,9 +333,9 @@ In `_implement_one`, only on the path that would run a new implementation
 issue admission and any claim, so an existing branch or PR is still adopted):
 `assess` the local `tasks.md` (the bytes whose digest was verified); for a
 declared block read each PR, each default branch and each compare of the re-pin
-check with `_github_json(["gh", "api", ...])` (any failure is `unknown`), take
-`decided_at` from the grant the pod verified, run the review check (constant
-`unknown` until S1r), and if not ready return `ImplementResult(dependency_blocked=<reason>, skipped_reason=...,
+check with `_github_json(["gh", "api", ...])` (any failure is `unknown`), run the
+review check (constant `unknown` until S1r, which also takes `decided_at` from the
+grant the pod verified; S1d needs no `decided_at`), and if not ready return `ImplementResult(dependency_blocked=<reason>, skipped_reason=...,
 counts_toward_limit=False)`. No `_mark_blocked`. `_batch_outcome` counts it
 separately; `main` exits `EXIT_BLOCKED_ONLY` (45) when any exists, nothing
 succeeded and it is not a dry run (after the failed and rate-limit exits).
@@ -411,8 +415,8 @@ A slice that does not fit is cut again, never merged in part.
 | S1c | observation activity: approval, merge, re-pin; review constant `unknown` | T3, T13 | S1b merged; its gate below | yes, registered, never scheduled |
 | S1d | pod refusal | T9 | S1b; #1153 coordination | yes: unready or declared runs fail loudly |
 | S1e | sweep holds; investigator warning; block documentation | T10, T11 | S1a | yes: it only holds or warns |
-| S1f1 | loop gate, one evaluation, fail closed | T4 (no-wait part), T6 (endings), T7, T8, T14 (no-wait part) | #1154, S1c, S1d, S1e | yes: stricter than the final gate |
-| S1f2 | bounded wait, backoff, expiry, re-pin and review endings | T4, T5, T6, T8, T14 | S1f1 | yes |
+| S1f1 | loop gate, one evaluation, fail closed | T4 (no-wait part), T6 (endings), T7 (no-wait part), T8, T14 (no-wait part) | #1154, S1c, S1d, S1e | yes: stricter than the final gate |
+| S1f2 | bounded wait, backoff, expiry, re-pin and review endings | T4, T5, T6, T7, T8, T14 | S1f1 | yes |
 | S1g | query, comments, exits and recovery documentation | T4 and T6 visibility parts | S1f2 | yes |
 | S1r | review reader in activity and pod | T15 | S1c, S1d, mctl-api attestation field, owner decision 23; P1 to P3 for a live positive | yes: without the attestation every would-be PASS is `unknown` |
 
@@ -789,13 +793,17 @@ proposal. Each entry: assertions; mutation that must turn it red.
   state update on an ending; change the prefix; return the nested result unrewritten; end on the
   first `changed`; remove the deadline; remove the issue check; treat an
   unreadable issue as open.
-- T7 workflow: a resume during the wait, with the PR then merged, gives no submit
-  until re-approval; every evaluation receives the digest of the grant spent at
-  the flip, also after a re-approval over changed content, which ends
-  `dependency_proposal_changed`; a resume delivered while the second
-  `resolve_agent_release` is in flight gives no submit. Mutations: remove the
-  approval check; pass the live `self._approval_digest`; resolve after the final
-  checks.
+- T7 workflow. S1f1 part: a resume during a gate activity, with a ready report,
+  gives no submit until re-approval; after a re-approval over unchanged content the
+  next ready evaluation submits exactly once; every evaluation receives the digest
+  and the ref of the grant spent at the flip, also after a re-approval over changed
+  content, which ends `dependency_not_ready`; a resume delivered while the second
+  `resolve_agent_release` (the one after a re-approval) is in flight gives no
+  submit. S1f2 part: a resume during the dependency wait, with the PR then merged,
+  gives no submit until re-approval; the same changed content ends
+  `dependency_proposal_changed`. Mutations: remove the approval check; pass the
+  live `self._approval_digest`; re-capture the ref from the newer grant; resolve
+  after the final checks.
 - T8 replay: all existing fixtures replay unchanged; a freshly recorded history
   has the `dependency-gate` marker and the evaluation before the implement
   submit. S1f2 adds the same for `dependency-gate-wait`, with the S1f1 fixture
