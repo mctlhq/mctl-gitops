@@ -1085,6 +1085,11 @@ spec:
                   # query-result label (project, namespace, job) needs a CASES
                   # entry in that script to be covered.
                   #
+                  # PromtailNotDelivering is excluded for another reason: it is
+                  # critical but self-labelled and must reach no agent (a
+                  # restart of that pod loses the lines it has not delivered).
+                  # The mctl_agent_self route further down pages it.
+                  #
                   # The ArgoCD platform-app route is not excluded: both of its
                   # alerts are severity=warning, and excluding them by name
                   # would also drop tenant-project apps, which that route does
@@ -1096,12 +1101,12 @@ spec:
                     continue: true
                     matchers:
                       - severity = "critical"
-                      - alertname !~ "MctlTelegramCanary.*|AccessLogin.*|MctlTelegramToolAvailabilityFastBurn|MctlTelegramOAuthAvailabilityFastBurn|MctlTelegramSessionBorrowFastBurn|MctlAgentDeadLetter|MctlAgentActionsExecutingStuck|MctlAgentClaudeUsageLimit|MctlApi.*|SharedPg.*"
+                      - alertname !~ "MctlTelegramCanary.*|AccessLogin.*|MctlTelegramToolAvailabilityFastBurn|MctlTelegramOAuthAvailabilityFastBurn|MctlTelegramSessionBorrowFastBurn|MctlAgentDeadLetter|MctlAgentActionsExecutingStuck|MctlAgentClaudeUsageLimit|MctlApi.*|SharedPg.*|PromtailNotDelivering"
                   # paged twin (see the canary route above)
                   - receiver: mctl-agent-paged
                     matchers:
                       - severity = "critical"
-                      - alertname !~ "MctlTelegramCanary.*|AccessLogin.*|MctlTelegramToolAvailabilityFastBurn|MctlTelegramOAuthAvailabilityFastBurn|MctlTelegramSessionBorrowFastBurn|MctlAgentDeadLetter|MctlAgentActionsExecutingStuck|MctlAgentClaudeUsageLimit|MctlApi.*|SharedPg.*"
+                      - alertname !~ "MctlTelegramCanary.*|AccessLogin.*|MctlTelegramToolAvailabilityFastBurn|MctlTelegramOAuthAvailabilityFastBurn|MctlTelegramSessionBorrowFastBurn|MctlAgentDeadLetter|MctlAgentActionsExecutingStuck|MctlAgentClaudeUsageLimit|MctlApi.*|SharedPg.*|PromtailNotDelivering"
                   # The alerting path itself pages regardless of severity:
                   # when Alertmanager, vmalert or mctl-agent is what broke, the
                   # alert about it must not depend on it. Critical ones are
