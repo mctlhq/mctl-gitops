@@ -5,7 +5,8 @@ Scope of these tasks: slice F0 only, and it is **documentation only**. The singl
 file, no workflow, no mctl-gitops, mctl-api or .github change, no Forgejo configuration,
 credential, runner, deployment or agent run. Issue #1169 authorizes planning only. F1-F4 each
 need a separate owner GO and a separate proposal; approving this proposal does not authorize any
-of them.
+of them. The owner's approval of this proposal is the explicit GO for exactly one docs-only
+implementer run (the single file above) and for nothing else.
 
 Hard rule for the implementer: if a task seems to need anything other than editing that one
 markdown file, stop and report it. Do not create code to satisfy a task.

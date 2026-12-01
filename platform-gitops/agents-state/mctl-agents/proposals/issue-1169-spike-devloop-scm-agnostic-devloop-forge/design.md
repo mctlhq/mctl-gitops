@@ -125,8 +125,8 @@ Reasons from the evidence above:
 1. Identity is the riskiest seam. Every module assumes "issue repo == target repo == service ==
    `mctlhq/<name>` on github.com". Splitting issue identity from source identity is necessary
    in every option except C, and it can be done without changing GitHub-only IDs.
-2. Forgejo CI does not exist in the configured state: Actions are disabled, no runner is
-   deployed and webhooks are unused. A trusted check producer on Forgejo is therefore net-new
+2. Forgejo CI does not exist in the checked configuration: Actions are disabled, no runner is
+   configured and webhooks are unused (live state is NOT_RUN). A trusted check producer on Forgejo is therefore net-new
    work for B, while A needs none.
 3. `ci_checks.py`, `run_shepherd.py` and `pr_merge.py` are around 2,000+ lines of GitHub
    GraphQL/REST semantics (check-runs, annotations, branch-protection probe, `--match-head-commit`
@@ -143,11 +143,12 @@ SourceBinding = {binding_id: "sb_<16hex>", issue: IssueRef, source: SourceRef,
                  tenant, created_by, created_at, content_hash}                       # sealed like ADR 018
 ```
 
-- `source_sha` is the full 40-hex commit that `base_ref` resolved to at bind time. It is read
-  once by `resolve`, sealed into the binding hash and never re-resolved from the mutable ref.
-  Every retry, clone and investigator run checks out and compares that exact SHA. If the live
-  ref has moved, the step is refused with `source_sha_mismatch` and the loop parks `unknown`; a
-  newer source needs a new owner decision and a new binding (new issue), not a silent update.
+- `source_sha` is the full 40-hex commit that `base_ref` resolved to once, at bind time. It is
+  sealed into the binding hash. After binding, `base_ref` is not resolved again; only
+  `source_sha` is used. Every retry, clone and investigator run fetches that exact SHA and
+  verifies that the checked-out commit equals it. If the SHA cannot be fetched or another commit
+  results, the step is refused with `source_sha_mismatch` and the loop parks `unknown`. A newer
+  source needs a new owner decision and a new binding (new issue), not a silent update.
   `repo_id` proves the repository, `source_sha` proves the revision, and both are required.
 - For option B a Forgejo issue/PR identity is still undefined. It is `{provider, host,
   repo_id, issue_or_pr_id}` plus head/base SHA for a PR, and must be specified in the spike doc
@@ -191,7 +192,7 @@ class CheckProvider(Protocol):             # F2/F3
     def publish_check(self, ref, head_sha, context, state, producer) -> None  # trusted producer only
 
 class MergeProvider(Protocol):             # F3
-    def merge(self, ref, change_id, expected_head_sha, expected_base_sha) -> MergeResult  # atomic head match; base is re-read and compared immediately before; either differs -> refuse
+    def merge(self, ref, change_id, expected_head_sha, expected_base_sha) -> MergeResult  # the merge operation itself must enforce expected head AND base atomically; if the Forgejo API cannot, F3 records NO-GO for governed merge (a re-read before the call is not a substitute)
 ```
 
 Every method raises a typed `ProviderUnknown` on any non-2xx response, truncation or timeout.
@@ -206,7 +207,7 @@ unchanged for existing policies.
 
 | Slice | Scope | Repos | Estimate | Gate |
 |---|---|---|---|---|
-| F0 | This spike: inventory, matrix, threat model, candidate interface (text), oracles in `docs/spikes/1169-*`; no code, no tests | mctl-agents (docs only) | 2-3 days | proposal approval |
+| F0 | This spike: inventory, matrix, threat model, candidate interface (text), oracles in `docs/spikes/1169-*`; no code, no tests | mctl-agents (docs only) | 2-3 days | owner approval of this proposal, which is the explicit GO for one docs-only implementer run (one file) and for nothing else |
 | F1 | Read-only source binding: `SourceRef`/`SourceBinding`, Forgejo `SourceProvider.resolve/clone`, investigator only, scoped read-only bot token, NetworkPolicy for agent ingress | mctl-agents, mctl-api, mctl-gitops | 6-9 days | owner GO + #426 model-data decision + gitops GO |
 | F2 | Branch/PR on Forgejo + CI: implementer push/open PR, Argo-based CI producer publishing Forgejo commit statuses | mctl-agents, mctl-api, mctl-gitops | 10-15 days | owner GO |
 | F3 | Independent head-bound review + gated merge: receipt subject gains `host`/`repo_id`, Forgejo merge with expected head, branch protection verified | mctl-agents, mctl-api, .github | 10-15 days | owner GO, #281/#905/#986 alignment |
@@ -257,10 +258,9 @@ is only the last 2 archives.
 5. A second binding for the same issue gets 409 `source_binding_exists`.
 6. Duplicate start or duplicate poll: exactly one Temporal run and one PR.
 7. Head moved after review: the receipt is `stale` and the merge is refused.
-8. Base moved, including between the final check and the merge call: the receipt is `stale` and
-   the merge is refused (NO-GO, not retried blindly).
-8a. A source ref that resolves to a different SHA than the sealed `source_sha` on retry is
-   refused with `source_sha_mismatch`.
+8. Base moved: the receipt is `stale` and the merge is refused. If the merge operation cannot
+   itself enforce the expected base (so base can move after the final check), F3 is NO-GO, not
+   retried blindly.
 9. Reviewer actor equals the author or implementer execution: the gate returns
    `self_review_refused`.
 10. A status from a non-producer account with the right context is ignored, so the gate is
@@ -281,8 +281,12 @@ is only the last 2 archives.
 20. The owner decision is bound to the proposal/diff digest. The technical verdict, the owner MFA
     approval and the merge authorization are three separate gates; one never substitutes for
     another.
-21. A Forgejo-sourced proposal, prompt or log reaching a public GitHub issue, public gitops or a
-    model provider without an approved #426 decision is refused.
+21. A Forgejo-sourced proposal, prompt, log or private repo name reaching a public GitHub issue
+    or public gitops is refused; only sanitized summaries and opaque `sb_` IDs are allowed there.
+22. Forgejo-sourced code sent to a model provider without an approved #426 decision is refused.
+    This is checked separately from oracle 21.
+23. A checkout that cannot produce the sealed `source_sha`, or produces another commit, on
+    retry is refused with `source_sha_mismatch` and the loop parks `unknown`.
 
 ### Capability matrix (initial, to be completed in task 3)
 
@@ -294,13 +298,13 @@ is only the last 2 archives.
 | Agent namespace reaches Forgejo in-cluster | NOT_RUN | desired state: networkpolicy.yaml `allow-forgejo-http` does not list agent namespaces; no live probe |
 | Agent reaches git.mctl.ai via Cloudflare | NOT_RUN | not observed |
 | Forgejo Actions / runner | NOT_RUN | desired state only: forgejo.yaml `actions.ENABLED: false`, runner not in checked config; live state not observed |
-| Webhooks | NOT_RUN (egress unused) | networkpolicy comment |
+| Webhooks | NOT_RUN | desired state only: networkpolicy comment says egress is unused; no live observation |
 | Branch protection + required status contexts | NOT_RUN | version 15.0.9 docs to verify |
 | Merge with expected head SHA | NOT_RUN | API to verify |
 | Container registry | CONFIGURED | forgejo.yaml packages limit; prior use and the 2026-10-04 chunk test are runbook statements, not observed here |
 | Backup + restore drill (volume + Git) | CONFIGURED | backup.yaml, restore-drill.yaml; run results not observed |
 | Registry package metadata restore + pull by digest after restore | NOT_RUN | the drill does not cover it |
-| DevLoop Forgejo support in mctl-agents | NOT_RUN | not implemented: issue_ref.py GitHub-only (see the pinned SHA in the spike doc) |
+| DevLoop Forgejo support in mctl-agents | NOT_RUN | issue_ref.py parser is GitHub-only at the pinned SHA; the full tree is inventoried in task 1, not concluded from one file |
 
 ### Threat model (summary; full table in task 4)
 
