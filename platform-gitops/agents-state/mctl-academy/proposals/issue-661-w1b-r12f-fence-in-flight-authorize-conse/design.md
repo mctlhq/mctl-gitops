@@ -63,7 +63,7 @@ authorize does skip the consent page after a resurrection.
 |---|---|---|---|
 | P1 R1 stale consent resurrection | Closed for every application path. D2 (bare SQL delete) and D1 (a request that starts after the revocation) are owner decisions | Consent writes are fenced in the database; route takes a pair lock and records the change even with no row | F1, F3, F4, F9, matrix; mutations M01, M05, M06r, M07 |
 | P1 R2 narrow to widen, stale reactivation | Closed | Every grant change, narrowing and widening included, makes older requests stale; issued tokens stay governed by the #656 ledger | F1, F2, F15, matrix; M02, M03, M14 |
-| P2 SQL concurrency | No deadlock between application paths on PG16 and PG17; one older bare-SQL case remains (below) | Lock order and argument below | matrix, L8-L11, stress, migration tests; M07, M18, M21, M24-M28 |
+| P2 SQL concurrency | No deadlock between application paths in the matrix on PG16 and PG17. Older cases remain: bare SQL, sign-out trigger order, and a PostgreSQL row-lock race seen under stress (below) | Lock order and argument below | matrix, L8-L11, stress, migration tests; M07, M18, M21, M24-M28 |
 | P2 OAuth failure semantics | Closed for stale requests and capture failure; listed 500 cases remain | Refusals use the provider's own branches | F1, F2, F11, F12 |
 | P2 traceability | Done | requirements.md, "Relation to #634 G1b-B5 and #656 / gitops#3120" | - |
 
@@ -148,7 +148,10 @@ New pure module `server/academy/oauth-fence.mjs` (no I/O, no better-auth import)
   lock; a stamped write locks the record, returns NULL (row skipped) when stale,
   and records a change when the grant differs.
 - `academy_oauth_consent_changed` (AFTER UPDATE): records a change made without a
-  stamp, after every row of the statement is locked. Recording it in the BEFORE
+  stamp, after every row of the statement is locked. It skips only a record that
+  this transaction wrote **in this cluster**: a record carried over from another
+  cluster may name the same transaction id, and skipping it let a stale code pass
+  (F23, M45). Recording it in the BEFORE
   trigger would hold the record while another row of the pair is still to be
   locked, which deadlocks with a single-row update of that row (M28).
 - `academy_oauth_consent_deleted` records a change, then revokes as before.
@@ -330,7 +333,9 @@ RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $f$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM academy_oauth_pair_fence
                   WHERE "userId" = NEW."userId" AND "clientId" = NEW."clientId"
-                    AND changed_xid = pg_current_xact_id()) THEN
+                    AND changed_xid = pg_current_xact_id()
+                    -- another cluster's id may repeat this one: not our record
+                    AND changed_cluster = (SELECT system_identifier FROM pg_control_system())) THEN
     PERFORM academy_oauth_fence_bump(NEW."userId", NEW."clientId");
   END IF;
   RETURN NULL;
@@ -503,11 +508,13 @@ access rows, code row.**
 | client deletion | client row; its consent rows FOR UPDATE by id; cascades: refresh, access, consent (AFTER trigger), ledger |
 
 The two deletions therefore do not follow the order in bold after the consent
-rows. For code and token inserts this cannot matter, since they take the parent
-`KEY SHARE` first and are excluded. A refresh-family delete, a code-replay delete
+rows. For code and token inserts this does not matter as long as the parent `KEY
+SHARE` they take first conflicts with the deleter's `FOR UPDATE`; PostgreSQL has a
+race in which it does not ("Not covered (3)"). A refresh-family delete, a code-replay delete
 and a sign-out take no parent lock; that they do not deadlock with a deletion
 rests on the matrix, not on an ordering argument, and for sign-out it depends on
-the database (second case under "Not covered" below).
+the database (second case under "Not covered" below, which also covers
+revocation).
 
 **Several consent rows of one pair** (only rows left by parallel first
 submissions before this migration; afterwards a stale first-time insert is
@@ -520,7 +527,8 @@ need conflicting row locks can be locking rows at the same time:
 - the route takes exclusive row locks and holds the pair lock exclusive, so it
   runs entirely before or after each of those inserts;
 - a parent deletion takes exclusive row locks and holds the parent row, which
-  every holder of the pair lock has already locked `KEY SHARE`;
+  every holder of the pair lock has already locked `KEY SHARE` (same race
+  excepted);
 - the provider updates one row by id. Such a writer holds one consent row and then
   the record, never waits for a second consent row, and takes no pair lock;
 - whoever holds the record never then waits for a consent row: a consent insert
@@ -558,18 +566,84 @@ the pair has duplicate rows:
 The operator rule of D2 removes both: `academy_oauth_lock_pair` takes the parent
 `KEY SHARE` and the exclusive pair lock.
 
-**Not covered (2): account deletion against sign-out, older than this change.**
-A user deletion removes refresh rows (user foreign key) and sessions (whose
-foreign key clears `sessionId` on refresh rows). PostgreSQL fires these cascades in
-the order of the internal trigger **names**, which embed object ids and sort as
-text. While session's trigger sorts first, as created, a concurrent sign-out is
-serialized; if it sorts after the refresh cascade (a later constraint, or ids that
-cross a digit boundary between two migrations), one of the two is a deadlock
-victim. Observed on the #656 schema alone: 0 of 10 in creation order, 10 of 10
-(`40P01` for the sign-out) after re-creating the session foreign key, on both
-versions; the matrix hit it once, on one test server. The fence takes part in
-neither path. The order in any deployed database was not read. Fixing it is not
-part of this change; it deserves its own issue.
+**Not covered (2): sign-out against a token sweep, older than this change.** A
+sign-out deletes the session; its foreign keys delete the session's access rows
+and clear `sessionId` on refresh rows. PostgreSQL fires cascades in the byte order
+of the internal trigger **names**, which embed object ids and sort as text, so the
+order depends on the database (a later constraint, or ids that cross a digit
+boundary between two migrations). As created, none of the cases below deadlocks.
+
+| Other side | Deadlocks when |
+|---|---|
+| account deletion | the `user` to `session` cascade sorts after the `user` to refresh or access cascade |
+| revocation, consent deletion, narrowing update (each deletes refresh rows, then access rows) | the `session` to access cascade sorts before the `session` to refresh cascade |
+| client deletion | its refresh and access cascades are ordered unlike the session's |
+
+Either side can be the victim. Observed on the #656 schema and on this one, 10 of
+10 for account deletion and for revocation on both versions: the sign-out was the
+victim in one probe of the account case, the deletion or revocation in the
+independent review's. A refresh-family delete, whose access rows follow by
+cascade, takes the same order as a revocation; it was not exercised. This change
+adds no foreign key to either path and does not fix this; it gets its own issue
+(tasks.md). The matrix (L1) reads the order from the catalog and counts these
+cases separately only where the order is unfavourable. The order in any deployed
+database was not read.
+
+**Not covered (3): a PostgreSQL row-lock race, older than this change.** A parent
+deletion locks the `user` or `oauthClient` row `FOR UPDATE`, its #656 trigger
+locks the consent rows, and only then is the parent row deleted. A code or token
+insert takes the parent `KEY SHARE` before it locks consent rows, so the two should
+exclude each other. Rarely they do not: the insert gets `KEY SHARE` although the
+deleter holds the row, waits for a consent row, and the deletion waits for the
+insert when it deletes the parent row. One of the two gets `40P01`.
+
+- **Mechanism** (read in `src/backend/access/heap/heapam.c`, `heap_lock_tuple`,
+  branches `REL_16_16`, `REL_17_12` and `master` on 2026-12-01): a `KEY SHARE`
+  request on a row that has another compatible locker releases the buffer lock,
+  takes it again and starts over only if the row is no longer "only locked"
+  (`!HeapTupleHeaderIsOnlyLocked(...) && (...)`). A `FOR UPDATE` taken in that
+  window is also only a lock, so `KEY SHARE` is granted over it.
+- **Without this application:** `pgbench`, 64 clients on one row, `FOR KEY SHARE`
+  against `FOR UPDATE`, each holder checking an advisory lock that only a `FOR
+  UPDATE` holder takes. The two held the row together: 16.16, 0 times in 120 s and
+  once in 420 s; 17.12, twice in 120 s and once in 420 s. With `FOR SHARE` instead
+  of `FOR KEY SHARE`: never in 420 s on either. The scripts, run 20 to 1 on a
+  table `p (id int primary key)` with one row and `violations (pid int)`:
+
+  ```text
+  -- insert side (control: FOR SHARE)
+  BEGIN;
+  SELECT 1 FROM p WHERE id = 1 FOR KEY SHARE;
+  INSERT INTO violations SELECT pg_backend_pid() WHERE NOT pg_try_advisory_xact_lock_shared(7);
+  COMMIT;
+  -- deleter side
+  BEGIN;
+  SELECT 1 FROM p WHERE id = 1 FOR UPDATE;
+  SELECT pg_advisory_lock(7); SELECT pg_sleep(0.001); SELECT pg_advisory_unlock(7);
+  COMMIT;
+  ```
+- **On the #656 schema alone** (PG16, the same stress mix without the fence, 8 runs
+  of 600 s, 813151 effective operations, 32492 parent deletions): two deadlocks
+  between a code insert and an account or client deletion, the insert the victim,
+  waiting in `academy_oauth_lock_consent`. The other 841 deadlocks of those runs
+  were not between an insert and a parent deletion; that schema lets the stress
+  create duplicate consent rows.
+- **On this schema** (PG16): one such deadlock in 8 runs of 600 s (503419
+  effective operations, 27014 parent deletions), the insert the victim, and two in
+  twelve earlier runs: once the victim was the code insert in
+  `academy_oauth_register_code`, once the account deletion, "while deleting tuple"
+  of `user`, which is the deleter's side of the cycle. Those two ran on SQL that
+  differs only for statements the stress does not issue. None in five PG17 runs.
+
+This design does not cause it: both schemas take the parent `KEY SHARE` and then
+the consent row. The counts are too small to say whether it changes the frequency.
+This proposal does not fix it. The victim's transaction rolls back: a request
+fails, or an account or client deletion fails and has to be repeated. Nothing stale
+passes: the deletion cannot delete the parent row before the wrongly admitted
+insert ends, its cascades run afterwards, and no stale write, duplicate or orphan
+was seen on this schema. Any other transaction that takes the parent `KEY SHARE`
+and then a lock the deleter holds (consent insert, revocation, token insert) is
+exposed in the same way. PostgreSQL 17.11 was not tested.
 
 A code insert holds the record `FOR SHARE` before its coverage check; every consent
 creation records a change under the same row lock, so no unlocked consent row can
@@ -687,11 +761,16 @@ the database afterwards and the code insert is fenced independently.
 - Codes stored before the migration are not re-checked.
 - **Behaviour change of #656:** a consent can no longer be moved to another user or
   client. #656 R21 asserted that a move revokes the old pair; it is inverted: the
-  move is rejected and the old pair is untouched. No application path moves a
-  consent (the provider's update never sets `userId` or `clientId`, :267-278).
-  Forbidding it removes a write that would need two records in a canonical order
-  and the new pair's lock. The #656 AFTER trigger's pair-move branch becomes
-  unreachable.
+  move is rejected and the old pair is untouched. Setting `userId` to NULL is
+  rejected too. No application path moves or detaches a consent (the provider's
+  update never sets `userId` or `clientId`, :267-278, and the `userId` foreign
+  key is `ON DELETE CASCADE`). Forbidding it removes a write that would need two
+  records in a canonical order and the new pair's lock; with hand-made SQL and a
+  self-made stamp a move also deadlocked with an opposite move and left a consent
+  after a revocation of the new pair (independent review). The #656 AFTER
+  trigger's pair-change branch
+  becomes unreachable. The full list of replaced #656 behaviour is in
+  requirements.md, "Relation to #634 G1b-B5 and #656 / gitops#3120".
 - Flag-off effect: the user, consent, verification and token triggers exist and act
   with the flag off. Account deletion also removes the learner's records.
 
@@ -703,8 +782,12 @@ head SHA; real synthetic sign-in regressions (GitHub, Google, ZITADEL as
 configured); migration up, down, up; lock-timeout and contention evidence; the
 existing suite green without dropped assertions apart from the inversions named in
 tasks.md (R12f, R21); a read-only count of consent rows and of pairs with more than
-one row; `ACADEMY_MCP_AUTH` off; the rollout and rollback plan below. #634 should
-also record, with G1b-B6, that ledger cleanup must never delete
+one row; `has_function_privilege('<application role>', 'pg_control_system()',
+'execute')` true on the target database (without it, revocation and account
+deletion fail with `42501`, flag off included; reproduced with the privilege
+revoked on both versions); `ACADEMY_MCP_AUTH` off; the residual of "Not covered
+(3)" reported to the owner with the gate; the rollout and rollback plan below.
+#634 should also record, with G1b-B6, that ledger cleanup must never delete
 `academy_oauth_pair_fence` rows. This proposal edits neither entry.
 
 ### Rollout and rollback
@@ -755,6 +838,14 @@ also record, with G1b-B6, that ledger cleanup must never delete
   detected. Remedy, with the application stopped:
   `UPDATE academy_oauth_pair_fence SET changed_xid = NULL, changed_by = NULL,
   changed_cluster = NULL;`. F21 pins both the handled case and this limit.
+- **Major version upgrade.** `pg_upgrade` creates a cluster with a new system
+  identifier and keeps the transaction counter (from PostgreSQL's upgrade
+  procedure; not run here). Every record then reads as another cluster's, that is
+  as history, so a request captured before a change and writing after the upgrade
+  would not be refused (with a changed identifier, a stale first consent and its
+  code were written). Keep the application stopped for the upgrade, or
+  `ACADEMY_MCP_AUTH` off on every pod with no earlier request still in flight.
+  Changes after the upgrade are recorded and seen as usual.
 - A data-only restore into an already migrated schema is rejected by the triggers
   (unstamped consent additions, as #656 already rejects tokens without a grant).
 
@@ -780,6 +871,10 @@ also record, with G1b-B6, that ledger cleanup must never delete
 
 - D1, D2, D3 in requirements.md: owner decisions.
 - Bare multi-row SQL on duplicate rows against a parent deletion (above).
+- Sign-out against account or client deletion or a token sweep, on an unfavourable
+  trigger order (above).
+- The PostgreSQL row-lock race between an insert and a parent deletion (above).
+- A major upgrade done with the application serving and the flag on.
 - The capture adds a database query ahead of better-auth's rate limiter, on a pool
   with no timeout. It is the same pool and the same unbounded wait every
   better-auth query has; bounding it is not part of this change.
@@ -803,23 +898,32 @@ All runs used throwaway `postgres:16` (16.16) and `postgres:17` (17.12)
 containers, synthetic users and clients, provider 1.7.29 installed from the
 f528d1f lockfile, Node 22. GitHub endpoints were faked. The prototype is a local
 worktree on f528d1f, not pushed. All runs below used the SQL reproduced in this
-document, except the rows that name unchanged code or the previous revision.
+document, except the rows that name unchanged code or the previous revision, and
+the stress totals ("Not covered (3)").
 
 | Run | PG16 | PG17 |
 |---|---|---|
 | `test:server` on unchanged f528d1f (first investigation) | 381/381 | 381/381 |
 | `test:server` on the prototype with the adaptations of tasks.md | 381/381 | 381/381 |
-| `oauth-fence.test.mjs` | 67/67 | 67/67 |
-| the same file on unchanged f528d1f | 47 fail, 20 pass | 47 fail, 20 pass |
+| `oauth-fence.test.mjs` | 68/68 | 68/68 |
+| the same file on unchanged f528d1f | 48 fail, 20 pass | 48 fail, 20 pass |
 | `oauth-fence-off.test.mjs` | 1/1 | 1/1 |
 | `oauth-fence-locks.test.mjs` | 13/13 | 13/13 |
 | its matrix: counted cases / violations / D2 / bare bulk vs deletion | 2464 / 0 / 12 / 6 | 2464 / 0 / 12 / 6 |
 | its duplicate-row and pair-lock tests against the previous revision's SQL | 3 of 6 fail | 3 of 6 fail |
 | `oauth-fence-migration.test.mjs` | 9/9 | 9/9 |
-| stress, 120 s, 24 workers: effective writes / recorded changes | 25837 / 30553 | 35516 / 41895 |
-| stress: deadlocks, stale writes, duplicate pairs, orphans | 0, 0, 0, 0 | 0, 0, 0, 0 |
+| stress, 120 s, 24 workers: effective writes / recorded changes | 20252 / 23571 | 28642 / 34007 |
+| the same run: deadlocks, stale writes, duplicate pairs, orphans | 0, 0, 0, 0 | 0, 0, 0, 0 |
+| all stress runs on this schema, see "Not covered (3)": runs / deadlocks / stale writes | 20 / **3** / 0 | 5 / 0 / 0 |
+| the same mix on the #656 schema, 8 runs of 600 s: deadlocks insert vs parent deletion / others | 2 / 841 | not run |
+| `FOR KEY SHARE` held together with `FOR UPDATE` (pure SQL, 120 s + 420 s) | 0 + 1 | 2 + 1 |
+| the same with `FOR SHARE` (420 s) | 0 | 0 |
+| matrix with both unfavourable trigger orders forced: violations / known sign-out cases | 0 / 15 | 0 / 15 |
+| the same without the classification: violations | 30 | not run |
+| sign-out against account deletion, and against revocation, unfavourable order, #656 and this schema | 10 of 10 deadlock | same |
+| unfenced change over a foreign record with the same transaction id: stale code | skipped | skipped |
 | f528d1f flag-off sign-in, account, attempt and vote tests on the new schema | 55/55 | 55/55 |
-| non-superuser database owner: fence, flag-off, migration, #656 locks, connections, #656 held | 67/67, 1/1, 9/9, 6/6, 18/18, 13/13 | same |
+| non-superuser database owner: fence, flag-off, migration, #656 locks, connections, #656 held | 68/68, 1/1, 9/9, 6/6, 18/18, 13/13 | same |
 | duplicate rows, code insert vs revocation, 20 runs with the disagreeing row held: #656 / previous revision / this one | 0 / 20 / 0 deadlocks | 0 / 20 / 0 |
 | logical restore into another cluster, fresh writes on recorded pairs: previous revision / this one | all skipped / all written | all skipped / all written |
 | first-time double submission, 30 runs | 30 x one code + one `server_error` | same |
@@ -827,7 +931,7 @@ document, except the rows that name unchanged code or the previous revision.
 | a later migration without this file / with it kept | boot fails / applies | same |
 
 The stress script against a copy without the consent staleness check (PG17, 30 s)
-exited non-zero with 10885 stale writes and duplicate consent rows, so the detector
+exited non-zero with 7901 stale writes and duplicate consent rows, so the detector
 can fail. The mutation table is in tasks.md.
 
 The 20 behaviour tests that pass on f528d1f are cases the #656 fence already
@@ -859,6 +963,10 @@ which is the intended inversion and was adapted.
 - Latency of the capture, of the extra advisory lock and of `pg_control_system()`,
   and behaviour under pool exhaustion. CI duration of the matrix.
 - Failover, replicas, or a connection pooler in front of PostgreSQL.
+- A major version upgrade (`pg_upgrade`) itself.
+- Whether the row-lock race of "Not covered (3)" is known upstream, or occurs on
+  17.11.
+- A refresh-family delete with its cascade to access rows against a sign-out.
 - CloudNativePG recovery itself; only `pg_dump` between two local clusters was
   run. Whether a logical restore of this database would ever be used.
 - Whether the CNPG role may execute `pg_control_system()` if a managed setup
