@@ -135,6 +135,33 @@ other = by_name["Notify Telegram - the check itself failed"]["if"]
 check("the violation alert needs the violated state", "== 'violated'" in viol and "failure()" in viol)
 check("the other alert excludes it", "!= 'violated'" in other and "failure()" in other)
 check("a pull request never alerts", "!= 'pull_request'" in viol and "!= 'pull_request'" in other)
+changed = by_name["Notify Telegram - gated content changed"]["if"]
+check("a pull request never alerts about changed content either", "!= 'pull_request'" in changed and "failure()" in changed)
+
+
+def fires(expr, verify, diff, event="push"):
+    """Evaluate a notify `if:` for one combination of step outputs (unset is '')."""
+    py = (expr.replace("&&", " and ").replace("||", " or ")
+          .replace("failure()", "True")
+          .replace("github.event_name", repr(event))
+          .replace("steps.verify.outputs.state", repr(verify))
+          .replace("steps.diff.outputs.state", repr(diff)))
+    return bool(eval(py, {"__builtins__": {}}))
+
+
+def which(verify, diff):
+    return [n for n, e in (("violated", viol), ("changed", changed), ("could-not-run", other)) if fires(e, verify, diff)]
+
+
+check("main broken alerts as a violation, whatever the diff says",
+      which("violated", "") == ["violated"] and which("violated", "violated") == ["violated"], str(which("violated", "")))
+check("changed gated content with main intact gets its own text, once",
+      which("", "violated") == ["changed"], str(which("", "violated")))
+check("an unreadable diff is could-not-run, never a violation, never clean",
+      which("", "unknown") == ["could-not-run"], str(which("", "unknown")))
+check("a failure with no state is could-not-run", which("", "") == ["could-not-run"], str(which("", "")))
+check("no notify fires on a pull request",
+      not any(fires(e, v, d, "pull_request") for e in (viol, changed, other) for v in ("", "violated") for d in ("", "violated", "unknown")))
 lby = {s.get("name", ""): s for s in LEDGER_STEPS}
 lviol = lby["Notify Telegram - ledger violated"]["if"]
 lother = lby["Notify Telegram - ledger check could not run"]["if"]
