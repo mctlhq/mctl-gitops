@@ -103,6 +103,10 @@ Deployed state checked:
   - The exception table is `map[route]map[field]reason`.
   - Distinctive ids are used: a job id such as `7300421`, and a fixed trace id from a deterministic generator.
   - A shared `assertRunSpans(t, spans)` helper enforces the common span rules.
+  - The V15 payload checks (resource attributes, attribute keys and values, events, links, status descriptions)
+    run on the OTLP request decoded by a fake collector, exported through the shared `internal/telemetry`
+    constructor, not on an in-memory exporter. A route or field that needs an exception outside the two listed
+    ones is a finding, not a new table entry.
 - `internal/pa/spans_blackhole_test.go` (V4, V5):
   - The blackhole is a `net.Listener` that accepts and never reads or writes. The 503 collector is an
     `httptest.Server`.
@@ -122,7 +126,8 @@ Deployed state checked:
   - A test-only helper `testTracer(t)` per wired package (`internal/pa`, `internal/agentworker`, and each
     `internal/pa/...` subpackage whose harness takes a tracer). It reads `MCTL_TEST_PA_TRACER`. For `record` it
     returns a recorder-backed tracer from `telemetry.NewProvider`, and the `TracingConfig` with `Ratio: 1`.
-  - The harnesses take it in place of nil.
+  - The harnesses take it as their default in place of nil, applied before test options, so a test that sets its
+    tracer (including explicit nil) keeps it. Tests that assert tracing-off behaviour set nil explicitly.
   - One `TestPATracerSwitch_Demonstration` per wired package fails when the switch is on and the recorder holds
     zero spans, and logs `recorded_spans=N`.
   - `internal/db` takes no tracer and is named as such in `required.txt` comments and in the commit message.
@@ -137,19 +142,24 @@ Deployed state checked:
   - list format: `package TestName store|plain`;
   - implements every failure rule of the issue, including truncation: a package with no terminal
     `pass`/`fail`/`skip` action, or an unparsable line;
+  - treats `skip` as a failure only when the event names a test: `cmd/ci-anchor` and `cmd/glovo-mcp` have no test
+    files and emit a package-level `skip`;
   - prints `PASS|FAIL|MISSING <package> <test>` per entry and subtest.
 - `scripts/pa-test-guard/guard_test.go`: synthetic inputs for each bad case and the good case. It runs under the
   ordinary `go test ./...`.
-- `scripts/pa-test-guard/required.txt`: the V1-V8 entries and the twelve existing span tests, all `store` except
-  pure-unit tests such as the AST check (`plain`).
+- `scripts/pa-test-guard/required.txt`: the V1-V7 and V15 entries (`TestSpans_NoLeakage` included) and the twelve
+  existing span tests, all `store` except pure-unit tests such as the AST check (`plain`). Where one test name
+  exists in two packages, each package has its own entry.
+- `scripts/pa-test-guard/demo.txt`: one `plain` entry per demonstration test of a wired package, read by `-demo`.
 - `build.yml`, inside job `test`, after the existing tests. Three steps:
   1. `set -o pipefail; go test -count=1 -json -run '<anchored alternation of listed names>' ./internal/pa/...
      ./internal/db/ ./internal/agentworker/ ./cmd/... | go run ./scripts/pa-test-guard -list
      scripts/pa-test-guard/required.txt`.
   2. `go test -race -count=20 -run '^TestSpans_BlackholeCollectorRunLoopUnchanged$' ./internal/pa/`.
   3. `MCTL_TEST_PA_TRACER=record go test -count=1 -json ./internal/pa/... ./internal/db/ ./internal/agentworker/`,
-     piped to the guard in a `-demo` mode. That mode requires a pass and a logged `recorded_spans=N>0` for each
-     demonstration test in the list.
+     piped to the guard in a `-demo` mode with `-list scripts/pa-test-guard/demo.txt` and `pipefail`. That mode
+     requires a pass and a logged `recorded_spans=N>0` for each demonstration test in the list, fails on any `fail`,
+     truncated output or non-zero exit, and does not fail on skips.
 
 ## Alternatives
 

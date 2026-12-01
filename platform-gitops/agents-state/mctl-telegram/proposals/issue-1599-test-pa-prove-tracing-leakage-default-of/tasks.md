@@ -12,16 +12,17 @@
 - [ ] 5. V2 fix: `spanStage` does not mark `approval_pending` as Error. — DoD: V2 green, red with the fix
   reverted.
 - [ ] 6. Shared test helpers (depends on 2): recording fakes, `assertRunSpans` (the common span rules), a
-  distinctive-id fixture builder, and a dialect assertion for postgres legs. — DoD: used by tasks 7-11.
+  distinctive-id fixture builder, and a dialect assertion for postgres legs. — DoD: used by tasks 7-11, and the
+  assertion red when a postgres leg is wired to the SQLite store.
 - [ ] 7. V1, V2, V3, V15 tests in `internal/pa` (depends on 4, 5, 6), with worker-span assertions. — DoD: green on
-  SQLite, and each stated red mutation proven.
+  SQLite, and the V1, V2, V3 and V15 mutations of requirements.md each proven red.
 - [ ] 8. V4 and V5 tests (depends on 2, 6). — DoD: V4 stable over SQLite `-race` runs split as `-count=5` ×4 and
   red with a blocking export; V5 red when the claim is refused on a parse failure.
 - [ ] 9. V6 tests (depends on 3): `TestPATracer_DisabledIsNil` (four configurations × two binaries, plus the AST
   check of both `main.go` files) and `TestPAE2E_TracingOffOpensNoConnection` in `cmd/server` via
   `forEachPAStore`. — DoD: red when the `Enabled()` guard is removed and red when `main` bypasses the helper, for
-  each binary.
-- [ ] 10. V7 golden table (depends on 2, 6): every listed case × three tracer modes, literal values, and the #1596
+  each binary. Include the check that shutdown returns within its deadline against the blackhole collector.
+- [ ] 10. V7 golden table (depends on 2, 6): every case listed in requirements.md × three tracer modes, literal values, and the #1596
   comment on the claim-failure rows. — DoD: red under tracing only for a changed release mode and for a changed
   refusal stop label.
 - [ ] 11. V8 (depends on 6): `MCTL_TEST_PA_TRACER` switch helper per wired package, `Ratio: 1`, one demonstration
@@ -29,9 +30,10 @@
   `TestSpans_*` tests in dialect subtests. — DoD: red per wired package with the switch on and the recorder not
   wired.
 - [ ] 12. Guard script `scripts/pa-test-guard` with `required.txt` (`package TestName store|plain`) and a `-demo`
-  mode. — DoD: prints one result line per entry and subtest, and implements every failure rule.
+  mode, with `demo.txt`. — DoD: prints one result line per entry and subtest, and implements every failure rule,
+  including: package-level skips are not failures, and `-demo` ignores skips.
 - [ ] 13. Guard Go test (depends on 12): synthetic skipped subtest, missing postgres pass, empty list, absent
-  test, right name in the wrong package, build failure, truncated output, all good. — DoD: each bad input
+  test, right name in the wrong package, build failure, truncated output, a package-level skip (accepted), all good. — DoD: each bad input
   rejected; red when acceptance is forced.
 - [ ] 14. `build.yml`: add the three steps inside job `test` (guarded `-json` run with `pipefail`; blackhole
   `-race -count=20`; V8 record-mode run with `-demo`). — DoD: YAML valid; steps sit in the required job.

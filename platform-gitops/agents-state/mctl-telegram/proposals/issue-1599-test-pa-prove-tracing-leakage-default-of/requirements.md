@@ -84,6 +84,13 @@ V6 `TestPATracer_DisabledIsNil`, `TestPAE2E_TracingOffOpensNoConnection`
   through the tested wiring helper.
 
 V7 `TestSpans_GoldenControlTable`
+- THE listed control cases SHALL be: claim, turn, tool, reply and draft with every refusal and release mode;
+  `/new`; `/forget`; consent withdrawal; replacement of a queued job by a new conversation; lease expiry;
+  claim-time cancellation (conversation expired, principal not allowed, principal disabled); claim-failure
+  cancellation (deterministic and at the cap); quiet release (a newer job queued); cancellation found by the draft
+  route, by the draft refresh check and by tool-result recording; `/new`, `/forget` and consent withdrawal while a
+  tool call is in flight (dispatcher response and the recorded call result); and a stale turn, tool call and reply
+  on a run loop that did not claim.
 - WHEN each listed control case runs with no tracer, a recording tracer and a dropping provider, THE SYSTEM SHALL
   produce identical literal expected values for: HTTP status, stop label, job state and release mode, failure
   reason, `pa_usage` rows (held and settled), settled amount, approvals, outbox kinds, owed notices, admin alerts,
@@ -94,28 +101,53 @@ V7 `TestSpans_GoldenControlTable`
 V8
 - WHILE `MCTL_TEST_PA_TRACER=record` is set, THE SYSTEM SHALL run the `internal/pa/...`, `internal/db` and
   `internal/agentworker` suites with a recording tracer and a `TracingConfig` sampling ratio of 1.
+- THE switch SHALL replace only a harness default. A test that chooses its tracer, including a deliberate nil
+  tracer (tracing-off cases, the golden no-tracer mode, `TestSpans_DeliveryReadOnlyWhenEnabled/*/off`), SHALL keep
+  its choice in record mode.
 - IF the switch is on and a demonstration test in a wired package recorded no span, THEN that test SHALL fail.
 - THE twelve existing `TestSpans_*` tests in `spans_test.go` and `trace_test.go` named in the issue SHALL run as
   `sqlite` and `postgres` subtests.
+
+Mutations (each SHALL be shown red, then green with it reverted)
+- V1: (a) the dispatcher's initial result changed from `denied` to `ok`; (b) the V1(b) fix reverted.
+- V2: the result changed to `ok`; the worker fix reverted.
+- V3: the failure reason dropped; `timeout` removed from the worker's result set.
+- V4: a blocking export on the request path. V5: the claim refused on a parse failure.
+- V6, for each binary: the `Enabled()` guard removed; `main` bypassing the helper.
+- V7, under tracing only: a changed release mode; a changed refusal stop label.
+- V8, per wired package: switch on, recorder not wired.
+- V15, each separately: the trace id added to one outbound body; a `traceparent` header added to one request; a
+  free-form attribute value.
+- Dialect: the postgres leg wired to the SQLite store. Guard: each synthetic bad input accepted.
 
 Common rules
 - THE tests SHALL check, for every whole recorded run: one trace per job, unique span ids, parents as designed and
   present among the recorded spans, only allowlisted attributes, and exactly one `pa.job` per terminal job.
 - EVERY store test SHALL run as `TestX/sqlite` and `TestX/postgres`. The postgres leg SHALL obtain a fresh schema
-  from an approved helper and SHALL assert the server dialect.
+  from an approved helper (`onDialects` / `newPostgresStore` or `forEachDialect` in `internal/pa`, `forEachPAStore`
+  in `cmd/server`, `emptyPostgresSchema` + `MigrateCached` in `internal/db`) and SHALL assert the server dialect. It
+  SHALL NOT use `newPostgresTestStore`, the default schema, or the same-named helpers of `internal/pa/connection`
+  and `internal/pa/linking`.
 - No new `t.Skip`, synthetic fixtures only, no sleeps used as synchronisation.
 
 CI enforcement
 - WHEN the required `test` job runs, THE SYSTEM SHALL run the listed tests with `go test -count=1 -json` and pipe
   the output, with `set -o pipefail`, to a guard. The guard SHALL fail on any of these:
   - an empty or unreadable required list;
-  - any `skip`;
+  - any `skip` result of a test or subtest (a package-level event without a test name, such as the `skip` that
+    `go test -json` emits for a package with no test files, is not a failure);
   - a store test without both `/sqlite` and `/postgres` passes in its package;
   - a plain test without a pass in its package;
   - any `fail`, including a build failure;
   - truncated or unparsable output;
   - a non-zero `go test` exit.
+- A package with no matching test SHALL NOT by itself be a failure; the required list is what prevents an empty
+  run.
 - THE guard SHALL print one result line per required entry and subtest.
+- THE record-mode step SHALL fail on any `fail` result, truncated output or non-zero `go test` exit, SHALL NOT
+  fail on skips (those suites contain opt-in and SQLite-only skips), and SHALL take its demonstration tests from a
+  checked-in list of its own, `package TestName plain`, one entry per wired package; an empty list or an absent
+  entry SHALL fail.
 - THE `test` job SHALL also run `TestSpans_BlackholeCollectorRunLoopUnchanged` with `-race -count=20`, and the V8
   record-mode step, which requires a logged non-zero span count from each demonstration test of a wired package.
 - A Go test of the guard SHALL reject each synthetic bad input listed in the issue and SHALL accept the good input.
