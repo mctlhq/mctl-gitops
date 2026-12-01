@@ -1,5 +1,5 @@
 status: implemented
-updated_at: '2026-12-01T10:27:04Z'
+updated_at: '2026-12-01T23:35:40Z'
 updated_by: mctl-agents[bot]
 execution:
   context_id: ex-40607e4ad88522e7
@@ -47,3 +47,7 @@ completion:
       required_total: 4
       optional_total: 2
   primary_observed: true
+github:
+  state: open
+  head_sha: 6455797d1f4855679cd89d88c063ea45a5f1f0a1
+  observed_at: '2026-12-01T23:35:40Z'
