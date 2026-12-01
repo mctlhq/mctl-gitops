@@ -48,21 +48,24 @@ Parser (`orchestrator/proposal_tasks.py`):
   SYSTEM SHALL return all 30 ids, including `T6 (#637, existing).` as `T6`
   and the `R` items such as `R7d`, and no defect.
 - WHEN a checkbox line sits inside a fenced code block (backtick or tilde,
-  closed by the same character with at least the same length) THE SYSTEM SHALL
-  ignore it.
-- IF a fence is never closed THEN THE SYSTEM SHALL report defect
+  opened and closed as design.md section 1 defines) THE SYSTEM SHALL ignore
+  it. A line with an inline triple-backtick span SHALL NOT open a fence.
+- IF a fence is never closed, or text inside an indented fence is indented less
+  than its opener, THEN THE SYSTEM SHALL report defect
   `unterminated_fence`.
-- IF a checkbox line is not a column-0 item with `[ ]`, `[x]` or `[X]` and a
-  recognised id (for example it is indented, numbered or `[~]`) THEN THE
+- IF a checkbox-like line is not a column-0 item with `[ ]`, `[x]` or `[X]` and
+  a recognised id (for example it is indented, numbered, quoted, `[~]`, `[  ]`,
+  `-[ ]` or has the id `2.1` followed by text without punctuation) THEN THE
   SYSTEM SHALL report defect `unparsed_task_line` with its 1-based line
-  numbers.
+  numbers. No checkbox-like line outside a fence is dropped without a defect.
 - IF two items share an id THEN THE SYSTEM SHALL report defect
   `duplicate_task_id`.
 - IF there are no items THEN THE SYSTEM SHALL report defect `no_items`. IF
   there are more than 256 THEN THE SYSTEM SHALL report defect
   `too_many_items`.
 - WHEN an item's checkbox line contains `[conditional]` THE SYSTEM SHALL set
-  `conditional=True` on that item. Text on continuation lines SHALL NOT set it.
+  `conditional=True` on that item, unless it sits inside a backtick span. Text on
+  continuation lines SHALL NOT set it.
 - WHEN an item id starts with `T` THE SYSTEM SHALL set `is_test=True`.
 - WHILE the module is in the tree THE SYSTEM SHALL import only the standard
   library, and never `run_implementer`.
@@ -71,8 +74,11 @@ Verifier (`orchestrator/scope_coverage.py`):
 
 - WHEN `parse_ledger(raw)` receives more than 256 KiB, more than 256 entries,
   more than 32 files or tests in an entry, an unknown key, a duplicate id, a
-  status outside `done` / `not_done` / `not_applicable`, or bytes that are not
-  JSON THE SYSTEM SHALL return a malformed ledger and never a partial parse.
+  status outside `done` / `not_done` / `not_applicable`, a duplicate JSON key,
+  a missing `id` or `status`, a wrong type, a `ledger_version` that is not the
+  integer `1`, or
+  bytes that are not JSON (including deeply nested input) THE SYSTEM SHALL
+  return a malformed ledger, never a partial parse and never an exception.
 - WHEN items are evaluated THE SYSTEM SHALL apply the rule table of design.md
   in order, first match wins, and give every item a status and a named reason
   code.
@@ -81,9 +87,12 @@ Verifier (`orchestrator/scope_coverage.py`):
 - WHILE coverage is not `complete` THE SYSTEM SHALL return a non-empty
   `remaining` list. That list is capped at 32 entries (31 plus `more`) and
   holds the entry `scope-unobserved` when no item could be observed. The
-  uncapped id list SHALL be kept separately.
-- IF `tasks.md` is unreadable, has any parser defect, or the parser raises,
-  or the ledger is absent, malformed or tracked, or the caller reports that the
+  uncapped id list SHALL be kept separately, without synthetic ids.
+- THE SYSTEM SHALL keep file and test evidence only for items accepted as
+  `done`, and SHALL NOT copy ledger text, marker summaries or credential-shaped
+  strings into any field of the result.
+- IF `tasks.md` is unreadable (the caller passes `tasks=None`) or has any parser
+  defect, or the ledger is absent, malformed or tracked, or the caller reports that the
   diff could not be observed, THEN THE SYSTEM SHALL NOT return `complete`.
 - WHEN the ledger names an id that is not a `tasks.md` item THE SYSTEM SHALL
   ignore that entry.
@@ -102,6 +111,8 @@ Verifier (`orchestrator/scope_coverage.py`):
 
 Integration boundary:
 
+- WHEN the implementation is committed THE commit message SHALL reference
+  `Refs mctlhq/mctl-agents#1153` and SHALL NOT carry a closing keyword for it.
 - WHILE this slice is merged and later slices are not THE SYSTEM SHALL have no
   runtime caller of either module, and no file other than the two modules, their
   two test files and their fixture files SHALL change.
