@@ -12,16 +12,12 @@ test is meant to prove the D9 contract of `DevLoopWorkflow._final_pr_read` /
 `FINAL_READ_BACKOFF` wakes the wait. No further read follows, the run ends
 `abandoned-unverified`, and the claim is released.
 
-The issue is an investigation brief. First establish and demonstrate the
-mechanism with an event history. Then correct the demonstrated mechanism
-without weakening any assertion, timeout or coverage. The leading hypothesis,
-from reading the code, is a race in the test's synchronization and not a
-workflow defect. The detached `later()` task signals after
-`env.sleep(30 s)` returns. Meanwhile `handle.result()` keeps time skipping
-unlocked, so the time-skipping server can fast-forward to the backoff timer and
-schedule the second read before the signal RPC lands. The proposal requires
-that hypothesis to be confirmed or refuted by history before any change lands.
-It also defines the fix for each outcome.
+The issue is an investigation brief. The mechanism was established by review
+of this proposal: it is a race in the test's synchronization. The detached
+`later()` task signals after `env.sleep(30 s)` returns. Meanwhile
+`handle.result()` keeps time skipping unlocked, so the time-skipping server can
+fire the backoff timer and the workflow can schedule the second read before the
+signal is recorded. The fix is confined to the test module.
 
 ## User stories
 
@@ -31,25 +27,23 @@ It also defines the fix for each outcome.
 
 ## Acceptance criteria (EARS)
 
-- WHEN the investigation completes THE SYSTEM SHALL record, in the PR description, a failing event history (captured or deterministically forced). It SHALL show the order of: first read completion, any `WorkflowTaskTimedOut`, backoff `TimerStarted`, server-time advance by the test, `WorkflowExecutionSignaled` (abandon), `TimerFired`, and the second `ActivityTaskScheduled` for `get_pr_state`.
-- WHEN the investigation completes THE SYSTEM SHALL state in the PR whether a real abandon during the backoff in production can lead to one more read, supported by that history and by the SDK's activation job ordering (`temporalio/worker/_workflow_instance.py`, signal job set applied before resolutions).
-- WHEN a deterministic reproduction test that forces the failing interleaving is run against the code before the correction THE SYSTEM SHALL fail it. Run after the correction, it SHALL pass. With the correction reverted, it SHALL fail again.
+- The mechanism is established by review of this proposal: on `cbecc06` with `temporalio==1.34.0` the unmodified test failed 6 of 600 local runs with `assert 2 == 1`; instrumented runs of the same shape show the backoff `TimerFired` and the second `get_pr_state` scheduled before the abandon signal is recorded. A signal recorded before `TimerFired` and handled in the same workflow task did not cause a second read on a real dev server. No workflow change is in scope.
+- WHEN `test_abandon_in_the_backoff_survives_a_slow_signal` runs with the signalling helper THE SYSTEM SHALL pass. WHEN the helper body is replaced by the old detached-task shape THE SYSTEM SHALL fail it with `len(run.post) == 2`.
 - WHILE `test_abandon_during_a_final_read_backoff_wakes_at_once` runs THE SYSTEM SHALL keep the assertions `run.failure is None`, `len(run.post) == 1`, `run.result.watch_end == "abandoned-unverified"` and `"release" in ops` unchanged.
 - WHILE the corrected test runs THE SYSTEM SHALL deliver the abandon signal only after the backoff `TimerStarted` event is in history and before that timer can fire. Server time SHALL NOT be able to advance between the test's 30 s advance and the signal being recorded.
-- IF the history shows the abandon recorded in history before the backoff `TimerFired` while a second read is still scheduled THEN THE SYSTEM SHALL treat it as a workflow defect in `_wait_unless_abandoned` / `_final_pr_read`. The fix SHALL be made there, with replay-safety treatment (a `workflow.patched` gate or proof that command order is unchanged, plus a replay test over a committed history).
-- WHEN the change is proposed THE SYSTEM SHALL attach a repeated-run record of the D9 backoff test, at least 200 runs with the environment stated (OS, CPU count, load, Python and `temporalio` versions, commit), showing no failure.
-- WHEN the audit of other tests completes THE SYSTEM SHALL list every test that signals or cancels from a detached task or from an activity callback while `handle.result()` auto-skips time. For each one it SHALL give a verdict (affected or not, and why), and it SHALL fix each affected one the same way.
+- WHILE the corrected tests run THE SYSTEM SHALL assert that the backoff timer has `TimerCanceled`, has no `TimerFired`, and that no `get_pr_state` is scheduled after its `TimerStarted`. The test driver SHALL NOT advance server time after sending the signal.
+- IF the implementer observes a second read although the signal was recorded before the backoff `TimerFired` THEN THE SYSTEM SHALL stop without changing workflow code and report it.
+- Evidence on the PR (reviewer or operator, as a PR comment, not the implementer): at least 200 runs of the D9 test with OS, CPU count, load, Python and `temporalio` versions and commit, no failure; the revert run and the mutation run.
+- WHEN the implementer changes the module THE SYSTEM SHALL check the sites listed in design.md "Audit" and fix, the same way, any test that signals or cancels from a detached task while time auto-skips. A site found to be unaffected needs no change and no PR text.
 - IF any change raises a timeout, adds retries or reruns, skips, xfails, quarantines, deletes the test, or loosens an assertion THEN THE SYSTEM SHALL be considered non-compliant with this proposal.
 
 ## Out of scope
 
 - The `tests` job time limit and any CI timeout change.
 - #1163 (`test_b4_update_outage_e2e.py`) and #783 (`test_execution_request_resume.py`), tracked separately.
-- Any change to `FINAL_READ_ATTEMPTS`, `FINAL_READ_BACKOFF` or merge-watch semantics, unless the history proves a workflow defect (see the IF criterion above).
+- Any workflow change, including `FINAL_READ_ATTEMPTS`, `FINAL_READ_BACKOFF` and merge-watch semantics.
 - Upgrading `temporalio` or the time-skipping test server.
 
 ## Open questions
 
-- The mechanism has not been observed in a history yet; the code reading points to the test. The investigator could not run the suite (no pytest in the investigation sandbox). The implementer must confirm it first (task 1). If the history contradicts the hypothesis, design.md's "workflow-defect branch" applies instead.
-- Whether the `Expired workflow task` warnings also occur in passing runs is unknown. The deterministic reproduction should log them either way. They likely explain why the backoff timer starts about 30 s late (150 s spacing = 30 s + 120 s). They are a symptom of time advancing while a workflow task is in flight, not the defect itself.
 - Whether the failure rate depends on runner load is not established. The hypothesis predicts that it does, because the race window is the real time between `env.sleep` returning and the signal RPC reaching the server.
