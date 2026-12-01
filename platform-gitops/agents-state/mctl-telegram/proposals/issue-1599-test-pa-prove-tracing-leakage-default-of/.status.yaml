@@ -1,6 +1,6 @@
-status: proposed
-updated_at: '2026-12-01T10:48:36Z'
-updated_by: mctl-agents[bot]
+status: rejected
+updated_at: '2026-12-01T16:41:04Z'
+updated_by: dmitrii.mashkov
 execution:
   context_id: ex-63d0ba470fe5cda3
   trace_id: 9a924f045fb769b828cab30c668c53ed
@@ -18,3 +18,4 @@ context:
   content_hash: sha256:81e5351f765700532f6a2ef4dd9d1028074294b3a02cb67636c0de5a33ce1468
   strategy: deterministic-fixed-order
   strategy_version: 1.0.0
+notes: Superseded by the split of slice A into A1, A2 and A3, each with its own issue, proposal and approval (owner decision 2026-12-01). The DevLoop was abandoned; the pending grant must not be used.
