@@ -918,8 +918,13 @@ spec:
           # could resolve it to full. Move these three back to fix-only
           # before claude-remote's steward is re-enabled, or the two
           # lifecycles race on the merge again (mctl-telegram#730).
+          #
+          # 2026-12-01: mctl-telegram is fix-only TEMPORARILY, while the
+          # split slices of mctl-telegram#1597 are in flight and each merge
+          # needs an explicit owner decision. Every mctl-telegram agent PR is
+          # merged by hand meanwhile. Remove it after the last slice merges.
           - name: SHEPHERD_FIX_ONLY_SERVICES
-            value: "mctl-gitops"
+            value: "mctl-gitops,mctl-telegram"
           - name: SHEPHERD_SKIP_SERVICES
             value: "mctl-academy"
           # How long run_implementer --review-feedback waits for an
