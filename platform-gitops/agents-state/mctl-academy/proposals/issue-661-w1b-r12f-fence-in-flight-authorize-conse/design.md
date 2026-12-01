@@ -63,7 +63,7 @@ authorize does skip the consent page after a resurrection.
 |---|---|---|---|
 | P1 R1 stale consent resurrection | Closed for every application path. D2 (bare SQL delete) and D1 (a request that starts after the revocation) are owner decisions | Consent writes are fenced in the database; route takes a pair lock and records the change even with no row | F1, F3, F4, F9, matrix; mutations M01, M05, M06r, M07 |
 | P1 R2 narrow to widen, stale reactivation | Closed | Every grant change, narrowing and widening included, makes older requests stale; issued tokens stay governed by the #656 ledger | F1, F2, F15, matrix; M02, M03, M14 |
-| P2 SQL concurrency | Evidence on PG16 and PG17: no deadlock | Lock order below | matrix, stress, migration tests; M07, M18, M21 |
+| P2 SQL concurrency | No deadlock between application paths on PG16 and PG17; one older bare-SQL case remains (below) | Lock order and argument below | matrix, L8-L11, stress, migration tests; M07, M18, M21, M24-M28 |
 | P2 OAuth failure semantics | Closed for stale requests and capture failure; listed 500 cases remain | Refusals use the provider's own branches | F1, F2, F11, F12 |
 | P2 traceability | Done | requirements.md, "Relation to #634 G1b-B5 and #656 / gitops#3120" | - |
 
@@ -73,12 +73,16 @@ authorize does skip the consent page after a resurrection.
 plus MVCC snapshot) carried in the same statement as every consent write and code
 insert.** Postgres decides staleness exactly. No timestamps.
 
-A write is current when the pair's record is empty or visible in this request's
-snapshot; a code insert also accepts a record this request wrote itself:
+A write is current when the pair's record is empty, was written by another
+database cluster, or is visible in this request's snapshot; a code insert also
+accepts a record this request wrote itself:
 
 ```
-consent write: changed_xid IS NULL OR pg_visible_in_snapshot(changed_xid, snap)
-code insert:   the same, OR changed_by = nonce
+seen:          changed_xid IS NULL
+               OR changed_cluster <> this cluster's system identifier
+               OR pg_visible_in_snapshot(changed_xid, snap)
+consent write: seen
+code insert:   seen OR changed_by = nonce
 ```
 
 The nonce exemption lets a consent submission that creates or narrows the
@@ -115,6 +119,12 @@ New pure module `server/academy/oauth-fence.mjs` (no I/O, no better-auth import)
   `<randomUUID>/<snapshot>`, and run the handler in the scope. On failure log
   only the SQLSTATE; answer 503 for `/oauth2/consent`, otherwise continue with
   no stamp.
+- The capture runs before better-auth, so before better-auth's own rate limiter:
+  Academy's own limiter covers only the token and revoke endpoints
+  (server/app.mjs, `tokenLimiter`). `authPool` sets no connection or statement
+  timeout (server/auth.mjs:44-47), so under pool exhaustion the capture waits like
+  every better-auth query on that pool. Neither is changed here; see residual
+  risks.
 - Only when `mcpAuth.config` is set: `databaseHooks.verification.create.before`
   (non-code rows unchanged; a code row with no stamp returns `false`, which
   `createWithHooks` turns into `null`, `dist/db/with-hooks.mjs:18`; otherwise
@@ -124,27 +134,43 @@ New pure module `server/academy/oauth-fence.mjs` (no I/O, no better-auth import)
 ### 2. Database: migration `1755400000000_oauth-request-fence`
 
 - Table `academy_oauth_pair_fence ("userId", "clientId", changed_xid xid8,
-  changed_by text)`, backfilled with an empty record for every consented pair.
-  No foreign keys.
+  changed_by text, changed_cluster bigint)`, backfilled with an empty record for
+  every consented pair. No foreign keys. `changed_cluster` is
+  `pg_control_system().system_identifier` of the cluster that assigned
+  `changed_xid`; both are NULL or neither is (CHECK). `pg_control_system()` was
+  executable by a plain role on both test versions.
 - Column `"oauthConsent"."academyFence"`, a transient carrier: the BEFORE trigger
   reads it and always stores NULL, so a statement that does not set it cannot
   inherit an old stamp.
-- `academy_oauth_consent_fence` (BEFORE INSERT OR UPDATE): unstamped writes may
-  only remove access (else raise) and record a change; a stamped insert first
-  takes the pair lock; a stamped write locks the fence row, returns NULL (row
-  skipped) when stale, and records a change when the grant differs.
+- `academy_oauth_consent_fence` (BEFORE INSERT OR UPDATE): an update that changes
+  `userId` or `clientId` is rejected, stamped or not; an unstamped write may only
+  remove access (arrays only, else raise); a stamped insert first takes the pair
+  lock; a stamped write locks the record, returns NULL (row skipped) when stale,
+  and records a change when the grant differs.
+- `academy_oauth_consent_changed` (AFTER UPDATE): records a change made without a
+  stamp, after every row of the statement is locked. Recording it in the BEFORE
+  trigger would hold the record while another row of the pair is still to be
+  locked, which deadlocks with a single-row update of that row (M28).
 - `academy_oauth_consent_deleted` records a change, then revokes as before.
-- `academy_oauth_register_code`: lock user, client, consent rows, then the fence
-  row `FOR SHARE`; stale returns NULL (no code, no ledger row); then the #656
-  coverage check and ledger insert, unchanged. A covered pair without a fence row
-  raises.
-- `academy_oauth_lock_pair`: user and client `KEY SHARE`, then
-  `pg_advisory_xact_lock(1755400000, hashtext(pair))`.
-- `academy_oauth_fence_bump`: records a change; creates the row only while both
+- `academy_oauth_register_code`: pair lock **shared** (user and client `KEY SHARE`
+  first), consent rows `FOR SHARE`, then the record `FOR SHARE`; stale returns
+  NULL (no code, no ledger row); then the #656 coverage check and ledger insert.
+  A covered pair without a record raises.
+- `academy_oauth_lock_consent` (#656, used by code and token inserts) is replaced:
+  it takes the pair lock shared before it locks consent rows.
+- `academy_oauth_lock_pair(user, client, shared default false)`: user and client
+  `KEY SHARE`, then `pg_advisory_xact_lock[_shared](1755400000, hashtext(pair))`.
+- `academy_oauth_fence_bump`: records a change; creates the record only while both
   user and client exist.
-- Fence rows are deleted with the user (user ids are not reused). Rows of a
-  deleted client are kept, so a client recreated under the same id inherits the
-  history. The previous revision deleted them, which loses it.
+- `academy_oauth_change_seen`: the `seen` predicate above.
+- Records are deleted with the user (user ids are not reused). Records of a deleted
+  client are kept, so a client recreated under the same id inherits the history of
+  **every pair that had a record**. A pair that never had one has no history to
+  inherit: if a client is deleted and recreated under the same id during a
+  first-time request of that pair, the request writes its consent and code under
+  the new client. Client creation is not reachable by any session
+  (server/academy/mcp-auth.mjs:24, :59-82, :179), so this needs an operator.
+  Residual, not closed.
 
 Prototyped SQL, `up`:
 
@@ -163,32 +189,65 @@ CREATE TABLE academy_oauth_pair_fence (
   "clientId"  text NOT NULL,
   changed_xid xid8,          -- null: unchanged since this migration
   changed_by  text,          -- request nonce of that change; null: not a fenced request
-  PRIMARY KEY ("userId", "clientId")
+  changed_cluster bigint,    -- system identifier of the cluster that assigned changed_xid
+  PRIMARY KEY ("userId", "clientId"),
+  CHECK ((changed_xid IS NULL) = (changed_cluster IS NULL))
 );
 
 INSERT INTO academy_oauth_pair_fence ("userId", "clientId")
 SELECT DISTINCT "userId", "clientId" FROM "oauthConsent" WHERE "userId" IS NOT NULL;
 
-CREATE FUNCTION academy_oauth_lock_pair(p_user text, p_client text)
+-- Parents first, then the pair's advisory lock: shared by code and token
+-- inserts, exclusive for whoever creates or removes consent rows of the pair.
+CREATE FUNCTION academy_oauth_lock_pair(p_user text, p_client text, p_shared boolean DEFAULT false)
 RETURNS void LANGUAGE plpgsql SET search_path = public, pg_temp AS $f$
 BEGIN
   PERFORM 1 FROM "user" WHERE id = p_user FOR KEY SHARE;
   PERFORM 1 FROM "oauthClient" WHERE "clientId" = p_client FOR KEY SHARE;
-  PERFORM pg_advisory_xact_lock(1755400000, hashtext(p_user || chr(1) || p_client));
+  IF p_shared THEN
+    PERFORM pg_advisory_xact_lock_shared(1755400000, hashtext(p_user || chr(1) || p_client));
+  ELSE
+    PERFORM pg_advisory_xact_lock(1755400000, hashtext(p_user || chr(1) || p_client));
+  END IF;
+END $f$;
+
+-- Was the recorded change seen by this snapshot? A transaction id assigned by
+-- another cluster (a logical restore) says nothing here: that record is history.
+CREATE FUNCTION academy_oauth_change_seen(p_xid xid8, p_cluster bigint, p_snap pg_snapshot)
+RETURNS boolean LANGUAGE sql STABLE SET search_path = public, pg_temp AS $f$
+  SELECT p_xid IS NULL
+      OR p_cluster IS DISTINCT FROM (SELECT system_identifier FROM pg_control_system())
+      OR pg_visible_in_snapshot(p_xid, p_snap)
+$f$;
+
+-- Replaces the #656 body: the shared pair lock comes before the consent rows.
+CREATE OR REPLACE FUNCTION academy_oauth_lock_consent(p_user text, p_client text, p_scopes jsonb)
+RETURNS void LANGUAGE plpgsql SET search_path = public, pg_temp AS $f$
+BEGIN
+  PERFORM academy_oauth_lock_pair(p_user, p_client, true);
+  PERFORM 1 FROM "oauthConsent"
+   WHERE "userId" = p_user AND "clientId" = p_client AND scopes @> p_scopes
+   FOR SHARE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'oauth grant revoked' USING ERRCODE = 'P0001';
+  END IF;
 END $f$;
 
 CREATE FUNCTION academy_oauth_fence_bump(p_user text, p_client text, p_by text DEFAULT NULL)
 RETURNS void LANGUAGE plpgsql SET search_path = public, pg_temp AS $f$
+DECLARE cluster bigint := (SELECT system_identifier FROM pg_control_system());
 BEGIN
-  UPDATE academy_oauth_pair_fence SET changed_xid = pg_current_xact_id(), changed_by = p_by
+  UPDATE academy_oauth_pair_fence
+     SET changed_xid = pg_current_xact_id(), changed_by = p_by, changed_cluster = cluster
    WHERE "userId" = p_user AND "clientId" = p_client;
   IF NOT FOUND THEN
-    INSERT INTO academy_oauth_pair_fence ("userId", "clientId", changed_xid, changed_by)
-    SELECT p_user, p_client, pg_current_xact_id(), p_by
+    INSERT INTO academy_oauth_pair_fence ("userId", "clientId", changed_xid, changed_by, changed_cluster)
+    SELECT p_user, p_client, pg_current_xact_id(), p_by, cluster
      WHERE EXISTS (SELECT 1 FROM "user" WHERE id = p_user)
        AND EXISTS (SELECT 1 FROM "oauthClient" WHERE "clientId" = p_client)
     ON CONFLICT ("userId", "clientId")
-    DO UPDATE SET changed_xid = excluded.changed_xid, changed_by = excluded.changed_by;
+    DO UPDATE SET changed_xid = excluded.changed_xid, changed_by = excluded.changed_by,
+                  changed_cluster = excluded.changed_cluster;
   END IF;
 END $f$;
 
@@ -197,19 +256,18 @@ RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $f$
 DECLARE
   stamp text := NEW."academyFence";
   nonce text; snap pg_snapshot; f academy_oauth_pair_fence%ROWTYPE;
-  changed boolean := true; same_pair boolean := false;
+  changed boolean := true;
 BEGIN
   NEW."academyFence" := NULL;
   IF TG_OP = 'UPDATE' THEN
-    same_pair := NEW."userId" IS NOT DISTINCT FROM OLD."userId" AND NEW."clientId" = OLD."clientId";
-    changed := NOT same_pair
-      OR NEW."referenceId" IS DISTINCT FROM OLD."referenceId"
+    -- Nothing moves a consent to another pair; one row, one pair, one record.
+    IF NEW."userId" IS DISTINCT FROM OLD."userId" OR NEW."clientId" IS DISTINCT FROM OLD."clientId" THEN
+      RAISE EXCEPTION 'oauth consent rejected: the pair cannot change' USING ERRCODE = 'P0001';
+    END IF;
+    changed := NEW."referenceId" IS DISTINCT FROM OLD."referenceId"
       OR NEW.scopes IS DISTINCT FROM OLD.scopes
       OR NEW.resources IS DISTINCT FROM OLD.resources
       OR NEW."requestedUserInfoClaims" IS DISTINCT FROM OLD."requestedUserInfoClaims";
-    IF NOT same_pair AND OLD."userId" IS NOT NULL THEN
-      PERFORM academy_oauth_fence_bump(OLD."userId", OLD."clientId");
-    END IF;
   END IF;
   IF NEW."userId" IS NULL THEN
     RETURN NEW;
@@ -217,16 +275,20 @@ BEGIN
 
   IF stamp IS NULL THEN
     -- Outside a fenced request only a removal of access may happen.
-    IF TG_OP = 'INSERT' OR NOT (same_pair
-        AND NEW."referenceId" IS NOT DISTINCT FROM OLD."referenceId"
+    IF TG_OP = 'INSERT' OR NOT (
+        NEW."referenceId" IS NOT DISTINCT FROM OLD."referenceId"
+        -- jsonb lets an array "contain" a bare scalar: require arrays.
+        AND jsonb_typeof(NEW.scopes) = 'array'
+        AND coalesce(jsonb_typeof(NEW.resources), 'array') = 'array'
+        AND coalesce(jsonb_typeof(NEW."requestedUserInfoClaims"), 'array') = 'array'
         AND OLD.scopes @> NEW.scopes
         AND coalesce(OLD.resources, '[]') @> coalesce(NEW.resources, '[]')
         AND coalesce(OLD."requestedUserInfoClaims", '[]') @> coalesce(NEW."requestedUserInfoClaims", '[]')) THEN
       RAISE EXCEPTION 'oauth consent rejected: no request fence' USING ERRCODE = 'P0001';
     END IF;
-    IF changed THEN
-      PERFORM academy_oauth_fence_bump(NEW."userId", NEW."clientId");
-    END IF;
+    -- Recorded by academy_oauth_consent_changed, after every row of the
+    -- statement is locked: the record is never held while a consent row is
+    -- still to be locked.
     RETURN NEW;
   END IF;
 
@@ -249,7 +311,7 @@ BEGIN
   SELECT * INTO f FROM academy_oauth_pair_fence
    WHERE "userId" = NEW."userId" AND "clientId" = NEW."clientId" FOR NO KEY UPDATE;
   -- No own-change exemption here: a request writes the consent at most once.
-  IF NOT FOUND OR NOT (f.changed_xid IS NULL OR pg_visible_in_snapshot(f.changed_xid, snap)) THEN
+  IF NOT FOUND OR NOT academy_oauth_change_seen(f.changed_xid, f.changed_cluster, snap) THEN
     RETURN NULL; -- stale request: the write does not happen
   END IF;
   IF changed THEN
@@ -259,6 +321,27 @@ BEGIN
 END $f$;
 CREATE TRIGGER academy_oauth_consent_fence BEFORE INSERT OR UPDATE ON "oauthConsent"
 FOR EACH ROW EXECUTE FUNCTION academy_oauth_consent_fence();
+
+-- Records a change made by a writer without a stamp (a stamped write has
+-- recorded its own already). Its name sorts before academy_oauth_consent_narrowed,
+-- so the record is locked before the ledger.
+CREATE FUNCTION academy_oauth_consent_changed()
+RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $f$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM academy_oauth_pair_fence
+                  WHERE "userId" = NEW."userId" AND "clientId" = NEW."clientId"
+                    AND changed_xid = pg_current_xact_id()) THEN
+    PERFORM academy_oauth_fence_bump(NEW."userId", NEW."clientId");
+  END IF;
+  RETURN NULL;
+END $f$;
+CREATE TRIGGER academy_oauth_consent_changed AFTER UPDATE ON "oauthConsent"
+FOR EACH ROW WHEN (NEW."userId" IS NOT NULL AND (
+  NEW."referenceId" IS DISTINCT FROM OLD."referenceId"
+  OR NEW.scopes IS DISTINCT FROM OLD.scopes
+  OR NEW.resources IS DISTINCT FROM OLD.resources
+  OR NEW."requestedUserInfoClaims" IS DISTINCT FROM OLD."requestedUserInfoClaims"))
+EXECUTE FUNCTION academy_oauth_consent_changed();
 
 CREATE OR REPLACE FUNCTION academy_oauth_consent_deleted()
 RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $f$
@@ -289,14 +372,13 @@ BEGIN
   IF u IS NULL OR c IS NULL OR s IS NULL OR nonce IS NULL OR snap IS NULL THEN
     RAISE EXCEPTION 'oauth authorization code rejected: incomplete value' USING ERRCODE = 'P0001';
   END IF;
-  PERFORM 1 FROM "user" WHERE id = u FOR KEY SHARE;
-  PERFORM 1 FROM "oauthClient" WHERE "clientId" = c FOR KEY SHARE;
-  PERFORM 1 FROM "oauthConsent" WHERE "userId" = u AND "clientId" = c ORDER BY id FOR SHARE;
+  PERFORM academy_oauth_lock_pair(u, c, true);
+  PERFORM 1 FROM "oauthConsent" WHERE "userId" = u AND "clientId" = c FOR SHARE;
   SELECT * INTO f FROM academy_oauth_pair_fence
    WHERE "userId" = u AND "clientId" = c FOR SHARE;
   fenced := FOUND;
-  IF fenced AND NOT (f.changed_xid IS NULL OR coalesce(f.changed_by = nonce, false)
-                     OR pg_visible_in_snapshot(f.changed_xid, snap)) THEN
+  IF fenced AND NOT (coalesce(f.changed_by = nonce, false)
+                     OR academy_oauth_change_seen(f.changed_xid, f.changed_cluster, snap)) THEN
     -- Stale: no row is stored; the provider answers its own server_error redirect.
     RETURN NULL;
   END IF;
@@ -310,7 +392,8 @@ BEGIN
 END $f$;
 
 -- Account deletion removes the learner's fence rows. Rows of a deleted client
--- stay, so a client re-created under the same id inherits its history.
+-- stay: a client re-created under the same id inherits the history of every
+-- pair that had a record.
 CREATE FUNCTION academy_oauth_fence_user_deleted()
 RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $f$
 BEGIN
@@ -322,7 +405,8 @@ FOR EACH ROW EXECUTE FUNCTION academy_oauth_fence_user_deleted();
 
 REVOKE ALL ON academy_oauth_pair_fence FROM public, academy_readonly;
 REVOKE ALL ON FUNCTION
-  academy_oauth_lock_pair(text, text), academy_oauth_fence_bump(text, text, text),
+  academy_oauth_lock_pair(text, text, boolean), academy_oauth_fence_bump(text, text, text),
+  academy_oauth_change_seen(xid8, bigint, pg_snapshot), academy_oauth_consent_changed(),
   academy_oauth_consent_fence(), academy_oauth_fence_user_deleted()
 FROM public;
 ```
@@ -335,7 +419,21 @@ SET LOCAL lock_timeout = '5s';
 LOCK TABLE "user" IN ACCESS EXCLUSIVE MODE;
 LOCK TABLE "oauthConsent" IN ACCESS EXCLUSIVE MODE;
 DROP TRIGGER academy_oauth_consent_fence ON "oauthConsent";
+DROP TRIGGER academy_oauth_consent_changed ON "oauthConsent";
 DROP TRIGGER academy_oauth_fence_user_deleted ON "user";
+
+CREATE OR REPLACE FUNCTION academy_oauth_lock_consent(p_user text, p_client text, p_scopes jsonb)
+RETURNS void LANGUAGE plpgsql SET search_path = public, pg_temp AS $f$
+BEGIN
+  PERFORM 1 FROM "user" WHERE id = p_user FOR KEY SHARE;
+  PERFORM 1 FROM "oauthClient" WHERE "clientId" = p_client FOR KEY SHARE;
+  PERFORM 1 FROM "oauthConsent"
+   WHERE "userId" = p_user AND "clientId" = p_client AND scopes @> p_scopes
+   FOR SHARE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'oauth grant revoked' USING ERRCODE = 'P0001';
+  END IF;
+END $f$;
 
 CREATE OR REPLACE FUNCTION academy_oauth_register_code()
 RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $f$
@@ -367,8 +465,9 @@ BEGIN
   RETURN NULL;
 END $f$;
 
-DROP FUNCTION academy_oauth_consent_fence(), academy_oauth_fence_user_deleted(),
-  academy_oauth_lock_pair(text, text), academy_oauth_fence_bump(text, text, text);
+DROP FUNCTION academy_oauth_consent_fence(), academy_oauth_consent_changed(),
+  academy_oauth_fence_user_deleted(), academy_oauth_lock_pair(text, text, boolean),
+  academy_oauth_change_seen(xid8, bigint, pg_snapshot), academy_oauth_fence_bump(text, text, text);
 DROP TABLE academy_oauth_pair_fence;
 ALTER TABLE "oauthConsent" DROP COLUMN "academyFence";
 ```
@@ -389,25 +488,92 @@ the DELETE so that the order consent, then fence, holds.
 
 ### Lock order and why there is no cycle
 
-**user, client, pair advisory lock, consent, pair fence, ledger, refresh rows,
+**user, client, pair advisory lock, consent, pair record, ledger, refresh rows,
 access rows, code row.**
 
 | Operation | Locks, in order |
 |---|---|
-| code insert | user KS, client KS, consent FOR SHARE, fence FOR SHARE, ledger insert, code row |
-| consent insert | user KS, client KS, advisory, fence NO KEY UPDATE, new row |
-| consent update | consent row, fence NO KEY UPDATE, then #656 revoke on narrowing |
-| route revocation | user KS, client KS, advisory, consent rows, fence, ledger, tokens |
-| account / client deletion | parent row, consent rows FOR UPDATE (#656), cascades, fence |
-| token insert | unchanged (#656); takes no fence lock |
+| code insert | user KS, client KS, pair **shared**, consent rows FOR SHARE, record FOR SHARE, ledger insert, code row |
+| token insert (#656) | user KS, client KS, pair **shared**, covering consent rows FOR SHARE, ledger FOR SHARE, token row |
+| consent insert (stamped) | user KS, client KS, pair exclusive, record NO KEY UPDATE, new row |
+| consent update (stamped, one row by id) | that row, record NO KEY UPDATE, then the #656 revocation on narrowing |
+| consent update (unstamped) | its rows, then record, then the #656 revocation on narrowing |
+| route revocation | user KS, client KS, pair exclusive, consent rows, record, ledger, tokens |
+| account deletion | user row; every consent row of the user FOR UPDATE by id (#656 BEFORE trigger); then the foreign-key cascades in creation order, which delete refresh and access rows **before** the consent rows, whose AFTER trigger records the change and revokes; ledger; then the record cleanup |
+| client deletion | client row; its consent rows FOR UPDATE by id; cascades: refresh, access, consent (AFTER trigger), ledger |
 
-An update takes no user or client lock after its consent row, so it cannot cycle
-with a parent deletion. Only insert and route take the advisory lock, always
-before any consent row. A code insert holds the fence `FOR SHARE` before its
-coverage check; every consent creation records a change under the same row lock,
-so no unlocked consent row can appear after the staleness check has passed. A
-transaction takes at most one pair advisory lock; a hash collision only adds
-serialization.
+The two deletions therefore do not follow the order in bold after the consent
+rows. For code and token inserts this cannot matter, since they take the parent
+`KEY SHARE` first and are excluded. A refresh-family delete, a code-replay delete
+and a sign-out take no parent lock; that they do not deadlock with a deletion
+rests on the matrix, not on an ordering argument, and for sign-out it depends on
+the database (second case under "Not covered" below).
+
+**Several consent rows of one pair** (only rows left by parallel first
+submissions before this migration; afterwards a stale first-time insert is
+skipped). Row order among them must not matter, because the planner and updates
+decide it. It does not, for every application path, because no two of them that
+need conflicting row locks can be locking rows at the same time:
+
+- code and token inserts take `FOR SHARE` only, so they never block each other on
+  rows; they hold the pair lock shared;
+- the route takes exclusive row locks and holds the pair lock exclusive, so it
+  runs entirely before or after each of those inserts;
+- a parent deletion takes exclusive row locks and holds the parent row, which
+  every holder of the pair lock has already locked `KEY SHARE`;
+- the provider updates one row by id. Such a writer holds one consent row and then
+  the record, never waits for a second consent row, and takes no pair lock;
+- whoever holds the record never then waits for a consent row: a consent insert
+  holds no other row, an unstamped update and both delete triggers record after
+  all rows of the statement are locked, and an insert of a code or token holds all
+  its rows before it asks for the record.
+
+A transaction takes at most one pair lock; a hash collision only adds
+serialization. Pair-lock waits are made while holding parent `KEY SHARE` only. One
+transaction that took the lock shared and then asked for it exclusive (a code
+insert followed by a consent insert) could deadlock with a second one; no
+application path does that.
+
+This replaces a defect of the previous revision: its code insert locked the rows
+`ORDER BY id` against the route's physical-order `DELETE`, which deadlocked in 20
+of 20 runs on both versions when the two orders differed (probe in "Evidence").
+L8 (the case that holds the row the two orders disagree on), L9 and L11 are red on
+that code (run against the previous SQL on both versions, and M26). L10 stays green
+there: the #656 token check never ordered the rows.
+
+**Not covered (1): bare SQL over several rows of a pair.** A multi-row `UPDATE` or
+`DELETE` on `oauthConsent` that takes no pair lock has no ordering guarantee when
+the pair has duplicate rows:
+
+- against an account or client deletion (which locks the rows by id) it can
+  deadlock. This is older than this migration (#656 locks by id, a bare statement
+  does not); the matrix reproduces it in its duplicated seed and counts it
+  separately (6 cases), while the 20-run probe, with one fixed interleaving, did
+  not hit it;
+- against a code or token insert, a revocation or another such statement it is free
+  of deadlock only as long as both visit the rows in the same order. The matrix
+  observed none. With the code insert forced into id order (R02) the two bare
+  statements deadlock with it, while every application pairing stays green.
+
+The operator rule of D2 removes both: `academy_oauth_lock_pair` takes the parent
+`KEY SHARE` and the exclusive pair lock.
+
+**Not covered (2): account deletion against sign-out, older than this change.**
+A user deletion removes refresh rows (user foreign key) and sessions (whose
+foreign key clears `sessionId` on refresh rows). PostgreSQL fires these cascades in
+the order of the internal trigger **names**, which embed object ids and sort as
+text. While session's trigger sorts first, as created, a concurrent sign-out is
+serialized; if it sorts after the refresh cascade (a later constraint, or ids that
+cross a digit boundary between two migrations), one of the two is a deadlock
+victim. Observed on the #656 schema alone: 0 of 10 in creation order, 10 of 10
+(`40P01` for the sign-out) after re-creating the session foreign key, on both
+versions; the matrix hit it once, on one test server. The fence takes part in
+neither path. The order in any deployed database was not read. Fixing it is not
+part of this change; it deserves its own issue.
+
+A code insert holds the record `FOR SHARE` before its coverage check; every consent
+creation records a change under the same row lock, so no unlocked consent row can
+appear after the staleness check has passed.
 
 ### Soundness
 
@@ -428,6 +594,14 @@ another actor, not visible in S.
   row, advisory lock, fence row), after which the first case applies. The one
   path without such a lock is a bare SQL `DELETE` against a concurrent insert
   (D2).
+- An unstamped update records after its rows are locked and before it commits. A
+  stamped write or code insert of the same rows waits for those row locks, so it
+  runs after the record exists. With duplicate rows, a stamped update of another
+  row of the pair may commit between the two; it is then ordered before the bare
+  statement, which does not remove that other row.
+- A record written by another cluster names a transaction id that means nothing
+  here, and no request that predates a logical restore survives it (the
+  application is stopped, see "Restore"), so treating it as history is exact.
 - A rolled-back change leaves no record.
 - `pg_current_xact_id()` is the top-level id that snapshots list; `xid8` does not
   wrap. The capture and the triggers must run on the same primary.
@@ -442,10 +616,15 @@ All observed on the prototype:
 | stale request, a current consent covers | `redirect_uri` with `error=server_error`, `state`, `iss` |
 | code insert with no stamp (capture failed) | same `server_error` redirect |
 | capture failed on `/oauth2/consent` | 503 `temporarily_unavailable` |
-| account deletion racing the request | empty 500, nothing stored (client deletion answered `server_error` in the same probe) |
+| account deletion racing the request | empty 500 at most hold points, a login or consent-page redirect at others; nothing left |
+| client deletion racing the request | empty 500 for a first-time consent held before its session read, consent read or insert; otherwise consent page, `server_error` or `invalid_client`; nothing left |
 | unstamped consent addition or code (old image, manual SQL) | rejected; empty 500 over HTTP |
 | code with no covering consent and a current record (for example `skipConsent` without consent) | empty 500, as in #656 |
 | refused exchange or refresh | unchanged from #656 |
+
+Every empty 500 of the two deletion rows also occurred on unchanged f528d1f at the
+same hold point (probe run on PG17); the fence turns four of f528d1f's client
+deletion 500s into protocol answers.
 
 A skipped write is returned to the adapter as "no row"; better-auth's Kysely
 adapter (`returningAll().executeTakeFirst()`, `@better-auth/kysely-adapter`
@@ -474,6 +653,15 @@ the database afterwards and the code insert is fenced independently.
 - **better-auth database hooks for consent writes.** The provider's consent writes
   do not pass through them (:267-285).
 - **Trigger raises on a stale write.** Fail-closed but answers an empty 500.
+- **A unique index on (userId, clientId)** would remove multi-row ordering
+  altogether, but needs the migration to delete or refuse existing duplicates (a
+  boot failure or a silent revocation). Not prototyped.
+- **Dropping the `ORDER BY` only.** Removes the observed deadlock, but then relies
+  on two statements visiting rows in the same order, which nothing guarantees.
+- **For a restored database: a mandatory manual reset**, which an operator can
+  forget while the symptom is silent; **or treating an id this cluster has not yet
+  assigned as foreign**, which rests on when plpgsql takes its snapshot after a
+  lock wait. The cluster identifier is deterministic.
 - **Record only removals.** Leaves stale widening and duplicate consent rows from
   parallel first-time submissions to separate rules. Recording every change is one
   rule; its cost is D3.
@@ -490,39 +678,96 @@ the database afterwards and the code insert is fenced independently.
 - Locks, taken up front in application order: `"user"` and `"oauthClient"` in
   SHARE ROW EXCLUSIVE, `"oauthConsent"` in ACCESS EXCLUSIVE, `lock_timeout` 5 s per
   wait. Writes to `"user"` (sign-in) queue while it waits or runs.
-- `down` takes ACCESS EXCLUSIVE on `"user"` and `"oauthConsent"` at once. A first
-  prototype that took a weaker lock and let `DROP TRIGGER` upgrade it deadlocked
-  with account deletion on both versions; the two `down` tests reproduce it.
+- `down` takes ACCESS EXCLUSIVE on `"user"` and `"oauthConsent"` at once. A
+  weaker lock upgraded by `DROP TRIGGER` deadlocks with account deletion (M42).
+- It replaces three #656 functions (`academy_oauth_lock_consent`,
+  `academy_oauth_register_code`, `academy_oauth_consent_deleted`); `down` restores
+  them byte for byte (M2 compares definitions).
 - No zero-row precondition: the backfill is exact.
 - Codes stored before the migration are not re-checked.
+- **Behaviour change of #656:** a consent can no longer be moved to another user or
+  client. #656 R21 asserted that a move revokes the old pair; it is inverted: the
+  move is rejected and the old pair is untouched. No application path moves a
+  consent (the provider's update never sets `userId` or `clientId`, :267-278).
+  Forbidding it removes a write that would need two records in a canonical order
+  and the new pair's lock. The #656 AFTER trigger's pair-move branch becomes
+  unreachable.
+- Flag-off effect: the user, consent, verification and token triggers exist and act
+  with the flag off. Account deletion also removes the learner's records.
+
+### Release gate (not an activation GO)
+
+In addition to #634 "Task 11 release prerequisite", before any separately approved
+release that carries this migration: independent SQL and security review on the
+head SHA; real synthetic sign-in regressions (GitHub, Google, ZITADEL as
+configured); migration up, down, up; lock-timeout and contention evidence; the
+existing suite green without dropped assertions apart from the inversions named in
+tasks.md (R12f, R21); a read-only count of consent rows and of pairs with more than
+one row; `ACADEMY_MCP_AUTH` off; the rollout and rollback plan below. #634 should
+also record, with G1b-B6, that ledger cleanup must never delete
+`academy_oauth_pair_fence` rows. This proposal edits neither entry.
 
 ### Rollout and rollback
 
-- **Activation rule:** `ACADEMY_MCP_AUTH` may be turned on only when every pod
-  runs the new image. With mixed images and the flag on, an old pod's consent
-  additions and codes are rejected (fail-closed), but its revocation lacks the
-  pair lock and the extra record, so a concurrent first-time consent in a new pod
-  can survive it. With the flag off there is no such window.
-- **Application rollback:** redeploy the previous tag. The schema stays. The old
-  image boots on it (node-pg-migrate ignores an applied trailing migration), and
-  55 flag-off sign-in, account, attempt and vote tests of f528d1f passed against
-  the new schema on both versions. With the flag on, the old image can no longer
-  write a consent addition or a code.
-- **Schema rollback** is optional and separate. It must be run **from the new
-  image**: the old image cannot run it ("Definitions of migrations ... have been
-  deleted"). No new-image pod may be serving or restarting, since a new boot
-  applies it again. How to run that one-off job in the cluster was not checked.
-  The previous revision's "redeploy, then run `migrate.mjs down`" does not work.
-- Flag off: no capture query, no hook, no schema field. Account deletion gains one
-  trigger that deletes no rows.
+- **Activation rule:** `ACADEMY_MCP_AUTH` may be `on` only while **every** pod runs
+  an image with this change. With mixed images and the flag on, an old pod's
+  consent additions and codes are rejected (fail-closed), but its revocation lacks
+  the pair lock and the extra record, so a concurrent first-time consent written by
+  a new pod can survive it. With the flag off there is no such window.
+- **Application rollback**, in this order:
+  1. set `ACADEMY_MCP_AUTH` off;
+  2. observe it off on **every** pod (rollout complete, no pod of an earlier
+     configuration serving);
+  3. only then redeploy the previous tag. The schema stays. The flag stays off
+     while any old image serves.
+  The old image boots on the new schema (node-pg-migrate ignores an applied
+  trailing migration), and 55 flag-off sign-in, account, attempt and vote tests of
+  f528d1f passed against it on both versions.
+- **A revert of the code must keep the migration file.** Without it the image still
+  boots, but the next new migration fails at boot ("Not run migration ... is
+  preceding already run migration 1755400000000_oauth-request-fence").
+- **Schema rollback** is optional and separate. It must be run from an image that
+  has the migration: the old image cannot run it ("Definitions of migrations ...
+  have been deleted"). No pod of that image may be serving or restarting, since a
+  boot applies it again. How to run that one-off job in the cluster was not
+  checked.
+
+### Restore
+
+- GitOps documents physical recovery only for `shared-pg`: CloudNativePG
+  `bootstrap.recovery` from the barman archive, with optional point-in-time target
+  (mctl-gitops `docs/runbooks/restore.md`, section 1;
+  `platform-gitops/infra-components/data/cnpg/shared/cluster.yaml`, PostgreSQL
+  17.11). It keeps the system identifier and restores records and the transaction
+  counter together, so records stay consistent. The application must be restarted
+  after it: a request in flight across a rewind holds a snapshot of a lost
+  timeline.
+- No logical restore or logical import of the academy database is documented there;
+  whether one would be used to restore a single database out of the shared cluster
+  was not verified. A logical restore keeps `changed_xid` while the target
+  cluster's counter may be lower. On the previous revision this was reproduced
+  with `pg_dump` between two clusters: every fresh write on a recorded pair was
+  silently skipped, including a new consent for a revoked pair, until the counter
+  caught up. With `changed_cluster`, the same restore into **another** cluster
+  accepts fresh writes (PG16 and PG17).
+- **Limit:** a logical copy into a cluster with the **same** system identifier and a
+  lower counter (for example into an older physical clone of the source) is not
+  detected. Remedy, with the application stopped:
+  `UPDATE academy_oauth_pair_fence SET changed_xid = NULL, changed_by = NULL,
+  changed_cluster = NULL;`. F21 pins both the handled case and this limit.
+- A data-only restore into an already migrated schema is rejected by the triggers
+  (unstamped consent additions, as #656 already rejects tokens without a grant).
 
 ### Cost and contention
 
 - One extra query per authorize, consent, continue, callback and sign-in request,
   with the flag on. Latency was not measured.
-- A code insert waits on an in-flight grant change of the same pair, or a deletion
-  of its user or client. Two code inserts of one pair do not wait on each other
-  (tested). Consent writes of one pair serialize.
+- A code or token insert waits on an in-flight revocation or consent insert of the
+  same pair, or a deletion of its user or client; it queues behind a revocation
+  that is itself waiting. Two code inserts of one pair do not wait on each other
+  (tested). Consent writes of one pair serialize. Each code and token insert takes
+  one more advisory lock, and each check of a non-empty record reads
+  `pg_control_system()`; neither cost was measured.
 - One fence row per (user, client) pair that consented or was revoked; a learner
   can create rows only for existing clients, through a rate-limited route. The
   stamp in a code value grows with the number of concurrent transactions; its size
@@ -534,12 +779,19 @@ the database afterwards and the code insert is fenced independently.
 ## Residual risks
 
 - D1, D2, D3 in requirements.md: owner decisions.
+- Bare multi-row SQL on duplicate rows against a parent deletion (above).
+- The capture adds a database query ahead of better-auth's rate limiter, on a pool
+  with no timeout. It is the same pool and the same unbounded wait every
+  better-auth query has; bounding it is not part of this change.
+- A client deleted and recreated under the same id during a first-time request of a
+  never-recorded pair (operator only).
+- A logical copy into the same system identifier with a lower counter (above).
 - Provider coupling: the stamp relies on the adapter applying plugin schema fields
   to provider writes, and refusal relies on the provider tolerating a skipped
   write. An upgrade that breaks the first rejects all consent writes
   (fail-closed); the tests catch both.
 - A future code-issuing path outside the capture set stores no code.
-- Direct SQL on the fence, ledger or token tables is not guarded.
+- Direct SQL on the record, ledger or token tables is not guarded.
 - The snapshot is meaningful only on the primary that runs the triggers. A
   failover between capture and insert was not analysed or tested; transaction ids
   continue on a promoted replica, but a lost asynchronous tail could break the
@@ -550,65 +802,75 @@ the database afterwards and the code insert is fenced independently.
 All runs used throwaway `postgres:16` (16.16) and `postgres:17` (17.12)
 containers, synthetic users and clients, provider 1.7.29 installed from the
 f528d1f lockfile, Node 22. GitHub endpoints were faked. The prototype is a local
-worktree on f528d1f, not pushed.
+worktree on f528d1f, not pushed. All runs below used the SQL reproduced in this
+document, except the rows that name unchanged code or the previous revision.
 
 | Run | PG16 | PG17 |
 |---|---|---|
-| `test:server` on unchanged f528d1f | 381/381 | 381/381 |
-| `test:server` on the prototype before adapting fixtures | 336 pass, 45 fail | 336 pass, 45 fail |
+| `test:server` on unchanged f528d1f (first investigation) | 381/381 | 381/381 |
 | `test:server` on the prototype with the adaptations of tasks.md | 381/381 | 381/381 |
-| `oauth-fence.test.mjs` on the prototype | 63/63 | 63/63 |
-| its first 60 tests on unchanged f528d1f | 40 fail, 20 pass | 40 fail, 20 pass |
-| `oauth-fence-locks.test.mjs` | 7/7 | 7/7 |
-| its interleaving matrix | 1302 cases, 802 waited, 0 deadlocks, 0 violations, 6 D2 | same |
-| stress, 120 s, 24 workers: effective writes / recorded changes | 20247 / 22697 | 19641 / 23211 |
-| stress: deadlocks, stale writes, duplicate pairs, orphans | 0, 0, 0, 0 | 0, 0, 0, 0 |
+| `oauth-fence.test.mjs` | 67/67 | 67/67 |
+| the same file on unchanged f528d1f | 47 fail, 20 pass | 47 fail, 20 pass |
+| `oauth-fence-off.test.mjs` | 1/1 | 1/1 |
+| `oauth-fence-locks.test.mjs` | 13/13 | 13/13 |
+| its matrix: counted cases / violations / D2 / bare bulk vs deletion | 2464 / 0 / 12 / 6 | 2464 / 0 / 12 / 6 |
+| its duplicate-row and pair-lock tests against the previous revision's SQL | 3 of 6 fail | 3 of 6 fail |
 | `oauth-fence-migration.test.mjs` | 9/9 | 9/9 |
-| f528d1f flag-off tests against the new schema | 55/55 | 55/55 |
-| non-superuser database owner: fence behaviour, fence migration, #656 lock tests | 63/63, 9/9, 6/6 | 63/63, 9/9, 6/6 |
+| stress, 120 s, 24 workers: effective writes / recorded changes | 25837 / 30553 | 35516 / 41895 |
+| stress: deadlocks, stale writes, duplicate pairs, orphans | 0, 0, 0, 0 | 0, 0, 0, 0 |
+| f528d1f flag-off sign-in, account, attempt and vote tests on the new schema | 55/55 | 55/55 |
+| non-superuser database owner: fence, flag-off, migration, #656 locks, connections, #656 held | 67/67, 1/1, 9/9, 6/6, 18/18, 13/13 | same |
+| duplicate rows, code insert vs revocation, 20 runs with the disagreeing row held: #656 / previous revision / this one | 0 / 20 / 0 deadlocks | 0 / 20 / 0 |
+| logical restore into another cluster, fresh writes on recorded pairs: previous revision / this one | all skipped / all written | all skipped / all written |
+| first-time double submission, 30 runs | 30 x one code + one `server_error` | same |
+| re-approval double submission, 30 runs | 30 x two codes | same |
+| a later migration without this file / with it kept | boot fails / applies | same |
 
-The stress script run against a copy with the consent staleness check removed
-(PG17, 30 s) exited non-zero with 1411 stale writes, 80 deadlocks and duplicate
-consent rows, so the detector can fail. The matrix, stress, suite and mutation
-results are for the final prototype SQL, reproduced in this document; the
-unchanged-code and first-60 behaviour runs use f528d1f. The run of f528d1f
-against the new schema, the double-submission probe and the deletion probe
-predate the last SQL change (removal of an unreachable own-change exemption from
-the consent trigger) and were not repeated.
+The stress script against a copy without the consent staleness check (PG17, 30 s)
+exited non-zero with 10885 stale writes and duplicate consent rows, so the detector
+can fail. The mutation table is in tasks.md.
 
 The 20 behaviour tests that pass on f528d1f are cases the #656 fence already
-covers, or preserved behaviour. The matrix and the stress script do not run on
-f528d1f (they use the new objects); their ability to fail is shown by the
-mutations in tasks.md. The stress "stale write" check compares commit timestamps
-of every effective write with every recorded change it could not see. In the
-stress runs, every P0001 answer to an authorize or consent operation had a
-deleted user or client (diagnostic run on PG17).
+covers, or preserved behaviour (listed in tasks.md). The matrix and the stress
+script do not run on f528d1f (they use the new objects); their ability to fail is
+shown by the mutations. The stress "stale write" check compares commit timestamps
+of every effective write with every recorded change it could not see. Its P0001
+answers to consent and authorize operations all had a deleted user or client.
 
-Probes: the transaction probe (PG17) for the REPEATABLE READ alternative; 30
-parallel double submissions (PG17); answers during account and client deletion
-(PG17). `eslint` is clean on the prototype; the type check passes for server code
-and reports 10 errors in the new prototype test files, to be fixed in the
-implementation.
+Also probed: answers during account and client deletion on this prototype (both
+versions) and on f528d1f (PG17); on f528d1f 29 of 30 first-time double
+submissions left two consent rows (PG17); the REPEATABLE READ alternative (PG17,
+first investigation). `npm run lint`, `format:check` and `typecheck` (including
+`check-shared-types`) are clean on the prototype.
+
+Several runs failed under host load or when two full suites ran side by side
+(spawn timeouts in `db-hard-fail`, a container-name clash in `readyz-live`, an
+access-token TTL assertion, one #656 hold that was not reached, and one forced
+database drop refused to the non-superuser owner). Each passed when run alone; the
+suite rows above are those runs. One earlier suite run also failed on #656 R21,
+which is the intended inversion and was adapted.
 
 ### Not verified
 
-- Any deployed environment, production flags, row counts or runtime
+- Any deployed environment, production flags, row counts, trigger ids or runtime
   configuration. Not accessed.
 - A ZITADEL callback with an OAuth query (GitHub only); a Google callback.
 - The consent UI: none exists at f528d1f.
-- Latency cost of the capture, and behaviour under pool exhaustion.
+- Latency of the capture, of the extra advisory lock and of `pg_control_system()`,
+  and behaviour under pool exhaustion. CI duration of the matrix.
 - Failover, replicas, or a connection pooler in front of PostgreSQL.
+- CloudNativePG recovery itself; only `pg_dump` between two local clusters was
+  run. Whether a logical restore of this database would ever be used.
+- Whether the CNPG role may execute `pg_control_system()` if a managed setup
+  revoked the default grant.
 - How to run `down` from a new image as a one-off job.
-- Interleavings of three or more operations beyond the random stress run.
-- PostgreSQL minor versions other than the two above (the first investigation
-  recorded 17.11 for the shared cluster).
-- The full suite ran as a database superuser; only the files named above also ran
-  as a non-superuser owner. The CNPG role setup was not reproduced.
+- Interleavings of three or more operations beyond the stress run, which does not
+  create duplicate rows.
+- Refusal of a signed query after its `exp` (read in the provider, not run).
+- PostgreSQL minor versions other than the two above (GitOps pins 17.11 for the
+  shared cluster).
 - Sign-in with a failing capture: GitHub only.
-- Guards with no mutation run of their own: the capture point being at request
-  entry, `needsFence` for `/oauth2/authorize`, `/oauth2/consent` and
-  `/sign-in/*`, `stampCodeValue`, the clearing of `academyFence`, and the
-  `referenceId`, resources and claims comparisons.
+- Guards without a mutation of their own: see tasks.md.
 
 ## Review
 

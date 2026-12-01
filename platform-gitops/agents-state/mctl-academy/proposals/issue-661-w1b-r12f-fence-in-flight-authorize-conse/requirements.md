@@ -40,12 +40,14 @@ accepted the narrow-then-widen case. It was never prototyped. It is replaced.
   request, before better-auth handles it. Not the moment a page was rendered or a
   browser sent bytes.
 - **Grant change** of a (user, client) pair: a consent row inserted, deleted, or
-  updated so that its pair, `referenceId`, scopes, resources or requested claims
-  differ; or a revocation through the connections route, even one that finds no
+  updated so that its `referenceId`, scopes, resources or requested claims
+  differ (a consent can never change its pair); or a revocation through the connections route, even one that finds no
   consent row. A re-approval that changes none of these is not a grant change.
 - **Stale** write: a consent write or authorization code insert made by a request
   for whose pair another request, or any unfenced actor, committed a grant change
-  that the request's start snapshot does not see.
+  that the request's start snapshot does not see. A change recorded by another
+  database cluster (carried over by a logical restore) is history, never a reason
+  to call a write stale.
 
 ## User stories
 
@@ -92,14 +94,18 @@ accepted the narrow-then-widen case. It was never prototyped. It is replaced.
 - WHEN better-auth creates an authorization code row (identifier
   `^[A-Za-z0-9_-]{43}$`, value starting `{"type":"authorization_code",`) THE
   SYSTEM SHALL append the stamp as the last member `academy_fence`, leaving every
-  earlier byte unchanged. Other `verification` rows are stored as before.
+  earlier byte unchanged.
+- WHEN better-auth writes any other `verification` row THE SYSTEM SHALL store its
+  identifier and value exactly as better-auth passed them.
 
 ### Database fence
 
 - WHEN a grant change commits THE SYSTEM SHALL record, in the same transaction,
-  the changing transaction id and the changing request's nonce (NULL for a
-  deletion, a revocation or an unfenced writer) in the pair's row of
-  `academy_oauth_pair_fence`.
+  the changing transaction id, the identifier of the database cluster and the
+  changing request's nonce (NULL for a deletion, a revocation or an unfenced
+  writer) in the pair's row of `academy_oauth_pair_fence`.
+- IF the recorded cluster identifier differs from the current cluster's THEN THE
+  SYSTEM SHALL treat the record as seen.
 - IF a stamped consent insert or update is stale THEN THE SYSTEM SHALL skip it: no
   row is inserted or changed.
 - IF a stamped authorization code insert is stale THEN THE SYSTEM SHALL store no
@@ -108,9 +114,14 @@ accepted the narrow-then-widen case. It was never prototyped. It is replaced.
   store no code that the write would have justified.
 - WHEN a request's own consent write narrows or creates the consent THE SYSTEM
   SHALL issue that request's code, provided no other change intervened.
-- IF an `oauthConsent` insert, or an update that adds access or moves the row to
-  another pair, carries no stamp THEN THE SYSTEM SHALL reject it. An unstamped
-  deletion or pure removal of access is written and recorded as a grant change.
+- IF an `oauthConsent` update changes `userId` or `clientId` THEN THE SYSTEM
+  SHALL reject it, stamped or not. This replaces #656 R21 ("a move revokes the old
+  pair") with "a move is impossible".
+- IF an `oauthConsent` insert, or an update that is not a pure removal of access,
+  carries no stamp THEN THE SYSTEM SHALL reject it. A pure removal keeps
+  `referenceId` and leaves scopes, resources and claims as arrays (or NULL for the
+  last two) that are subsets of the old ones. An unstamped deletion or pure removal
+  is written and recorded as a grant change.
 - IF a code row carries no stamp or an unreadable one THEN THE SYSTEM SHALL reject
   it, without echoing the value.
 
@@ -134,11 +145,22 @@ accepted the narrow-then-widen case. It was never prototyped. It is replaced.
   access tokens deleted with their session; per-user and per-client isolation;
   the blocked paths in `MCP_AUTH_INVARIANTS`.
 - THE SYSTEM SHALL keep the lock order user, client, **pair advisory lock**,
-  consent, **pair fence**, ledger, refresh rows, access rows, code row.
-- WHEN any pair of code insert, consent insert, consent update, revocation,
+  consent, **pair record**, ledger, refresh rows, access rows, code row, on every
+  path except the foreign-key cascades of a parent deletion (design.md).
+- THE SYSTEM SHALL take the pair lock, shared for code and token inserts and
+  exclusive for a revocation and a consent insert, before locking consent rows, so
+  that the order in which a statement visits several rows of one pair does not
+  matter.
+- WHEN any two of code insert, consent insert, consent update, revocation,
   consent deletion, account deletion, client deletion, sign-out, token insert,
-  refresh-family delete and code-replay delete run concurrently THE SYSTEM SHALL
-  produce no deadlock and no failed revocation, deletion or sign-out.
+  refresh-family delete and code-replay delete run concurrently, including for a
+  pair with duplicate consent rows, THE SYSTEM SHALL produce no deadlock and no
+  failed revocation, deletion or sign-out. Two exceptions (design.md, "Not
+  covered"): a bare multi-row statement on `oauthConsent` without the pair lock,
+  on a pair with duplicate rows, has no ordering guarantee (observed deadlock only
+  against a parent deletion, which is older than this change; D2 operator rule);
+  and account deletion against sign-out, older than this change, where the
+  database's internal foreign-key triggers fire in an unfavourable order.
 - WHEN two authorizations of an already consented pair run concurrently, with no
   grant change between them, THE SYSTEM SHALL issue both.
 - WHEN an account is deleted THE SYSTEM SHALL delete its fence rows.
@@ -153,15 +175,33 @@ accepted the narrow-then-widen case. It was never prototyped. It is replaced.
   does not deadlock with account deletion or an application transaction on
   `user`.
 
+### Rollback, restore and release
+
+- WHEN the application is rolled back THE OPERATOR SHALL first set
+  `ACADEMY_MCP_AUTH` off, then observe it off on every pod, and only then deploy an
+  earlier image. The flag stays off while any earlier image serves.
+- THE migration file SHALL stay in every later image, including one that reverts
+  the code.
+- WHEN the database is restored THE OPERATOR SHALL restart the application; after a
+  logical copy into a cluster with the same system identifier and a lower
+  transaction counter, SHALL also clear the records with the application stopped
+  (design.md, "Restore").
+- BEFORE a separately approved release carrying the migration, THE release gate of
+  design.md SHALL be satisfied. The user, consent, verification and token triggers
+  act with the flag off.
+
 ## Relation to #634 G1b-B5 and #656 / gitops#3120
 
 - #634 G1b-B5 requires, before any deployed grant, "a tested consent-generation
   fence or ... a separate explicit owner risk decision based on demonstrated
   behavior and updated UX/threat model", with no assumed 600 s bound, and states
   that generic task 11 approval does not decide it. This proposal takes the first
-  branch and relies on no time bound. **B5 stays open** until an implementation is
-  merged with the tests of tasks.md green on its head; approving this proposal
-  does not close it.
+  branch and relies on no time bound. It does not cover D1 or D2: D1 is a remainder
+  of P1 R1, and the review of 2026-11-30 (comment 7292029560) forbids accepting a
+  residual silently. **B5 stays open** until (a) an implementation is merged with
+  the tests of tasks.md green on its head, **and** (b) the owner's answers to D1 and
+  D2 are recorded on #661 and referenced from #634. Green tests alone do not close
+  it, and approving this proposal does not close it.
 - B5's description ("a pre-revoke authorize/consent request able to create a code
   after a new covering consent") understates the demonstrated behaviour: no new
   consent is needed on the create branch. The owner may want the B5 text updated;
@@ -175,36 +215,52 @@ accepted the narrow-then-widen case. It was never prototyped. It is replaced.
   makes that true. The residual text also says the stale code "grants nothing
   that a fresh authorization under the new consent would not". That does not hold
   for the consent-restoring and re-widening cases above.
-- B1, B2, B3, B4 and B6 are unchanged. B6 (ledger cleanup) must not delete
-  `academy_oauth_pair_fence` rows.
+- B1, B2, B3, B4 and B6 are unchanged. B6 (ledger cleanup) must never delete
+  `academy_oauth_pair_fence` rows; #634 should record that constraint on B6, and a
+  release prerequisite for this migration like its "Task 11 release prerequisite".
+  This proposal edits neither.
 
 ## Owner decision items (approval of this proposal does NOT cover them)
 
-Each needs an explicit answer, recorded separately, before any real client is
-connected.
+Each needs an explicit answer, recorded separately. B5 cannot close without the
+answers to D1 and D2, and no real client is connected before all three.
+**D1 is best answered together with the approval of this proposal:** a "no" changes
+the design (a generation would have to be bound into the signed consent query), so
+an implementation approved first could be the wrong one.
 
 - **D1. A consent page rendered before a revocation and submitted after it is a
-  new grant.** Reproduced on the prototype (tests F16, F17): the submission starts
-  after the revocation, so it is fresh by definition. A captured signed query can
-  likewise be submitted again after a later narrowing. Both need the learner's own
-  signed-in session on Academy's origin. A client cannot do it alone. Closing it
-  requires binding a generation into the signed consent query; no way to do that
-  without changing provider behaviour was prototyped. Recommended: accept, and
-  state it in the consent UI task.
+  new grant, and so is every further submission of the same signed query.**
+  Reproduced on the prototype (tests F16, F17): the submission starts after the
+  revocation, so it is fresh by definition. One signed query can be submitted
+  repeatedly, also after later narrowings and revocations, until its `exp`, 600 s
+  after it was signed (provider `signParams`, `codeExpiresIn ?? 600`; expiry is
+  checked by `verifyOAuthQueryParams`). F17 submits it after a narrowing and after
+  two further revocations; the refusal after `exp` was read in the provider, not
+  tested. All of it needs the learner's own signed-in session on Academy's origin;
+  a client cannot do it alone. Closing it requires binding a generation into the
+  signed consent query; no way to do that without changing provider behaviour was
+  prototyped. Recommended: accept, and state it in the consent UI task.
 - **D2. A bare SQL `DELETE` on `oauthConsent` is not fenced against a consent row
-  being inserted at the same moment** (6 cases per version in the interleaving
-  matrix). The deleted row's grants are still revoked; the concurrently inserted
-  row survives. No application path does this: the connections route takes the
-  pair lock first, account and client deletion are serialized on the parent row,
-  and the provider's delete endpoint is blocked. Recommended: accept as an
-  operator rule (revoke through `academy_oauth_lock_pair`, delete,
-  `academy_oauth_fence_bump`).
-- **D3. Changed learner-visible behaviour.** Submitting the consent form twice in
-  parallel yields one code and one `error=server_error` redirect (30 of 30 runs on
-  PostgreSQL 17).
-  An authorize that overlaps a grant change of the same pair is refused although
-  its scopes may be covered. The consent UI does not exist at `f528d1f`; its task
-  must block double submission and handle both answers. Recommended: accept.
+  being inserted at the same moment** (12 cases per version in the interleaving
+  matrix, across the unconsented, granted and duplicated seeds). The deleted rows'
+  grants are revoked; the concurrently inserted row **survives, so the learner's
+  next authorize issues a code with no consent page**. No application path does
+  this: the connections route takes the pair lock first, account and client
+  deletion are serialized on the parent row, and the provider's delete endpoint is
+  blocked. Recommended: accept with an operator rule for any manual write to a
+  pair's consent, run as the database owner (the functions are revoked from
+  `public`) in **one transaction** (the lock is released at its end):
+  `BEGIN; SELECT academy_oauth_lock_pair(u, c); DELETE ...;
+  SELECT academy_oauth_revoke_pair(u, c); SELECT academy_oauth_fence_bump(u, c);
+  COMMIT;`. Run statement by statement in autocommit it protects nothing.
+- **D3. Changed learner-visible behaviour.** Submitting a **first-time** consent
+  form twice in parallel yields one code and one `error=server_error` redirect
+  (30 of 30 runs on PostgreSQL 16 and on 17; f528d1f answered two codes and left
+  two consent rows in 29 of 30 on 17). Re-approving an **existing** consent twice
+  in parallel still yields two codes (30 of 30 on both). An authorize that overlaps
+  a grant change of the same pair is refused although its scopes may be covered.
+  The consent UI does not exist at `f528d1f`; its task must block double submission
+  and handle both answers. Recommended: accept.
 
 ## Out of scope
 
@@ -226,6 +282,9 @@ connected.
   in the service's GitOps values at the time of the first investigation; runtime
   environment was not read. The rollout rule in design.md requires it to be off
   while images are mixed.
+- The older account-deletion / sign-out deadlock found here should get its own
+  issue; whether any deployed database has the unfavourable trigger order was not
+  read.
 - Whether `/sign-in/*` is needed in the capture set. No enabled endpoint under it
   was found that issues a code without a redirect. It is kept for fail-closed
   coverage at one extra query per sign-in POST.
