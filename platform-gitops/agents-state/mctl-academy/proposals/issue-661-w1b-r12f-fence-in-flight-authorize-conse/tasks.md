@@ -39,7 +39,9 @@ release, tag or production change is part of these tasks.
   below.
 - [ ] 7. Docs (depends on 1-4): a short note next to the #656 revocation notes
   covering the definitions, D1-D3, the activation rule, the rollback order (flag off
-  on every pod first; keep the migration file) and the restore remedy;
+  on every pod first; keep the migration file), the restore remedy, the
+  major-upgrade rule (application stopped, or flag off with no request in flight)
+  and the row-lock race, with revocation's exposure to it;
   check `PRIVACY.md` for the new table. Record for the consent UI task that it
   must block double submission and handle both the consent-page redirect and
   `error=server_error`.
@@ -52,7 +54,9 @@ release, tag or production change is part of these tasks.
   reported on #661, with the request that #634 record it and the B6 constraint
   (never delete `academy_oauth_pair_fence` rows). The gate includes the
   `pg_control_system()` privilege check, the major-upgrade rule and the
-  report of the PostgreSQL row-lock race ("Not covered (3)"). B5 additionally needs the owner's
+  report of the PostgreSQL row-lock race ("Not covered (3)"), stating that this
+  change newly exposes revocation and the D2 operator rule to it. B5 additionally
+  needs the owner's
   recorded answers to D1 and D2.
   — DoD: each item of the gate has linked evidence; nothing is released by this
   task.
@@ -119,7 +123,9 @@ Google and ZITADEL sign-in with the capture failing; unit tests of
 
 L1, the pairwise matrix, so that it can be built without the prototype:
 
-- **Seeds** (3): `granted` (one consent, one code, one refresh and one access row);
+- **Seeds** (3): `granted` (one consent, one code, one refresh and one access row;
+  the access row has no `refreshId`, because the seed inserts both with the plain
+  token insert operation, so a refresh deletion cascades to no access row);
   `unconsented` (nothing for the pair); `duplicated` (as granted, but two consent
   rows of the pair, the first stored with the id that sorts last).
 - **Operations**, each as its application or operator statements: code insert
@@ -170,6 +176,12 @@ L1, the pairwise matrix, so that it can be built without the prototype:
   15 known cases on both versions; 30 violations with the classification removed
   (16). In the creation order the count is 0.
 
+  One further case is unverified. The refresh-family and code-replay deletes are
+  in the matrix, but with the unlinked seed they cascade to no access row, so a
+  delete that does cascade was never run against a sign-out, and the
+  classification does not excuse it. If the implementation links the seed, expect
+  such a pair in the same class and extend the list only on that evidence.
+
 Other tests:
 
 - L2: a rolled-back revocation leaves the record unchanged and a waiting code
@@ -193,12 +205,14 @@ Other tests:
 A stress script (random mix on three users and three clients, with
 `track_commit_timestamp`, checking that no effective write follows an invisible
 committed change) is review evidence, not a CI test. It asserts no stale write,
-duplicate or orphan, and exits non-zero on any deadlock. On PostgreSQL 16 a rare
-deadlock between a code or token insert and an account or client deletion is the
-race of design.md ("Not covered (3)"), to be reported with both statements from the
-server log; any other deadlock on this schema is a finding. The L tests assert no
-deadlock for their two-transaction cases, which that race cannot reach: it needs a
-third concurrent locker of the parent row.
+duplicate or orphan, and exits non-zero on any deadlock. On PostgreSQL 16 or 17 a
+rare deadlock of an account or client deletion with a code insert, a token insert
+or a revocation is the race of design.md ("Not covered (3)"; the application mix
+hit it on 16 only, the mechanism was reproduced on 16.16 and 17.12), to be
+reported with both statements from the server log; any other deadlock on this
+schema is a finding. The L tests assert no deadlock for their two-transaction
+cases, which that race cannot reach: it needs a third concurrent locker of the
+parent row.
 
 ### `tests/oauth-fence-migration.test.mjs`
 

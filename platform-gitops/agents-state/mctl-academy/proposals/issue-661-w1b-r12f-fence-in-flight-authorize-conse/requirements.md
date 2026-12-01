@@ -120,6 +120,11 @@ accepted the narrow-then-widen case. It was never prototyped. It is replaced.
 - IF an `oauthConsent` update changes `userId` or `clientId` THEN THE SYSTEM
   SHALL reject it, stamped or not, setting `userId` to NULL included. This
   replaces #656 R21 ("a move revokes the old pair") with "a move is impossible".
+- A stamped consent write SHALL touch one row per pair in a transaction, as the
+  provider's update by id does. After the first changed row the pair's record names
+  this transaction, which the request's snapshot cannot see, so a further stamped
+  write of the pair in the same transaction, such as the second duplicate row of a
+  multi-row `UPDATE`, is skipped without an error and keeps its old scopes.
 - IF an `oauthConsent` insert, or an update that is not a pure removal of access,
   carries no stamp THEN THE SYSTEM SHALL reject it. A pure removal keeps
   `referenceId` and leaves scopes, resources and claims as arrays (or NULL for the
@@ -143,7 +148,8 @@ accepted the narrow-then-widen case. It was never prototyped. It is replaced.
 
 - THE SYSTEM SHALL keep: the #656 ledger fence on exchange and refresh;
   revocation in one transaction; idempotent
-  `DELETE /api/account/connections/:clientId` (204 in every case);
+  `DELETE /api/account/connections/:clientId` (204 in every case, except that the
+  race of exception 3 below can make it answer 500 if its single retry fails too);
   `offline_access` refresh tokens surviving ordinary sign-out; session-bound
   access tokens deleted with their session; per-user and per-client isolation;
   the blocked paths in `MCP_AUTH_INVARIANTS`.
@@ -168,10 +174,16 @@ accepted the narrow-then-widen case. It was never prototyped. It is replaced.
      deletion, a client deletion, or anything that deletes a pair's refresh rows
      and then its access rows (revocation, consent deletion, narrowing). Either
      side can be the victim;
-  3. older than this change, a PostgreSQL row-lock race can grant the parent
-     `KEY SHARE` while a deletion holds the parent `FOR UPDATE`; a code or token
-     insert and an account or client deletion can then deadlock, and either can be
-     the victim. Rare (stress runs only) and also present on the #656 schema.
+  3. a PostgreSQL row-lock race, a defect older than this change, can grant the
+     parent `KEY SHARE` while a deletion holds the parent `FOR UPDATE`. A
+     transaction that then waits for a consent row the deletion locked deadlocks
+     with the account or client deletion, and either side can be the victim:
+     - a code insert (observed under stress, also on the #656 schema) or a token
+       insert (by reading the code);
+     - **exposure added by this change**, because the pair lock takes that `KEY
+       SHARE`: a route revocation of a pair with a consent row (reproduced by the
+       independent review against account deletion, the deletion the victim), and
+       a manual write under the D2 operator rule.
 - WHEN two authorizations of an already consented pair run concurrently, with no
   grant change between them, THE SYSTEM SHALL issue both.
 - WHEN an account is deleted THE SYSTEM SHALL delete its fence rows.
@@ -200,9 +212,11 @@ accepted the narrow-then-widen case. It was never prototyped. It is replaced.
 - WHILE the database cluster undergoes a major version upgrade THE OPERATOR SHALL
   keep the application stopped, or `ACADEMY_MCP_AUTH` off on every pod with no
   earlier request still in flight.
-- BEFORE such a release THE OPERATOR SHALL confirm that the application role has
-  `EXECUTE` on `pg_control_system()`; without it revocation and account deletion
-  fail, with the flag off too.
+- BEFORE a separately approved release carrying the migration THE OPERATOR SHALL
+  confirm that the application role has `EXECUTE` on `pg_control_system()`. Without
+  it a revocation fails, and so does the deletion of an account or client that has
+  a consent row, the account case with the flag off too (the revocation route is
+  mounted only with the flag on).
 - BEFORE a separately approved release carrying the migration, THE release gate of
   design.md SHALL be satisfied. The user, consent, verification and token triggers
   act with the flag off.
@@ -253,7 +267,9 @@ accepted the narrow-then-widen case. It was never prototyped. It is replaced.
     `academy_oauth_lock_consent`), so they wait behind a revocation or a consent
     insert of the pair, and a code insert also needs the pair's record;
   - a consent deletion records a change, so every path that deletes a consent
-    needs `EXECUTE` on `pg_control_system()`.
+    needs `EXECUTE` on `pg_control_system()`;
+  - a route revocation now takes `KEY SHARE` on the user and client rows (#656 took
+    no parent row lock), which exposes it to the race of exception 3.
 - B1, B2, B3, B4 and B6 are unchanged. B6 (ledger cleanup) must never delete
   `academy_oauth_pair_fence` rows; #634 should record that constraint on B6, and a
   release prerequisite for this migration like its "Task 11 release prerequisite".
@@ -285,14 +301,18 @@ an implementation approved first could be the wrong one.
   grants are revoked; the concurrently inserted row **survives, so the learner's
   next authorize issues a code with no consent page**. No application path does
   this: the connections route takes the pair lock first, account and client
-  deletion are serialized on the parent row (apart from the race of design.md, "Not
-  covered (3)", which ends in a deadlock), and the provider's delete endpoint is
+  deletion are serialized on the parent row (under the race of design.md, "Not
+  covered (3)", a consent insert can be admitted while a deletion holds the parent:
+  it commits and the deletion's cascade removes the row), and the provider's delete
+  endpoint is
   blocked. Recommended: accept with an operator rule for any manual write to a
   pair's consent, run as the database owner (the functions are revoked from
   `public`) in **one transaction** (the lock is released at its end):
   `BEGIN; SELECT academy_oauth_lock_pair(u, c); DELETE ...;
   SELECT academy_oauth_revoke_pair(u, c); SELECT academy_oauth_fence_bump(u, c);
-  COMMIT;`. Run statement by statement in autocommit it protects nothing.
+  COMMIT;`. Run statement by statement in autocommit it protects nothing. The lock
+  takes the parent `KEY SHARE`, so under that race it or a concurrent account or
+  client deletion can fail with `40P01` and has to be repeated.
 - **D3. Changed learner-visible behaviour.** Submitting a **first-time** consent
   form twice in parallel yields one code and one `error=server_error` redirect
   (30 of 30 runs on PostgreSQL 16 and on 17; f528d1f answered two codes and left
