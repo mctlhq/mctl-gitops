@@ -1,22 +1,22 @@
 # Tasks: issue-1164-test-abandon-during-a-final-read-backoff
 
-- [ ] 1. Establish the mechanism. Temporarily add a real-time `await asyncio.sleep(2)` in `later()` (in `test_abandon_during_a_final_read_backoff_wakes_at_once`, `tests/test_merge_watch_final_read.py`) between `env.sleep(30 s)` and `handle.signal`, and dump `run.events` (event type, event time, activity id, timer duration). Also loop the unmodified test with the same dump on a loaded machine until one natural failure is captured, if feasible. — DoD: the PR description contains the failing history, and the order of read-1 failure, `WORKFLOW_TASK_TIMED_OUT` (if any), backoff `TIMER_STARTED`, server-time advance, `WORKFLOW_EXECUTION_SIGNALED`, `TIMER_FIRED` and the second `get_pr_state` `ACTIVITY_TASK_SCHEDULED` is stated. The 150 s spacing is decomposed, and the hypothesis in design.md is marked confirmed or refuted.
-- [ ] 2. (depends on 1) Answer the production question in the PR. Can a real abandon during the backoff lead to one more read? Use the history and the SDK activation ordering (`temporalio/worker/_workflow_instance.py` `activate`: signals applied before resolutions). Cover the same-activation signal + `TimerFired` case explicitly. — DoD: a written answer with history references. If the answer is "yes, before `TimerFired`", switch to task 6 instead of task 3.
-- [ ] 3. (depends on 1, hypothesis confirmed) Add an optional `driver` parameter to `_resume_run`. It is started as a task once the handle exists and is awaited or cancelled in a `finally` so its errors surface. Add `_abandon_inside_backoff`: with `skip_off=True`, step `env.sleep(1 min)` until `len(post) == 1`, then poll `fetch_history()` (bounded, 400 x 0.05 s, raising `AssertionError` with the event names) until the backoff `TIMER_STARTED` (`FINAL_READ_BACKOFF`) follows the read-1 failure, then `env.sleep(30 s)`, then signal `abandon`, then keep stepping time until the run completes. — DoD: no unawaited detached task remains in the D9 test; `anyio.fail_after(60)` unchanged.
-- [ ] 4. (depends on 3) Rewrite `test_abandon_during_a_final_read_backoff_wakes_at_once` to use `_abandon_inside_backoff`. Keep all four existing assertions verbatim. Add history assertions: abandon signal before any `TIMER_FIRED` for the backoff timer, and exactly one `get_pr_state` scheduled at or after the deadline. — DoD: the test passes, and the diff shows no removed or loosened assertion.
-- [ ] 5. (depends on 3) Add `test_abandon_in_the_backoff_survives_a_slow_signal`, the D9 scenario with a 2 s real-time delay injected before the signal inside the helper, asserting the D9 contract. — DoD: it fails every run with the old detached-task helper, passes with `_abandon_inside_backoff`, and fails again when the helper is reverted. All three runs are recorded in the PR.
-- [ ] 6. (only if task 2 shows a workflow defect) In `orchestrator/temporal/workflows/dev_loop.py` `_final_pr_read`, re-check `self._abandoned` after the backoff wait and before `execute_activity`, gated by `workflow.patched("final-read-abandon-recheck")`. Add a replay test over a history committed before the change. — DoD: the replay test passes on old and new histories, and the reproduction fails before and passes after.
-- [ ] 7. Audit the other tests that signal or cancel from a detached task or an activity callback (`tests/test_merge_watch_final_read.py:504` D13 canceller, the `on_read`/`on_poll` signal tests, `tests/test_merge_watch_worker_gap.py:251`, `tests/test_execution_request_resume.py` `env.sleep` sites, `tests/test_action_approval_wait.py:874`). — DoD: the PR lists each with a verdict and the reason, and any affected test is fixed the same way.
-- [ ] 8. (depends on 4) Run the D9 backoff test at least 200 times through a temporary, uncommitted parametrised wrapper. — DoD: the PR includes the pass count plus OS, CPU count, load average, Python and `temporalio` versions, and commit; zero failures.
+- [ ] 1. Add `_abandon_inside_backoff`, the gate class and the history-assertion helper as in design.md. — DoD: no unawaited detached task; `anyio.fail_after(60)` unchanged; no time advance after the signal.
+- [ ] 2. (depends on 1) Rewrite `test_abandon_during_a_final_read_backoff_wakes_at_once` to use the helper without a gate. Keep the four existing assertions verbatim and add the history assertions. — DoD: passes; the diff removes or loosens no assertion.
+- [ ] 3. (depends on 1) Add `test_abandon_in_the_backoff_survives_a_slow_signal` with the gate, asserting the four D9 assertions and the history assertions. — DoD: passes. Locally, with the helper temporarily replaced by the old shape, it fails with `len(run.post) == 2`; restore it.
+- [ ] 4. (depends on 2, 3) Locally replace the `wait_condition` block in `_wait_unless_abandoned` by `await workflow.sleep(duration); return self._abandoned`; both tests must fail on the history assertions; restore the file. — DoD: the committed diff touches only `tests/test_merge_watch_final_read.py`.
+- [ ] 5. Check the other sites listed in design.md "Audit"; fix any that signals from a detached task while time auto-skips. — DoD: no change needed unless one is found.
 
 ## Tests
 
-- [ ] T1. `test_abandon_in_the_backoff_survives_a_slow_signal`: deterministic. Fails with the old helper, passes with the new one, fails again on revert.
-- [ ] T2. `test_abandon_during_a_final_read_backoff_wakes_at_once`: unchanged assertions plus the history-order assertions, passing.
-- [ ] T3. The full `tests/test_merge_watch_final_read.py` module and the `PR validation` `tests` job pass.
-- [ ] T4. Only if task 6 applies: a replay test over a pre-change history for the `final-read-abandon-recheck` patch.
-- [ ] T5. 200-run repeated record attached to the PR (supplementary evidence).
+- [ ] T1. `tests/test_merge_watch_final_read.py` passes.
+
+## Evidence (PR reviewer or operator, not the implementer)
+
+- [ ] O1. Diff check: no timeout, retry, skip, xfail or assertion weakened; no file outside the test module.
+- [ ] O2. Revert run (red, `2 == 1`) and mutation run (red) recorded in a PR comment.
+- [ ] O3. At least 200 runs of the D9 test, environment stated, no failure.
+- [ ] O4. `PR validation` `tests` job passes; note its duration.
 
 ## Rollback
 
-The expected change touches only `tests/test_merge_watch_final_read.py`; revert the PR. If task 6 was needed, the workflow change is patch-gated. Revert the code but keep the `workflow.patched` marker handling (or use `workflow.deprecate_patch`) so histories recorded with the patch still replay. Roll the worker out through the normal `mctl-agents-worker` deployment.
+The change touches only `tests/test_merge_watch_final_read.py`; revert the PR.
