@@ -49,8 +49,8 @@ V1 `TestSpans_DeniedTool` (package `internal/pa`, file `spans_test.go`):
 - WHEN a tool call is refused by the store at admission because the stored tool-call count was raised to the cap
   after the claim THE SYSTEM SHALL record exactly one `pa.tool.dispatch` with result `denied`, status Error, no
   `pa.mcp.call`, no downstream call, and a worker span with result `denied`.
-- IF the model requests a tool outside the job's signed tool set THEN THE SYSTEM SHALL refuse it before the store
-  and record no `pa.tool.dispatch` span.
+- IF the server receives a tool call, under a claimed job's token, for a tool outside the job's signed tool set
+  THEN THE SYSTEM SHALL refuse it before the store and record no `pa.tool.dispatch` span.
 - IF the dispatcher's initial `toolResult` is changed from `pa.ResultDenied` to `ok` THEN case (a) SHALL fail; IF
   the `AdmitToolCall` fix is reverted THEN case (b) SHALL fail.
 
@@ -83,21 +83,40 @@ V8 (conversion part):
 - WHILE a `postgres` subtest runs THE SYSTEM SHALL obtain its store from `forEachDialect`/`postgresStore`
   (package `pa_test`) or `onDialects`/`newPostgresStore` (package `pa`) with a fresh schema, and SHALL assert the
   server dialect is PostgreSQL. IF that leg is wired to a SQLite store THEN the test SHALL fail.
+- WHILE a listed store test runs THE SYSTEM SHALL give every rig and harness, including each inner `t.Run` case,
+  its own fresh store of the leg's dialect. IF a leg completes without having obtained a store from the factory
+  THEN the test SHALL fail.
 
 CI guard:
 
 - WHEN the required `test` job runs THE SYSTEM SHALL run `go test -count=1 -json -timeout 20m` over
   `./internal/pa/... ./internal/db/ ./internal/agentworker/ ./cmd/...` with a `-run` filter matching every listed
   name, under `set -o pipefail`, and pipe the output to the guard.
-- IF the required list is empty or unreadable, any test or subtest reports `skip`, a listed `store` test lacks a
-  `pass` of both `<name>/sqlite` and `<name>/postgres` in its package, a listed `plain` test lacks a `pass` in its
-  package, any `fail` (including a build failure) appears, the output is truncated or unparsable, or `go test`
-  exits non-zero, THEN THE SYSTEM SHALL fail the step.
+- IF the required list is empty or unreadable, has no entries, or has a malformed or duplicate line; any test or
+  subtest reports `skip`; a package that a list entry names reports a package-level `skip` or has no final package
+  `pass`; a listed `store` test lacks a `pass` of both `<name>/sqlite` and `<name>/postgres` in its package; a
+  listed `plain` test lacks a `pass` in its package; any `fail` (including a build failure) appears; the output is
+  empty, truncated or unparsable; or `go test` exits non-zero, THEN THE SYSTEM SHALL fail the step. A
+  package-level `skip` without a test name for a package that no list entry names (a package with no test files)
+  is not a failure.
 - WHEN the guard finishes THE SYSTEM SHALL print one result line per required entry and subtest (result, package,
   test name).
 - WHEN ordinary `go test ./...` runs THE SYSTEM SHALL run a Go test of the guard against synthetic outputs (skipped
   subtest, missing postgres pass, empty list, listed test absent, right name in wrong package, build failure,
-  truncated output, all good), each bad input rejected.
+  truncated output, malformed list line, unknown list kind, all good including a package-level skip of an unlisted
+  package with no test files), each bad input rejected for the stated reason.
+
+## Merge and delivery conditions (not implementer tasks except where said)
+
+- Before merge, a named operator agent run SHALL execute the PostgreSQL mutations (red, then green) for V1 (both),
+  V2 (both), V3 (both) and CI-2 (the postgres leg wired to SQLite, once through `forEachDialect` and once through
+  `onDialects`), and SHALL record on the pull request: those results, the run link, the guard's result lines with
+  no skip, proof that the guard step goes red without `TEST_DATABASE_URL`, `Refs` to #1582 and #1566, and the open
+  boxes. This record is a condition of the owner's merge GO. The label `merge:owner-go` alone is not the GO.
+- The implementer proves red and green on SQLite only and claims nothing about PostgreSQL.
+- One pull request. #1597, #1582 and #1566 stay open and are referenced with `Refs` only (implementer: commit
+  messages carry no closing keyword for them).
+- Every existing required check is kept; no time or cost budget is raised.
 
 ## Out of scope
 
@@ -108,7 +127,9 @@ CI guard:
   step and the repeated-run step.
 - Enabling tracing, deploy configuration, pilot runs, live provider calls; new span names, attribute keys or
   metrics; any authorization, consent, budget, lease, fencing or accounting change.
-- Fixing the known `TestSpans_FailedRun` data race under `-race -count>1`; it is reported as a finding only.
+- Any production change for the known `TestSpans_FailedRun` data race. It is reproduced, diagnosed and reported;
+  only a root cause in test code is fixed, as design.md "Platform impact" says.
+  This is an explicit exception, decided by the owner, to the issue's finding-only rule.
 - Any change to the existing `postgres-backed tests must not skip` step.
 
 ## Open questions

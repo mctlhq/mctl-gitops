@@ -71,63 +71,109 @@ Deployed state checked:
 
 ### 2. Dialect-parameterised rigs
 
+- Every rig and harness gets its own fresh store of the leg's dialect, including each inner `t.Run` case; no two
+  cases share a store. In `pa_test`, `forEachDialect` is still the only first level, and inner cases obtain a new
+  store through a helper chosen by the leg's dialect (`sqliteStore` or `postgresStore`), which asserts that
+  dialect. The expected dialect comes from the leg, not from probing the store: the existing `sameDialect` falls
+  back to SQLite when its probe fails, so it is not used without that assertion. In `pa`, inner cases call
+  `store(t)`. `onDialects` fails a leg whose probe returns without having obtained a store from the factory. No
+  converted test calls `newRunLoopHarness` or `newStore` inside a leg. Never `newPostgresTestStore`, the default
+  schema, or the `internal/pa/connection` and `internal/pa/linking` helpers.
 - `spans_test.go`: change `newSpanRig(t, ratio, m)` to `newSpanRig(t, store *db.Store, ratio, m)`; each of the six
   tests wraps its body in `forEachDialect(t, func(t, s) { ... })`, so names become `TestSpans_X/sqlite/...` and
   `TestSpans_X/postgres/...` with the dialect as first level. `TestSpans_NoToolAndUnsampled` and
-  `ToolDispatchResultIsTheCall` keep their inner `t.Run` cases under the dialect level.
+  `ToolDispatchResultIsTheCall` keep their inner `t.Run` cases under the dialect level, each on its own new store.
 - `trace_test.go`: each of the six tests wraps in `onDialects(t, func(t, store) { h := newRunLoopHarnessOn(t,
   store(t), opts...) })`. `DeliveryReadOnlyWhenEnabled` keeps its `withStore(traceReadSpy{Store: s})` wrapper over
   the dialect store. `ControlBehaviourUnchanged` compares runs within the same dialect.
 - Dialect assertion: add one test helper per package, `requireDialect(t, s *db.Store, want string)`, that checks
   `s.DB.Driver()` type (`*stdlib.Driver` vs `*sqlite.Driver`) and, for postgres, `SELECT version()` starts with
-  `PostgreSQL`. `forEachDialect` and `onDialects` call it on their `postgres` leg (and `sqlite` on theirs), so
-  every listed store test asserts the server dialect. Red: wire the postgres leg to `sqliteStore` - the
-  assertion fails.
-- Common span rules: add `assertRunShape(t, spans, terminalJobs)` in `spans_test.go` (one trace id per job, unique
-  span ids, every `Parent.SpanID` present among recorded spans or the designed remote parent, attribute keys
-  within the allowlist already used by existing tests, exactly one `pa.job` per terminal job). Used by V1, V2, V3
-  and the converted whole-run tests. The allowlist is taken from the existing tests/`runAttrs` keys; no new keys.
+  `PostgreSQL`. Both factory paths call it for every store they hand out, on both legs: `forEachDialect` and the
+  inner-case helper in `pa_test`, and the factory `onDialects` passes to the probe in `pa`. Red (CI-2), shown for
+  both `forEachDialect` and `onDialects`: wire the postgres leg to the SQLite store - the assertion fails.
+- Common span rules: add `AssertRunShape(t, spans, terminalJobs)` in a package `pa` `_test.go` file, so that both
+  `spans_test.go` (`pa_test`) and `trace_test.go` (`pa`) can call it (one trace id per job; unique span ids;
+  `pa.job` has no parent; every other span's parent equals the designed one for its name (`pa.mcp.call` under
+  `pa.tool.dispatch`; `pa.update`, `pa.queue`, `pa.attempt`, `pa.delivery` under `pa.job`; the remaining steps
+  and worker spans under their `pa.attempt`) and that parent is among the recorded spans, with no exception for
+  remote parents; an unknown span name fails; attribute keys within `pa.RunAttrKeys()` plus `mctl.pa.result`;
+  exactly one `pa.job` per terminal job). The implementer re-pins the parent table against `spans.go`; a
+  difference is a finding. No new attribute keys. Used by V1(a), V1(b), V2, V3 and by every converted case that
+  records a whole run. A case whose job does not reach a terminal state in the recorded spans is not a whole run
+  (on `main`: `NoToolAndUnsampled` "flag 00" and "empty context", `ToolDispatchResultIsTheCall` "call error",
+  `FencedStepParentage`, the cases that run without a recorder or record nothing, and V1(c)); the implementer
+  re-pins this list and names each exclusion in a test comment. No case that ends its job (V1(a), V1(b), V2, V3) is ever excluded.
 
-### 3. New tests (`internal/pa/spans_test.go`, all under `forEachDialect`)
+### 3. New tests (`internal/pa/spans_test.go`, all under `forEachDialect`, one fresh store per case)
+
+`TestSpans_DeniedTool` (a), (b) and both `TestSpans_TurnTimeout` cases drive the real `PAWorker.Loop`, so that the
+worker itself reports the failure (`reportAbandoned` is called by `Loop`, not by `Run`); a test never posts the
+failure reason by hand. Without that report the job stays running and no `pa.attempt` or `pa.job` is recorded.
+Synchronisation: the rig's HTTP handler signals a buffered channel after `mux.ServeHTTP` returns for the failure
+report on `agentworker.PARouteReply`; the test waits on it (with a failure timeout), cancels the loop, waits for
+`Loop` to return, then calls `WaitDeliveries`. No polling with sleeps.
 
 - `TestSpans_DeniedTool`:
-  - (a) A tool in the signed set whose connector dispatch refuses after admission with the connection resolved
-    (a dispatch refusal path in `connector/dispatch.go` that leaves `toolResult` at `pa.ResultDenied`, e.g. a
-    connector-level deny with a resolved connection, using the dispatcher fakes already in
-    `dispatch_acceptance_test.go`). Assert one `pa.tool.dispatch` result `denied` status Error, zero
+  - (a) After the claim set `e.conns.fail.Store(true)` (for example in the model fake's first call), so
+    `failingConns.List` returns `connection.ErrUnreadable` and `Dispatcher.resolveConnection` refuses the admitted
+    call while resolving its connection. Assert one `pa.tool.dispatch` result `denied` status Error, zero
     `pa.mcp.call`, zero downstream calls on the fake, worker `pa.worker.tool_call` result `denied`.
-  - (b) After `Claim`, raise `pa_jobs.tool_calls` to the cap via `e.store.DB.Exec("UPDATE pa_jobs SET tool_calls
-    = $1 WHERE id = $2", cap, job)`, then let the worker call a tool. Same assertions.
-  - (c) The model requests a tool name not in the signed set: assert zero `pa.tool.dispatch`.
-- `TestSpans_ApprovalPending`: an approve-gated tool from the existing approval fixtures. Assert one
-  `pa.tool.dispatch` result `approval_pending` with status not Error, zero downstream calls, exactly one pending
-  approval row (existing harness read), worker `pa.worker.tool_call` result `approval_pending`, status not Error.
+  - (b) From the model fake's first call (after the claim, before the tool call) raise the stored count to the cap
+    via `e.store.DB.Exec("UPDATE pa_jobs SET tool_calls = $1 WHERE principal = $2", cap, alice)`, where `cap` is
+    the harness's `MaxToolCalls` (`jobs.DefaultLimits()` on `main`), and check one row changed. The model then asks for a tool. Same assertions.
+  - (c) With a claimed job's token, send the connector tool route (`agentworker.PARouteTool`) a request directly
+    (not through the model or `PAWorker`, which answers an unknown tool locally) for a pinned `tg` read tool that
+    is absent from `SetTools` (for example `tg/search_messages`). Assert the response is the tool-not-in-set
+    refusal (403, `connector.ReasonToolNotInSet`), that the claim recorded its `pa.queue` span (so the job is
+    sampled), and that no `pa.tool.dispatch` span was recorded.
+- `TestSpans_ApprovalPending`: reuse the approval environment (`approval_cards_test.go`; `newDispatchEnv` alone
+  has no `Cards`). As on `main` it cannot record this trace: `newWriteEnv`/`newCardEnv` take no harness option,
+  claim Alice's run themselves, and `writeWorker` builds the claim by hand without `trace_parent`. In test code
+  only, let these helpers pass the tracer option through and keep the server's claim response
+  (`DispatchHarness.ClaimRaw`); build the worker's claim from it, replacing only the tool set and tool list with
+  the write tool. Build the rig on that environment after `newCardEnv` has run, because `reconfigure` replaces
+  `e.d`: mount that dispatcher on the rig mux. Existing callers behave as before. The model asks for the write and
+  then answers, so the job ends replied. Assert one `pa.tool.dispatch` result `approval_pending` with status not
+  Error (the test pin admits the write as `tg/get_messages`), zero downstream calls, exactly one pending approval
+  row, worker `pa.worker.tool_call` result `approval_pending`, status not Error.
 - `TestSpans_TurnTimeout`:
-  - Turn case: the rig's mux answers 503 on `agentworker.PARouteTurn` until the worker's run deadline (deterministic
-    via the rig's injected `Now`/deadline, no sleeps). Assert no `pa.worker.model_call` span, one `pa.attempt`, one
-    `pa.job` with outcome `failed` and reason `turn_timeout`.
+  - Turn case: the rig's handler answers 503 on `agentworker.PARouteTurn`. `PAWorker.Now` is offset so that the
+    run's remaining time (lease minus the 20 s margin) is under the first 1 s retry backoff and long enough for one
+    `/turn` round trip under `-race` (for example 800 ms). A deadline that falls inside a `/turn` request gives
+    reason `deadline` and the test fails; it is not retried. Assert no `pa.worker.model_call` span, one
+    `pa.attempt`, one `pa.job` with outcome `failed` and reason `turn_timeout`.
   - Model case: a model fake returning `context.DeadlineExceeded` immediately; assert a `pa.worker.model_call`
     span with result `timeout`.
 
 ### 4. CI guard
 
 - `scripts/pa-test-guard/main.go` (package `main`, root module, stdlib only): `go run ./scripts/pa-test-guard
-  -list scripts/pa-test-guard/required.txt < go-test.json`. It parses `test2json` events line by line
-  (`Action`, `Package`, `Test`), fails on any parse error or missing final package event (truncation), any
-  `skip`, any `fail`, a build failure (`build-output`/`build-fail` or package-level `fail` without tests), an
-  empty or unreadable list, or a missing required pass. For `store` entries it requires `pass` of
-  `<name>/sqlite` and `<name>/postgres` in that package; for `plain` a `pass` of `<name>`. It prints
-  `PASS|FAIL|MISSING <package> <test>` per entry and subtest.
+  -list scripts/pa-test-guard/required.txt < go-test.json`. It parses `go test -json` events line by line and fails
+  on: any line that is not a JSON event with a known `Action` (the set of `go doc test2json` for the pinned Go,
+  plus its `attr`, `artifacts`, `build-output` and `build-fail` actions); any `skip` event that has a non-empty
+  `Test` (a package-level `skip` without `Test` is accepted only for a package that no list entry names:
+  `cmd/ci-anchor`, `cmd/glovo-mcp` and `cmd/glovo-mcp-fakeapi` have no test files and report one); any `fail`
+  event, with or without `Test`, and any `build-fail`; any package with a `start` event and no final `pass`,
+  `fail` or `skip` package event; a listed package without a final package `pass`; empty input; a list file that
+  cannot be read, has no entries, or has any line that is not exactly `package TestName store|plain` (blank lines
+  excepted; a bad line is never ignored) or a duplicate entry; a missing required pass. For `store` entries it
+  requires `pass` of `<name>/sqlite` and `<name>/postgres` in that package; for `plain` a `pass` of `<name>`. It
+  prints `PASS|FAIL|MISSING <package> <test>` per entry and subtest. The guard test also fails if `build.yml`
+  cannot be read or the guarded step and its `-run` filter are not found in it.
 - `scripts/pa-test-guard/required.txt`: one `package TestName store|plain` per line with the full import path
   (`github.com/mctlhq/mctl-telegram/internal/pa`, which `go test -json` reports for both `pa` and `pa_test`
   files). A1 entries: the 12 converted tests and V1, V2, V3, all `store`.
 - `scripts/pa-test-guard/main_test.go`: table tests over synthetic `test2json` streams for the eight cases the
-  issue lists; runs under the existing `go test -race ./...`.
+  issue lists, plus a package-level skip of an unlisted package with no test files (accepted), a malformed list line
+  and an unknown list kind (rejected). Each bad input is built so that only the check under test rejects it, and the
+  test asserts the reason. Runs under the existing `go test -race ./...`.
 - `.github/workflows/build.yml`, inside job `test`, after the existing `go test -race` step: step `pa tracing
   tests must pass on both dialects` with `set -euo pipefail`, `go test -count=1 -json -timeout 20m -run
   '<anchored alternation of listed names>' ./internal/pa/... ./internal/db/ ./internal/agentworker/ ./cmd/... |
   go run ./scripts/pa-test-guard -list scripts/pa-test-guard/required.txt`. The `-run` pattern is generated from
-  the list or kept in sync by a guard-test check that every list name matches the pattern.
+  the list or kept in sync by a guard-test check that every list name matches the pattern. The step has no `if:`
+  and no `continue-on-error`, and the existing `postgres-backed tests must not skip` and `go test -race` steps are
+  unchanged.
 
 ## Alternatives
 
@@ -147,16 +193,24 @@ Deployed state checked:
   environment (see Deployed state checked).
 - CI time: the new step re-runs the listed tests without `-race` against both dialects; expected a few minutes
   within the 20m bound. The 12 converted tests also double in the main `-race` step.
-- Risk: the known `TestSpans_FailedRun` race under `-race -count>1` (seen on `main`) may surface more often with
-  the doubled run; it is reported as a finding, compared against `main`, and the test is not weakened.
+- Risk, expected to materialise: after conversion `TestSpans_FailedRun` runs twice in one process (`/sqlite` and
+  `/postgres`) inside the required `go test -race ./...` step. The race on `main` reproduces in that shape (review
+  of 2026-12-01: 12 of 40 processes, SQLite, darwin/arm64) and also in single invocations; its frequency on the
+  linux CI runner is unknown. Before converting, the implementer reproduces it on `main` with a compiled `-race`
+  test binary and establishes the root cause. If the cause is in test code (including `export_test.go` or the span
+  rig), it is fixed there by real synchronisation, in its own commit, with the failure count before and after over
+  the same number of runs (at least 40) in the same shape. No assertion is removed or relaxed, and no skip, retry,
+  sleep or race-detector exclusion is added. If the cause is in production code, or is not established, the
+  implementer changes no production code for it, reports it as a finding with the race report, and says in the
+  final commit message that the pull request is not mergeable until the owner decides. A red `test` job from this
+  race is never re-run until green. The new tests that drive `PAWorker.Loop`
+  use the same failure-report path as this test (an inference, not verified), so they are repeated too (task 9).
 - Risk: a `postgres` leg flaking on CI turns the required job red. Bounds are amended only on observed flakiness.
-- Every merge to `main` deploys preview; merge only on the owner's `merge:owner-go` after the operator agent's
-  PostgreSQL mutation record.
+- Every merge to `main` deploys preview; merge only on the owner's explicit GO, given after the operator agent's
+  PostgreSQL mutation record (requirements.md "Merge and delivery conditions"). The label `merge:owner-go` alone is
+  not the GO.
 
 ## Open questions
 
 - See requirements.md: guard location/language, A1 list contents limited to `internal/pa`, and the V1(b) cap via
   raw SQL vs a harness helper.
-- V1(a) needs a dispatcher refusal path that occurs after admission with the connection resolved and before any
-  downstream call; the implementer must pick the concrete path in `connector/dispatch.go` (around line 459 onward)
-  and name it in the test comment.
