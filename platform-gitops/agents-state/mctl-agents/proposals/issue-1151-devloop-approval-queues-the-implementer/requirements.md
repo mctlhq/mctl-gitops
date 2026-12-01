@@ -16,9 +16,27 @@ with no commits (`refused-blocked`, comment of 2026-11-29T23:08Z) and the
 proposal went to `needs-triage`. A model noticing the sentence was the only
 automated stop; #1151 also reports a manual draft plus `steward:escalated`.
 
-Slice 1 (this proposal, mctl-agents only) adds a deterministic gate between
-grant consumption and implementer dispatch, and the same check on the paths that
-reach the implementer without that gate.
+The gate is a deterministic check between grant consumption and implementer
+dispatch, with the same check on the paths that reach the implementer without
+that loop gate.
+
+## Amendment of 2026-12-01
+
+- The first approved version put the whole gate in one implementer run. That run
+  declined as `refused-blocked` (a serial-order rule named unfinished
+  predecessors). A sibling run (#1153) declined as `refused-scope`.
+- Owner decision (2026-12-01), recorded with the regression scenario A -> B -> C
+  in https://github.com/mctlhq/mctl-agents/issues/1151#issuecomment-7308408550:
+  before a dependent step is dispatched, the prerequisite merge SHA, the re-pin,
+  an independent review of the re-pinned proposal and a fresh content-bound
+  approval are all checked. The canonical dependency contract is a structured
+  declaration in the proposal. Free text in an issue is not.
+- The work is re-cut into sequential slices (design.md, "Slices"). This proposal
+  is the parent design only and is not implemented. Every slice, S1a included,
+  gets its own child issue of #1151, its own proposal and its own approval, as
+  #1160 does under #1153. Every criterion below names the slice that delivers it;
+  a criterion is in force only when its slice has merged and is released.
+- This amendment approves nothing, changes no status and starts no execution.
 
 ## User stories
 
@@ -26,6 +44,8 @@ reach the implementer without that gate.
   after its declared prerequisite PR merges.
 - AS a platform owner I WANT anything not observed as satisfied to block.
 - AS a platform owner I WANT an approval never to be reused for changed content.
+- AS a platform owner I WANT a dependent step to run only on a proposal that is
+  pinned to its prerequisites, independently reviewed and then approved.
 - AS an operator I WANT every way out of the gate to name a supported recovery.
 
 ## Acceptance criteria (EARS)
@@ -37,128 +57,268 @@ by at least one issue or PR reference other than the proposal's own issue, in th
 same sentence, or, when that sentence has none, later in the same paragraph or
 list item.
 
-Declaration
+Declaration (S1a; the publish-time warning is S1e)
 
-- THE SYSTEM SHALL read prerequisites only from one fenced `yaml` block under a
-  `## Prerequisites` heading in the proposal's `tasks.md`, holding
-  `prerequisites:`, a list of 1 to 10 distinct entries, each exactly
-  `pr: mctlhq/<repo>#<number>`. The only required state is "merged".
+- THE SYSTEM SHALL read prerequisites and the pin only from one fenced `yaml`
+  block under a `## Prerequisites` heading in the proposal's `tasks.md`. It SHALL
+  never read them from an issue, a comment, a PR body or any other free text.
+- The block holds `prerequisites:`, a list of 0 to 10 distinct entries, each
+  `pr: mctlhq/<repo>#<number>` with an optional `merge_sha` (40 lowercase hex),
+  and an optional `base:` mapping with exactly `repo: mctlhq/<repo>` and `sha`
+  (40 lowercase hex). An empty list is valid only with `base`. The only required
+  prerequisite state is "merged".
+- A valid block that lacks `base`, or has an entry without `merge_sha`, is
+  `declared` and not pinned. It is not `invalid`: a prerequisite may be unmerged
+  when the proposal is written.
+- No key switches a check off. Every declared block requires all checks.
 - IF any of these hold THEN THE SYSTEM SHALL report the declaration `invalid`,
   never `none`:
   - more than one `## Prerequisites` heading, or its block is missing,
-    unterminated, not valid YAML, empty, or has any other key, value type or
-    owner (including `kind`, `repin`, `pinned_merge_sha`, `issue`), a repeated
-    entry, or a repeated mapping key at any level;
+    unterminated, not valid YAML, empty, or has any other key (including `kind`,
+    `repin`, `pinned_merge_sha`, `issue`), value type or owner, a malformed SHA,
+    an empty list without `base`, a `base.repo` that is not the repository of the
+    proposal's service, a repeated entry, or a repeated mapping key at any level;
   - another heading (ATX or setext, numbering and emphasis stripped) that starts
     with "prerequisite", or that contains it and has a fenced block or a `pr:`
     line in its section;
   - outside the canonical block, fenced or not, a line starting (after an
-    optional list dash) with `prerequisites:`, or a list line
-    `- pr: <owner>/<repo>#<number>`.
+    optional list dash) with the key `prerequisites:`, or a list line with the key
+    `pr:` and the value `<owner>/<repo>#<number>`; key and value count whether
+    unquoted, single-quoted or double-quoted.
 - WHEN none of these hold, there is no canonical section and there is no gate
   line THE SYSTEM SHALL treat the proposal as declaring none.
 - IF a gate line names a reference that is not a declared `pr:` entry THEN THE
   SYSTEM SHALL report the declaration `invalid` (`undeclared-gate`).
-- WHEN the investigator publishes a proposal with an `invalid` declaration THE
-  SYSTEM SHALL state the reason and the blocking effect in the investigate log
-  and in the proposal comment on the issue, before any decision. The prompt
-  SHALL give the block format.
+- (S1e) WHEN the investigator publishes a proposal with an `invalid` declaration
+  THE SYSTEM SHALL state the reason and the blocking effect in the investigate
+  log and in the proposal comment on the issue, before any decision.
+- (later change, not S1e) THE investigator prompt SHALL give the block format
+  only through a separate change, proposed once open owner decision 15 is resolved
+  so that a declared proposal can become ready.
 
-Gate between approve and implement
+Checks (verdicts S1b; observation S1c and S1r)
 
-- WHEN the approve flip has succeeded, and after any resume re-approval, THE
-  SYSTEM SHALL evaluate the proposal before the implementer is submitted.
-- THE SYSTEM SHALL submit the implementer only when, in one evaluation: the
+Each check answers `satisfied`, `unmet` or `unknown`, with a structured record.
+`unmet` means observed and not fulfilled. `unknown` means not observed. If any
+check is `unknown` the overall answer is `unknown`; both block. The records are
+the report fields below, carried in workflow history, in the `dependency_state`
+query and in the pod log.
+
+| Check | Declaration or record | Only trusted source | Slice |
+| --- | --- | --- | --- |
+| merge | entry `pr`; record: observed `merge_commit_sha`, base branch | GitHub pull request read | S1b, S1c |
+| re-pin | `merge_sha`, `base`; record: compare status per SHA | GitHub pull request, repository and compare reads | S1b, S1c |
+| independent review | none in the proposal; record: `rr_`, `rc_`, verdict, content digest | mctl-api review gate (ADR 025) | S1b, S1r |
+| fresh approval | record: `aar_`, content digest, grant `decided_at` | the grant read from mctl-api, checked by `approval_evidence.verify_execution_grant` against the computed digest; the grant the loop spent | S1c, S1d, S1f1 |
+
+- Merge. THE SYSTEM SHALL report an entry `satisfied` only when GitHub answers
+  200 with `merged: true`, a 40-hex `merge_commit_sha` and a base branch equal to
+  the repository's default branch. An observed open, closed-unmerged or
+  non-default-base PR is `unmet`, and the record says which of the three it is. Every other answer (403, 404, 5xx, timeout,
+  non-JSON, missing field) is `unknown`.
+- Re-pin. THE SYSTEM SHALL report it `satisfied` only when `base` is present,
+  every entry has a `merge_sha` equal to the observed one, `base.sha` is observed
+  contained in the default branch of `base.repo`, every `merge_sha` is observed
+  contained in the default branch of its own repository, and every `merge_sha` of
+  a prerequisite in `base.repo` is observed contained in `base.sha`. "X is
+  contained in Y" means `GET /repos/{repo}/compare/X...Y` answers `identical` or
+  `ahead`; X is always the commit being proved, Y the commit or default branch
+  that must hold it. `behind`, `diverged`, a missing pin or a different SHA is
+  `unmet`. Any other answer is `unknown`. For a prerequisite outside `base.repo`,
+  containment in `base` cannot be observed; equality plus default-branch
+  containment is accepted, which is narrower than the owner requirement (open
+  owner decision 20).
+- Review. THE SYSTEM SHALL report it `satisfied` only when mctl-api answers 200
+  with a complete pool for the proposal subject built from the same files it
+  checked (`service`, `slug`, `gitops_commit`, content digest), with
+  `required_assurance=independent`; the server verdict and a local
+  `evaluate_review_gate` over the returned documents are both `satisfied`; and the
+  local gate is also `satisfied` over the receipts created strictly before the
+  decision time of the approval grant, truncated to whole seconds. An observed
+  `missing`, `stale`, `changes_requested`, `needs_human`, `advisory_only` or
+  `not_independent`, or a review that exists only from the decision time on, is
+  `unmet`. A non-200 answer, an incomplete or malformed body, a verdict mismatch,
+  `unknown`, `unobservable` or an unreadable time is `unknown`. A PASS counts
+  also when its request is reported closed (`request_closed`).
+- Review, decision time. It is `decided_at` of the grant named by
+  `approval.approval_ref`, read from mctl-api by the activity and by the pod, and
+  accepted only when that grant passes
+  `approval_evidence.verify_execution_grant` (kind, human decider, target,
+  artifact hash, spent state) and, in a canonical loop, is the grant the loop
+  spent. A missing, unreadable or unparseable `decided_at` or grant is `unknown`.
+  `approval.approved_at` and every other `.status.yaml` time SHALL NOT be used.
+- Review, other requests. The check is also not `satisfied` when the pool holds,
+  for the same subject binding and under any request, a receipt with assurance
+  `independent` whose outcome is not `PASS`, whatever its time: `unknown` if such
+  outcomes are all `UNOBSERVABLE`, else `unmet`. This version has no
+  supersession, so only a content change clears it (open owner decision 21).
+- Review, authoring binding. (S1r) THE SYSTEM SHALL answer `satisfied` only when
+  the gate response carries a server attestation that the selected request's
+  authoring execution is bound by server-side records to the reviewed content
+  digest. An absent, unreadable or unrecognised attestation is `unknown`. S1r is
+  not proposed before mctl-api defines that field.
+- Review, credential. THE SYSTEM SHALL read the review gate only with a
+  read-only credential limited to the review gate and the grant read: never an
+  admin one, never able to write evidence, review requests or receipts, held by
+  the orchestrator process only and never exposed to the model or its
+  subprocesses. S1r SHALL NOT ship with a broader one.
+- THE SYSTEM SHALL NOT accept as review evidence anything an agent or a PR author
+  can write: proposal text, `.status.yaml` fields, issue or PR comments and
+  bodies, GitHub reviews, labels, check results, commit messages, activity
+  parameters or environment variables.
+- Fresh approval. THE SYSTEM SHALL require for a declared proposal an
+  `approval.approval_ref` and an `approval.content_digest` equal to the computed
+  digest, the same digest the grant was decided for. A re-pin changes the digest,
+  so no earlier grant or receipt applies to the new content.
+- (S1c) Until S1r exists the review check SHALL answer `unknown`, so no declared
+  proposal is dispatched. There is no override flag.
+
+Gate between approve and implement (S1f1: single evaluation; S1f2: waiting;
+S1g: query and comments)
+
+- (S1f1) WHEN the approve flip has succeeded, and after any resume re-approval,
+  THE SYSTEM SHALL evaluate the proposal before the implementer is submitted.
+- (S1f1) THE SYSTEM SHALL submit the implementer only when, in one evaluation: the
   proposal status is `accepted`; the digest of the proposal files equals the
   recorded `approval.content_digest` and, for a canonical loop, the digest the
-  consumed grant was bound to; the declaration is `none` or valid; every entry
-  is `satisfied`; the source issue is observed open; and the loop's approval has
-  not been cleared by a resume.
-- THE SYSTEM SHALL await no activity between the last approval check and the
+  consumed grant was bound to; the declaration is `none`, or is valid and all four
+  checks are `satisfied`; the source issue is observed open; and the loop's
+  approval has not been cleared by a resume.
+- (S1f1, S1f2) THE SYSTEM SHALL await no activity between the last approval check and the
   implementer submit; after a wait it SHALL resolve the implementer release
   before that last evaluation, and SHALL submit and record the execution with
   that release.
-- THE SYSTEM SHALL report an entry `satisfied` only when GitHub answers 200 with
-  `merged: true`, a 40-hex `merge_commit_sha` and a base branch equal to the
-  repository's default branch. An observed open, closed-unmerged or
-  non-default-base PR is `unmet`. Every other answer (403, 404, 5xx, timeout,
-  non-JSON, missing field) is `unknown`. Both block.
-- IF the proposal files or status cannot be read, including a failure of the
-  first evaluation, THEN THE SYSTEM SHALL block and keep waiting; it SHALL NOT
-  fail the loop and SHALL NOT read the failure as "no prerequisites".
-- WHILE blocked on `unmet`, `unknown`, or unreadable files, status or source
-  issue THE SYSTEM SHALL stay in
-  `waiting_for_dependency`, re-evaluate after 5 minutes, doubling to a 1 hour
-  cap and honour `abandon`.
-- THE SYSTEM SHALL expose, through a `dependency_state` query updated on every
-  evaluation and before every exit, a state (`not_evaluated`,
-  `waiting_for_dependency`, `ready`, `ended`), the ending outcome or reason, refs,
-  statuses, since and last-checked.
-- WHEN a resume clears the approval during the wait or during any gate activity
+- (S1f1) IF the single evaluation is not ready THEN THE SYSTEM SHALL submit
+  nothing and end with outcome `dependency_not_ready`, naming each check and its
+  answer. An invalid declaration ends `dependency_declaration_invalid`.
+- (S1f2) IF the proposal files or status cannot be read, including a failure of
+  the first evaluation, THEN THE SYSTEM SHALL block and keep waiting; it SHALL
+  NOT fail the loop and SHALL NOT read the failure as "no prerequisites".
+- (S1f2) WHILE a check is `unknown`, a declared prerequisite is observed
+  unmerged, or the files, status or source issue are unreadable, THE SYSTEM SHALL
+  stay in `waiting_for_dependency`, re-evaluate after 5 minutes, doubling to a 1
+  hour cap and honour `abandon`.
+- (S1f2) IF the merge and re-pin checks are both observed, every prerequisite is
+  merged and the re-pin is `unmet` THEN THE SYSTEM SHALL end at once with outcome
+  `dependency_repin_required`, whatever the review check answers, because only a
+  content change can fix it.
+- (S1f2) IF the merge check is observed and a prerequisite is closed unmerged or
+  was merged into a non-default branch THEN THE SYSTEM SHALL end at once with
+  outcome `dependency_repin_required`, naming it, because waiting is not expected
+  to help.
+- (S1f2) IF merge and re-pin are `satisfied` and review is `unmet` THEN THE
+  SYSTEM SHALL end at once with outcome `dependency_review_unsatisfied`, because a
+  receipt created now is later than the decision. This ending is unreachable
+  before S1r, where review is always `unknown`.
+- (S1g) THE SYSTEM SHALL expose, through a `dependency_state` query updated on
+  every evaluation and before every exit, a state (`not_evaluated`,
+  `waiting_for_dependency`, `ready`, `ended`), the ending outcome or reason, each
+  check with its answer and record, since and last-checked.
+- (S1f1) WHEN a resume clears the approval during the wait or during any gate activity
   THE SYSTEM SHALL require the existing re-approval before any submit.
-- IF that re-approval ends the loop for any reason other than an operator abandon
+- (S1f1) IF that re-approval ends the loop for any reason other than an operator abandon
   THEN THE SYSTEM SHALL end with outcome `dependency_reapproval_ended`, keeping
   the original reason in `ended`.
-- IF the source issue is observed closed THEN THE SYSTEM SHALL end the loop with
+- (S1f1) IF the source issue is observed closed THEN THE SYSTEM SHALL end the loop with
   the existing `source issue closed (<reason>)` result and submit nothing. This
   ending is not restartable by `start`, as today.
-- IF the status or digest condition fails in two consecutive evaluations THEN THE
-  SYSTEM SHALL end the loop with outcome `dependency_proposal_changed`.
-- IF the approved content has an `invalid` declaration THEN THE SYSTEM SHALL end
+- (S1f2) IF the status or digest condition fails in two consecutive evaluations
+  THEN THE SYSTEM SHALL end the loop with outcome `dependency_proposal_changed`.
+- (S1f1) IF the approved content has an `invalid` declaration THEN THE SYSTEM SHALL end
   the loop at once with outcome `dependency_declaration_invalid`, because only a
   content change can fix it.
-- IF the wait reaches 14 days THEN THE SYSTEM SHALL end the loop with outcome
-  `dependency_wait_expired`.
-- Each of the four `dependency_*` endings SHALL be a completed run with
-  `implement` null and `ended` starting `abandoned: dependency gate: `, so the
-  existing CLI and mctl-api restart rules accept it.
-- WHEN the loop first waits on `unmet`, `unknown` or unreadable (not on a single
-  `changed` observation), and on each `dependency_*` ending, THE SYSTEM SHALL
-  post a best-effort issue comment naming the refs or reason and the recovery.
+- (S1f2) IF the wait reaches 14 days THEN THE SYSTEM SHALL end the loop with
+  outcome `dependency_wait_expired`.
+- (S1f1, S1f2) Each `dependency_*` ending SHALL be a completed run with `implement` null and
+  `ended` starting `abandoned: dependency gate: `, so the existing CLI and
+  mctl-api restart rules accept it.
+- (S1g) WHEN the loop first waits, and on each `dependency_*` ending, THE SYSTEM
+  SHALL post a best-effort issue comment naming the checks, refs or reason and the
+  recovery. A single `changed` observation posts nothing.
 
-Paths outside the loop gate
+Paths outside the loop gate (pod S1d and S1r; sweep S1e)
 
-- WHEN `run_implementer._implement_one` is asked to implement an accepted
-  proposal that is not ready THE SYSTEM SHALL refuse before any claim or model
-  call, write nothing to `.status.yaml`, and, if nothing else in the batch
-  succeeded, exit non-zero so no run records it as success.
-- WHEN the implement sweep finds a stranded proposal whose `tasks.md` declares
-  prerequisites (valid, even if satisfied), is `invalid`, or cannot be read THE
-  SYSTEM SHALL NOT submit it, SHALL log the reason, and SHALL continue with the
-  other candidates. The sweep result SHALL count those held.
+- (S1d, S1r) WHEN `run_implementer._implement_one` is about to run a new
+  implementation (no existing result to adopt) for an accepted proposal that is
+  not ready by the same four checks THE SYSTEM SHALL refuse before any claim or
+  model call, write nothing to `.status.yaml`, and, if nothing else in the batch
+  succeeded, exit non-zero so no run records it as success. Adopting or finishing
+  an existing result is not gated.
+- (S1e) WHEN the implement sweep finds a stranded proposal whose `tasks.md`
+  declares a prerequisites block (valid, even if satisfied), is `invalid`, or
+  cannot be read THE SYSTEM SHALL NOT submit it, SHALL log the reason, and SHALL
+  continue with the other candidates. The sweep result SHALL count those held.
+- (S1e) THE sweep SHALL NOT submit a proposal that has a DevLoop workflow id,
+  whatever it declares, unless its latest run is observed either `Completed` with
+  a readable result that records an implement step and whose `ended` does not
+  start `abandoned: `, or `Failed` with error type `ImplementationNotStarted`,
+  `ImplementationFailed` or `ImplementationFinalizationFailed`, which a loop
+  raises only after its approval gates. Every other latest run (including every
+  `dependency_*` ending, an operator abandon and an ended re-approval), a run that
+  cannot be read or is not found, is held and counted (open owner decision 22). A
+  live run is not submitted. An abandon signalled while a failing implement runs
+  ends the run `Failed` with one of these types and is retried, as today.
+
+Release
+
+- (S1d, S1e, S1f1) THE loop gate SHALL be released to the worker only after the
+  implement CWFT default image contains S1d, delivered by a reviewed gitops
+  change, and with S1e in the worker release. Recovery A does not apply before
+  that.
+- (S1f1, S1f2) S1f1 and S1f2 SHALL ship in the same release, so no release is cut
+  from main between the two merges.
+- (S1f1) WHILE the loop gate is live THE implement CWFT default image SHALL NOT be
+  moved to an image without S1d.
 
 Compatibility
 
-- THE SYSTEM SHALL leave unchanged the command stream of any history recorded
-  past the insertion point without the new patch marker.
-- A proposal declaring none SHALL proceed on the first successful evaluation.
+- (S1f1, S1f2) THE SYSTEM SHALL leave unchanged the command stream of any history
+  recorded past an insertion point without the corresponding new patch marker.
+- (S1e) IF the sweep change adds or reorders a command of
+  `ImplementSweepWorkflow` THEN it SHALL be behind a patch marker, so a tick in
+  flight at rollout replays unchanged.
+- (S1f1) A proposal declaring none SHALL proceed on the first successful
+  evaluation, with none of the pin or review checks.
 
 ## Acceptance matrix (issue #1151)
 
+Rows marked "owner 12-01" come from the owner decision of 2026-12-01.
+
 | Item | Where |
 | --- | --- |
-| Expected 1, machine-readable list written by the investigator | slice 1, `pr` entries merged only (T1, T11); issue refs deferred to S3 |
-| Expected 1, re-pin flag | deferred to S2; `repin` is `invalid` in slice 1 (T1) |
-| Expected 1, free-text gate without counterpart is an error | slice 1 for gate lines in `tasks.md` (T2, T11); other wording not detected |
+| Expected 1, machine-readable list written by the investigator | parser S1a (T1); warning S1e (T11); the investigator writing the block is a later change gated on decision 15; `pr` entries merged only; issue refs deferred to S3 |
+| Expected 1, re-pin flag | replaced by owner 12-01: no flag, a re-pin is mandatory for every declared block (`repin` stays `invalid`, T1) |
+| Expected 1, free-text gate without counterpart is an error | gate lines in `tasks.md`: S1a (T2), shown at publish S1e (T11); other wording not detected |
 | Expected 2, a gate whose prerequisite has no PR yet | not parked: ends `dependency_declaration_invalid` unless amended before deciding (T6); S3 |
-| Expected 2, gate after grant consumption, parked, not a failure | slice 1 (T4) |
-| Expected 3, fail-closed read | slice 1 (T3, T5) |
-| Expected 4, re-check on merge | slice 1 by polling (T4); event trigger deferred to S4 |
-| Expected 4, changed content needs fresh approval | slice 1: old grant refused, operator recovery (T6, T7); automated path deferred to S2 |
-| Expected 5, decide page shows state | deferred to S5; slice 1 gives query, issue comments (T4, T11) |
-| Test: unmerged prerequisite, grant consumed, nothing queued | slice 1 (T4) |
-| Test: read failure blocks, red without the check | slice 1 (T3, T5) |
-| Test: merge, content unchanged, proceeds once | slice 1 (T4) |
-| Test: re-pin changes content, fresh approval, old grant refused | refusal slice 1 (T6, T9); restart eligibility slice 1 (T6); re-pin declaration deferred to S2 |
-| Test: free-text gate flagged at proposal time | slice 1 (T11) |
-| Brief: bounded waiting; replay safety | slice 1 (T6, T8) |
-| Brief: re-check triggers | polling slice 1; signal deferred to S4 |
+| Expected 2, gate after grant consumption, parked, not a failure | typed ending S1f1, parked wait S1f2 (T4) |
+| Expected 3, fail-closed read | S1b, S1c, S1f1, S1f2 (T3, T5, T12, T13) |
+| Expected 4, re-check on merge | S1f2 by polling (T4); event trigger deferred to S4 |
+| Expected 4, changed content needs fresh approval | old grant refused, operator recovery: S1d, S1f1 (T6, T7, T9); automated path deferred to S2 |
+| Expected 5, decide page shows state | deferred to S5; S1g gives query and issue comments (T4), S1e the publish warning (T11) |
+| Test: unmerged prerequisite, grant consumed, nothing queued | S1f1 (T4, T14) |
+| Test: read failure blocks, red without the check | S1b, S1c, S1f1, S1f2 (T3, T5, T12) |
+| Test: merge, content unchanged, proceeds once | superseded by owner 12-01 for a merge observed after approval: the pin changes content, so the loop ends `dependency_repin_required` (T4). "Proceeds once, content unchanged" remains for a check that was `unknown` and clears (T4, T5). Open owner decision 10 |
+| Test: re-pin changes content, fresh approval, old grant refused | refusal S1d, S1f1 (T6, T9); restart eligibility S1f1 (T6); authoring path for a re-pin deferred to S2 |
+| Test: free-text gate flagged at proposal time | S1e (T11) |
+| Brief: bounded waiting; replay safety | S1f2 (T6); S1f1, S1f2 (T8) |
+| Brief: re-check triggers | polling S1f2; signal deferred to S4 |
 | Brief: text-only HOLD gates (no reference) | not covered; open owner decision 4 |
+| owner 12-01: merged to default branch, identified by merge commit SHA | S1a, S1b, S1c (T1, T12, T13, T14) |
+| owner 12-01: re-pinned to a base containing those SHAs | S1a, S1b, S1c (T12, T13, T14); partly: for a prerequisite in another repository only SHA equality and default-branch containment (open owner decision 20) |
+| owner 12-01: step A re-pinned to "current main" | partly: the base must be on the default branch; how recent is open owner decision 11 |
+| owner 12-01: C needs both A and B | each step lists every prerequisite itself (T14); no transitive inference |
+| owner 12-01: independent review of the re-pinned proposal, before approval | verdict S1b, reader S1r, cutoff at the grant decision (T12, T15); a live positive needs external prerequisites P1 to P3 (design.md), including the authoring-binding attestation; until then blocked |
+| owner 12-01: fresh approval, no earlier grant reused | S1c, S1d, S1f1 (T6, T9, T14); reuse of the grant for identical content in recovery A is open owner decision 12 |
+| owner 12-01: structured declaration canonical, issue text not | S1a, S1f1 (T1, T14) |
+| owner 12-01: sweep and direct paths do not bypass | S1d, S1e and the release condition (T9, T10) |
+| owner 12-01: a step that carries no block | not enforced; open owner decision 13 |
 
 ## Out of scope
 
 - Auto-approval, automatic re-approval or re-pin, a second DevLoop or approval
-  framework, any change to grant binding, `PROPOSAL_DIGEST_FILES` or
-  `.status.yaml` schema.
+  framework, any change to grant binding, `PROPOSAL_DIGEST_FILES`,
+  `.status.yaml` schema or the review receipt contract.
+- Producing review receipts (#986), their live acceptance (#905) and any use of
+  the receipt gate for merging.
 - Ordering inside one proposal (#997) and the cross-repo closeout chain (#994).
 - Gating the review-feedback path, which works on an existing PR.
