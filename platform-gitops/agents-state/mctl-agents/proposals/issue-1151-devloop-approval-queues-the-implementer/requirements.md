@@ -237,8 +237,13 @@ S1g: query and comments)
   proposal status is `accepted`; the digest of the proposal files equals the
   recorded `approval.content_digest` and, for a canonical loop, the digest the
   consumed grant was bound to; the declaration is `none`, or is valid and all four
-  checks are `satisfied`; the source issue is observed open; and the loop's
-  approval has not been cleared by a resume.
+  checks are `satisfied`; the source issue is observed open; and the loop is
+  approved at that moment by `_is_approved()`.
+- (S1f1, S1f2) Every approval test of the gate, the wait predicate included, SHALL
+  be `_is_approved()`, never the `_approved` flag. WHILE a resume has cleared a
+  canonical loop's approval THE SYSTEM SHALL count only the decision on the grant
+  requested for the current attempt; a bare `approve` signal, an approver string
+  or a redelivered or other `approval_ref` SHALL NOT permit a submit.
 - (S1f1, S1f2) THE SYSTEM SHALL await no activity between the last approval check and the
   implementer submit; after a wait it SHALL resolve the implementer release
   before that last evaluation, and SHALL submit and record the execution with
@@ -322,8 +327,28 @@ Release
   that.
 - (S1f1, S1f2) S1f1 and S1f2 SHALL ship in the same release, so no release is cut
   from main between the two merges.
-- (S1f1) WHILE the loop gate is live THE implement CWFT default image SHALL NOT be
-  moved to an image without S1d.
+- (S1d) Once the implement CWFT default image contains S1d THE operator SHALL NOT
+  move it, or the registry-pinned implementer image, to an image without S1d
+  unless the rollback precondition holds, whether or not the loop gate is live or
+  was ever released.
+
+Rollback (S1d, S1e; operator-enforced)
+
+A `dependency_*` ending or a pod refusal can leave a proposal `accepted`, with a
+spent grant, no PR and no blocked marker. Without S1d or S1e, the older sweep or a
+manual trigger can run it, cross-repository prerequisites included.
+
+- (S1d, S1e) BEFORE S1d is removed from any implementer image in use, or S1e from
+  the worker, THE operator SHALL move every `accepted` proposal whose `tasks.md`
+  has a `declared` or `invalid` block, or cannot be read, back to `proposed` by a
+  reviewed and merged gitops change that removes `approval`, `attempt` and
+  `blocked`, and SHALL observe that none is left and that no implement run for one
+  is queued or running.
+- (S1d, S1e) IF that cannot be observed for every `accepted` proposal THEN the
+  downgrade SHALL NOT be made.
+- (S1d, S1e) WHILE S1d or S1e is removed THE operator SHALL NOT approve such a
+  proposal or set it to `accepted`, and SHALL abandon any DevLoop waiting for a
+  decision on one.
 
 Compatibility
 
@@ -384,7 +409,7 @@ Rows marked "owner 12-01" come from the owner decision of 2026-12-01.
 | owner 12-01: fresh approval, no earlier grant reused | S1c, S1d, S1f1 (T6, T9, T14); reuse of the grant for identical content in recovery A is open owner decision 12 |
 | owner 12-01: structured declaration canonical, issue text not | S1a, S1f1 (T1, T14) |
 | owner 12-01: slices S1a, S1b, S1c in order, each with its own review and approval | operator-enforced ("Slice dependencies and gates"); design.md, "Gates of S1a, S1b and S1c" |
-| owner 12-01: sweep and direct paths do not bypass | S1d, S1e and the release condition (T9, T10) |
+| owner 12-01: sweep and direct paths do not bypass | S1d, S1e and the release condition (T9, T10); on downgrade the rollback precondition, operator-enforced |
 | owner 12-01: a step that carries no block | not enforced; open owner decision 13 |
 
 ## Out of scope

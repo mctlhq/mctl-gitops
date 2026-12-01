@@ -85,6 +85,11 @@ Gate and implementer facts:
   on any unclean read.
 - A canonical loop's approval digest `self._approval_digest` is overwritten when
   a resume asks a new grant (`_request_canonical_approval`).
+- The `approve` signal handler sets `self._approved` on every signal: bare, an
+  approver string, or any `approval_ref`. A canonical loop's authority is
+  `_is_approved()`, which also needs `_approval_ref`, set only for the grant the
+  loop requested for its current attempt. After a transition, a redelivery of the
+  earlier grant leaves `_approved` true and `_approval_ref` empty.
 - `workflow.patched` answers True the first time live execution reaches it, so a
   loop parked at approval when the new worker deploys gets the gate.
 - `restart_if_restartable` (CLI `start`) restarts a Completed run with
@@ -273,7 +278,7 @@ if atomic_approve and slug and workflow.patched(DEPENDENCY_GATE_PATCH):
     issue = _read_issue_state(issue)          # None means unreadable
     if abandoned: return the existing abandoned result
     if issue observed closed: return the existing "source issue closed" result
-    if not self._approved:
+    if not self._is_approved():
         ended = the existing resume gate
         if ended: return ended if abandoned, else end(dependency_reapproval_ended)
         waited = True; fresh = False; continue
@@ -295,11 +300,17 @@ if atomic_approve and slug and workflow.patched(DEPENDENCY_GATE_PATCH):
         if pin satisfied and review unmet: end(dependency_review_unsatisfied)
     state = waiting_for_dependency
     if blocked (not a first changed): comment once
-    wait_condition(abandoned or not approved,
+    wait_condition(abandoned or not self._is_approved(),
                    timeout=min(backoff, max(deadline - now, 1s)))
     waited = True; fresh = False
 ```
 
+- Both approval tests of the block, the check before the nested resume gate and
+  the wait predicate, call `self._is_approved()` (default `needs_grant=True`) and
+  never read `self._approved`. In a canonical loop only the fresh grant of the
+  current attempt passes; a bare, approver-string or redelivered signal after a
+  resume does not, so the block cannot submit on the spent flip grant. In a
+  non-canonical loop it equals `self._approved`, as today.
 - `self._dependency_state` is assigned from the report right after every
   evaluation, so no exit leaves a stale value. `state` is `not_evaluated` (before
   the gate and for old histories), `waiting_for_dependency` (also while a first
@@ -440,8 +451,9 @@ prerequisite.
 The earlier rule "all tasks in one PR" is replaced by this order: S1f1 merges only
 after the pod refusal (S1d) and the sweep holds (S1e). Release conditions: a
 release with the loop gate contains S1e, S1f1 and S1f2 (so no release is cut from
-main between the S1f1 and S1f2 merges), the CWFT default is not moved below S1d
-while the gate is live, and the release reaches the worker
+main between the S1f1 and S1f2 merges), no implementer image is moved below S1d
+once delivered, gate live or not, except under the rollback precondition
+("Rollout, skew and rollback"), and the release reaches the worker
 only after a reviewed gitops change has put an image containing S1d into the
 implement CWFT default.
 
@@ -564,8 +576,27 @@ only B or C is listed; under the release condition A runs the same checks.
   marker cannot be replayed by
   older code, and every implementing loop records it, through its merge watch.
   Fix forward. Downgrade only when no running execution holds the marker;
-  abandoning helps only loops still waiting. Sweep, pod and investigator
-  changes revert cleanly.
+  abandoning helps only loops still waiting.
+- Sweep, pod and investigator changes revert cleanly as code only: they hold no
+  state of their own, except that a running sweep tick with an S1e patch marker,
+  if S1e adds one, must finish first. Removing S1d or S1e is not safe for the
+  proposals they held.
+- Rollback precondition, for S1d and S1e whether or not the loop gate was ever
+  live. A `dependency_*` ending or a pod refusal can leave a proposal `accepted`,
+  with a spent grant, no PR and no blocked marker, so the older sweep or a manual
+  trigger on an older image can run it, a cross-repository one included. Before
+  either slice is removed (CWFT default, registry pin or worker release):
+  1. list every `accepted` proposal whose `tasks.md` has a `declared` or
+     `invalid` block, or cannot be read;
+  2. move each to `proposed` by a reviewed and merged gitops PR that removes
+     `approval`, `attempt` and `blocked`;
+  3. observe that none is left and no implement run for one is queued or running.
+     An incomplete list or observation forbids the downgrade.
+
+  Until both slices are back, none of these proposals is approved or set to
+  `accepted`, and a DevLoop waiting for a decision on one is abandoned.
+  Afterwards each takes recovery B, or D where B cannot start. Nothing in code
+  enforces this.
 
 ## Platform impact and residual gaps
 
@@ -701,10 +732,11 @@ definition of done.
   the new reader in the existing tests of `tests/test_stranded_activity.py`, which
   would otherwise be skipped as unreadable. Publishing still succeeds. Document in
   `docs/` the block format and gate lines (before approving, the gate line and
-  block name existing PR numbers).
+  block name existing PR numbers), and the rollback precondition for S1d and S1e.
 - S1f1: add the patch marker, constants, captured `approved_digest`, the gate and
-  outcomes. Register a ready fake in `_fake_activities` and in every hand-built
-  activity list that can reach implement: check
+  outcomes. Every approval test in the block is `self._is_approved()`. Register
+  a ready fake in `_fake_activities` and in every hand-built activity list that
+  can reach implement: check
   `tests/test_dev_loop_workflow.py`, `tests/test_execution_request_resume.py`,
   `tests/test_execution_request_dispatch.py`, `tests/test_patch_memoization.py`
   and the replay scenarios (an unregistered activity shows up as a long blocked
@@ -714,7 +746,8 @@ definition of done.
   any existing history fixture.
 - S1g: the `dependency_state` query and the two best-effort comments (existing
   `post_issue_comment`, no directive text). Document the exits and recovery table,
-  the skew order with the rollout check of `proposed` proposals, and rollback.
+  the skew order with the rollout check of `proposed` proposals, and rollback
+  with its precondition.
   Recoveries A, B and C are written as in this design.
 - Every slice: full test suite and the repository's lint and type checks pass; no
   manual `CHANGELOG.md` edit; `Refs mctlhq/mctl-agents#1151`, never a closing
@@ -804,6 +837,16 @@ proposal. Each entry: assertions; mutation that must turn it red.
   `dependency_proposal_changed`. Mutations: remove the approval check; pass the
   live `self._approval_digest`; re-capture the ref from the newer grant; resolve
   after the final checks.
+  Non-granting signals, canonical loop. S1f1 part: a resume that changes surface
+  or actor lands during a gate activity, with a ready report, followed by a bare
+  `approve`, by an approver-string signal, or by a redelivery of the flip's
+  `aar_` (one case each): none submits, a fresh grant is requested, and only the
+  decision on that grant releases exactly one submit. S1f2 part: the same three
+  signals after a resume during the dependency wait, with the PR then merged; and
+  a resume and a bare signal delivered in one workflow task during the wait
+  request the fresh grant before the backoff elapses. Mutations: check
+  `self._approved` in the gate condition (a submit appears); use it in the wait
+  predicate (the request waits for the backoff).
 - T8 replay: all existing fixtures replay unchanged; a freshly recorded history
   has the `dependency-gate` marker and the evaluation before the implement
   submit. S1f2 adds the same for `dependency-gate-wait`, with the S1f1 fixture
