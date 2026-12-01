@@ -3,147 +3,154 @@
 ## Context
 
 The Tier 2 implementer (`orchestrator/run_implementer.py`) seals an
-`ImplementationCompletion` (`orchestrator/implementation_completion.py`, ADR 021)
-for every attempt. In v1alpha1, `complete` / `gates_passed` means only that the
-pushed head passed four orchestrator gates (`commits_present`,
-`chart_major_guard`, `push_succeeded`, `claim_valid_at_push`). ADR 021 says so
-directly and names "Follow-up F1 -- task-coverage verification" as the missing
-check. The `incomplete` / `known_work_remains` arm exists in the contract, but
-the docstring of `_parse_marker_remaining` documents it as unreachable: the
-agent has no channel for reporting remaining work next to a commit.
+`ImplementationCompletion` (`orchestrator/implementation_completion.py`, ADR
+021) for every attempt. In v1alpha1, `complete` / `gates_passed` means only that
+the pushed head passed four orchestrator gates. ADR 021 says so and names
+"Follow-up F1 -- task-coverage verification" as the missing check.
 
-On 2026-11-30, proposal `mctl-telegram/issue-1572-perf-test-make-internal-pa-tests-faster`
-(six tasks, tests T1-T6) was recorded as `outcome: complete`,
-`stop_reason: gates_passed`, `required_passed: 4/4` for a one-line diff that
-covered task 2 only. Because the PR body is built before any scope information
-exists (`_pr_title_and_body` -> `_issue_reference_line`), it said
-`Closes mctlhq/mctl-telegram#1572`. GitHub kept that closing link after a human
-edited the body, and the merge closed the issue. This proposal adds the F1
-check:
+On 2026-11-30, proposal
+`mctl-telegram/issue-1572-perf-test-make-internal-pa-tests-faster` (tasks 1-6,
+tests T1-T6) was recorded as `complete`, `required_passed: 4/4`, for PR #1576,
+a one-file diff covering task 2 only. The PR body said `Closes`; an operator
+changed it to `Refs`, GitHub kept the closing link, and the merge closed the
+issue.
+
+This proposal approves slice 1 of the F1 check, in mctl-agents only:
 - the agent reports a per-item task ledger;
-- the orchestrator verifies it mechanically against the diff and fails closed;
-- the completion outcome, the PR's issue keyword, and a recorded continuation
-  plan all follow the verified coverage.
+- the orchestrator checks it mechanically against the approved `tasks.md` and
+  the diff, and fails closed;
+- the completion outcome, the PR's issue keyword and a recorded continuation
+  follow the checked coverage.
+
+Later slices are listed in design.md and are not approved by this proposal.
 
 ## User stories
 
-- AS a proposal owner I WANT `complete` to mean that every task and test I
-  approved in tasks.md is done or justifiably not applicable, SO THAT a merged
-  PR is never mistaken for a finished proposal.
-- AS a proposal owner I WANT a partially implemented PR to use `Refs`, never
-  `Closes`, SO THAT merging useful partial work cannot close my issue.
-- AS a reviewer I WANT the PR body to list every tasks.md item with its status
-  and evidence, SO THAT I can see what was and was not done without
-  reconstructing it from the diff.
-- AS an operator I WANT the not-done items recorded as a continuation plan in
-  `.status.yaml` and on the source issue, SO THAT the remaining scope is
-  visible and can be re-approved instead of silently lost.
+- AS a proposal owner I WANT `complete` to require that every approved task and
+  test is covered by evidence, SO THAT partial work is not recorded as finished.
+- AS a proposal owner I WANT any PR without full coverage to use `Refs`, SO THAT
+  merging useful partial work does not close my issue.
+- AS a reviewer I WANT the PR body to list every tasks.md item id with its status
+  and reason, SO THAT I see what is not verified.
+- AS an operator I WANT the unverified items recorded in `.status.yaml` and on
+  the source issue, SO THAT the remaining scope is visible.
 
 ## Acceptance criteria (EARS)
 
-- WHEN the implementer prompt is rendered for the initial implement path THE
-  SYSTEM SHALL instruct the agent to write an uncommitted task ledger file
-  `.implementer-task-ledger.json` in the repository root. The ledger has one
-  entry per tasks.md item and test id, with status `done`, `not_done` or
-  `not_applicable` and evidence (`files`, `tests`, `report`) or a `reason`.
-- WHEN an implement attempt has commits and passed the chart guard THE SYSTEM
-  SHALL evaluate scope coverage before pushing and before building the PR
-  body.
-- THE SYSTEM SHALL derive the tasks.md item set (task ids `1..N` and test ids
-  `T1..TN`) from the approved proposal's `tasks.md` itself, never from the
+The gate is on unless `IMPLEMENTER_SCOPE_GATE` is `off` (case-insensitive,
+trimmed). Unset or any other value means `enforce`. All criteria below apply
+while it is on.
+
+### Item set and binding
+
+- THE SYSTEM SHALL derive the item set from `tasks.md` only, never from the
   ledger.
-- IF a tasks.md item has no ledger entry THEN THE SYSTEM SHALL treat it as
+- THE SYSTEM SHALL parse the `tasks.md` bytes read before the model run, and only
+  if the proposal digest of the files read at that moment equals the approved
+  digest. IF the proposal digest differs after the run THEN coverage SHALL be
+  `unknown`.
+- Every checkbox line outside a fenced code block SHALL be either a recognised
+  item or make coverage `unknown`. A duplicate id, an unterminated fence, zero
+  items, more than 256 items, or an absent or unreadable `tasks.md` SHALL make
+  coverage `unknown`.
+
+### Ledger and verification
+
+- WHEN the initial implement prompt is rendered THE SYSTEM SHALL instruct the
+  agent to write the uncommitted file `.implementer-task-ledger.json` with one
+  entry per item id (`done`, `not_done`, `not_applicable`) and evidence
+  (`files`, `tests`, `report`) or a `reason`, and never to put a closing keyword
+  in a commit message.
+- WHEN an attempt has commits and passed the chart guard THE SYSTEM SHALL
+  evaluate coverage before pushing and before building the PR body.
+- IF an item has no ledger entry, or the ledger is absent, tracked by git, in the
+  diff, oversized or malformed, THEN the item or every item SHALL be `not_done`.
+- IF a `done` entry names a file that the diff does not add or modify, or a test
+  name that is not a whole identifier on an added line, THEN the item SHALL be
   `not_done`.
-- IF the ledger file is absent, over its size cap, not valid JSON, has an
-  unsupported `ledger_version` or unknown keys, or was committed in the diff
-  THEN THE SYSTEM SHALL treat every item as `not_done`, and coverage SHALL NOT
-  be `complete`.
-- IF tasks.md cannot be read or yields zero parseable items THEN THE SYSTEM
-  SHALL record coverage `unknown`, and the outcome SHALL NOT be `complete`.
-- IF a `done` entry names a file that is not in
-  `git diff --name-only <base>...HEAD`, or a test name that does not appear in
-  an added line of that diff, THEN THE SYSTEM SHALL demote the item to
-  `not_done` with reason `evidence_not_in_diff`.
-- IF a `done` entry has no evidence at all, or a `not_applicable` entry has no
-  non-empty reason, THEN THE SYSTEM SHALL demote it to `not_done`.
-- WHEN every tasks.md item is verified `done` or justified `not_applicable`
-  THE SYSTEM SHALL record coverage `complete`. Only then may the sealed
-  completion's outcome be `complete`.
+- IF a `done` entry has no files, tests or report, or a `not_applicable` entry has
+  no reason, THEN the item SHALL be `not_done`.
+- IF an item is claimed `done` with only a report, or `not_applicable`, or is a
+  test item (`T...`) claimed `done` without a test name, AND its checkbox line in
+  the approved `tasks.md` does not carry `[conditional]`, THEN the item SHALL be
+  `unverified`.
+- IF the orchestrator cannot observe something it needs (git, files, parser)
+  THEN coverage SHALL be `unknown`. The evaluation SHALL never fail the attempt.
+- Coverage SHALL be, in this order of precedence: `unknown`; `partial` (any item
+  `not_done`, or the refusal marker lists remaining work); `unverified` (any item
+  `unverified`); otherwise `complete`.
+
+### Outcome, linkage and record
+
 - WHEN coverage is not `complete` and the gates passed THE SYSTEM SHALL seal
-  the completion with outcome `incomplete` and stop reason
-  `known_work_remains`, whatever `required_passed` says. `remaining_work`
-  SHALL list the not-done items (bounded to 32 entries). This is the contract
-  spelling of the issue's `partially_completed`.
-- THE SYSTEM SHALL record scope coverage in the completion as a separate
-  non-required verification record `task_coverage` (`pass` / `fail` /
-  `unknown`), plus an `evidence_refs` entry `{evidence_id: <ledger digest>,
-  kind: task_ledger}`. The gate counts (`required_passed` / `required_total`)
-  stay unchanged.
-- WHEN coverage is not `complete` THE SYSTEM SHALL open the PR with
-  `Refs <repo>#<N>` and never `Closes`, regardless of the spike
-  classification.
-- WHEN coverage is `complete` THE SYSTEM SHALL keep today's keyword decision
-  (`spike_issue.classify_issue`: `Closes` only for a positively non-spike
-  issue).
-- WHEN the PR is opened THE SYSTEM SHALL include a "Scope coverage" section:
-  each item's id, its final status, and either its evidence or its reason.
-  When coverage is not complete, a "Remaining work" list follows, and the
-  agent's `report` texts appear bounded, redacted and with mentions
-  neutralised.
-- WHEN the proposal is marked `implemented` THE SYSTEM SHALL write a `scope:`
-  block into `.status.yaml`: coverage, ledger digest, counts, the bounded
-  remaining list, and, when coverage is not complete, a `continuation` plan
-  with `state: awaiting-approval` that lists the not-done item ids.
-- WHEN coverage is not `complete` and the proposal came from a GitHub issue
-  THE SYSTEM SHALL list the remaining items in the source-issue PR
-  announcement, and SHALL state there that the issue stays open.
-- WHILE the scope gate switch `IMPLEMENTER_SCOPE_GATE` is `off` THE SYSTEM
-  SHALL behave exactly as today (no ledger evaluation, no keyword override).
-  The default SHALL be `enforce`.
-- IF anything in the coverage evaluation raises THEN THE SYSTEM SHALL record
-  coverage `unknown` and continue the push with `Refs`. The evaluation SHALL
-  never fail the attempt and never yield `complete`.
-- WHEN the #1572 proposal is replayed with a diff that touches only task 2 and
-  a ledger marking only task 2 done THE SYSTEM SHALL produce outcome
-  `incomplete`, a `Refs` link, and a continuation that includes tasks 1, 3, 4
-  and 5. WHEN the same replay has a ledger and diff that cover every item THE
-  SYSTEM SHALL produce `complete` and the spike-classifier keyword.
+  `incomplete` / `known_work_remains` (the contract spelling of the issue's
+  `partially_completed`) with a non-empty `remaining_work`, even when no item
+  could be observed. Recording the push SHALL NOT discard that list.
+- THE SYSTEM SHALL add the non-required verification record `task_coverage`; the
+  four required gate counts are unchanged.
+- THE SYSTEM SHALL emit `Closes` only from an attempt that holds a `complete`
+  coverage, and then keeps today's spike-classifier decision. Every other PR
+  creation, including recovery of an already pushed branch by the implementer or
+  the shepherd, SHALL use `Refs`.
+- WHEN the PR body is built THE SYSTEM SHALL list each item id with status and
+  reason code, or state `not evaluated`. It SHALL NOT include text written by the
+  agent or copied from `tasks.md`.
+- IF a commit message that this attempt is about to push carries a closing
+  reference (`close/fix/resolve` forms followed by `#N`, `owner/repo#N`, `GH-N`
+  or an issue URL) THEN THE SYSTEM SHALL replace those commit messages before
+  pushing, or refuse the push if it cannot do so safely. This applies to the
+  initial and the review-remediation path. A refused review-remediation push SHALL
+  end in a bounded shepherd failure class, never a transient retry.
+- IF one test name is claimed by more than one test item THEN every such item
+  SHALL be `unverified`.
+- WHEN an attempt marks a proposal `implemented` THE SYSTEM SHALL write a
+  `scope:` block (coverage, digests, head SHA, per-item status with accepted
+  evidence) and, when coverage is not `complete`, a `continuation` with `state:
+  recorded` listing every item that is not verified. It is data, not an approval
+  and not a pending decision. A new attempt SHALL clear any earlier `scope:`.
+- WHEN an existing open PR is adopted and there is no `scope:` block THE SYSTEM
+  SHALL write `coverage: unknown`, `reason: not_evaluated`.
+- WHEN coverage is not `complete` and the proposal came from an issue THE SYSTEM
+  SHALL list the unverified ids in the PR announcement comment.
+- WHEN a fallback step is `incomplete` with a pushed head and the primary pushed
+  nothing THE SYSTEM SHALL make the fallback record authoritative.
+- WHILE the gate is `off` THE SYSTEM SHALL keep today's PR body, commits, status
+  and verification records.
+
+The review-remediation path does not evaluate coverage. Its `--completion-out`
+record has no `task_coverage` check, it leaves `scope:` unchanged, and its
+`complete` says nothing about scope.
+
+## Acceptance matrix
+
+| Source item | Where |
+| --- | --- |
+| Issue 1: per-item ledger with evidence | slice 1 (T2, T3). Per-item record is in `.status.yaml` `scope:`; v1alpha1 completion has no per-item field, so it carries remaining items and the ledger digest. Missing item counts as `not_done` |
+| Issue 2: derived outcome, gates and scope separate | slice 1 (T3, T4, T5) |
+| Issue 3: mechanical fail-closed verifier | slice 1 (T2, T5, T6) |
+| Issue 4: `Refs` when partial; body lists remaining | slice 1 (T3, T7, T8) |
+| Issue 5: continuation plan | slice 1 records it as data (T3). Fresh approval (new revision or resume intent) deferred to S4; decide page deferred to S3 |
+| Replay #1572, one-file diff: partial, `Refs`, continuation lists 1, 3, 4, 5, 6, T1-T6 (the issue names 1, 3, 4, 5) | slice 1 (T3) |
+| Same replay with a full diff yields `complete` | slice 1 (T4); see the honest-ledger variant there |
+| Missing or malformed ledger never `complete` | slice 1 (T6) |
+| Brief: bound to the approved digest | slice 1 (T6) |
+| Brief: research-only / report deliverables (#1476) | slice 1: report-only is `unverified` (T5). #1476's real runs are not covered (no commits) |
+| Brief: owner-accepted amendments (#1584) | not covered by this gate (design.md, incident matrix) |
+| Brief: closing link surviving a body edit | slice 1: no closing keyword at creation (T3, T7). A human edit that adds one is not covered |
+| Brief: release PR closing lines | slice 1 for implementer-written commit messages (T8). Human-written commits and release PR edits are not covered |
+| Brief: could-not-observe distinct, tested red and green | slice 1 (T4, T6) |
+| Brief: pinned SHA, ADRs, siblings, in-flight work, unverified repos | design.md, "Basis and dependencies", "Unverified" |
 
 ## Out of scope
 
-- Semantic or model-based judgement of whether a `done` item really meets its
-  DoD. The verifier is mechanical: evidence must exist in the diff. Report-only
-  evidence is accepted, but it is shown as unverified in the PR body.
-- Showing the continuation on the DevLoop decide page, and minting an approval
-  grant for it. The decide page lives in mctl-api/mctl-portal. This proposal
-  records the continuation as data in `.status.yaml` and on the issue, which a
-  follow-up there can read.
-- Generating a new proposal revision directory (`<slug>-r2`) automatically.
-- Changing the review-remediation path: review-fix attempts keep the
-  implement-phase coverage verdict and do not re-evaluate the ledger.
-- Checking the result against the original issue text (#156), the dependency
-  gate (#1151), and registry consistency (#1150).
-- Bumping the completion `api_version`. This proposal uses only v1alpha1
-  vocabulary that already exists, so existing readers keep working.
-- The shepherd's consumption of completion (#679).
+- Semantic judgement of whether evidence really satisfies a task.
+- Re-evaluating coverage after review-fix commits (S2).
+- Rendering evidence or agent text in the PR body (S2).
+- The decide page (S3), continuation approval and resume (S4), a new completion
+  api version (S5).
+- Checking against the original issue text (#156), the dependency gate (#1151),
+  registry consistency (#1150), shepherd consumption of completion (#679).
 
-## Open questions
+## Open owner decisions
 
-- The issue calls the derived outcome `partially_completed`. ADR 021 already
-  defines `incomplete` / `known_work_remains` with the same meaning. This
-  proposal reuses that spelling, so `CompletionSummary` readers (which reject
-  unknown outcomes) do not break. Should a later api version (v1alpha2) rename
-  it and make `task_coverage` a required check?
-- How should the continuation become a "new proposal revision or resume
-  intent" with a fresh owner approval on the decide page? DevLoop resume
-  refuses with `work_merged` after merge (`orchestrator/temporal/workflows/dev_loop.py`),
-  and a closed DevLoop for the same issue is not restarted. The mechanism is
-  left to a follow-up in mctl-api and DevLoop.
-- Does anything outside this repo (mctl-api, mctl-portal) parse
-  `.status.yaml` with a closed key set? The new `scope:` key assumes additive
-  keys are tolerated, as they were when `completion:` was added.
-- Proposals from older templates, or from the incident responder, whose
-  tasks.md does not use the `- [ ] N.` / `- [ ] TN.` shape will record
-  coverage `unknown` and get `Refs`. This fails closed on purpose. Is that
-  acceptable for incident-responder proposals, or do they need a parser
-  exception?
+See design.md, "Open owner decisions"; each has the default this proposal takes.
