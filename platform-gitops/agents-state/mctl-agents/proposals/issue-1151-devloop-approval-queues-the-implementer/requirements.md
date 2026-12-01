@@ -36,6 +36,13 @@ that loop gate.
   gets its own child issue of #1151, its own proposal and its own approval, as
   #1160 does under #1153. Every criterion below names the slice that delivers it;
   a criterion is in force only when its slice has merged and is released.
+- Owner decision 20 (2026-12-01): **strict**. A prerequisite in another
+  repository than the proposal's, without a verifiable multi-repository pin, stays
+  blocked. This design defines no such pin, so no declaration with a
+  cross-repository prerequisite can become ready ("Cross-repository
+  prerequisites"). The requirements on the prerequisite merge SHA, the re-pin, the
+  independent review and the fresh content-bound approval are not relaxed for it
+  or for anything else.
 - This amendment approves nothing, changes no status and starts no execution.
 
 ## User stories
@@ -44,6 +51,8 @@ that loop gate.
   after its declared prerequisite PR merges.
 - AS a platform owner I WANT anything not observed as satisfied to block.
 - AS a platform owner I WANT an approval never to be reused for changed content.
+- AS a platform owner I WANT a prerequisite whose pin cannot be verified to keep
+  its step blocked, never to be accepted on a weaker proof.
 - AS a platform owner I WANT a dependent step to run only on a proposal that is
   pinned to its prerequisites, independently reviewed and then approved.
 - AS an operator I WANT every way out of the gate to name a supported recovery.
@@ -124,10 +133,55 @@ query and in the pod log.
   contained in Y" means `GET /repos/{repo}/compare/X...Y` answers `identical` or
   `ahead`; X is always the commit being proved, Y the commit or default branch
   that must hold it. `behind`, `diverged`, a missing pin or a different SHA is
-  `unmet`. Any other answer is `unknown`. For a prerequisite outside `base.repo`,
-  containment in `base` cannot be observed; equality plus default-branch
-  containment is accepted, which is narrower than the owner requirement (open
-  owner decision 20).
+  `unmet`. Any other answer is `unknown`. When one declaration has several
+  results, any unreadable answer makes the check `unknown`; otherwise any observed
+  violation makes it `unmet`; otherwise a cross-repository entry makes it
+  `unknown` (next section); only otherwise is it `satisfied`.
+
+Cross-repository prerequisites (owner decision 20, strict; parser S1a, verdict
+S1b, observation S1c, pod S1d, loop S1f1 and S1f2)
+
+A prerequisite is cross-repository when the repository of its `pr` is not the
+repository of the proposal's service (the only value `base.repo` may take). A
+verifiable multi-repository pin would let a trusted read prove that the pinned
+base the step is built on holds that prerequisite's merge SHA. The block pins one
+repository, and a comparison inside one repository cannot prove anything about a
+commit of another. This design defines no other pin, so every cross-repository
+prerequisite is without a verifiable one.
+
+- (S1a) THE SYSTEM SHALL keep a well-formed cross-repository entry `declared`, not
+  `invalid` and never `none`, and SHALL mark it cross-repository.
+- (S1b) WHILE a declaration holds a cross-repository entry THE SYSTEM SHALL NOT
+  report the re-pin check `satisfied`. When everything that can be observed for
+  every entry is fulfilled, the check is `unknown` with reason
+  `cross-repo-pin-unverifiable`, naming each cross-repository entry.
+- (S1b) THE SYSTEM SHALL NOT accept equality of `merge_sha` with the observed
+  value, containment in the prerequisite's own default branch, a merged state, an
+  independent review, an approval, or all of them together, in place of the
+  missing pin.
+- (S1b) THE SYSTEM SHALL apply every other requirement to a cross-repository entry
+  unchanged: an observed missing or different `merge_sha`, a `merge_sha` not
+  contained in its own default branch, or a missing `base` stays `unmet`; a failed
+  read stays `unknown`; the merge, review and approval checks are evaluated as for
+  any entry.
+- (S1c, S1d) THE activity and the pod SHALL return the same blocked answer for the
+  same declaration. (S1f1) The single evaluation ends `dependency_not_ready` and
+  submits nothing, naming the reason. (S1f2) The loop waits and submits nothing;
+  it ends only by the endings listed below for observed facts, by `abandon` or at
+  the 14 day expiry. Waiting, merging or re-pinning cannot make the check
+  `satisfied`, and (S1g) the first-wait comment says so.
+- THE SYSTEM SHALL offer no key, flag, status field, environment variable,
+  operator override or recovery path that turns this answer into `satisfied`.
+  Only a later reviewed amendment of this design that defines a verifiable
+  multi-repository pin, delivered through its own child issue, proposal and
+  approval, can change it.
+- Removing or rewriting a real cross-repository prerequisite so that the gate
+  passes is not a supported recovery. Gate lines that name an undeclared reference
+  stay `invalid`; other omissions are not detected (design.md, "residual gaps"),
+  and the review and the decision are where they are caught.
+
+Review and approval checks
+
 - Review. THE SYSTEM SHALL report it `satisfied` only when mctl-api answers 200
   with a complete pool for the proposal subject built from the same files it
   checked (`service`, `slug`, `gitops_commit`, content digest), with
@@ -155,8 +209,9 @@ query and in the pod log.
 - Review, authoring binding. (S1r) THE SYSTEM SHALL answer `satisfied` only when
   the gate response carries a server attestation that the selected request's
   authoring execution is bound by server-side records to the reviewed content
-  digest. An absent, unreadable or unrecognised attestation is `unknown`. S1r is
-  not proposed before mctl-api defines that field.
+  digest. An absent, unreadable or unrecognised attestation is `unknown`. S1r is not
+  proposed before mctl-api defines that field and the owner has answered open
+  decision 23 (design.md).
 - Review, credential. THE SYSTEM SHALL read the review gate only with a
   read-only credential limited to the review gate and the grant read: never an
   admin one, never able to write evidence, review requests or receipts, held by
@@ -280,6 +335,23 @@ Compatibility
 - (S1f1) A proposal declaring none SHALL proceed on the first successful
   evaluation, with none of the pin or review checks.
 
+Slice dependencies and gates (S1a, S1b, S1c)
+
+Until the loop gate is released these are enforced by the operator, by not opening
+or not approving the next step (design.md, "Gates of S1a, S1b and S1c").
+
+- THE operator SHALL treat S1b as dependent on S1a, and S1c as dependent on S1b;
+  S1a depends on no other slice.
+- THE child proposal of S1b or S1c SHALL be investigated only after the pull
+  request of its prerequisite slice is merged to the default branch of
+  `mctlhq/mctl-agents`, against a base that contains that merge commit, and SHALL
+  name the merge SHA and the base.
+- THE child proposal of each of S1a, S1b and S1c SHALL get an independent review of
+  its content and then its own content-bound approval before any implementer run.
+  No approval of this parent design or of an earlier slice is reused; changed
+  content needs a new review and a new decision.
+- IF any of these cannot be observed THEN the step SHALL NOT be approved.
+
 ## Acceptance matrix (issue #1151)
 
 Rows marked "owner 12-01" come from the owner decision of 2026-12-01.
@@ -304,12 +376,14 @@ Rows marked "owner 12-01" come from the owner decision of 2026-12-01.
 | Brief: re-check triggers | polling S1f2; signal deferred to S4 |
 | Brief: text-only HOLD gates (no reference) | not covered; open owner decision 4 |
 | owner 12-01: merged to default branch, identified by merge commit SHA | S1a, S1b, S1c (T1, T12, T13, T14) |
-| owner 12-01: re-pinned to a base containing those SHAs | S1a, S1b, S1c (T12, T13, T14); partly: for a prerequisite in another repository only SHA equality and default-branch containment (open owner decision 20) |
+| owner 12-01: re-pinned to a base containing those SHAs | S1a, S1b, S1c (T12, T13, T14); verifiable only for a prerequisite in the repository of the proposal; any other stays blocked (next row) |
+| owner 12-01, decision 20 (strict): a cross-repository prerequisite without a verifiable multi-repository pin stays blocked | S1a, S1b, S1c, S1d, S1f1, S1f2 (T1, T4, T9, T12, T13, T14) |
 | owner 12-01: step A re-pinned to "current main" | partly: the base must be on the default branch; how recent is open owner decision 11 |
 | owner 12-01: C needs both A and B | each step lists every prerequisite itself (T14); no transitive inference |
 | owner 12-01: independent review of the re-pinned proposal, before approval | verdict S1b, reader S1r, cutoff at the grant decision (T12, T15); a live positive needs external prerequisites P1 to P3 (design.md), including the authoring-binding attestation; until then blocked |
 | owner 12-01: fresh approval, no earlier grant reused | S1c, S1d, S1f1 (T6, T9, T14); reuse of the grant for identical content in recovery A is open owner decision 12 |
 | owner 12-01: structured declaration canonical, issue text not | S1a, S1f1 (T1, T14) |
+| owner 12-01: slices S1a, S1b, S1c in order, each with its own review and approval | operator-enforced ("Slice dependencies and gates"); design.md, "Gates of S1a, S1b and S1c" |
 | owner 12-01: sweep and direct paths do not bypass | S1d, S1e and the release condition (T9, T10) |
 | owner 12-01: a step that carries no block | not enforced; open owner decision 13 |
 
@@ -321,4 +395,6 @@ Rows marked "owner 12-01" come from the owner decision of 2026-12-01.
 - Producing review receipts (#986), their live acceptance (#905) and any use of
   the receipt gate for merging.
 - Ordering inside one proposal (#997) and the cross-repo closeout chain (#994).
+- A multi-repository pin (its format and its verification). Until one exists,
+  cross-repository prerequisites stay blocked.
 - Gating the review-feedback path, which works on an existing PR.

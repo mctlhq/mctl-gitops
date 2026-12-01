@@ -19,6 +19,14 @@ restart refuses a DevLoop run whose result records an implement step (design.md,
   matrix".
 - A child with a dependency is opened or approved only after the dependency is
   merged ("Dependencies on sibling work").
+- The first three go in the order S1a, S1b, S1c, each behind the gate of
+  design.md, "Gates of S1a, S1b and S1c": prerequisite merge SHA, a base that
+  contains it, independent review of the child proposal, own content-bound
+  approval.
+- Owner decision 20 is strict: a prerequisite in another repository without a
+  verifiable multi-repository pin stays blocked. No child proposal may relax this
+  (requirements.md, "Cross-repository prerequisites"). S1r waits as stated in open
+  owner decision 23.
 - A child PR may close its own child issue. No child PR closes #1151: it uses
   `Refs mctlhq/mctl-agents#1151`, and the operator verifies before merge that
   `closingIssuesReferences` does not list #1151.

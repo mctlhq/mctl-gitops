@@ -35,13 +35,14 @@ does not need.
 
 | Slice | #1154 | #1153 | Other |
 | --- | --- | --- | --- |
-| S1a, S1b | none | none (no task items parsed, no status block) | none |
+| S1a | none | none (no task items parsed, no status block) | none |
+| S1b | none | none (as S1a) | S1a |
 | S1c | none | none | S1b |
 | S1d | none | coordination: its later slices edit `run_implementer.py` (`ImplementResult`, `_batch_outcome`, `_implement_one`, `main`). S1d is approved after they merge, or the owner reorders (decision 14) | S1b |
 | S1e | none | none | S1a |
 | S1f1 | required: merged (`dev_loop.py`, replay fakes and fixtures, `_await_reapproval`) | none | S1c, S1d, S1e |
 | S1f2, S1g | required (through S1f1) | none | S1f1 |
-| S1r | none | as S1d for the pod part | S1c, S1d; mctl-api attestation field (P2); external P1 to P3 for a live positive |
+| S1r | none | as S1d for the pod part | S1c, S1d; mctl-api attestation field (P2), in another repository (decision 23); external P1 to P3 for a live positive |
 
 - #1154's refresh Update answers `not_parked` during the dependency wait;
   unchanged here.
@@ -141,7 +142,11 @@ compared with an outside observation.
   resolves the target repository; S1a re-reads that mapping and does not add a
   second one.
 - `Declaration.pinned` is True only when `base` is present and every entry has a
-  `merge_sha`.
+  `merge_sha`. It says the block is filled in, never that the pin is verified.
+- Each `Prerequisite` carries `cross_repo`, True when its repository is not the one
+  `base.repo` must equal, so later code needs no second mapping. A cross-repository
+  entry is valid syntax and stays `declared` (requirements.md, "Cross-repository
+  prerequisites").
 - Stray declarations give `invalid`, so a written declaration cannot read as
   `none`: a second canonical heading; any other ATX or setext heading that, with
   leading numbering and emphasis stripped, starts with "prerequisite", or
@@ -167,7 +172,13 @@ compared with an outside observation.
     distinguishes open, closed unmerged and merged into a non-default branch.
   - `evaluate_containment(status_code, payload)`: the answer of `compare/X...Y`,
     X the commit being proved, Y what must hold it.
-  - `evaluate_pin(declaration, pr_records, containment_records)`.
+  - `evaluate_pin(declaration, pr_records, containment_records)`. Order: any
+    unreadable input gives `unknown`; else any observed violation (missing `base`
+    or `merge_sha`, different SHA, not contained) gives `unmet`; else any
+    `cross_repo` entry gives `unknown`, reason `cross-repo-pin-unverifiable`,
+    naming the entries; else `satisfied`. So the strict rule only replaces a
+    would-be `satisfied` and hides no observed violation. It takes no parameter
+    that relaxes this.
   - `evaluate_review(status_code, payload, live, decided_at)`: validates the
     gate response, rebuilds `ReviewRequest` and `ReviewReceipt` with
     `from_dict`, requires the returned live binding to equal `live`, calls
@@ -214,6 +225,10 @@ files and `.status.yaml` at that one commit, then returns
    and the review check. An unreadable grant or `decided_at` makes the review
    check `unknown`. Each exception is caught and recorded as
    `unknown` on its own check. `state` is `ready` or `blocked`.
+
+For a `cross_repo` entry the activity still makes the pull request, default-branch
+and own-default-branch containment reads and records them; it makes no comparison
+across repositories, and `evaluate_pin` decides.
 
 In S1c the review check is the constant `unknown` (`review-reader-absent`). S1r
 replaces it with a read of the mctl-api review gate for the subject built by
@@ -391,15 +406,32 @@ A slice that does not fit is cut again, never merged in part.
 
 | Slice | Content | Tests | Needs | Safe when merged alone |
 | --- | --- | --- | --- | --- |
-| S1a | parser and gate lines, pure | T1, T2 | none | yes, no caller |
-| S1b | verdict functions, pure | T12 | S1a | yes, no caller |
-| S1c | observation activity: approval, merge, re-pin; review constant `unknown` | T3, T13 | S1b | yes, registered, never scheduled |
+| S1a | parser, gate lines, `cross_repo` mark, pure | T1, T2 | none | yes, no caller |
+| S1b | verdict functions, strict cross-repository rule included, pure | T12 | S1a merged; its gate below | yes, no caller |
+| S1c | observation activity: approval, merge, re-pin; review constant `unknown` | T3, T13 | S1b merged; its gate below | yes, registered, never scheduled |
 | S1d | pod refusal | T9 | S1b; #1153 coordination | yes: unready or declared runs fail loudly |
 | S1e | sweep holds; investigator warning; block documentation | T10, T11 | S1a | yes: it only holds or warns |
 | S1f1 | loop gate, one evaluation, fail closed | T4 (no-wait part), T6 (endings), T7, T8, T14 (no-wait part) | #1154, S1c, S1d, S1e | yes: stricter than the final gate |
 | S1f2 | bounded wait, backoff, expiry, re-pin and review endings | T4, T5, T6, T8, T14 | S1f1 | yes |
 | S1g | query, comments, exits and recovery documentation | T4 and T6 visibility parts | S1f2 | yes |
-| S1r | review reader in activity and pod | T15 | S1c, S1d, mctl-api attestation field; P1 to P3 for a live positive | yes: without the attestation every would-be PASS is `unknown` |
+| S1r | review reader in activity and pod | T15 | S1c, S1d, mctl-api attestation field, owner decision 23; P1 to P3 for a live positive | yes: without the attestation every would-be PASS is `unknown` |
+
+### Gates of S1a, S1b and S1c
+
+The order is S1a, then S1b, then S1c. Nothing enforces it in code yet: the
+operator opens and approves each step only when every cell of its row is observed.
+An unobserved cell blocks. No merge of one step approves the next.
+
+| Gate | S1a | S1b | S1c |
+| --- | --- | --- | --- |
+| prerequisite slice | none | S1a PR merged to the default branch, merge SHA recorded in the child issue | S1b PR merged to the default branch, merge SHA recorded in the child issue (it contains S1a) |
+| proposal base | a named mctl-agents commit on the default branch | a named base containing the S1a merge SHA | a named base containing the S1a and S1b merge SHAs |
+| review | independent review of the child proposal | same | same |
+| approval | own content-bound approval of the reviewed digest | same | same |
+| merge | its own PR, CI green, review findings resolved; the owner's merge permission as the repository requires | same | same |
+
+All three live in `mctlhq/mctl-agents`, so none has a cross-repository
+prerequisite.
 
 The earlier rule "all tasks in one PR" is replaced by this order: S1f1 merges only
 after the pod refusal (S1d) and the sweep holds (S1e). Release conditions: a
@@ -434,7 +466,13 @@ delivered by this gate, none is approved here):
   one exists by then. S1r does not ship with a broader credential.
 
 Until P1 to P3 hold, every proposal with a block is blocked. That includes the
-steps of mctlhq/mctl-telegram#1597 if they declare one.
+steps of mctlhq/mctl-telegram#1597 if they declare one. P1 to P3 do not lift the
+strict rule: a declaration with a cross-repository entry stays blocked after them.
+
+S1r itself needs an mctl-api change, a prerequisite in another repository.
+Decision 20 gives it no exemption and this amendment adds none. Declared in a
+block, S1r could not become ready. How the operator may approve it is open owner
+decision 23; its default is that S1r is not proposed.
 
 ## Exits and recovery
 
@@ -444,6 +482,7 @@ steps of mctlhq/mctl-telegram#1597 if they declare one.
 | blocked: prerequisite open | parked | merge it; the loop then ends `dependency_repin_required` unless the pin already matches. Or `abandon`, then B |
 | a check `unknown`, unreadable files or issue | parked | fix access; the loop proceeds if everything is then satisfied. Or `abandon`, then A or B |
 | review `unknown` because the only conflicting independent outcomes are `UNOBSERVABLE` | parked until expiry | waiting and access fixes do not help: receipts are immutable. `abandon`, then C with changed content |
+| re-pin `unknown`, `cross-repo-pin-unverifiable` | S1f1: `dependency_not_ready`; S1f2: parked until expiry, unless an observed fact ends the loop earlier | waiting, merging, re-pinning, review and approval do not make it ready. `abandon`. The step stays blocked until a verifiable multi-repository pin is designed, approved and released ("Later work"). Re-scoping is possible only as new content, with its own review and decision, when the new step truly has no prerequisite in another repository; removing or rewriting a real prerequisite to pass is not a supported recovery |
 | not ready (S1f1 only) | completed, restartable | A if content unchanged and the cause is cleared, else B or C |
 | re-pin required (also: prerequisite closed unmerged or merged off the default branch) | completed, restartable | C; replace the prerequisite if needed |
 | review unsatisfied (from S1r) | completed, restartable | C; with unchanged content only a review and a new decision are needed, except after a non-PASS independent receipt, which needs a content change |
@@ -489,6 +528,8 @@ steps of mctlhq/mctl-telegram#1597 if they declare one.
 
 The normal order for a chain step avoids these exits: leave it at the approval
 decision until its prerequisites are merged, re-pin by amendment, review, approve.
+For a cross-repository prerequisite no row here, A, B, C and D included, reaches
+`ready` while the declaration holds it.
 
 A is used only after the loop has ended. `abandon` does not revoke the recorded
 approval; to revoke it, do the PR in B. There is no flag that skips a check.
@@ -524,6 +565,14 @@ only B or C is listed; under the release condition A runs the same checks.
 
 ## Platform impact and residual gaps
 
+- A step that declares a cross-repository prerequisite cannot run through DevLoop
+  at all until a verifiable multi-repository pin exists (decision 20). This is
+  accepted: blocked is the intended answer.
+- Wording such as `Blocked by: <ref>` or `Do not approve this proposal until ...`,
+  used by the child issues of mctlhq/mctl-telegram#1597, is not a gate phrase, and
+  a `## Dependency gate` heading is not a `## Prerequisites` heading. Written that
+  way in `tasks.md` without a block, a hold reads as `none` (open owner decision
+  4; pinned in T2).
 - New `outcome` values; mctl-api's restart decoder reads only `ended` and
   `implement`; other consumers unverified. Expiry and invalid endings read as
   "abandoned" by prefix; `outcome` distinguishes them.
@@ -561,6 +610,46 @@ base; B lists A; C lists A and B. Expected results (T14), with submit counts:
 | C with a base that contains A but not B | `dependency_repin_required`, none |
 | Issue text claims "A merged" or "reviewed", state otherwise unchanged | no change in any row |
 
+All rows above assume prerequisites in the repository of the proposal. Strict
+variant (decision 20), a synthetic step whose list also holds a prerequisite in
+another repository:
+
+| State | Result |
+| --- | --- |
+| everything merged, pinned, reviewed and approved | waiting (S1f1: `dependency_not_ready`), re-pin `unknown` `cross-repo-pin-unverifiable`, none; expiry ends it |
+| that entry unmerged | waiting, none |
+| that entry merged, its `merge_sha` missing or different | `dependency_repin_required`, none |
+| that entry closed unmerged | `dependency_repin_required`, none |
+| the same step with only same-repository entries, otherwise equal (control) | one submit |
+
+### Public record of the real chain
+
+Read on 2026-12-01 from public issues of mctlhq/mctl-telegram and from this
+repository at `6f35eb18f`; later changes are not reflected.
+
+- The owner comment on #1151 (10:35:10Z) states the scenario as three steps A, B,
+  C.
+- The comment on mctlhq/mctl-telegram#1597 (10:45:37Z,
+  https://github.com/mctlhq/mctl-telegram/issues/1597#issuecomment-7308675144)
+  splits the work into four children in order: A mctlhq/mctl-telegram#1599, B1
+  #1600, B2 #1601, C #1602. B of the scenario is therefore two steps. It says each
+  child is investigated only after the previous one is merged and verified, has
+  its own content-bound approval and one pull request, and is merged only on the
+  owner's GO. It gives the earlier single proposal of #1597 status `rejected`.
+- Observed at the read: the four child issues open; the #1597 proposal `rejected`;
+  a proposal for #1599 `proposed`; no proposal directory for #1600, #1601 or
+  #1602.
+- #1600, #1601 and #1602 each carry `Blocked by:` the previous child and a
+  "Dependency gate" list in the issue body. Those are issue text: the gate reads
+  none of it.
+- All four are in one repository, so decision 20 does not block this chain. Its
+  further conditions (test job evidence, mutation records, merge hold, labels) are
+  not checks of this gate.
+
+Applied to the gate, B1 declares the A pull request; B2 declares the pull requests
+of A and B1; C declares those of A, B1 and B2. Each can name them only after they
+exist, which the stated investigation order provides.
+
 ## Incident matrix
 
 | Incident (record) | Coverage |
@@ -584,6 +673,7 @@ base; B lists A; C lists A and B. Expected results (T14), with submit counts:
 | S5 decide notification and page show state | mctl-agents, mctl-api / page owner | S1g; page repo unverified | 5 |
 | S6 typed pod refusal in the CWFT and DevLoop returning to the wait; sweeping satisfied proposals with a pinned image | mctl-gitops, mctl-agents | S1f2 | 2 |
 | Review gate read access, if P3 needs it | mctl-api | credential check | owner 12-01 |
+| S7 verifiable multi-repository pin: format, trusted reads, tests; the only way to unblock a cross-repository prerequisite. Needs its own amendment of this design; not designed here | mctl-agents (others unverified) | S1c; its own child issue, review and approval | owner decision 20 |
 
 ## Slice implementation notes
 
@@ -591,11 +681,14 @@ Carried over from the first version's task list; each is part of that slice's
 definition of done.
 
 - S1a: add `orchestrator/proposal_dependencies.py`, parser part only (section 1
-  and "Declaration format"): `assess`, the `Declaration`, `Prerequisite` and `Pin`
-  dataclasses, the strict YAML loader and the gate-line check. Pure: no network, no
+  and "Declaration format"): `assess`, the `Declaration`, `Prerequisite` (with
+  `cross_repo`) and `Pin` dataclasses, the strict YAML loader and the gate-line
+  check. Pure: no network, no
   file access, no import of `run_implementer`, `dev_loop` or any activity; no
   caller. Add `tests/test_proposal_dependencies.py` with T1 and T2; each named
   mutation observed red and listed in the PR body. Rollback: revert the PR.
+- S1b: the verdict functions of section 1, the strict cross-repository order of
+  `evaluate_pin` included, with T12 and each named mutation observed red.
 - S1c: add `decided_at` parsing to `ApprovalRecord` and the grant read;
   `tests/test_proposal_digest_remote.py` stays unchanged and green; update
   `tests/test_worker_roles.py` if it pins the activity list.
@@ -637,16 +730,22 @@ proposal. Each entry: assertions; mutation that must turn it red.
   "Start prerequisites" heading, the correct block under `## Dependencies` or a
   misspelled heading, quoted `prerequisites` and `pr` keys or values outside the
   canonical block, and an unfenced block; "Deployment and rollback
-  prerequisites" with prose only is `none`. Mutations: return `none` on a YAML
+  prerequisites" with prose only is `none`; an entry in another `mctlhq`
+  repository is `declared`, marked `cross_repo`, and a same-repository one is not.
+  Mutations: drop the `cross_repo` mark; report a cross-repository entry as `none`
+  or `invalid`; return `none` on a YAML
   error; use plain `yaml.safe_load`; remove the stray-line scan; remove the
   heading rule; accept an empty list without `base`.
 - T2 gate lines: the #1446 sentence without a block, also wrapped over two lines
   and in a blockquote, is `undeclared-gate`, as are `do **not** start until #12`
   and `do not start until e.g. #12` (both as raw fixture text); a declared PR
   passes; fenced, inline-code and own-issue references are ignored, while the same
-  issue number in another repository is `undeclared-gate`. Mutations: remove the
-  gate-line check from `assess`; stop the reference search at the first
-  terminator.
+  issue number in another repository is `undeclared-gate`. Pinned non-detection:
+  `tasks.md` fixtures with only `Blocked by: mctlhq/mctl-telegram#1599`, or only a
+  `## Dependency gate` section saying `Do not approve this proposal until ...`, are
+  `none`; the same reference after `do not start until` is `undeclared-gate`.
+  Mutations: remove the gate-line check from `assess`; stop the reference search at
+  the first terminator.
 - T3 real activity over mocked HTTP: 403, 404, 500, timeout, non-JSON, missing
   SHA give `unknown`; open, closed, non-default base give `unmet`; wrong status,
   missing or different recorded digest, different `approved_digest` give
@@ -658,7 +757,13 @@ proposal. Each entry: assertions; mutation that must turn it red.
   implementation submit (S1f1: ending `dependency_not_ready`; S1f2: waiting; S1g:
   query `waiting_for_dependency` and one comment naming the ref). Once merged with
   an unmatched pin it ends `dependency_repin_required`, also with the review check
-  `unknown`; closed unmerged or merged off the default branch ends the same way. A pinned, reviewed
+  `unknown`; closed unmerged or merged off the default branch ends the same way.
+  A declaration with a cross-repository entry, otherwise fully satisfied (review
+  injected as satisfied) and approved, never submits: S1f1 ends
+  `dependency_not_ready`, S1f2 waits and ends `dependency_wait_expired`, each
+  naming `cross-repo-pin-unverifiable`, and the S1g comment says that waiting
+  cannot make it ready (mutation: treat that `unknown` as ready).
+  A pinned, reviewed
   proposal whose first evaluations are `unknown` submits exactly once after they
   clear, with the re-resolved release in both the submit parameters and the
   recorded execution, and the query says `ready`. A gate that passes on the first
@@ -702,8 +807,10 @@ proposal. Each entry: assertions; mutation that must turn it red.
   `unmet` or `unknown`, make no claim, model call or status write and exit 45; that
   run classified by `implement_outcome.classify` is not `success`; all satisfied
   proceeds; a grant decided for the unpinned content is refused for the pinned
-  one. Mutations: treat the result as a plain skip (exit 0); skip the review
-  check.
+  one. A cross-repository declaration with every other read and the review
+  satisfied is refused with exit 45 and no claim, model call or status write.
+  Mutations: treat the result as a plain skip (exit 0); skip the review check;
+  evaluate only the same-repository entries.
 - T10 sweep: declared, invalid and unreadable candidates are not submitted; a
   `none` and a missing `tasks.md` are submitted when there is no derivable DevLoop
   id, when the latest run completed with an implement step and no `abandoned: `
@@ -723,7 +830,16 @@ proposal. Each entry: assertions; mutation that must turn it red.
   without it is `unknown`; mutation: ignore the attestation): merge cases as in requirements.md; compare `identical`/`ahead`
   satisfied, `behind`/`diverged` unmet, 404 and malformed unknown; missing pin,
   other SHA, base off the default branch, a merge SHA no longer in its own default
-  branch (same or other repository) unmet; review: satisfied only with both
+  branch (same or other repository) unmet. Strict rule: a same-repository
+  declaration that is fully fulfilled is `satisfied` (control); adding a
+  cross-repository entry with a correct `merge_sha` observed in its own default
+  branch makes the check `unknown` `cross-repo-pin-unverifiable` and, with all
+  other checks satisfied, the aggregate `unknown`, also when it is the only entry;
+  with that entry present, a violation on either entry is `unmet` and a failed read
+  is `unknown` with the read reason, also next to a violation. Mutations: accept SHA
+  equality plus own-default-branch containment as `satisfied`; drop
+  cross-repository entries before evaluating; apply the strict rule before the
+  violation checks. Review: satisfied only with both
   gate runs satisfied; `missing`, `stale`, `changes_requested`, `needs_human`,
   `advisory_only`, `not_independent` and a receipt only from `decided_at` on unmet,
   including one in the same second; a receipt created after `decided_at` but before
@@ -743,13 +859,18 @@ proposal. Each entry: assertions; mutation that must turn it red.
   its own repository's default branch; an empty list still checks the base against
   the default branch; a grant with another ref, another digest or no `decided_at`
   gives the stated answer; one failed read marks only its
-  check `unknown` and the report `unknown`. Mutations: skip containment; swap the
-  compare operands; drop failed entries from the list.
+  check `unknown` and the report `unknown`; a cross-repository entry records its
+  reads, no compare URL joins two repositories, and the report is `blocked` with
+  re-pin `unknown`. Mutations: skip containment; swap the compare operands; drop
+  failed entries from the list; report the cross-repository entry `satisfied`.
 - T14 the chain scenario table, driven through the workflow with a fake GitHub and
   review store (the S1f1 part asserts submit counts only; a positive review is
   injected at the verdict boundary until S1r). The issue-text row feeds claiming
-  text through the issue fake. Mutations: remove the pin check; remove the review
-  check; read any satisfaction from issue text.
+  text through the issue fake. The strict variant table runs too, with synthetic
+  references, and a four-step run (A, B1, B2, C, each listing all earlier ones) in
+  which a step with one earlier pull request unmerged submits nothing. Mutations:
+  remove the pin check; remove the review check; read any satisfaction from issue
+  text; accept the cross-repository entry as pinned.
 - T15 reader over mocked mctl-api, for activity and pod (a `PASS` whose response
   lacks the attestation, or carries an unreadable or unrecognised one, is
   `unknown`; mutation: ignore the attestation): the query carries the
@@ -762,6 +883,9 @@ proposal. Each entry: assertions; mutation that must turn it red.
   satisfied.
 ## Alternatives
 
+- Accept a cross-repository prerequisite on SHA equality plus containment in its
+  own default branch: it does not show what the step is built against; rejected by
+  owner decision 20.
 - Gate before the flip with an unspent grant: grants expire and the issue asks
   for the gate after consumption.
 - Declaration in `.status.yaml` or a new digest file: the first is outside the
@@ -790,13 +914,14 @@ proposal. Each entry: assertions; mutation that must turn it red.
 - That GitHub compare answers are sufficient for every merge method in use.
 - That each slice fits one implementer run.
 
-## Open owner decisions (current default)
+## Owner decisions (open ones with their current default)
 
 1. Gate endings use the `abandoned: ` prefix to be restartable (yes).
 2. Wait 14 days, backoff 5 minutes to 1 hour (yes).
 3. Invalid or undeclared gates warn at publish and block at run time, rather
    than refusing publication (warn and block).
-4. Holds without a reference are not detected (excluded).
+4. Holds without a reference are not detected, nor are holds in wording other than
+   the gate phrases, with or without a reference (excluded).
 5. The sweep never starts a proposal declaring prerequisites, even satisfied
    (never).
 6. Superseded by this amendment: one run for all tasks was refused; the work is
@@ -828,9 +953,10 @@ proposal. Each entry: assertions; mutation that must turn it red.
     `.status.yaml` (yes).
 19. Closed, not a choice: this proposal cannot run a slice, so every slice, S1a
     included, is a child issue with its own proposal and approval.
-20. A prerequisite outside `base.repo` is accepted on SHA equality plus
-    containment in its own default branch (yes). Stricter: such a step cannot
-    become ready until a way to pin several repositories is designed.
+20. Decided by the owner on 2026-12-01, not open: **strict**. A prerequisite
+    outside `base.repo` without a verifiable multi-repository pin stays blocked
+    (`unknown` where nothing observed is violated). No verifiable pin is defined
+    here, so such a step cannot become ready.
 21. Any independent non-PASS receipt on the same bytes blocks until the content
     changes (yes). Alternative: the latest request wins, which lets a later review
     of identical bytes replace an earlier verdict.
@@ -840,3 +966,8 @@ proposal. Each entry: assertions; mutation that must turn it red.
     (including one aged out of retention), any other failure and an approval made
     without a DevLoop are held (hold). Narrower: hold only after `dependency_*`,
     abandon, ended re-approval and an unreadable result.
+23. How S1r, and any later slice with a prerequisite in another repository, may be
+    approved while no verifiable multi-repository pin exists (default: not
+    proposed or approved; no exemption from decision 20 is assumed). Consequence of
+    the default: no declared proposal can become ready, because the review check
+    stays `unknown` without S1r.
