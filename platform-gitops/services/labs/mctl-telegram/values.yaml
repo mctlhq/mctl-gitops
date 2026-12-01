@@ -451,6 +451,11 @@ env:
   PA_BUDGET_USD_JOB: "0.25"
   PA_BUDGET_USD_DAY: "20"
   PA_BUDGET_USD_MONTH: "200"
+  # Updates one principal may send per hour; commands and button presses
+  # count too (code default 20, owner 2026-12-01, mctlhq/mctl-telegram#1603).
+  # Global: it applies to every allowlisted principal. Spend stays bounded by
+  # the budgets above. Rollback: delete the line.
+  PA_RATE_MESSAGES: "100"
   PA_WEBHOOK_URL: https://tg.mctl.ai/pa/bot/webhook
   # On for the production read-only evals (stage E): the model may call the
   # pinned tg READ tools on the principal's linked account, each call executed
