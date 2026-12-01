@@ -1,6 +1,6 @@
-status: proposed
-updated_at: '2026-12-01T00:46:49Z'
-updated_by: mctl-agents[bot]
+status: rejected
+updated_at: '2026-12-01T09:55:42Z'
+updated_by: dmitrii.mashkov
 execution:
   context_id: ex-fd5291d7d0999a11
   trace_id: 5dd214844c81bf7c7454f4460f7f4288
@@ -18,3 +18,4 @@ context:
   content_hash: sha256:62bec5cc311be4e2b9fca5c55e5e709ff771eedbffd9c9fba28b088df719e906
   strategy: deterministic-fixed-order
   strategy_version: 1.0.0
+notes: Superseded by child issues for slices A, B and C of mctl-telegram#1597. Independent review returned AMEND FIRST. The DevLoop was abandoned; the pending grant must not be used.
