@@ -110,12 +110,14 @@ jobs:
             Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
 
       # The push changed gated content beyond the image tag while main still
-      # satisfies release-gates.yaml (verify passed). A reviewed PR that edits a
+      # satisfies release-gates.yaml (verify ran and passed: its outcome, not an
+      # empty state, because a crashed or skipped verify also leaves no state
+      # and must land in "could not run" instead). A reviewed PR that edits a
       # gated file does exactly this, so the text must not claim main is broken;
       # a push with no PR (the deploy-key case this watch exists for) does it
       # too, so the text must not call it fine either. It still pages.
       - name: Notify Telegram - gated content changed
-        if: failure() && github.event_name != 'pull_request' && steps.diff.outputs.state == 'violated' && steps.verify.outputs.state != 'violated'
+        if: failure() && github.event_name != 'pull_request' && steps.diff.outputs.state == 'violated' && steps.verify.outcome == 'success'
         uses: appleboy/telegram-action@390cf7345777cd821dba28c72f436a78bce19cc5 # master 2026-05
         with:
           to: ${{ secrets.TELEGRAM_CHAT_ID }}
@@ -128,7 +130,7 @@ jobs:
             Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
 
       - name: Notify Telegram - the check itself failed
-        if: failure() && github.event_name != 'pull_request' && steps.verify.outputs.state != 'violated' && steps.diff.outputs.state != 'violated'
+        if: failure() && github.event_name != 'pull_request' && steps.verify.outputs.state != 'violated' && (steps.diff.outputs.state != 'violated' || steps.verify.outcome != 'success')
         uses: appleboy/telegram-action@390cf7345777cd821dba28c72f436a78bce19cc5 # master 2026-05
         with:
           to: ${{ secrets.TELEGRAM_CHAT_ID }}
