@@ -1,5 +1,5 @@
-status: needs-triage
-updated_at: '2026-12-02T17:34:23Z'
+status: implemented
+updated_at: '2026-12-02T21:19:19Z'
 updated_by: mctl-agents[bot]
 execution:
   context_id: ex-90ce5a5e9c4721fe
@@ -49,11 +49,5 @@ completion:
   primary_observed: true
 github:
   state: open
-  head_sha: 4515c247c6d343a1f56aed9d44e990720f826ba3
-  blocking_reason: conflict
-  observed_at: '2026-12-02T17:34:23Z'
-failure:
-  code: merge-conflict
-  stage: reconcile
-  message: GitHub reports a merge conflict with the base branch.
-notes: 'reconcile: open PR has a merge conflict'
+  head_sha: 05704cf02d0059bce5e12d15f5b7f7cc53de75c8
+  observed_at: '2026-12-02T21:19:18Z'
