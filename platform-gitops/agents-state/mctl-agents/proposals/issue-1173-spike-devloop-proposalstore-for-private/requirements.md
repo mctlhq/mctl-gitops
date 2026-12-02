@@ -6,7 +6,7 @@ Spike mctlhq/mctl-agents#1169 (F0, deliverable mctlhq/mctl-agents#1171) chose th
 `SOURCE_BINDING_FIRST`: a GitHub issue can later be bound to a private source repository on the
 platform Forgejo (`git.mctl.ai`), and DevLoop would read that private source. F0 recorded two
 blockers it did not resolve: "Private proposal storage: proposals for a bound source must not land
-in public gitops", and the provider data question (mctlhq/.github#426). Today every proposal is
+in public gitops", and the provider data question (owner decision D1 of mctlhq/mctl-agents#1174; mctlhq/.github#426 W4 is a candidate mechanism). Today every proposal is
 written to the public GitOps repository under
 `platform-gitops/agents-state/<service>/proposals/<slug>/`. The digest the approval grant binds to
 is read from GitHub by `orchestrator/temporal/activities/proposals.py:read_proposal_content_digest`.
@@ -120,7 +120,7 @@ Sanitization:
 - Creating the private store repository or a Forgejo bot account.
 - Changing existing active proposals, `.status.yaml` files or approved digests.
 - An `agents:intake` label, or any agent run beyond this investigation.
-- Deciding mctlhq/.github#426 (provider data policy). This spike only states what it gates.
+- Deciding the provider data policy (D1 of mctlhq/mctl-agents#1174; mctlhq/.github#426 W4 is a candidate mechanism). This spike only states what it gates.
 
 ## Open questions
 

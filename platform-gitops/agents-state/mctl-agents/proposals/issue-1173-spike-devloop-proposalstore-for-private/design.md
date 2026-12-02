@@ -176,6 +176,12 @@ Matrix notes:
 
 ### 2. ProposalStore comparison
 
+Everything in this section, the "Why (a)" text, the oracles of section 7 and the "Alternatives"
+entries for (b) and (c) are written for the working hypothesis (a) so that the comparison is
+concrete. They are a hypothesis for the research to test, not a result: if the evidence ranks
+another option higher, the report restates the option-dependent parts (at least the interface
+sketch, O1, O2 and O6) for that option.
+
 Interface (illustrative, not created). It is a `ProposalStore` selected by the binding.
 `GitHubGitopsStore` wraps today's functions unchanged and `ForgejoPrivateStore` is new:
 `find_slug`, `read_status`, `read_content_digest -> (digest, commit)`, `read_human_input`,
@@ -249,8 +255,11 @@ outage parks bound runs `unknown`).
 | `chatgpt-codex-connector[bot]` review | OpenAI via GitHub App | org app installation (not read) | mctlhq/.github#414 |
 | Operator Codex handoffs | OpenAI | unknown | NOT_RUN |
 
-Rule carried from F0: until an owner decision on #426 records otherwise, no private-derived
-content is sent to any provider (F0 oracle 22).
+Rule carried from F0: until an approved provider-policy entry exists for the repository class and
+the provider, no private-derived content is sent to any provider (F0 oracle 22). The contract is
+owner decision D1 of mctlhq/mctl-agents#1174: a versioned policy per repository class, default
+deny, with a separate permission per provider. mctlhq/.github#426 W4 is a candidate mechanism for
+it, not the decision.
 
 ### 6. Threat model (draft)
 
@@ -261,7 +270,7 @@ content is sent to any provider (F0 oracle 22).
 | Comment or PR body reveals private path or content | 4, 7 | templated bodies with `sb_` id only for bound runs | O4 |
 | Error text carries private repo name or path into logs or Temporal | 10, 11, 12 | error text names store kind and `sb_` id only | O5 |
 | Public digest allows content confirmation | 15, (c) | no digest on public surfaces; Telegram `xd` omitted or keyed for bound runs | O6 |
-| Private content sent to a provider without decision | 24, 25 | #426 gate | O7 |
+| Private content sent to a provider without decision | 24, 25 | provider-policy gate (D1 of mctlhq/mctl-agents#1174) | O7 |
 | Store write credential reaches worker or PR code | identity | credential only in CWFT steps; never in worker | O8 |
 | Binding revoked mid-run | all | treated as bound; park `unknown` | O9 |
 | Rollback deletes evidence | store | archive, never delete; tombstone binding | O10 |
@@ -280,7 +289,8 @@ content is sent to any provider (F0 oracle 22).
   repository name or path. This is checked against a synthetic canary string.
 - O6. No content digest of a bound proposal appears on a public surface or in a third-party
   notification.
-- O7. Without an approved #426 decision, a bound run makes no model call over private-derived
+- O7. Without an approved provider-policy entry for the repository class and provider (D1 of
+  mctlhq/mctl-agents#1174, default deny), a bound run makes no model call over private-derived
   content.
 - O8. The rendered worker pod spec mounts no private-store write credential.
 - O9. A binding revoked after start leads to `unknown`, never to the GitHub default.
@@ -306,7 +316,7 @@ Dependency map:
 - S4 depends on F0's source-binding store, which is owned by mctl-api with the final owner still
   open.
 - S5 can start after S1.
-- All of S3-S6 are gated on #426 and on F1 GO.
+- All of S3-S6 are gated on the provider policy (D1 of mctlhq/mctl-agents#1174) and on F1 GO.
 
 Ownership: mctl-agents (store, guards, templates), mctl-gitops (repository, teams, policies,
 CWFTs), mctl-api (decide page, bindings).

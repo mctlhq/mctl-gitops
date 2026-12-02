@@ -2,7 +2,9 @@
 
 Planning only. Every task produces documents or research results. No code, tests, modules,
 workflows, manifests, Forgejo configuration, credentials, repositories, agent runs or migrations.
-If a task seems to need any of these, stop and report it on the issue instead.
+If a task seems to need any of these, do not do it: stop, and record the blocker as a short
+"Blocked" note in the body of the pull request of task 7 (if no pull request can be opened, as a
+one-line status on the issue that carries no research content).
 
 The deliverable is a file committed to the mctl-agents repository: the implementer creates the
 branch, commits `docs/spikes/1173-private-proposal-store.md` (and optional files under
@@ -79,14 +81,16 @@ changes. Source reads are read-only and are part of producing that file.
   `docs/spikes/1173-private-proposal-store.md` (and optional files under `docs/spikes/1173/`).
 - [ ] 7. Open the docs PR with `Refs mctlhq/mctl-agents#1173` (not `Closes`), state "planning
   only" in the PR body, and stop. Independent review and the owner decision follow separately.
-  — DoD: PR open, the issue is not auto-closed, and no other repository is changed.
+  The implementer does not wait for the review and does not edit the file again after the PR is
+  open. — DoD: PR open, the issue is not auto-closed, and no other repository is changed.
 
 ## Tests
 
 This slice adds no executable tests (planning only). Its checks are documentary:
 
 - [ ] T1. Citation check: every `file:line` in the report resolves at the pinned SHA. A reviewer
-  checks a sample of at least 10 citations and records the result in the report.
+  checks a sample of at least 10 citations and records the result in the pull-request review
+  after it is open (not by the implementer, and not inside the report file in this run).
 - [ ] T2. Matrix completeness: every channel class listed in the issue's research question 1 has
   at least one row. Every row has exactly one status and a non-empty evidence cell.
 - [ ] T3. No LIVE_* status appears without a cited live observation. Because live probes are out
