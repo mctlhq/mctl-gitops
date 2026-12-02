@@ -29,3 +29,14 @@ PR #667 and PR #668 are not touched.
 - mctl-academy PR: revert the merge commit. The heartbeat and the two log lines disappear. `AcademyRuntimeReportMissing` is guarded by `count(academy_runtime_fence) > 0`, so it disarms once no pod reports, and nothing pages spuriously. The smoke script reverts with it. There is no schema change, so no migration step is needed.
 - mctl-gitops PR: revert the merge commit. Argo CD removes the VMRule, the VMProbes, the blackbox modules and the Promtail stages. Probe series go stale. Nothing in Academy depends on them.
 - Either revert is independent of the other. Neither touches `ACADEMY_MCP*`, the image tag or the database. If a probe ever generated unexpected load or log noise, delete only the three VMProbes first; the rest is passive.
+
+## Amendment 2026-12-02 (independent review)
+
+- [ ] A1. Logging-is-non-invasive tests per design.md amendment item 1 (depends on section A).
+  — DoD: tests (a)-(d) exist and are red when the writer consumes the response or throws.
+- [ ] A2. Gitops PR constraints per design.md amendment item 2: routing ids from Vault, no
+  hostnames beyond `academy.mctl.ai`, the two self-report alerts held or disabled until the image
+  with section A is live, and the "old image: silent until enabled" rule test.
+- [ ] A3. Runbook and smoke additions per design.md amendment items 3-5. — DoD: the runbook
+  contains the config-digest rollout check and the per-pod flag check after every tag bump; boot C
+  asserts the garbage-bearer 401.

@@ -174,3 +174,36 @@ The target is under 30 minutes from decision to the earlier image serving. The r
   - (c) Single-replica in-memory rate limits. Probes are well below the limits.
   - (d) The production 53300 `too many connections` burst on 2026-12-01 shows the role's connection limit can be reached today. `/mcp/me` adds database reads per call (bearer verify, attempt log). This is flagged for the activation decision, not solved here.
   - (e) Scope: nothing here activates a flag, deploys or merges. The implementer opens one mctl-academy PR (A, B, D) and one mctl-gitops PR (C), both for human and `claude-review.yml` review, and this proposal needs an independent review before approval.
+
+## Amendment 2026-12-02 (independent review, mctlhq/mctl-academy#672 comment 7330311358)
+
+Binding for the implementer; text-only change to this proposal.
+
+1. **The new logging must not change the fenced request.** Section A.2 and A.3 touch the
+   retry loop of `server/routes/account-connections.mjs` and the fence branch of
+   `server/auth.mjs` (~:431-437). Tests required: (a) with the new line enabled the
+   response status, headers and body of the fenced handler are identical to the baseline
+   (the response is not consumed or altered); (b) an exception inside the log writer (a
+   throwing `write`) cannot fail or alter the request; (c) the existing
+   `tests/oauth-fence*.test.mjs` and `tests/account-connections*.test.mjs` pass unchanged;
+   (d) the logged `path` never carries a query string (OAuth `code` and `state` live there).
+2. **Public-repo and ordering rules for the gitops PR (section C).** mctl-gitops is public:
+   alert routing reuses the existing Telegram route pattern, chat ids come from Vault
+   through an ExternalSecret, and nothing beyond the already public `academy.mctl.ai`
+   hostname is written into values or rules. The self-report `academy_runtime` exists only
+   from the first image that contains section A (0.1.107 and 0.1.108 do not emit it), so
+   `AcademyRuntimeReportMissing` and `AcademyMcpAuthOnWithoutFence` would fire on merge.
+   The rules PR is therefore either held until that image is live, or ships those two alerts
+   disabled with a named follow-up to enable them; a rule test "old image: silent until
+   enabled" covers it.
+3. **Open question on the pod image digest is resolved.** The pod's reported image is the
+   image config digest (observed 2026-12-02: `sha256:df632a71...` equals the `.config.digest`
+   of the tag's platform manifest), while `values.yaml` `image.digest` is the manifest/index
+   digest; they are different objects, not a mismatch. The runbook states the rollout check
+   "pod config digest == tag manifest config digest" in addition to the `fence=1` self-report.
+4. **Flags and tag bumps.** Plain `env:` in `values.yaml` holds only `APP_ENV` and
+   `MCTL_ACADEMY_STATS_ADMINS`; any `ACADEMY_MCP*` value would live in the secret-backed
+   env, which this proposal does not read. The runbook names where the flags are set and
+   requires a per-pod `academy_runtime` check after every tag bump.
+5. **Boot C smoke addition.** An unauthenticated `POST /mcp/me` with a bearer-shaped garbage
+   token must answer 401 with the `WWW-Authenticate` challenge, never 5xx.
