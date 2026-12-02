@@ -49,6 +49,8 @@ approval" is a guess; the rejection text and the branch rules say what it is.
      You cannot approve a PR you opened yourself, and a second session that
      shares your token is not a second reviewer. Only then hand the PR to a
      human, with the exact reason.
+   Per-repository snapshot of these rules: `references/repo-merge-rules.md`
+   (18 of the 22 public repositories require 1 approval; verify live).
 3. Merge with `gh pr merge <N> --merge --delete-branch --match-head-commit <sha>`
    only where the operator's rules allow merging on a green gate. Never use
    `--admin` to get past a blocker you have not identified.
