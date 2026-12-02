@@ -162,7 +162,7 @@ location must not be published.
 | 21 | Decide page rendering | mctl-api | owner | mctl-api web | n/a | NOT_RUN | ? (depends on whether it renders content) | NOT_RUN | not read |
 | 22 | Caches and temp volumes (`mkdtemp` clone, `/tmp/prior-state`, gitops blob cache in `gitops_state.py`) | CWFT pods, worker | pod only | ephemeral volume / worker memory | pod lifetime | cleanup on exit | Y (clone is source) | IMPLEMENTED | `_clone_repo` line 1189; `run_implementer.py:5717`; `gitops_state.py` header |
 | 23 | Argo input/output artifacts (implementer handoff) | implement CWFT | fallback step | artifact repository (private appendix) | NOT_RUN | none | Y if enabled ("Absent today" per code comment) | NOT_RUN | `run_implementer.py:5714-5717` |
-| 24 | Model provider requests/responses (investigator, implementer, shepherd normalize) | Claude Agent SDK in CWFT pods | Anthropic | provider | provider policy (mctlhq/.github#426) | none (prompt is the content) | Y | IMPLEMENTED | `config/model-policy.yaml`; `tracing.agent_run`; `activities/argo.py` (OAuth token fallback) |
+| 24 | Model provider requests/responses (investigator, implementer, shepherd normalize) | Claude Agent SDK in CWFT pods | Anthropic | provider | provider retention and handling not verified (NOT_RUN); the gate is D1 of mctlhq/mctl-agents#1174 | none (prompt is the content) | Y | IMPLEMENTED | `config/model-policy.yaml`; `tracing.agent_run`; `activities/argo.py` (OAuth token fallback) |
 | 25 | Review bots' provider calls | GitHub Apps | Anthropic, OpenAI | provider | provider policy | none | Y if a bound diff reaches a GitHub PR | NOT_RUN | `run_shepherd.py:149-157` |
 | 26 | Operator handoff files between lead, Codex and slots | operators/agents outside this repo | operators | unknown | unknown | unknown | ? | NOT_RUN | not in repository |
 | 27 | Policy checkpoint records | `policy_checkpoint` | platform administrators | mctl-api / evidence | NOT_RUN | body recorded as digest only | N for body; target and metadata (service, slug) recorded | IMPLEMENTED | `run_issue_investigator.py:1466-1469` |
@@ -249,7 +249,7 @@ outage parks bound runs `unknown`).
 
 | Path | Provider | Control today | Gate |
 |---|---|---|---|
-| Investigator, implementer, shepherd agent runs (Claude Agent SDK in CWFT pods) | Anthropic | model policy (`config/model-policy.yaml`) selects models, not data classes; no private-data control | mctlhq/.github#426 W4; egress enforcement mctlhq/mctl-gitops#2159 (NOT_RUN here) |
+| Investigator, implementer, shepherd agent runs (Claude Agent SDK in CWFT pods) | Anthropic | model policy (`config/model-policy.yaml`) selects models, not data classes; no private-data control | D1 of mctlhq/mctl-agents#1174 (provider policy, default deny; mctlhq/.github#426 W4 is a candidate mechanism); egress enforcement mctlhq/mctl-gitops#2159 (NOT_RUN here) |
 | Shepherd `review_findings_normalize` | Anthropic | same | same |
 | `claude[bot]` review on GitHub PRs | Anthropic via GitHub App | org app installation (not read) | mctlhq/.github#414 |
 | `chatgpt-codex-connector[bot]` review | OpenAI via GitHub App | org app installation (not read) | mctlhq/.github#414 |
