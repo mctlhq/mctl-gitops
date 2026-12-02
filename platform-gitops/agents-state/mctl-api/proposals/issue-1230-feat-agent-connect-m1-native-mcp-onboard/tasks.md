@@ -12,20 +12,17 @@ proposal. Nothing below enables a flag in production or performs live client set
 - [ ] 3. `collab.Access` decision function and `allowedOperations` set; owner tenant role re-read through an
   injected interface (adapter over `checkTenantRoleByPrincipal` logic). (depends on 2) — DoD: table tests
   for every deny reason; read errors return errors, never allow.
-- [ ] 4. REST handlers `internal/api/handlers_collab.go` with `collabCaller` helper (human principal,
-  default audience, no agent/relayed/delegated writes, principal mode required), routes in
-  `internal/api/router.go`, 503 when dark, audit helper `auditCollab`, OpenAPI entries. (depends on 1, 3)
+- [ ] 4. REST handlers `internal/api/handlers_collab.go` with `collabCaller` helper (human principal, exact singleton Connect audience, no agent/relayed/delegated writes, principal mode required), routes in `internal/api/router.go` including `GET /api/v1/collab/identity`, 503 when dark, audit helper `auditCollab`, OpenAPI entries. (depends on 1, 3)
   — DoD: handler tests for every route and refusal code in requirements.md.
 - [ ] 5. Decide pages `internal/api/collab_decide_page.go` (invitation confirm/accept/decline, grant
   confirm) reusing the deploy approval page mechanics (fresh ZITADEL sign-in, `UserForSignIn`, flow store
   Take, `__Host-` cookie, CSRF, shown-field digest binding). Mounted only with `COLLAB_UI_ENABLED=true`
   and complete options. (depends on 4) — DoD: page tests with a fake ZITADEL covering right/wrong signer,
   replay, expiry and digest mismatch.
-- [ ] 2b. Connect endpoint and isolated registry: add the Connect resource and audience to `ResolveResource`, protected-resource and authorization-server metadata for the public Connect URL, host selection of a second MCP server instance, and the both-direction audience guards (design section 6). No new scope, issuer, service or DB; no DNS or ingress change. (depends on 1) — DoD: tests T11 and T14 pass; main registry and `TestNewMCPServer_ToolCount` unchanged.
+- [ ] 2b. Connect endpoint and isolated registry: add the Connect resource and audience to `ResolveResource`, protected-resource and authorization-server metadata for the public Connect URL, host selection of a second MCP server instance, and the both-direction audience guards (design section 6). No new scope, issuer, service or DB; no DNS or ingress change. Includes: the exact-singleton Connect branch in the `oauth_server.go` audience switch and the refusal of Connect inside the default branch; `connectAudienceGate` modeled on `glovoAudienceGate`; `withConnectHost` modeled on `withGlovoBasketHost`; 401 `WWW-Authenticate` resource_metadata and Connect protected-resource metadata with the canonical issuer; resource preservation and mismatch refusal on code exchange and refresh; `invalid_target` while disabled; verified identity preserved to `auth.User` (design section 6). (depends on 1) — DoD: tests T11, T14 and T16 pass over real HTTP dispatch (tool call to loopback REST success, wrong-audience refusal); main registry and `TestNewMCPServer_ToolCount` unchanged.
 - [ ] 6. MCP tools `internal/mcp/collab.go` (6 read, 3 request, 2 revoke/leave) forwarding the caller's token; register ONLY in the Connect registry from task 2b; do not touch `docs/portal-allowlist.json`. (depends on 2b, 4) — DoD: tool tests pass;
   `go vet`, `golangci-lint` clean.
-- [ ] 7. Wiring: `cmd/api/main.go` env (`COLLAB_ENABLED`, `COLLAB_UI_ENABLED`, `CONNECT_PUBLIC_HOST`, page client vars),
-  `helm/values.yaml` defaults `"false"`, helm golden update. (depends on 4, 5) — DoD: default boot has
+- [ ] 7. Wiring: `cmd/api/main.go` env (`COLLAB_ENABLED`, `COLLAB_UI_ENABLED`, `CONNECT_PUBLIC_HOST`, page client vars), `helm/values.yaml` defaults `"false"` and an empty `CONNECT_PUBLIC_HOST`, helm golden update; empty or invalid host while collaboration is enabled keeps Connect dark and logs one startup line. (depends on 2b, 4, 5) — DoD: default boot has
   collab dark; helm golden test passes.
 - [ ] 8. `docs/collaboration.md`: model, state machines, exact tool/scope matrix, connection instructions for Claude Code and Codex against `https://connect.mctl.ai/mcp`, onboarding step list with planning targets
   (<=6 steps, <=15 minutes, explicitly unmeasured), and the M2/M3 fence contract (`Access` +
@@ -63,10 +60,11 @@ token of A and a relayed caller for A.
   route (recorded-request assertion like `workitems_test.go` T9).
 - [ ] T11. Audience, both directions: a token minted for the default API audience (including an admin principal), the support resource or a downstream resource is refused on collab routes and on the Connect registry; a Connect-audience token is refused on every main API route and main MCP tool.
 - [ ] T12. Dark by default: flags off or TENANT_AUTHZ_MODE != principal -> 503 on routes, pages 404,
-  `scopes_supported` unchanged, portal allowlist test unchanged.
+  `scopes_supported` unchanged, portal allowlist test unchanged; `CONNECT_PUBLIC_HOST/mcp` answers 503 `connect_unavailable` with no main-registry fallback, also for an empty or invalid `CONNECT_PUBLIC_HOST`; the Connect resource is refused at mint and refresh.
 - [ ] T13. Mutation check: deleting the recipient predicate, the expiry predicate or the revision increment from the store SQL, or the audience check on either side, makes at least one of T2-T9, T11 or T14 fail (documented manual mutation run).
 - [ ] T14. Isolated registry and Host independence: the Connect registry lists exactly the eleven collaboration tools and none of the main tools; the main registry lists none of them; a spoofed Host header with a wrong-audience token is refused; the right token on a wrong Host never reaches the other registry's tools.
-- [ ] T15. Fixed limits: the 11th project per owner, the 11th member and the 21st pending invitation are refused; no quota or classification field exists in schema, API or tool output.
+- [ ] T16. Discovery and token lifecycle: 401 with the exact `resource_metadata` hint on the Connect host; Connect protected-resource document and canonical issuer; existing API, support and Glovo discovery documents unchanged; signed tokens with mixed (`[connect, default]`, `[connect, support]`, `[connect, glovo]`), missing and empty audiences refused; authorization-code and refresh preserve the resource and a mismatch is refused; Connect resource refused at mint and refresh while disabled.
+- [ ] T15. Fixed limits: the 11th project per owner, the 11th member and the 21st pending invitation are refused, including N concurrent creates at cap-1 (exactly one succeeds), a second active or pending grant for the same (project, grantee, operation) is refused, and pending records count toward the caps; no quota or classification field exists in schema, API or tool output.
 
 ## Rollback
 
