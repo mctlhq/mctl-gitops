@@ -4,7 +4,7 @@
 
 mctlhq/mctl-api#1230 is the P0 delivery slice of MCTL Agent Connect (mctlhq/.github#453). Two ordinary,
 non-admin users on separate accounts must be able to connect their existing native MCP clients (Claude Code
-and Codex) to the one MCTL remote MCP endpoint (`/mcp` of mctl-api) with individual OAuth. One user can then
+and Codex) to one dedicated MCTL product endpoint, `https://connect.mctl.ai/mcp` (proposed, not deployed), with individual OAuth. The endpoint is a product boundary served by the existing mctl-api backend, not an alias of every tool on `api.mctl.ai/mcp`. One user can then
 invite the other into a specifically selected collaboration project and grant read/query access
 (candidate operation `agent.context.query`) to that project only. The invitation must not give tenant-wide
 access, must not map the collaborator to a tenant role or platform admin, and must not grant raw
@@ -26,8 +26,7 @@ client setup.
   only that person can join and an agent acting for me cannot invite on my behalf.
 - AS an invited person I WANT to accept the invitation by signing in myself SO THAT nobody else (and no
   agent holding my token) can accept it for me.
-- AS a project owner I WANT to grant a collaborator one operation on one project with an expiry, a quota
-  and a classification ceiling, and revoke it at any time, SO THAT access is least-privilege and stops
+- AS a project owner I WANT to grant a collaborator one operation on one project with an expiry, and revoke it at any time, SO THAT access is least-privilege and stops
   immediately when I want it to.
 - AS a collaborator using Claude Code or Codex I WANT MCP tools that show my own identity, collaborations
   and grants SO THAT I can verify what I can and cannot do without the tool being able to grant anything.
@@ -43,12 +42,31 @@ Feature gate and surface
   `collab_unavailable`, even when `COLLAB_ENABLED` is `true`.
 - WHILE the collaboration MCP tools are registered THE SYSTEM SHALL NOT list them in
   `docs/portal-allowlist.json` (no shared-portal exposure in this slice).
-- THE SYSTEM SHALL NOT add a new OAuth scope; `scopes_supported` SHALL remain `["mctl"]`.
+- THE SYSTEM SHALL NOT add a new OAuth scope; `scopes_supported` SHALL remain `["mctl"]`. Separation is by resource audience, not by scope.
+
+Dedicated Connect endpoint (owner decision 2026-12-02)
+- THE SYSTEM SHALL serve a product MCP endpoint at `https://connect.mctl.ai/mcp` backed by the existing mctl-api
+  identity, authorization and persistence, with no new repository, service deployment, OAuth issuer or database
+  in this slice.
+- THE SYSTEM SHALL expose on that endpoint an isolated tool registry containing only the collaboration tools
+  listed in design.md; it SHALL NOT expose any tool of the main `api.mctl.ai/mcp` registry, and the collaboration
+  tools SHALL NOT be added to the main registry.
+- THE SYSTEM SHALL register `https://connect.mctl.ai/mcp` as its own RFC 8707 resource with its own access
+  audience, distinct from the default API audience, the support resource and the Glovo resource.
+- THE SYSTEM SHALL serve RFC 9728 protected-resource metadata and authorization-server metadata for the public
+  Connect URL that name the Connect resource, so native clients discover the correct resource.
+- WHEN a token minted for the Connect audience is presented to any route or tool of the main API or main MCP
+  registry THE SYSTEM SHALL refuse it, AND WHEN a token minted for the default API audience is presented to the
+  Connect endpoint or a collaboration route THE SYSTEM SHALL refuse it with 403 `collab_audience_refused`.
+- THE SYSTEM SHALL decide authorization from the verified token (audience, principal, caller kind) and the stored
+  grant, never from the Host header; the Host header MAY only select which registry and metadata are served.
+- THE SYSTEM SHALL apply fixed server-side limits that are constants in code and not per-grant fields (initial
+  values: at most 10 projects per owner principal, 10 active members per project, 20 pending invitations per
+  project, one active grant per project, grantee and operation).
 
 Authentication and caller identity
 - WHEN a collaboration route is called THE SYSTEM SHALL require a human caller with a resolved canonical
-  principal (`prn_...`) whose token audience is this API's access audience, and SHALL refuse tokens minted
-  for a downstream resource (support, Glovo) with 403 `collab_audience_refused`.
+  principal (`prn_...`) whose verified token audience is the Connect resource audience, and SHALL refuse tokens minted for the default API audience or a downstream resource (support, Glovo) with 403 `collab_audience_refused`.
 - IF the caller is an agent run token, a relayed user or a delegated user (`acting principal` set) THEN THE
   SYSTEM SHALL refuse every collaboration write with 403 `collab_caller_refused`; reads of the caller's own
   state SHALL remain allowed only for the human principal itself.
@@ -82,8 +100,7 @@ Invitations
 Grants
 - WHEN the project owner requests a grant THE SYSTEM SHALL require the grantee to be an active member and
   the operation to be in the allowed set (`agent.context.query` only in M1), and SHALL create a
-  `pending_owner` grant with expiry (at most 30 days), a daily quota and a classification ceiling, plus a
-  `decide_url`.
+  `pending_owner` grant with an expiry (at most 30 days), plus a `decide_url`.
 - WHEN the owner confirms the grant on the decide page after a fresh sign-in THE SYSTEM SHALL activate it
   and record the project's authority revision at activation.
 - IF any principal other than the project owner requests or confirms a grant (including a platform admin
@@ -93,11 +110,9 @@ Grants
 Access check and fence
 - WHEN `GET /api/v1/collab/projects/{id}/access?operation=X` is called THE SYSTEM SHALL answer `allowed`
   true only if: the caller is an active member, an active, unexpired grant exists for (project, caller, X),
-  the grant's classification ceiling is at least the project's current classification, the owner still
-  holds tenant role `owner` on `owner_tenant`, and the project is not archived; the answer SHALL carry
+  the owner still holds tenant role `owner` on `owner_tenant`, and the project is not archived; the answer SHALL carry
   the current `authority_revision`.
-- WHEN a grant is revoked, a membership is removed or left, an invitation is revoked, the project
-  classification is raised or the project is archived THE SYSTEM SHALL increment `authority_revision` in
+- WHEN a grant is revoked, a membership is removed or left, an invitation is revoked or the project is archived THE SYSTEM SHALL increment `authority_revision` in
   the same transaction as the change.
 - WHILE a grant is revoked or expired THE SYSTEM SHALL answer every access check for it with
   `allowed=false` and a reason.
@@ -127,20 +142,22 @@ Audit
 - The deferred MCP gateway (mctlhq/.github#236/#237) and Local Bridge.
 - Any new OAuth scope, any change to tenant membership in GitOps, any shared-portal exposure.
 - Live client setup, linking, deployment, pilot runs; enabling the flags in production.
-- Cross-repo UI work (mctl-portal / mctl-web); the trusted UX lives in mctl-api's server-rendered pages.
-- Quota consumption accounting (M1 stores the quota; M2 enforces it when queries happen).
+- DNS for `connect.mctl.ai`, TLS, ingress or host routing, and any mctl-gitops change they need: a separately reviewed rollout dependency, not authorized by this proposal.
+- Cross-repo UI work (mctl-portal / mctl-web); the trusted UX lives in mctl-api's server-rendered pages, served under the Connect host.
+- Configurable per-grant quotas and multi-level data classification (owner decision 2026-12-02): M1 neither stores nor enforces them and creates no placeholder columns; they are added by a later migration when a real need exists. Only the fixed server-side limits above apply.
+- A separately deployed Connect service, a new repository, a new OAuth issuer or a gateway: not needed for the MVP; Connect may be split out later without changing the user-facing URL.
 
 ## Open questions
 
 - How does an inviter name the recipient? M1 assumes the recipient's canonical principal id (`prn_...`,
-  shown by `mctl_whoami`) shared out of band. Inviting by verified GitHub login or e-mail via
+  shown by `mctl_get_collab_identity`) shared out of band. Inviting by verified GitHub login or e-mail via
   `external_identities` would be friendlier but adds an identity-resolution surface; deferred.
 - Is `agent.context.query` the final operation name? M1 hard-codes a one-element allowlist so changing it
   is a constant change.
 - Must the project owner be tenant role `owner`, or is `developer` enough to create a project? M1 assumes
   `owner` (least privilege).
 - Can the platform admin revoke (break-glass) but never grant? M1 assumes yes.
-- Classification vocabulary: M1 assumes `internal` < `confidential` < `restricted`; owner decision needed.
+- Topology detail: does mctl-api's HTTP stack already route by Host and can it serve a second MCP registry and per-host protected-resource metadata, or does that need a small router change? Not verified in code by this run; task 1 and task 2b settle it at the implementation SHA.
 - Owner decision and research disposition of mctlhq/.github#454 are prerequisites the issue names; this
   proposal does not assume their content beyond the issue text.
 - mctl-api's deployed configuration (TENANT_AUTHZ_MODE, ZITADEL client wiring, whether the deploy approval
