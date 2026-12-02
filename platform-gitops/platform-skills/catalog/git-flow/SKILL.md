@@ -54,6 +54,14 @@ approval" is a guess; the rejection text and the branch rules say what it is.
 3. Merge with `gh pr merge <N> --merge --delete-branch --match-head-commit <sha>`
    only where the operator's rules allow merging on a green gate. Never use
    `--admin` to get past a blocker you have not identified.
+   In a repository with a merge queue (mctl-gitops, ruleset `main-protection`)
+   `gh pr merge` is not the way: it goes through auto-merge, which is off
+   there, so it fails or does not enqueue. Enqueue instead with the GraphQL
+   `enqueuePullRequest` mutation (PR node id from `gh pr view <N> --json id`,
+   `expectedHeadOid` = the reviewed head), or run `tools/merge-gitops-pr.sh <N>`.
+   The queue merges with a merge commit; wait for the PR to read MERGED, since
+   a queued PR can still be removed when its queue checks fail. Never use
+   `--admin`.
 
 ## Fallback (repos WITHOUT PR infrastructure only)
 
