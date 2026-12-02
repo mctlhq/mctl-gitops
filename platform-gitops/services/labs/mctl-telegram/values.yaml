@@ -461,8 +461,7 @@ env:
   # pinned tg READ tools on the principal's linked account, each call executed
   # server-side, and what they return goes to the model provider. Rollback:
   # "false" (one Recreate restart) removes every tool.
-  # TEMPORARY, R6 drill 2026-12-02: external tools off for one step; restored by the next PR.
-  PA_EXTERNAL_TOOLS_ENABLED: "false"
+  PA_EXTERNAL_TOOLS_ENABLED: "true"
   # Writes (mctlhq/mctl-telegram#1539 stage F, owner GO 2026-11-30; preview
   # evals A1-A12 passed, mctlhq/mctl-telegram#1323). Offered: media control,
   # volume, light and play music on the alice server only; an approved action
@@ -471,7 +470,8 @@ env:
   # tap on its card unless a standing permission covers it. Expected start line:
   # "pa writes on ... gate=true"; a start check that refuses stops the process.
   # Rollback: this flag back to "false".
-  PA_WRITES_ENABLED: "true"
+  # TEMPORARY, R6 drill 2026-12-02: writes off for one step; restored by the next PR.
+  PA_WRITES_ENABLED: "false"
   # The alice server on production, reads (owner decision 2026-11-30,
   # mctlhq/mctl-telegram#1539 stage F; threat model S1-L14): an allowlisted
   # user can link a smart-home account and the model may call the pinned alice
