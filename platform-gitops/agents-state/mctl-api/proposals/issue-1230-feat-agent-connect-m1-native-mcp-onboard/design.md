@@ -111,8 +111,7 @@ Fixed limits are enforced under a lock, never by a read-then-write: project crea
 `pg_advisory_xact_lock(hashtextextended('collab_owner:' || owner_principal, 0))` (no project row exists yet to
 `FOR UPDATE`), counts the owner's non-archived projects, then inserts, so two concurrent creates at cap-1 cannot
 both succeed. Member and pending-invitation caps are checked under the project row lock, counting pending and
-active records together. "One active grant per (project, grantee, operation)" is a partial unique index
-`WHERE state IN ('pending_owner','active')`. A pending record (invitation or grant) grants nothing, but it
+active records together. "One active grant per (project, grantee, operation)" is a partial unique index `WHERE state IN ('pending_owner','active')`; because expiry is lazy, grant creation first retires any expired row of that tuple under the same project lock (state `revoked`, event kind `expired_retired`, no revision change) so an expired record never blocks renewal. A pending record (invitation or grant) grants nothing, but it
 counts toward the caps until it is accepted, declined, revoked or expired; actual human consent is only the
 decide-page transition.
 
@@ -198,18 +197,14 @@ reusing its identity, policy and persistence. A thin separately deployed Connect
 the MVP: it would add a deployment, a credential path and a second authorization stack for no MVP benefit, and
 it can be split out later because the user-facing URL stays `https://connect.mctl.ai/mcp`.
 
-- Second MCP server instance (`internal/mcp`, built by a new constructor next to `NewMCPServer`) that registers only the eleven collaboration tools. Requests whose Host is the configured Connect host (`CONNECT_PUBLIC_HOST`)
-  are served by this instance at `/mcp`; all other hosts keep the main registry. The Host header only picks
-  the registry and metadata. Every tool call still verifies the token audience and the stored grant.
+- Second MCP server instance (`internal/mcp`, built by a new constructor next to `NewMCPServer`) that registers only the eleven collaboration tools. Requests whose Host is the reserved constant `connect.mctl.ai` are served by this instance at `/mcp` when Connect is ready and answered 503 `connect_unavailable` when it is not; all other hosts keep the main registry and are never given Connect tools. The Host header only picks the registry and metadata. Every tool call still verifies the token audience and the stored grant.
 - `internal/auth/oauth_resource.go` `ResolveResource`: add one resource value for the Connect URL with its own
   audience constant. No new scope, no new issuer; the existing authorization server mints the token.
-- Discovery: `/.well-known/oauth-protected-resource` (and its `/mcp` alias) served for the Connect host names
-  the Connect resource and the existing issuer; the main host's metadata is unchanged. Task 2b checks what the public URL needs in metadata so Claude Code and Codex discover the right resource.
+- Discovery: see the contract below; there is one issuer (`BaseURL`) and no authorization-server metadata on the Connect host. Task 2b checks what else the public URL needs so Claude Code and Codex discover the right resource.
 - Both-direction confusion guards: the main API middleware refuses a Connect-audience token everywhere; the
   collaboration routes and the Connect registry refuse any other audience (including an admin-capable
   default-audience token). Neither depends on the Host header.
-- Trusted decide pages are served under the Connect host (`/collab/...`) with their own callback path and the
-  existing fresh-sign-in mechanics. Pages are mounted only with `COLLAB_UI_ENABLED=true`.
+- Trusted decide pages (`/collab/...`) and their OAuth callback path are served by `withConnectHost` and only on the Connect host (404 on any other host), with the existing fresh-sign-in mechanics and a `__Host-` cookie bound to that host. They are mounted only when `COLLAB_UI_ENABLED=true`, `COLLAB_ENABLED=true`, `TENANT_AUTHZ_MODE=principal` and Connect readiness all hold. Every absolute `decide_url` is built from the canonical Connect base constant, never from the incoming Host or `X-Forwarded-*` headers; a decision made through a wrong host, a disabled state or a bearer call is refused (no bearer route can confirm).
 
 Audience admission and discovery contract (every item has a real-HTTP test, not only a synthetic registry):
 - Verifier: add a Connect branch to the audience switch in `oauth_server.go` that requires the Connect resource to
@@ -222,21 +217,14 @@ Audience admission and discovery contract (every item has a real-HTTP test, not 
   loopback request a tool makes to the REST route with the caller's own token). Every other authenticated
   route, tool and metadata-bearing endpoint denies it irrespective of Host. The reverse gate: collab routes and
   the Connect registry refuse any non-Connect audience.
-- Host wrapper: a `withConnectHost` modeled on `withGlovoBasketHost` serves the Connect registry and Connect
-  metadata only for `CONNECT_PUBLIC_HOST`. It selects what is served; it never authorizes.
+- Host wrapper: a `withConnectHost` modeled on `withGlovoBasketHost` matches the reserved constant `connect.mctl.ai` (exact, case-insensitive, no port), independently of any setting, and serves the Connect registry, Connect metadata, collab REST and decide pages for that host only. Optional configuration is only a readiness gate. Startup refuses a build where the constant equals the main API host or the Glovo basket host. It selects what is served; it never authorizes, and an unknown Host gains nothing.
 - Discovery: on the Connect host, an unauthenticated request to `/mcp` answers 401 with
   `WWW-Authenticate: Bearer resource_metadata="https://connect.mctl.ai/.well-known/oauth-protected-resource/mcp"`
-  (not a bare 403). That document has `resource = https://connect.mctl.ai/mcp` and `authorization_servers` =
-  the canonical issuer `BaseURL` (the authorization server and JWT `iss` stay on the existing issuer). Root and
-  alias metadata stay consistent with the resource each describes, and the existing API, support and Glovo
-  discovery documents are byte-for-byte unchanged.
+  (not a bare 403). That document has `resource = https://connect.mctl.ai/mcp` and `authorization_servers` = the canonical issuer `BaseURL`; the authorization server and JWT `iss` stay on the existing issuer and no authorization-server metadata is served on the Connect host. The root `/.well-known/oauth-protected-resource` on the Connect host is an alias that advertises the identical resource `https://connect.mctl.ai/mcp` (no separate protected root resource), and `ResolveResource` accepts exactly that value. On the main host, root and alias metadata stay consistent with the resource each describes, and the existing API, support and Glovo discovery documents are byte-for-byte unchanged.
 - Token lifecycle: authorization-code exchange and refresh preserve the requested resource and refuse a mismatch
   (a Connect refresh token cannot mint a default-audience token and the reverse). When Connect is disabled the
   Connect resource is refused at mint and at refresh with `invalid_target`.
-- Dark and misconfigured states: with `COLLAB_ENABLED` not `true`, or `TENANT_AUTHZ_MODE` not `principal`, or an
-  empty or invalid `CONNECT_PUBLIC_HOST`, requests to `CONNECT_PUBLIC_HOST/mcp` answer 503 `connect_unavailable`
-  and NEVER fall back to the main registry, collab REST answers 503, the Connect resource is refused at mint,
-  and one startup log line states why. `helm/values.yaml` default for `CONNECT_PUBLIC_HOST` is empty.
+- Dark states: with `COLLAB_ENABLED` not `true` or `TENANT_AUTHZ_MODE` not `principal`, every request with Host `connect.mctl.ai` (MCP, metadata, collab REST, decide pages, callback) answers 503 `connect_unavailable` and NEVER falls back to the main registry or main routes, the Connect resource is refused at mint and refresh, and one startup log line states why. There is no `CONNECT_PUBLIC_HOST` setting; the host is a code constant.
 - Rollout dependency, not part of this proposal's authorization: DNS record, TLS certificate, ingress host and
   any mctl-gitops values for `connect.mctl.ai` need their own reviewed PR and owner gate; mctl-gitops is
   public, so the hostname is fine there but no principal ids or customer names go in.
@@ -258,10 +246,10 @@ Audience admission and discovery contract (every item has a real-HTTP test, not 
 ## Platform impact
 
 - Migrations: five new tables created idempotently at start-up; no change to existing tables and no placeholder columns for quotas or classification. Additive and backward compatible. Rollback leaves unused tables.
-- Default dark: with flags off, routes answer 503, pages are unmounted and `CONNECT_PUBLIC_HOST/mcp` answers 503 with no fallback to the main registry. The main MCP tool list does not grow: collaboration tools live only on the Connect endpoint.
+- Default dark: with flags off, routes answer 503, pages are unmounted and `connect.mctl.ai/mcp` answers 503 with no fallback to the main registry. The main MCP tool list does not grow: collaboration tools live only on the Connect endpoint.
 - Resource impact: negligible (small tables, per-project row lock, one extra role read on access checks); the second registry is in-process.
     - Pilot prerequisite (owner role): creating a project needs tenant role `owner` on an existing GitOps tenant and keeps needing it for access checks. Whether both intended pilot users already hold that without admin escalation or tenant-wide sharing is NOT verified here; if not, it is an onboarding prerequisite reported before pilot GO, and this proposal changes neither tenant membership nor the owner check.
-  - Token/resource confusion: an admin-capable default-audience token must not work on Connect and a Connect token must not work on the main API; both directions are tested (T11, T14) and mutation-checked (T13).
+- Token/resource confusion: an admin-capable default-audience token must not work on Connect and a Connect token must not work on the main API; both directions are tested (T11, T14) and mutation-checked (T13).
 - Risks and mitigations:
   - Privilege leak into tenant data: collaboration code never writes `User.Groups`; negative tests assert a
     member gets 404/403 on tenant, service and WorkItem routes of the owner's tenant.
