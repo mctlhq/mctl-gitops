@@ -110,10 +110,7 @@ increments `authority_revision` when authority shrinks or changes, and appends a
 Fixed limits are enforced under a lock, never by a read-then-write: project creation first takes
 `pg_advisory_xact_lock(hashtextextended('collab_owner:' || owner_principal, 0))` (no project row exists yet to
 `FOR UPDATE`), counts the owner's non-archived projects, then inserts, so two concurrent creates at cap-1 cannot
-both succeed. Member and pending-invitation caps are checked under the project row lock, counting pending and
-active records together. "One active grant per (project, grantee, operation)" is a partial unique index `WHERE state IN ('pending_owner','active')`; because expiry is lazy, grant creation first retires any expired row of that tuple under the same project lock (state `revoked`, event kind `expired_retired`, no revision change) so an expired record never blocks renewal. A pending record (invitation or grant) grants nothing, but it
-counts toward the caps until it is accepted, declined, revoked or expired; actual human consent is only the
-decide-page transition.
+both succeed. The caps have separate counters: at invitation creation, under the project row lock, count unexpired `pending_owner` plus `pending_recipient` invitations (max 20; rows with `expires_at <= now` are excluded, so lazy expiry never exhausts the cap); pending invitations do not consume active-member slots. At acceptance, under the same project row lock, check that active memberships are fewer than 10 before moving the invitation to `accepted` and inserting the membership in the same transaction; two concurrent accepts at 9 active members cannot both succeed, and a capacity refusal leaves the invitation pending. "One active grant per (project, grantee, operation)" is a partial unique index `WHERE state IN ('pending_owner','active')`; because expiry is lazy, grant creation first retires any expired row of that tuple under the same project lock (state `revoked`, event kind `expired_retired`, no revision change) so an expired record never blocks renewal. A pending record (invitation or grant) grants nothing; an unexpired pending invitation counts only toward the pending-invitation cap and a pending grant only toward the per-tuple uniqueness; actual human consent is only the decide-page transition.
 
 Domain function `Access(ctx, projectID, callerPrincipal, operation, now) (Decision, error)` returns
 `{allowed, reason, authority_revision, grant_id, expires_at}`. It is the single fence M2/M3 call before a data read AND again at release time as a full evaluation (grant state and expiry, membership, owner tenant role, archive), not merely a comparison of the revision number; the revision is evidence for audit and caching, not a substitute. An unreadable store or an unreadable owner
@@ -123,7 +120,7 @@ tenant role returns an error, which callers map to 503, never to allow.
 
 ### 2. REST routes (`internal/api/handlers_collab.go`), mounted in the authenticated group
 
-All return 503 `collab_unavailable` unless `COLLAB_ENABLED=true` and the store is wired.
+Served only as the section 6 routing table says: on the Connect host when Connect is ready; 503 `connect_unavailable` when it is not ready; 404 on every other host. There is no separate `collab_unavailable` contract.
 
 | Route | Who | Effect |
 |---|---|---|
@@ -229,6 +226,7 @@ Audience admission and discovery contract (every item has a real-HTTP test, not 
   | `connect.mctl.ai` | not ready (`COLLAB_ENABLED` not `true` or `TENANT_AUTHZ_MODE` not `principal`) | 503 `connect_unavailable` | 503 `connect_unavailable` |
   | `connect.mctl.ai` | ready, `COLLAB_UI_ENABLED` not `true` or page options incomplete | served | 404 |
   | `connect.mctl.ai` | ready, UI enabled | served | served (interactive trusted sign-in and consent only) |
+    | `connect.mctl.ai` | ready | every other path (main API routes, main MCP registry) answers 404 | 404 unless listed above |
   | any other host | any | Connect registry never served; collab REST 404; Connect metadata 404 | 404 |
 
   An unknown host gains no authority. Absolute `decide_url` values are built from the canonical Connect base
@@ -268,7 +266,7 @@ Audience admission and discovery contract (every item has a real-HTTP test, not 
 ## Platform impact
 
 - Migrations: five new tables created idempotently at start-up; no change to existing tables and no placeholder columns for quotas or classification. Additive and backward compatible. Rollback leaves unused tables.
-- Default dark: with flags off, routes answer 503, pages are unmounted and `connect.mctl.ai/mcp` answers 503 with no fallback to the main registry. The main MCP tool list does not grow: collaboration tools live only on the Connect endpoint.
+- Default dark: with flags off, the Connect host answers 503 `connect_unavailable` for the whole Connect surface, other hosts answer 404 for collab routes and pages, and there is no fallback to the main registry. The main MCP tool list does not grow: collaboration tools live only on the Connect endpoint.
 - Resource impact: negligible (small tables, per-project row lock, one extra role read on access checks); the second registry is in-process.
     - Pilot prerequisite (owner role): creating a project needs tenant role `owner` on an existing GitOps tenant and keeps needing it for access checks. Whether both intended pilot users already hold that without admin escalation or tenant-wide sharing is NOT verified here; if not, it is an onboarding prerequisite reported before pilot GO, and this proposal changes neither tenant membership nor the owner check.
 - Token/resource confusion: an admin-capable default-audience token must not work on Connect and a Connect token must not work on the main API; both directions are tested (T11, T14) and mutation-checked (T13).
