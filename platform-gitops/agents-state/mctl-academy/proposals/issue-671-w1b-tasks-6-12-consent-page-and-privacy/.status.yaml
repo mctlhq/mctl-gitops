@@ -1,0 +1,20 @@
+status: proposed
+updated_at: '2026-12-02T00:07:58Z'
+updated_by: mctl-agents[bot]
+execution:
+  context_id: ex-b3d9032d37bf9f6a
+  trace_id: 2765cd2b3d018d433ad861d7d5ba6352
+  agent: issue-investigator
+  version: ''
+source:
+  type: github_issue
+  repo: mctlhq/mctl-academy
+  issue: 671
+  url: https://github.com/mctlhq/mctl-academy/issues/671
+control:
+  requires_human_approval: true
+context:
+  snapshot_id: cs-298b2fe48cc83bbc
+  content_hash: sha256:298b2fe48cc83bbceac750761e72d25df7041772639810d54ed574f7387150c2
+  strategy: deterministic-fixed-order
+  strategy_version: 1.0.0

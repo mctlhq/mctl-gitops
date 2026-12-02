@@ -135,6 +135,45 @@ other = by_name["Notify Telegram - the check itself failed"]["if"]
 check("the violation alert needs the violated state", "== 'violated'" in viol and "failure()" in viol)
 check("the other alert excludes it", "!= 'violated'" in other and "failure()" in other)
 check("a pull request never alerts", "!= 'pull_request'" in viol and "!= 'pull_request'" in other)
+changed = by_name["Notify Telegram - gated content changed"]["if"]
+check("a pull request never alerts about changed content either", "!= 'pull_request'" in changed and "failure()" in changed)
+
+
+def fires(expr, verify, diff, outcome="success", event="push"):
+    """Evaluate a notify `if:` for one combination of step outputs (unset is '').
+
+    `outcome` is verify's step outcome: success, failure (it ran and refused or
+    crashed) or skipped.
+    """
+    py = (expr.replace("&&", " and ").replace("||", " or ")
+          .replace("failure()", "True")
+          .replace("github.event_name", repr(event))
+          .replace("steps.verify.outputs.state", repr(verify))
+          .replace("steps.verify.outcome", repr(outcome))
+          .replace("steps.diff.outputs.state", repr(diff)))
+    return bool(eval(py, {"__builtins__": {}}))
+
+
+def which(verify, diff, outcome="success"):
+    return [n for n, e in (("violated", viol), ("changed", changed), ("could-not-run", other))
+            if fires(e, verify, diff, outcome)]
+
+
+check("main broken alerts as a violation, whatever the diff says",
+      which("violated", "", "failure") == ["violated"] and which("violated", "violated", "failure") == ["violated"],
+      str(which("violated", "", "failure")))
+check("changed gated content with a verified main gets its own text, once",
+      which("", "violated", "success") == ["changed"], str(which("", "violated", "success")))
+check("changed content with a verify that crashed is could-not-run, never 'main still holds'",
+      which("", "violated", "failure") == ["could-not-run"], str(which("", "violated", "failure")))
+check("changed content with a verify that was skipped is could-not-run",
+      which("", "violated", "skipped") == ["could-not-run"], str(which("", "violated", "skipped")))
+check("an unreadable diff is could-not-run, never a violation, never clean",
+      which("", "unknown", "success") == ["could-not-run"], str(which("", "unknown", "success")))
+check("a failure with no state is could-not-run", which("", "", "failure") == ["could-not-run"], str(which("", "", "failure")))
+check("no notify fires on a pull request",
+      not any(fires(e, v, d, o, "pull_request") for e in (viol, changed, other)
+              for v in ("", "violated") for d in ("", "violated", "unknown") for o in ("success", "failure", "skipped")))
 lby = {s.get("name", ""): s for s in LEDGER_STEPS}
 lviol = lby["Notify Telegram - ledger violated"]["if"]
 lother = lby["Notify Telegram - ledger check could not run"]["if"]
