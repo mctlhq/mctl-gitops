@@ -58,8 +58,25 @@ Dedicated Connect endpoint (owner decision 2026-12-02)
 - WHEN a token minted for the Connect audience is presented to any route or tool of the main API or main MCP
   registry THE SYSTEM SHALL refuse it, AND WHEN a token minted for the default API audience is presented to the
   Connect endpoint or a collaboration route THE SYSTEM SHALL refuse it with 403 `collab_audience_refused`.
-- THE SYSTEM SHALL decide authorization from the verified token (audience, principal, caller kind) and the stored
-  grant, never from the Host header; the Host header MAY only select which registry and metadata are served.
+- THE SYSTEM SHALL accept a Connect token only when the Connect resource is its exact singleton audience, and
+  SHALL refuse `[connect, default]`, `[connect, support]`, `[connect, glovo]`, empty and missing audiences; a Connect
+  token SHALL reach only the Connect MCP endpoint and `/api/v1/collab/*`, and every other route SHALL refuse it
+  irrespective of Host.
+- WHEN an unauthenticated request reaches `https://connect.mctl.ai/mcp` THE SYSTEM SHALL answer 401 with a
+  `WWW-Authenticate` resource_metadata hint naming the Connect protected-resource document, whose `resource` is
+  the Connect URL and whose authorization server is the canonical issuer; existing API, support and Glovo
+  discovery SHALL NOT change.
+- WHEN a token is minted or refreshed THE SYSTEM SHALL preserve the requested resource and refuse a mismatch, and
+  SHALL refuse the Connect resource with `invalid_target` while Connect is disabled.
+- WHILE Connect is disabled or misconfigured (collaboration flag off, principal mode off, empty or invalid
+  `CONNECT_PUBLIC_HOST`) THE SYSTEM SHALL answer 503 `connect_unavailable` on the Connect host and SHALL NOT fall
+  back to the main registry.
+- A pending invitation or grant SHALL grant nothing and SHALL count toward the fixed limits; only the decide-page
+  transition is human consent. Fixed limits SHALL be enforced under a lock so concurrent creates cannot exceed
+  them.
+- WHEN M2 or M3 releases data THE SYSTEM SHALL require them to re-evaluate the full `Access` decision at release
+  time, not only compare `authority_revision`.
+- THE SYSTEM SHALL decide authorization from the verified token (audience, principal, caller kind) and the stored grant, never from the Host header; the Host header MAY only select which registry and metadata are served.
 - THE SYSTEM SHALL apply fixed server-side limits that are constants in code and not per-grant fields (initial
   values: at most 10 projects per owner principal, 10 active members per project, 20 pending invitations per
   project, one active grant per project, grantee and operation).
@@ -157,6 +174,7 @@ Audit
 - Must the project owner be tenant role `owner`, or is `developer` enough to create a project? M1 assumes
   `owner` (least privilege).
 - Can the platform admin revoke (break-glass) but never grant? M1 assumes yes.
+- Pilot prerequisite: the project owner needs tenant role `owner` on an existing GitOps tenant, and keeps needing it for every access check. It is not verified that both intended pilot users hold that without admin escalation or tenant-wide sharing. If they do not, report it as an onboarding prerequisite before pilot GO; this proposal does not change tenant membership or relax the owner check.
 - Topology detail: does mctl-api's HTTP stack already route by Host and can it serve a second MCP registry and per-host protected-resource metadata, or does that need a small router change? Not verified in code by this run; task 1 and task 2b settle it at the implementation SHA.
 - Owner decision and research disposition of mctlhq/.github#454 are prerequisites the issue names; this
   proposal does not assume their content beyond the issue text.
