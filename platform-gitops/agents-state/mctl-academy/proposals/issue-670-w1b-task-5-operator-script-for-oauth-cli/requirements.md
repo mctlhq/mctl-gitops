@@ -169,12 +169,30 @@ off everywhere.
    script's design assumes `node scripts/oauth-client.mjs` runs inside the
    application container (the image ships `scripts/`, as `scripts/migrate.mjs`
    shows). The exec path is a platform decision for the pilot.
+   Amendment 2026-12-02: this PR runs nothing against a deployed database (tasks.md
+   scope guard). A later pilot step that writes to the production database is a
+   production mutation and needs its own owner decision before it is run: who runs it,
+   by which approved mechanism, and that the JSON receipt is pasted into the pilot
+   issue. No such step is authorized by this proposal.
 4. **Whether `oauthClient.metadata` is ever returned by `/oauth2/public-client`,
    `/oauth2/public-client-prelogin` or `/oauth2/get-client`** (all unblocked in the
    inventory). The provider dist was not installed in this clone, so this was not
    read. Test T9 pins it. If it is returned, the audit record moves out of
    `metadata` (design.md, Alternatives B).
+   Amendment 2026-12-02: read in `@better-auth/oauth-provider` 1.7.29: the provider
+   parses `client.metadata` (`parseClientMetadata`) in token issuance, and
+   `/oauth2/get-client`, `/oauth2/public-client` (GET, session) and
+   `/oauth2/public-client-prelogin` (POST) are unblocked. T9 stays mandatory and must
+   assert that the audit keys are absent from all three responses and from issued
+   token claims.
 5. **Whether the provider's `/oauth2/consent` and `/oauth2/token` (refresh grant)
    check `disabled`** was not read in source. Only `/oauth2/authorize` is proven
    (`tests/academy-mcp-auth-provider.test.mjs:411-423`). Tests T6/T7 pin both. The
    bearer refuses disabled clients regardless (`server/academy/bearer.mjs:59`).
+
+   Amendment 2026-12-02: in 1.7.29 the token endpoint calls `validateClientCredentials`
+   for `authorization_code` and `refresh_token`, which throws `invalid_client` when
+   `client.disabled` (resource-challenge `validateClientCredentials`, authorize
+   chunk lines ~2330 and ~2484). `/oauth2/consent` was not found to check `disabled`
+   itself; T6 must pin it with a test that is red first. The 600 s residual and the
+   re-run after `rerun_after` stay as designed.
