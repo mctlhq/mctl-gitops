@@ -110,6 +110,9 @@ Header line: `Refs mctlhq/mctl-agents#1173` (retry issue mctlhq/mctl-agents#1178
 
 ### 1. Leak-channel matrix (draft, 28 rows)
 
+Draft rows 8, 15 and 22 carry two statuses in one cell because each describes two sub-channels. The
+implementer splits each into two rows with exactly one status each in the final report (T2).
+
 P? = can private-derived content reach it under today's code if a bound run existed (Y / N / ?).
 IMPLEMENTED = code read; CONFIGURED = gitops desired state read; NOT_RUN = not observed. No LIVE_*.
 Y rows are not findings of a leak today (no bound run exists); they are channels a bound run would
@@ -183,7 +186,7 @@ O1, O2, O6 for that option.
   for a path at a resolved commit (mirrors `_read_file_at`, `proposals.py:331`). A 404 from lost access
   is not proof of absence (F0 warning on `pr_state.py`).
 - The write path takes its remote only from the store object; a guard refuses any bound write whose
-  resolved host/repository equals `GITOPS_REPO` or `github.com`.
+  resolved host/repository equals `GITOPS_REPO` or the public GitHub host.
 - Tests the next slice adds (specified, not written): T-fc-1 bound run with store config pointing at
   public GitOps is refused before any write; T-fc-2 store transport error parks `unknown` with no
   comment and no public write; T-fc-3 unbound run equals golden vectors for digest, path, comment body,
@@ -207,9 +210,9 @@ O1, O2, O6 for that option.
 |---|---|---|---|
 | Investigator, implementer, shepherd agent runs | Anthropic | `config/model-policy.yaml` picks models, not data classes | D1 of mctlhq/mctl-agents#1174 (default deny per repository class; mctlhq/.github#426 W4 candidate); egress enforcement mctlhq/mctl-gitops#2159 (open per F0) |
 | Shepherd review-findings normalize | Anthropic | same | same |
-| Claude review bot on GitHub PRs | Anthropic via GitHub App | app installation (not read) | mctlhq/.github#414 |
-| Codex review bot | OpenAI via GitHub App | app installation (not read) | mctlhq/.github#414 |
-| Operator Codex handoffs | OpenAI | unknown | NOT_RUN |
+| Claude review bot on GitHub PRs | Anthropic via GitHub App | app installation (not read; NOT_RUN) | D1 of mctlhq/mctl-agents#1174 is the required condition for any future private transfer; mctlhq/.github#414 is a candidate mechanism |
+| Codex review bot | OpenAI via GitHub App | app installation (not read; NOT_RUN) | D1 of mctlhq/mctl-agents#1174 is the required condition for any future private transfer; mctlhq/.github#414 is a candidate mechanism |
+| Operator Codex handoffs | OpenAI | unknown (NOT_RUN) | D1 of mctlhq/mctl-agents#1174 is the required condition for any future private transfer |
 
 Rule carried from F0 (oracle 22): without an approved provider-policy entry for the repository class
 and provider, no private-derived content is sent to any provider.
