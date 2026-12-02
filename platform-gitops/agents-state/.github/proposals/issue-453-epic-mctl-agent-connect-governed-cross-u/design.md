@@ -76,21 +76,9 @@ Deployed state checked:
 
 ## Proposed solution
 
-Deliver the first work package as one documentation-and-model PR in `mctlhq/.github`.
-Nothing in it runs against a live system.
+Deliver the first work package as one documentation-only PR in `mctlhq/.github`. Nothing in it runs against a live system. No reference model or executable probe in this scope; ordinary static repository validation is permitted.
 
-1. `roadmap/spikes/agent-connect-native-mcp.yaml`, a SpikeDefinition:
-   - `metadata.owner: mctlhq/.github`;
-   - `spec.github.issue: mctlhq/.github#453`;
-   - `lifecycle: proposed`;
-   - `outcomes`: `NATIVE_MCP_AUTONOMOUS_READY`, `NATIVE_MCP_ASYNC_ONLY`,
-     `PUBLISHED_CONTEXT_ONLY`, `FALLBACK_RESEARCH_REQUIRED`, `DEFER_LIVE_COLLABORATION`;
-   - `execution.devloop: true`;
-   - `evidence.report: docs/spikes/agent-connect-native-mcp.md`;
-   - no `epic`, `timebox` or `decision`.
-
-   A header comment states that a future `agent-connect` EpicDefinition cannot use #453
-   as its root while this spike binds it.
+1. Preserve #453 exclusively as the future EpicDefinition root. Do not create a SpikeDefinition or EpicDefinition in this PR. If formal spike registration is later required, use a distinct child issue under a reviewed roadmap change; do not change the validator or re-root the epic.
 
 2. `docs/spikes/agent-connect-native-mcp.md`, the report, in these sections:
    - D0 Non-claims and evidence tags. Nothing was executed. `UNKNOWN` is never
@@ -104,8 +92,7 @@ Nothing in it runs against a live system.
      (c) fresh recipient-generated answer, which needs host, runtime and policy evidence.
      For each, state what it needs and the weakest host path that satisfies it.
    - D4 Native-host capability matrix:
-     - rows: Claude Code CLI, Claude desktop/web connectors, Codex CLI/IDE, Codex cloud /
-       ChatGPT (projects, scheduled tasks);
+     - rows: Claude Code CLI, Claude desktop/web connectors, Codex CLI/IDE, Codex desktop native automations, Codex cloud, ChatGPT cloud Projects; split host variants further if relevant;
      - columns: as in requirements;
      - pins: doc URL with access date, or version;
      - ladder: steps 1a-4 are reused from `agent-client-compatibility`, with new steps
@@ -162,10 +149,8 @@ Nothing in it runs against a live system.
 
      No issues are created.
    - D12 Proposed verdict. One of the five outcomes, chosen by this rule:
-     - `NATIVE_MCP_AUTONOMOUS_READY`: only if, for at least one host pair, every D4 cell
-       for steps 1-7 and every D5 cell is PASS with a source, and #891/#2278 permit it.
-     - `NATIVE_MCP_ASYNC_ONLY`: if MCP connection and manual inbox pass but an
-       unattended trigger, isolation or policy is FAIL or UNKNOWN.
+     - `NATIVE_MCP_AUTONOMOUS_READY`: not attainable by this documentation-only package. Requires a later separately authorized real-host two-principal test with actual observed passes for the required D4 steps, eligible D5 provider mode with sourced permission, and accepted #891/#2278 evidence.
+     - `NATIVE_MCP_ASYNC_ONLY`: provisional research recommendation if documented native MCP and the manual inbox contract are feasible but unattended trigger, isolation or policy is FAIL or UNKNOWN; do not label an unexecuted end-to-end test PASS. State all unmeasured cells and required pilot gates.
      - `PUBLISHED_CONTEXT_ONLY`: if inbox semantics cannot be served by the native hosts.
      - `FALLBACK_RESEARCH_REQUIRED`: only if a concrete native gap is documented and
        policy is not the blocker.
@@ -173,27 +158,19 @@ Nothing in it runs against a live system.
 
      The decision stays with the owner.
 
-3. `docs/spikes/agent-connect-native-mcp/`, an optional stdlib reference model that
-   follows the `commercial-f1-seller-payments` layout:
-   - `model.py`: a pure-function state machine for principals, invitation, grant
-     (with authority revision and epoch), snapshot versions and request lifecycle;
-   - `fixtures/`: the synthetic two-document snapshot and the withheld fact;
-   - `tests/`: the negative tests listed in requirements.
-
-   It is `[REF]` evidence only. No network access and no secrets.
+3. Specify a future offline reference-model and mutation-test plan in the report only (synthetic data, no credentials). Creating/running it requires separate owner GO. Explicitly distinguish planned, documented and observed evidence.
 
 4. Add a `# Spikes` entry to `AGENTS.md` pointing at the report, marked "proposed only;
    decision pending owner".
 
-The work goes here because #453 is a coordination record in `mctlhq/.github`, the spike
-manifest and report pattern is this repository's own, and the GO allows research only.
+The work goes here because #453 is a coordination record in `mctlhq/.github`, the research
+report pattern is this repository's own, and the GO allows research only.
 Every decision that would touch runtime repos becomes a decomposition row, not a change.
 
 ## Alternatives
 
 - Create `roadmap/epics/agent-connect.yaml` now, with P0/P1/P2 work items. Rejected:
-  #453 explicitly withholds roadmap activation and child-issue creation. The validator
-  would also bind #453 as the epic root, which conflicts with binding the spike to it.
+  #453 explicitly withholds roadmap activation and child-issue creation. Preserve #453 as the future epic root and avoid the dual-binding conflict now by producing the report without a spike manifest.
 - Start from the existing claude-remote context-request path (#107/#108) or the Valkey
   inbound channel as the delivery mechanism. Rejected: it is bridge-shaped, it is
   same-operator, and it is paused in production (`replicaCount: 0`, account on hold). The
@@ -208,12 +185,10 @@ Every decision that would touch runtime repos becomes a decomposition row, not a
 
 ## Platform impact
 
-- Migrations: none. No runtime, schema or deployed-config change. The only new files are a
-  manifest, a report, an optional reference model with tests, and one line in `AGENTS.md`.
-- Backward compatibility: the new SpikeDefinition must pass `roadmap/scripts/validate.py`
-  and the existing corpus tests (`roadmap/tests/test_validate_spike.py::test_committed_corpus`).
-  It must not bind an issue already bound by another manifest.
-- Resource impact: none at runtime. CI runs the validator and the stdlib unittest suite.
+- Migrations: none. No runtime, schema or deployed-config change. The only changes are a
+  report and one line in `AGENTS.md`.
+- Backward compatibility: existing roadmap manifests remain untouched. Run the normal roadmap validator and existing corpus tests; no new executable tests in this report-only package.
+- Resource impact: none at runtime. CI runs existing repository checks.
 - Risks and mitigations:
   - The report could overstate host or policy capability. Mitigation: per-cell sources,
     `UNKNOWN` is never `PASS`, and the verdict rule in D12 is applied mechanically.
@@ -221,7 +196,6 @@ Every decision that would touch runtime repos becomes a decomposition row, not a
     every cell, and the matrix states its freshness.
   - Evidence could leak personal data. Mitigation: only synthetic fixtures, and no
     tokens, account IDs or transcripts.
-  - A future epic manifest could hit the root-issue conflict. Mitigation: a documented
-    rebind plan in the manifest comment and the report.
+  - Roadmap dual-binding conflict is prevented now: no SpikeDefinition for #453; future child-spike registration requires separate GO.
   - Readers could take the claude-remote "Healthy" status as running. Mitigation: the
     report states that `replicaCount: 0` is the observed fact.
