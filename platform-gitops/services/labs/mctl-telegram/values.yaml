@@ -432,8 +432,7 @@ env:
   # ExternalSecret (envFrom below). The server never calls setWebhook: the
   # operator registers the webhook right before this lands.
   # Rollback: PA_ENABLED "false" (one Recreate restart); pa_* rows stay.
-  # TEMPORARY, R6 drill 2026-12-02: PA off for one step; restored by the next PR.
-  PA_ENABLED: "false"
+  PA_ENABLED: "true"
   # Production wraps each connection DEK with the Vault transit key
   # pa-connections (threat model T3); a local KEK is refused outside preview.
   # http only to *.svc.cluster.local is the accepted F15 residual (owner,
