@@ -432,7 +432,8 @@ env:
   # ExternalSecret (envFrom below). The server never calls setWebhook: the
   # operator registers the webhook right before this lands.
   # Rollback: PA_ENABLED "false" (one Recreate restart); pa_* rows stay.
-  PA_ENABLED: "true"
+  # TEMPORARY, R6 drill 2026-12-02: PA off for one step; restored by the next PR.
+  PA_ENABLED: "false"
   # Production wraps each connection DEK with the Vault transit key
   # pa-connections (threat model T3); a local KEK is refused outside preview.
   # http only to *.svc.cluster.local is the accepted F15 residual (owner,
@@ -470,8 +471,7 @@ env:
   # tap on its card unless a standing permission covers it. Expected start line:
   # "pa writes on ... gate=true"; a start check that refuses stops the process.
   # Rollback: this flag back to "false".
-  # TEMPORARY, R6 drill 2026-12-02: writes off for one step; restored by the next PR.
-  PA_WRITES_ENABLED: "false"
+  PA_WRITES_ENABLED: "true"
   # The alice server on production, reads (owner decision 2026-11-30,
   # mctlhq/mctl-telegram#1539 stage F; threat model S1-L14): an allowlisted
   # user can link a smart-home account and the model may call the pinned alice
