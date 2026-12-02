@@ -36,8 +36,7 @@ client setup.
 ## Acceptance criteria (EARS)
 
 Feature gate and surface
-- WHILE `COLLAB_ENABLED` is not `true` THE SYSTEM SHALL answer every `/api/v1/collab/*` route with
-  503 `collab_unavailable` and SHALL NOT mount the `/collab/*` decide page routes.
+- WHILE `COLLAB_ENABLED` is not `true` THE SYSTEM SHALL answer every `/api/v1/collab/*` route with 503 `collab_unavailable`, and decide pages and callback SHALL behave as the routing table in design.md section 6 says (503 `connect_unavailable` on the Connect host, 404 elsewhere).
 - WHILE `TENANT_AUTHZ_MODE` is not `principal` THE SYSTEM SHALL answer every collaboration route with 503
   `collab_unavailable`, even when `COLLAB_ENABLED` is `true`.
 - WHILE the collaboration MCP tools are registered THE SYSTEM SHALL NOT list them in
@@ -60,8 +59,7 @@ Dedicated Connect endpoint (owner decision 2026-12-02)
   `https://connect.mctl.ai/mcp` (there is no separate protected root resource on the Connect host); the resource
   resolver SHALL accept exactly that advertised value and no other Connect resource.
 - THE SYSTEM SHALL treat the host `connect.mctl.ai` as a reserved constant of the product, not an optional setting:
-  a request whose Host equals it (case-insensitive, exact, no port) SHALL never be served by the main registry or
-  main routes, whatever the configuration; configuration only decides whether Connect is ready or answers 503.
+  a request whose normalized Host equals it (case-insensitive, explicit `:443` stripped; any other port or a malformed value is rejected with 400 and never routed to the main router) SHALL never be served by the main registry or main routes, whatever the configuration; configuration only decides readiness. The normative host and readiness behaviour is the routing table in design.md section 6.
   Startup SHALL refuse a build in which this host collides with the main API host or the Glovo basket host, and an
   unknown Host SHALL gain no authority.
 - WHEN a token minted for the Connect audience is presented to any route or tool of the main API or main MCP
@@ -77,13 +75,8 @@ Dedicated Connect endpoint (owner decision 2026-12-02)
   discovery SHALL NOT change.
 - WHEN a token is minted or refreshed THE SYSTEM SHALL preserve the requested resource and refuse a mismatch, and
   SHALL refuse the Connect resource with `invalid_target` while Connect is disabled.
-- WHILE Connect is not ready (collaboration flag off, principal mode off) THE SYSTEM SHALL answer 503
-  `connect_unavailable` for every request whose Host is `connect.mctl.ai` (MCP, metadata, collab REST, decide pages
-  and callback) and SHALL NOT fall back to the main registry or main routes.
-- THE SYSTEM SHALL serve the trusted decide pages and their callback only on the Connect host (404 on every other
-  host), mount them only when the UI flag, the collaboration flag, principal mode and Connect readiness all hold,
-  and build every absolute `decide_url` from the canonical Connect base constant, never from the incoming Host or
-  forwarded headers.
+- THE SYSTEM SHALL implement the host, readiness and decide-page behaviour exactly as the routing table in design.md section 6 (not ready: 503 `connect_unavailable` for the whole Connect surface; ready with the UI flag off: pages 404; other hosts: pages 404 and no Connect registry), and SHALL build every absolute `decide_url` from the canonical Connect base constant, never from the incoming Host or forwarded headers.
+- WHEN a Connect-registry tool calls the collaboration REST route THE SYSTEM SHALL do so over the existing fixed internal destination with the Host set to the reserved Connect hostname and the caller's own Connect bearer, so tools work before public DNS exists and no inbound Host header is trusted.
 - WHEN a grant for the same (project, grantee, operation) is expired but still stored as pending or active THE
   SYSTEM SHALL retire it under the project lock before inserting the replacement, so an expired record never
   blocks renewal; retiring an expired record SHALL NOT change the authority revision.
