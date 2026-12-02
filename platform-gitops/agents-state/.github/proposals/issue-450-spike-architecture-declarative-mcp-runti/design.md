@@ -356,3 +356,21 @@ requested. S5 (gateway) stays with #236 under its existing resume trigger.
   - Abuse of public endpoints: Cloudflare WAF and rate limiting are optional.
     The server enforces response-size caps, pagination limits, no fan-out and
     zero model calls.
+
+## Amendment for independent review (2026-12-02) — revised candidate and MP0 invariants
+
+This delta supersedes the report's earlier rejection of a new epic and the per-endpoint-only long-term recommendation. #451 is planning-only; SHARED_SDK remains a candidate, not a settled dependency or source-location choice. Two local catalog processes for S1a do not prove tenancy or authorize the shared platform.
+
+| Slice | Revised boundary | Evidence / estimate |
+| --- | --- | --- |
+| S1a / MP1 | Minimal static resolver with explicit typed selectors, no general JSONPath expression language; two disjoint synthetic snapshots, 1–2 tools per catalog, protocol tests, no network egress or model calls. | NOT_RUN; original S1 6–9 days included deployment and is not an S1a estimate. |
+| S1b | Separate approved portfolio preview, then second catalog only after verified routing, quotas, TLS, snapshot/disclosure review. | NOT_RUN |
+| MP2a | Thin shared stateless core for two synthetic tenants; trusted ingress route binding to tenant/endpoint/revision, tenant-keyed caches, baseline quotas, concurrency, immutable PostgreSQL revision candidates and atomic CAS. LISTEN/NOTIFY is a hint, with authoritative reconciliation, bounded staleness and tested pooler behavior. Establish independent default-deny egress boundary before HTTP adapters. | NOT_RUN; re-estimate separately |
+| MP2b | Only after MP2a: fixed approved upstream, post-DNS and connected IPv4/IPv6 verification, redirect deny, private/cluster/node/link-local/CGNAT deny, time/size/concurrency bounds, explicit operation IDs. | NOT_RUN; re-estimate separately |
+| MP2c | Deterministic bounded output projection, structuredContent/outputSchema, null/missing/incomplete semantics and safe errors. | NOT_RUN; re-estimate separately |
+| MP3a / MP3b | Existing AS, exact canonical resource/audience and issuer validation; principal, tenant, client, scope and current grant/revocation enforced separately; no inbound token forwarded. Separate Vault service credentials from per-user downstream OAuth. | NOT_RUN; verify actual identity/egress controls, re-estimate separately |
+| MP5 | Hardening, scaling and measured TCO, not a multi-tenant rewrite. | NOT_RUN; re-estimate separately |
+
+Application-level netsafe is not a substitute for the independent network boundary. Inspect actual k3s CNI and PA egress and compare proxy vs equivalent verified enforcement. Tenant-scoped redacted debug/audit starts at MP2a; no raw payloads or credential-bearing URLs. Forgejo vs private GitHub remains a candidate subject to #1169 evidence. No source migration or production changes.
+
+Independent review must re-pin current source revisions and verify evidence matrix rows, compare simpler site handlers and existing Go SDKs, verify external release/licence/schema/credential claims with sources, and provide explicit scoped estimates/counterarguments. The original NOT_RUN values remain; no benchmark or live probe was performed by this amendment. Do not treat the unverified cost numbers as measured capacity.
