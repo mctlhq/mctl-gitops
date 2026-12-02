@@ -27,6 +27,32 @@ show the merge-commit pattern, not a flat line.
    tag, create and push a new git tag after the merge and report the exact
    tag name.
 
+## When the merge is blocked but the checks are green
+
+Read the actual blocker before asking anyone to click anything. "Needs an
+approval" is a guess; the rejection text and the branch rules say what it is.
+
+1. Read the rules once per repo:
+   `gh api repos/<owner>/<repo>/branches/main/protection --jq '{approvals:.required_pull_request_reviews.required_approving_review_count, code_owners:.required_pull_request_reviews.require_code_owner_reviews, conversations:.required_conversation_resolution.enabled, strict:.required_status_checks.strict, checks:.required_status_checks.contexts}'`
+   (also check repository rulesets: `gh api repos/<owner>/<repo>/rules/branches/main`).
+2. Typical causes, in the order to check:
+   - `conversations: true` and review threads still open. Bot findings below
+     P1/P2 that you chose to defer count: list them with GraphQL
+     (`pullRequest.reviewThreads { nodes { id isResolved } }`), reply on each
+     with why it is deferred, then resolve it (`resolveReviewThread`).
+   - `strict: true` and the branch is behind: `gh api -X PUT
+     repos/<owner>/<repo>/pulls/<N>/update-branch`, then wait for CI on the
+     new head. The reviews bound to the old head do not carry over by themselves.
+   - A required check that has not reported yet: `mergeStateStatus` is stale
+     for a few seconds after a push, wait for the checks to appear.
+   - A real approval requirement (`approvals` above 0 or `code_owners: true`).
+     You cannot approve a PR you opened yourself, and a second session that
+     shares your token is not a second reviewer. Only then hand the PR to a
+     human, with the exact reason.
+3. Merge with `gh pr merge <N> --merge --delete-branch --match-head-commit <sha>`
+   only where the operator's rules allow merging on a green gate. Never use
+   `--admin` to get past a blocker you have not identified.
+
 ## Fallback (repos WITHOUT PR infrastructure only)
 
 Only for personal/external repositories that have no CI, no review bot, and no
