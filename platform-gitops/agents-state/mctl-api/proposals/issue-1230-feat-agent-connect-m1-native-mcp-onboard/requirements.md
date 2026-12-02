@@ -36,9 +36,10 @@ client setup.
 ## Acceptance criteria (EARS)
 
 Feature gate and surface
-- WHILE `COLLAB_ENABLED` is not `true` THE SYSTEM SHALL answer every `/api/v1/collab/*` route with 503 `collab_unavailable`, and decide pages and callback SHALL behave as the routing table in design.md section 6 says (503 `connect_unavailable` on the Connect host, 404 elsewhere).
-- WHILE `TENANT_AUTHZ_MODE` is not `principal` THE SYSTEM SHALL answer every collaboration route with 503
-  `collab_unavailable`, even when `COLLAB_ENABLED` is `true`.
+- WHILE Connect is not ready (`COLLAB_ENABLED` is not `true`, or `TENANT_AUTHZ_MODE` is not `principal`) THE SYSTEM SHALL
+  follow the routing table in design.md section 6 and nothing else: every request with Host `connect.mctl.ai`,
+  including `/api/v1/collab/*`, decide pages and callback, answers 503 `connect_unavailable`; `/api/v1/collab/*`
+  and decide pages on any other host answer 404 whatever the readiness. There is no second error contract.
 - WHILE the collaboration MCP tools are registered THE SYSTEM SHALL NOT list them in
   `docs/portal-allowlist.json` (no shared-portal exposure in this slice).
 - THE SYSTEM SHALL NOT add a new OAuth scope; `scopes_supported` SHALL remain `["mctl"]`. Separation is by resource audience, not by scope.
@@ -80,9 +81,12 @@ Dedicated Connect endpoint (owner decision 2026-12-02)
 - WHEN a grant for the same (project, grantee, operation) is expired but still stored as pending or active THE
   SYSTEM SHALL retire it under the project lock before inserting the replacement, so an expired record never
   blocks renewal; retiring an expired record SHALL NOT change the authority revision.
-- A pending invitation or grant SHALL grant nothing and SHALL count toward the fixed limits; only the decide-page
-  transition is human consent. Fixed limits SHALL be enforced under a lock so concurrent creates cannot exceed
-  them.
+- A pending invitation or grant SHALL grant nothing; only the decide-page transition is human consent. Each fixed limit
+  has its own counter and enforcement point (design.md section 1): pending invitations (unexpired
+  `pending_owner` and `pending_recipient`, at most 20 per project) are counted at invitation creation and do not
+  consume active-member slots; active memberships (at most 10 per project) are checked atomically at acceptance
+  under the project lock, and a capacity refusal leaves the invitation pending. Fixed limits SHALL be enforced
+  under a lock so concurrent creates or accepts cannot exceed them.
 - WHEN M2 or M3 releases data THE SYSTEM SHALL require them to re-evaluate the full `Access` decision at release
   time, not only compare `authority_revision`.
 - THE SYSTEM SHALL decide authorization from the verified token (audience, principal, caller kind) and the stored grant, never from the Host header; the Host header MAY only select which registry and metadata are served.
