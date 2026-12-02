@@ -190,3 +190,11 @@ Logging
   own task before any pilot.
 - Issue #666 could not be read from this run (no GitHub access); nothing in
   this proposal depends on it beyond what main and the fence doc state.
+
+## Amendment 2026-12-02
+
+The open question "`/login` does not exist" is resolved by adding `/login` to this slice
+(design.md amendment item 1, task 11). The open question on the provider's public-client
+endpoint is answered: `/oauth2/public-client` and `/oauth2/public-client-prelogin` exist in
+1.7.29 (design.md amendment item 3). No real client, account, release or flag change is
+authorized by this proposal.
