@@ -5,8 +5,8 @@
 
 image:
   repository: ghcr.io/mctlhq/mctl-academy
-  tag: "0.1.108"
-  digest: "sha256:c11ef5bca2161467720a027001f9f25f3b09524eba8274c66fdaae1af42d9e00"
+  tag: "0.1.109"
+  digest: "sha256:b349d710ff76eeadaf5f5e863e0f05d499fd900a062fd38808354ab7cfdc6d55"
 imagePullSecrets:
   - name: ghcr-credentials
 service:
