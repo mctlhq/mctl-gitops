@@ -7,7 +7,7 @@ change the #656/#663 fence SQL.
 
 - [ ] 1. Pin the provider facts. Re-read `@better-auth/oauth-provider@1.7.29` `dist/authorize-BNRNu0Vn.mjs` (refresh expiry check :2501 before reuse check :2524; `invalidateRefreshFamily` :1795-1826; rotation :1872-1894; `codeExpiresIn` default :7367/:8932; `refreshTokenReuseInterval` default :7371; consume :2398) and `better-auth@1.7.29` `dist/db/internal-adapter.mjs` (:19, :835-850, `consumeVerificationValue` :881+). Record them in the header of the new migration, in the style of `1755400000000_oauth-request-fence.mjs:22-41`. — DoD: the header lists each fact with file:line. A reviewer can check each one against the tarball.
 - [ ] 2. Write the failing tests first: T1-T5 and T11 below, against current main. (depends on 1) — DoD: the suites run in CI. T1-T3 fail on main because nothing deletes dead rows. The naive-sweep arm of T6-T10 demonstrably breaks an invariant. The failures are recorded in the PR description.
-- [ ] 3. Migration `migrations/1755500000000_oauth-ledger-lifecycle.mjs`: `SET LOCAL lock_timeout = '5s'`, then the indexes `oauthAccessToken("expiresAt")`, `oauthRefreshToken("expiresAt")` and `academy_oauth_grant("createdAt")`. Add `academy_oauth_sweep_candidates(interval, interval, int)` and `academy_oauth_sweep_pair(text, text, interval, interval, int)` as specified in design.md section 2: argument guard, `NOWAIT` parents, `pg_try_advisory_xact_lock(1755400000, hashtext(user||chr(1)||client))`, `FOR UPDATE SKIP LOCKED` in the documented lock order, deletes limited to locked rows with the `NOT EXISTS` guards. `REVOKE ALL ... FROM public`. `down` drops exactly these objects. (depends on 1) — DoD: up, down, up passes. No existing function body changes (asserted by T12). The migration modifies no row.
+- [ ] 3. Migration `migrations/1755600000000_oauth-ledger-lifecycle.mjs`: `SET LOCAL lock_timeout = '5s'`, then the indexes `oauthAccessToken("expiresAt")`, `oauthRefreshToken("expiresAt")` and `academy_oauth_grant("createdAt")`. Add `academy_oauth_sweep_candidates(interval, interval, int)` and `academy_oauth_sweep_pair(text, text, interval, interval, int)` as specified in design.md section 2: argument guard, `NOWAIT` parents, `pg_try_advisory_xact_lock(1755400000, hashtext(user||chr(1)||client))`, `FOR UPDATE SKIP LOCKED` in the documented lock order, deletes limited to locked rows with the `NOT EXISTS` guards. `REVOKE ALL ... FROM public`. `down` drops exactly these objects. (depends on 1) — DoD: up, down, up passes. No existing function body changes (asserted by T12). The migration modifies no row.
 - [ ] 4. Runner `server/academy/oauth-ledger-sweep.mjs`: frozen constants (`GRANT_MIN_AGE` 1 day, `TOKEN_GRACE` 1 hour, `PAIRS_PER_RUN` 100, `ROWS_PER_PAIR` 500, `SWEEP_INTERVAL` 15 min with jitter, `statement_timeout` 5 s); `runLedgerSweep({ pool, limits })` with the session-level run lease `pg_try_advisory_lock(1755500000, 0)`, one transaction per pair, and the error mapping (`55P03` to busy; `40P01`/`40001`/`57014` to errors and continue; anything else ends the run); one count-only log line; `startLedgerSweep({ pool, config })` that returns `undefined` with no timer when `config` is undefined. (depends on 3) — DoD: the unit tests T13 and T14 pass. The log line contains no id (asserted).
 - [ ] 5. Wire the runner in `server/app.mjs`: call `startLedgerSweep({ pool: authPool, config: mcpAuthConfig })` once after `initDb()` (:95), inside the existing `mcpAuthConfig` gate. Use an unref'd timer, so test processes and shutdown are not held open. (depends on 4) — DoD: flag-off suites unchanged and green. `tests/academy-mcp-auth-wiring.test.mjs` is extended to assert one timer with the flag on and none with it off.
 - [ ] 6. Operator script `scripts/oauth-ledger-sweep.mjs`: dry run by default, printing candidate counts per class; `--apply` runs one bounded `runLedgerSweep`; it prints no ids. (depends on 4) — DoD: tested against a throwaway database. Its usage text says that production use needs separate approval.
@@ -53,7 +53,7 @@ Other:
 - **Code rollback.** Deploy the earlier image. The new functions and indexes
   are unused by earlier images, so the flag can stay as it is, and both flags
   are off anyway. Every later image must keep
-  `migrations/1755500000000_oauth-ledger-lifecycle.mjs`. Without it, the next
+  `migrations/1755600000000_oauth-ledger-lifecycle.mjs`. Without it, the next
   new migration fails at boot (same rule as
   `docs/mcp-oauth-request-fence.md:98-100`).
 - **Stopping the sweep only.** It runs only while `ACADEMY_MCP_AUTH=on`. Setting
@@ -65,3 +65,13 @@ Other:
 - **Data.** Deleted rows are, by the retention rules, rows that can no longer
   authorize anything, so there is nothing to restore. In a test environment, a
   bad deletion is detected by T1-T10, and the throwaway database is dropped.
+
+## Amendment 2026-12-02 (independent review)
+
+- [ ] 11. Apply design.md "Amendment 2026-12-02": migration at `1755600000000` or the next
+  free timestamp (never `1755500000000`, which belongs to #667); the duplicate/out-of-order
+  prefix test; the pair-key equivalence test; the direct-connection note in the fence
+  document. (depends on 3, 4) — DoD: each test is red when its rule is broken.
+- [ ] 12. The PR description lists the release prerequisites from design.md amendment item 2
+  and states that no release, deploy, production migration or production run is authorized.
+  The migration must not be merged ahead of the #667 migration.

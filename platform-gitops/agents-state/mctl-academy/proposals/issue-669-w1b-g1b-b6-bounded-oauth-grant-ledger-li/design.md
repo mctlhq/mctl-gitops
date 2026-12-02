@@ -108,7 +108,7 @@ per-pair `statement_timeout = 5s`. A unit test asserts
 
 ### 2. Database function: a sweep that never waits
 
-New migration `migrations/1755500000000_oauth-ledger-lifecycle.mjs`:
+New migration `migrations/1755600000000_oauth-ledger-lifecycle.mjs`:
 
 ```sql
 SET LOCAL lock_timeout = '5s';
@@ -273,7 +273,7 @@ it blocks behind a held sign-out. The proposed function passes them all.
 
 ## Platform impact
 
-- **Migration.** `1755500000000_oauth-ledger-lifecycle.mjs` creates three
+- **Migration.** `1755600000000_oauth-ledger-lifecycle.mjs` creates three
   indexes and two functions and revokes `EXECUTE` from `public`. It reads,
   changes and backfills no row. `CREATE INDEX` (not `CONCURRENTLY`, because
   node-pg-migrate runs in one transaction) takes a `SHARE` lock on the token
@@ -327,3 +327,38 @@ it blocks behind a held sign-out. The proposed function passes them all.
    are.
 6. **Hash collisions on the pair advisory key** (`hashtext`) only cause a
    spurious `busy`, never a wrong deletion.
+
+## Amendment 2026-12-02 (independent review, mctlhq/mctl-academy#669 comment 7330292184)
+
+Binding for the implementer; text-only change to this proposal.
+
+1. **Migration timestamp.** The migration file is named
+   `migrations/1755600000000_oauth-ledger-lifecycle.mjs`. `1755500000000` is taken by
+   the #667 work (`1755500000000_attempts-user-question-latest-index.mjs`, confirmed
+   by its owner). Rule at implementation time: use the next free timestamp after the
+   highest one on main, never below `1755600000000`, and rebase when main moves.
+   node-pg-migrate refuses a pending migration that sorts before an applied one, so
+   this migration must not be merged or released before the #667 migration has
+   landed, or the order check fails at boot. A test fails when two files under
+   `migrations/` share a timestamp prefix or when the names are not strictly sorted.
+2. **Flag-off effects and release gate.** The three `CREATE INDEX` statements take a
+   write-blocking lock on the token tables, and the functions are created whatever
+   `ACADEMY_MCP_AUTH` says (as the #663 triggers are). Release prerequisites, to be
+   checked read-only immediately before any release, with its own owner GO:
+   zero rows in `oauthConsent`, `oauthAccessToken` and `oauthRefreshToken`;
+   `has_function_privilege(<app role>, 'pg_control_system()', 'execute')`; migration
+   up, down, up on PostgreSQL 17.11 and 16 with a non-superuser owner role; and the
+   interplay with any change of `singleTransaction` in the #667 work. Observed on
+   2026-12-02 (release 0.1.108 live, PG 17.11): the three tables hold 0 rows, the
+   application role is the table owner and has the privilege, one pod runs.
+3. **Pair key from one source.** The sweep derives the pair advisory key exactly as
+   `academy_oauth_lock_pair` does (`1755400000`, `hashtext(user || chr(1) || client)`).
+   A test holds the key through `academy_oauth_lock_pair` in one session and asserts
+   the sweep reports `busy` for that pair in another, so a later change to either side
+   breaks a test.
+4. **Connection assumption.** The run lease is a session-level advisory lock and is
+   valid only on a direct connection to PostgreSQL. State the assumption in
+   `docs/mcp-oauth-request-fence.md`; release in `finally` is covered by T13.
+5. **Deployed state (updated).** The earlier "not observable" notes are superseded by
+   the 2026-12-02 read-only check above; secret-backed flag values are still not read,
+   and `/mcp`, `/mcp/me`, PRM and AS metadata answer 404 publicly.
