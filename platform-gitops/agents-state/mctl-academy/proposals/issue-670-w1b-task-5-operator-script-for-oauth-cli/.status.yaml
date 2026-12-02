@@ -1,5 +1,5 @@
-status: implemented
-updated_at: '2026-12-02T09:49:16Z'
+status: needs-triage
+updated_at: '2026-12-02T17:34:22Z'
 updated_by: mctl-agents[bot]
 execution:
   context_id: ex-1bb2ffa96c490c16
@@ -33,4 +33,10 @@ pr: https://github.com/mctlhq/mctl-academy/pull/676
 github:
   state: open
   head_sha: ea3940a70139dc5291a4773e1249953a83b3f1e4
-  observed_at: '2026-12-02T09:49:16Z'
+  blocking_reason: conflict
+  observed_at: '2026-12-02T17:34:22Z'
+failure:
+  code: merge-conflict
+  stage: reconcile
+  message: GitHub reports a merge conflict with the base branch.
+notes: 'reconcile: open PR has a merge conflict'
