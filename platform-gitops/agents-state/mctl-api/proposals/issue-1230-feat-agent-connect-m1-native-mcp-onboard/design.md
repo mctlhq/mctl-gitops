@@ -24,6 +24,19 @@ Tenant authorization
   "member of nothing".
 - `internal/api/tenant_role.go` `checkTenantRoleByPrincipal` / `requireTenantRole` and
   `docs/tenant-roles.md`: roles viewer < developer < owner; reads are membership-gated only.
+- Audience admission today (re-read at the pinned SHA): `oauth_server.go` JWT verification (around lines
+  2544-2567) switches over the audience: a downstream resource is refused even when mixed with the API
+  audience, the Glovo resource must be an exact singleton (`len(Audience) != 1` refuses), the support resource
+  wins over an API entry, otherwise an audience that merely CONTAINS `accessAudience()` is accepted. An unknown
+  audience is `aud_mismatch`. Adding a value to `ResolveResource` alone therefore does not make a Connect token
+  verifiable, and the default-audience branch must never accept a Connect audience mixed into an array.
+- Route gates and host routing precedents (`router.go`, authenticated group around lines 729-745 and the end of
+  the router): `glovoAudienceGate` and `supportAudienceGate` run first so a restricted-audience token reaches
+  only its own routes; `withGlovoBasketHost` wraps the router for a dedicated host. Both are the model for a
+  Connect gate and host wrapper; Host is never the authority.
+- Protected-resource metadata (`oauth_handlers.go` around lines 117-150): the root document and the
+  `/mcp`-suffixed alias describe different resources, both with `authorization_servers = BaseURL`, and the
+  `WWW-Authenticate` resource_metadata hint follows the same path split. JWT `iss` must equal `BaseURL`.
 - There is no collaboration, project or cross-tenant sharing concept anywhere in the code
   (no matches for collaboration/invitation outside signup and Glovo).
 
@@ -92,12 +105,19 @@ Postgres schema created at start-up, same style as `workitems/store.go`:
 
 Every mutation runs in one transaction that first takes `SELECT ... FROM collab_projects WHERE id=$1 FOR
 UPDATE`, applies a compare-and-set on the child row (state + expiry + bound principals in the `WHERE`),
-increments `authority_revision` when authority shrinks or changes, and appends a `collab_events` row. This
-serializes concurrent changes per project and makes the revision strictly monotonic.
+increments `authority_revision` when authority shrinks or changes, and appends a `collab_events` row. This serializes concurrent changes per project and makes the revision strictly monotonic.
+
+Fixed limits are enforced under a lock, never by a read-then-write: project creation first takes
+`pg_advisory_xact_lock(hashtextextended('collab_owner:' || owner_principal, 0))` (no project row exists yet to
+`FOR UPDATE`), counts the owner's non-archived projects, then inserts, so two concurrent creates at cap-1 cannot
+both succeed. Member and pending-invitation caps are checked under the project row lock, counting pending and
+active records together. "One active grant per (project, grantee, operation)" is a partial unique index
+`WHERE state IN ('pending_owner','active')`. A pending record (invitation or grant) grants nothing, but it
+counts toward the caps until it is accepted, declined, revoked or expired; actual human consent is only the
+decide-page transition.
 
 Domain function `Access(ctx, projectID, callerPrincipal, operation, now) (Decision, error)` returns
-`{allowed, reason, authority_revision, grant_id, expires_at}`. It is the single fence M2/M3
-call before and (by comparing revision) after a data read. An unreadable store or an unreadable owner
+`{allowed, reason, authority_revision, grant_id, expires_at}`. It is the single fence M2/M3 call before a data read AND again at release time as a full evaluation (grant state and expiry, membership, owner tenant role, archive), not merely a comparison of the revision number; the revision is evidence for audit and caching, not a substitute. An unreadable store or an unreadable owner
 tenant role returns an error, which callers map to 503, never to allow.
 
 `allowedOperations = {"agent.context.query"}` is a constant set.
@@ -121,6 +141,7 @@ All return 503 `collab_unavailable` unless `COLLAB_ENABLED=true` and the store i
 | `GET /api/v1/collab/grants` | any human | grants where caller is owner or grantee |
 | `DELETE /api/v1/collab/grants/{id}` | owner; platform admin break-glass | revoke, revision++ |
 | `GET /api/v1/collab/projects/{id}/access?operation=` | owner or member | own access decision + revision |
+| `GET /api/v1/collab/identity` | any human (Connect audience) | the caller's own principal id and display name only; backs `mctl_get_collab_identity` (the main `whoami` route refuses Connect tokens) |
 
 Caller checks, in a shared helper `collabCaller(w, r)`:
 - resolved human principal (`user.Identity()`, kind human, `user.PrincipalID()` valid);
@@ -157,8 +178,7 @@ Thin wrappers forwarding the caller's token, like `workitems.go`:
 - de-escalation: `mctl_revoke_collab_grant`, `mctl_leave_collab_project` (destructive hint true).
 Eleven tools, registered ONLY in the isolated Connect registry (section 6); the main registry and its `TestNewMCPServer_ToolCount` are unchanged, and a new test pins the Connect registry's exact tool list. None are added to `docs/portal-allowlist.json`. 
 
-Tool/scope matrix (also published in `docs/collaboration.md`): every tool requires the `mctl` scope and the
-default audience; no agent run scope (`agent_scope.go`) admits them; reads are limited to the caller's
+Tool/scope matrix (also published in `docs/collaboration.md`): every tool requires the `mctl` scope and an exact singleton Connect audience; no agent run scope (`agent_scope.go`) admits them; reads are limited to the caller's
 own records; no tool reaches `/collab/*` page routes or a confirm/accept endpoint (asserted by test, as
 #868 T9 does for execution routes).
 
@@ -190,6 +210,33 @@ it can be split out later because the user-facing URL stays `https://connect.mct
   default-audience token). Neither depends on the Host header.
 - Trusted decide pages are served under the Connect host (`/collab/...`) with their own callback path and the
   existing fresh-sign-in mechanics. Pages are mounted only with `COLLAB_UI_ENABLED=true`.
+
+Audience admission and discovery contract (every item has a real-HTTP test, not only a synthetic registry):
+- Verifier: add a Connect branch to the audience switch in `oauth_server.go` that requires the Connect resource to
+  be the EXACT singleton audience, first in the switch, so `[connect, default]`, `[connect, support]`,
+  `[connect, glovo]`, a missing audience and an empty audience are all refused; the default-audience branch
+  refuses any array containing the Connect audience. The verified identity (principal, caller kind, audience)
+  is preserved through the provider and auth middleware to `auth.User`.
+- Gate: a `connectAudienceGate` modeled on `glovoAudienceGate` runs first in the authenticated group and lets a
+  Connect-audience token reach only the Connect MCP endpoint and `/api/v1/collab/*` (including the internal
+  loopback request a tool makes to the REST route with the caller's own token). Every other authenticated
+  route, tool and metadata-bearing endpoint denies it irrespective of Host. The reverse gate: collab routes and
+  the Connect registry refuse any non-Connect audience.
+- Host wrapper: a `withConnectHost` modeled on `withGlovoBasketHost` serves the Connect registry and Connect
+  metadata only for `CONNECT_PUBLIC_HOST`. It selects what is served; it never authorizes.
+- Discovery: on the Connect host, an unauthenticated request to `/mcp` answers 401 with
+  `WWW-Authenticate: Bearer resource_metadata="https://connect.mctl.ai/.well-known/oauth-protected-resource/mcp"`
+  (not a bare 403). That document has `resource = https://connect.mctl.ai/mcp` and `authorization_servers` =
+  the canonical issuer `BaseURL` (the authorization server and JWT `iss` stay on the existing issuer). Root and
+  alias metadata stay consistent with the resource each describes, and the existing API, support and Glovo
+  discovery documents are byte-for-byte unchanged.
+- Token lifecycle: authorization-code exchange and refresh preserve the requested resource and refuse a mismatch
+  (a Connect refresh token cannot mint a default-audience token and the reverse). When Connect is disabled the
+  Connect resource is refused at mint and at refresh with `invalid_target`.
+- Dark and misconfigured states: with `COLLAB_ENABLED` not `true`, or `TENANT_AUTHZ_MODE` not `principal`, or an
+  empty or invalid `CONNECT_PUBLIC_HOST`, requests to `CONNECT_PUBLIC_HOST/mcp` answer 503 `connect_unavailable`
+  and NEVER fall back to the main registry, collab REST answers 503, the Connect resource is refused at mint,
+  and one startup log line states why. `helm/values.yaml` default for `CONNECT_PUBLIC_HOST` is empty.
 - Rollout dependency, not part of this proposal's authorization: DNS record, TLS certificate, ingress host and
   any mctl-gitops values for `connect.mctl.ai` need their own reviewed PR and owner gate; mctl-gitops is
   public, so the hostname is fine there but no principal ids or customer names go in.
@@ -211,8 +258,9 @@ it can be split out later because the user-facing URL stays `https://connect.mct
 ## Platform impact
 
 - Migrations: five new tables created idempotently at start-up; no change to existing tables and no placeholder columns for quotas or classification. Additive and backward compatible. Rollback leaves unused tables.
-- Default dark: with flags off, routes answer 503, pages are unmounted and the Connect registry is not served. The main MCP tool list does not grow: collaboration tools live only on the Connect endpoint.
+- Default dark: with flags off, routes answer 503, pages are unmounted and `CONNECT_PUBLIC_HOST/mcp` answers 503 with no fallback to the main registry. The main MCP tool list does not grow: collaboration tools live only on the Connect endpoint.
 - Resource impact: negligible (small tables, per-project row lock, one extra role read on access checks); the second registry is in-process.
+    - Pilot prerequisite (owner role): creating a project needs tenant role `owner` on an existing GitOps tenant and keeps needing it for access checks. Whether both intended pilot users already hold that without admin escalation or tenant-wide sharing is NOT verified here; if not, it is an onboarding prerequisite reported before pilot GO, and this proposal changes neither tenant membership nor the owner check.
   - Token/resource confusion: an admin-capable default-audience token must not work on Connect and a Connect token must not work on the main API; both directions are tested (T11, T14) and mutation-checked (T13).
 - Risks and mitigations:
   - Privilege leak into tenant data: collaboration code never writes `User.Groups`; negative tests assert a
