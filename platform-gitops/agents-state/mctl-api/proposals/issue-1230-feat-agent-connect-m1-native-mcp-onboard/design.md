@@ -204,7 +204,7 @@ it can be split out later because the user-facing URL stays `https://connect.mct
 - Both-direction confusion guards: the main API middleware refuses a Connect-audience token everywhere; the
   collaboration routes and the Connect registry refuse any other audience (including an admin-capable
   default-audience token). Neither depends on the Host header.
-- Trusted decide pages (`/collab/...`) and their OAuth callback path are served by `withConnectHost` and only on the Connect host (404 on any other host), with the existing fresh-sign-in mechanics and a `__Host-` cookie bound to that host. They are mounted only when `COLLAB_UI_ENABLED=true`, `COLLAB_ENABLED=true`, `TENANT_AUTHZ_MODE=principal` and Connect readiness all hold. Every absolute `decide_url` is built from the canonical Connect base constant, never from the incoming Host or `X-Forwarded-*` headers; a decision made through a wrong host, a disabled state or a bearer call is refused (no bearer route can confirm).
+- Trusted decide pages (`/collab/...`) and their OAuth callback path follow the routing table below (served only by `withConnectHost`, only on the Connect host, only when Connect is ready and the UI flag is on), with the existing fresh-sign-in mechanics.
 
 Audience admission and discovery contract (every item has a real-HTTP test, not only a synthetic registry):
 - Verifier: add a Connect branch to the audience switch in `oauth_server.go` that requires the Connect resource to
@@ -217,14 +217,36 @@ Audience admission and discovery contract (every item has a real-HTTP test, not 
   loopback request a tool makes to the REST route with the caller's own token). Every other authenticated
   route, tool and metadata-bearing endpoint denies it irrespective of Host. The reverse gate: collab routes and
   the Connect registry refuse any non-Connect audience.
-- Host wrapper: a `withConnectHost` modeled on `withGlovoBasketHost` matches the reserved constant `connect.mctl.ai` (exact, case-insensitive, no port), independently of any setting, and serves the Connect registry, Connect metadata, collab REST and decide pages for that host only. Optional configuration is only a readiness gate. Startup refuses a build where the constant equals the main API host or the Glovo basket host. It selects what is served; it never authorizes, and an unknown Host gains nothing.
+- Host wrapper: a `withConnectHost` modeled on `withGlovoBasketHost` implements the routing table below. It selects what is served; it never authorizes.
+- Normative routing and readiness table (the single source for host, readiness and page behaviour; requirements
+  and tasks refer to it and do not restate it). Host is normalized first: case-insensitive; an explicit `:443` is
+  stripped; any other port, or a malformed value, on the reserved hostname `connect.mctl.ai` answers 400
+  `connect_host_invalid` and is never routed to the main router. The constant is matched independently of any
+  setting; startup refuses a build where it equals the main API host or the Glovo basket host.
+
+  | Host | Connect state | MCP, protected-resource metadata, collab REST | Decide pages and callback (`/collab/...`) |
+  |---|---|---|---|
+  | `connect.mctl.ai` | not ready (`COLLAB_ENABLED` not `true` or `TENANT_AUTHZ_MODE` not `principal`) | 503 `connect_unavailable` | 503 `connect_unavailable` |
+  | `connect.mctl.ai` | ready, `COLLAB_UI_ENABLED` not `true` or page options incomplete | served | 404 |
+  | `connect.mctl.ai` | ready, UI enabled | served | served (interactive trusted sign-in and consent only) |
+  | any other host | any | Connect registry never served; collab REST 404; Connect metadata 404 | 404 |
+
+  An unknown host gains no authority. Absolute `decide_url` values are built from the canonical Connect base
+  constant, never from the inbound Host or `X-Forwarded-*`. The `__Host-` cookie and the ZITADEL callback bind to
+  the Connect host. No bearer route confirms an invitation or grant.
+- Tool to REST loopback: the Connect-registry tool wrappers call the existing fixed internal HTTP destination used
+  by the other tool wrappers (task 1 confirms which), set `request.Host` explicitly to the reserved Connect
+  hostname on that Connect-only client, and forward the caller's own Connect bearer. They never resolve public
+  DNS, never go through the external ingress, and never trust an inbound Host or forwarded header, so the tools
+  work before DNS or ingress for `connect.mctl.ai` exist. `connectAudienceGate` still admits only a singleton
+  Connect audience on `/api/v1/collab/*`.
 - Discovery: on the Connect host, an unauthenticated request to `/mcp` answers 401 with
   `WWW-Authenticate: Bearer resource_metadata="https://connect.mctl.ai/.well-known/oauth-protected-resource/mcp"`
   (not a bare 403). That document has `resource = https://connect.mctl.ai/mcp` and `authorization_servers` = the canonical issuer `BaseURL`; the authorization server and JWT `iss` stay on the existing issuer and no authorization-server metadata is served on the Connect host. The root `/.well-known/oauth-protected-resource` on the Connect host is an alias that advertises the identical resource `https://connect.mctl.ai/mcp` (no separate protected root resource), and `ResolveResource` accepts exactly that value. On the main host, root and alias metadata stay consistent with the resource each describes, and the existing API, support and Glovo discovery documents are byte-for-byte unchanged.
 - Token lifecycle: authorization-code exchange and refresh preserve the requested resource and refuse a mismatch
   (a Connect refresh token cannot mint a default-audience token and the reverse). When Connect is disabled the
   Connect resource is refused at mint and at refresh with `invalid_target`.
-- Dark states: with `COLLAB_ENABLED` not `true` or `TENANT_AUTHZ_MODE` not `principal`, every request with Host `connect.mctl.ai` (MCP, metadata, collab REST, decide pages, callback) answers 503 `connect_unavailable` and NEVER falls back to the main registry or main routes, the Connect resource is refused at mint and refresh, and one startup log line states why. There is no `CONNECT_PUBLIC_HOST` setting; the host is a code constant.
+- Dark states: when Connect is not ready, the table's first row applies, the Connect resource is refused at mint and refresh with `invalid_target`, and one startup log line states why. There is no `CONNECT_PUBLIC_HOST` setting; the host is a code constant.
 - Rollout dependency, not part of this proposal's authorization: DNS record, TLS certificate, ingress host and
   any mctl-gitops values for `connect.mctl.ai` need their own reviewed PR and owner gate; mctl-gitops is
   public, so the hostname is fine there but no principal ids or customer names go in.
