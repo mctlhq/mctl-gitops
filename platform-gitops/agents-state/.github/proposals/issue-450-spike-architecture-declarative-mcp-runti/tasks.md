@@ -98,3 +98,11 @@ For future slices:
   serving `/` are never modified, so they are unaffected.
 - A definition regression is reverted to the previous revision's ConfigMap,
   and the checksum annotation rolls the pod.
+
+## Amendment for independent review (2026-12-02) — controlling review checklist
+
+Before acceptance, reconcile original tasks 1–3 with #450 MP0 owner addendum and #451. Independent Claude/Antigravity reviewers must inspect all three documents and source rows on the exact PR HEAD/base, check the external SDK/vendor table with pinned sources (documentation only), resolve contradictions and report P1/P2/P3 plus PASS/CHANGES_REQUESTED/UNOBSERVABLE. Do not count an advisory PR check as an authenticated independent receipt. No automatic merge.
+
+Revised S1a candidate (task 4, future separate GO): local fixtures only, one or two explicit tools per disjoint catalog, fixed typed resolver, no general JSONPath, no outbound/model calls; prove initialize/list/call, digest/schema and exact arguments, unknown host, cross-catalog/tenant/cache denial, request/response/concurrency bounds, no unexpected effects. No production, OAuth, OpenAPI or new repository. S1b preview and publication are separate owner decisions after routing, quota, TLS and disclosure/content approval.
+
+Replace the old S2/S3 sequencing with MP2a shared synthetic tenant core + revision/CAS/reconciliation + controlled network egress BEFORE MP2b HTTP adapter, then MP2c projection; MP3a service credentials/resource isolation before MP3b per-user OAuth. Review tests for verified ingress/alias binding, grant revocation, fail-closed egress, isolation and tenant audit. Re-estimate MP2a/b/c, MP3a/b and MP5 with assumptions; do not claim tests ran. Forgejo dependency is conditional on #1169. Preserve #236 D6, #430/#412, first revenue and separate approvals. The review may require further revision; no implementer dispatch or grant decision is authorized.
