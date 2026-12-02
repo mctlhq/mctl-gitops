@@ -127,3 +127,13 @@ Invariants for any later implementation (design constraints recorded here):
   path, and whether to update the legacy link.
 - Whether the `/mcp` extra ingress may reuse the site's existing TLS secret
   without a second cert-manager order (`NOT_RUN`).
+
+## Amendment for independent review (2026-12-02)
+
+This section supersedes conflicting earlier recommendations, not the original evidence or NOT_RUN labels. Owner's MP0 addendum on #450 and planning epic #451 are authoritative for candidate architecture constraints. The decision SHARED_SDK is provisional until independent review; a platform roadmap already exists, with no implementation authorization.
+
+- S1a: two disjoint synthetic public-catalog fixtures, one or two explicit read-only tools each; local only, fixed reviewed JSON data, no OAuth, OpenAPI, outbound/model calls, deployment, new repository or live content. Test real MCP initialize/list/call, schema/digest mismatch, unknown host and cross-catalog/cache denial, bounded request/response/concurrency and zero outbound connections.
+- MP2a must prove tenant-bound routing and isolation, immutable content-addressed revision snapshots, atomic CAS active-pointer publish, authoritative reconciliation after reconnect/startup/periodic checks (LISTEN/NOTIFY only an invalidation hint), tenant quotas and controlled default-deny network egress BEFORE MP2b HTTP targets. MP2c handles bounded deterministic projection. No extra broker by default.
+- For protected resources, require canonical verified endpoint identity (not caller-controlled Host), exact issuer/audience/resource, principal/tenant/client/current scope and grant/revocation checks, no token passthrough. Test aliases, key changes and stale grants.
+- Before selecting SDK, repository or adapter, independently verify pinned evidence, current versions/licences, external comparators, and simpler alternatives; report gaps honestly. Update effort/risk by MP2a/b/c, MP3a/b and MP5. Forgejo placement remains contingent on #1169, not a blocker to S1a. Existing D6 and first-revenue gates unchanged.
+- S1b remains separately approved: portfolio preview first; resolve path/legacy link, quota, TLS, public disclosure and content approval before publication. No grant decision or change of status follows from this amendment.
