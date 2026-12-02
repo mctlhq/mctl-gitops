@@ -75,7 +75,7 @@ Deployed state checked:
 Postgres schema created at start-up, same style as `workitems/store.go`:
 
 - `collab_projects`: `id` (`cprj_` + ULID), `owner_principal`, `owner_tenant`, `title`,
-  `classification` (`internal|confidential|restricted`), `authority_revision BIGINT NOT NULL DEFAULT 1`,
+  `authority_revision BIGINT NOT NULL DEFAULT 1`,
   `created_at`, `archived_at`.
 - `collab_invitations`: `id` (`cinv_`), `project_id`, `inviter_principal`, `recipient_principal`,
   `state` (`pending_owner|pending_recipient|accepted|declined|revoked`), `expires_at`, `decided_at`,
@@ -85,7 +85,7 @@ Postgres schema created at start-up, same style as `workitems/store.go`:
   `invitation_id`, `created_at`, `removed_at`. Role is implicit `collaborator`; there is no column that
   could hold `owner` or `admin`.
 - `collab_grants`: `id` (`cgr_`), `project_id`, `grantee_principal`, `operation`, `state`
-  (`pending_owner|active|revoked`), `expires_at`, `daily_quota`, `classification_ceiling`,
+  (`pending_owner|active|revoked`), `expires_at`,
   `granted_by`, `activated_revision`, `idempotency_key`, timestamps.
 - `collab_events`: append-only (`project_id`, `seq`, `kind`, `actor_principal`, `owner_principal`,
   `recipient_principal`, `revision_after`, `detail JSONB`, `created_at`).
@@ -96,7 +96,7 @@ increments `authority_revision` when authority shrinks or changes, and appends a
 serializes concurrent changes per project and makes the revision strictly monotonic.
 
 Domain function `Access(ctx, projectID, callerPrincipal, operation, now) (Decision, error)` returns
-`{allowed, reason, authority_revision, grant_id, expires_at, classification}`. It is the single fence M2/M3
+`{allowed, reason, authority_revision, grant_id, expires_at}`. It is the single fence M2/M3
 call before and (by comparing revision) after a data read. An unreadable store or an unreadable owner
 tenant role returns an error, which callers map to 503, never to allow.
 
@@ -111,7 +111,7 @@ All return 503 `collab_unavailable` unless `COLLAB_ENABLED=true` and the store i
 | `POST /api/v1/collab/projects` | human, tenant `owner` on body.tenant | create project, owner = caller |
 | `GET /api/v1/collab/projects` | any human | projects the caller owns or is an active member of |
 | `GET /api/v1/collab/projects/{id}` | owner or member | project; others 404 |
-| `PATCH /api/v1/collab/projects/{id}` | owner | title, raise classification, archive (revision++) |
+| `PATCH /api/v1/collab/projects/{id}` | owner | title, archive (revision++) |
 | `POST /api/v1/collab/projects/{id}/invitations` | owner | create `pending_owner` invitation, returns `decide_url` |
 | `GET /api/v1/collab/invitations` | any human | invitations where caller is inviter or recipient |
 | `DELETE /api/v1/collab/invitations/{id}` | inviter | revoke (no page) |
@@ -125,9 +125,7 @@ All return 503 `collab_unavailable` unless `COLLAB_ENABLED=true` and the store i
 Caller checks, in a shared helper `collabCaller(w, r)`:
 - resolved human principal (`user.Identity()`, kind human, `user.PrincipalID()` valid);
 - not agent, not relayed/delegated (`actingPrincipal` empty) for writes;
-- token audience equals the default access audience (`OAuthServer.accessAudience()`, the value
-  `ResolveResource` mints for `/mcp`); tokens minted for support or Glovo resources are refused. Task 1
-  confirms where the verified audience is exposed on `auth.User` and adds an accessor if needed.
+- token audience equals the Connect resource audience (a new value resolved by `ResolveResource` for `https://connect.mctl.ai/mcp`); tokens minted for the default API audience, support or Glovo are refused. Task 1 confirms where the verified audience is exposed on `auth.User` and adds an accessor if needed.
 - Collaboration never touches `User.Groups`, `PrincipalAuthz` or tenant roles of the collaborator: a
   member gains no tenant visibility, no WorkItem visibility, nothing outside `/api/v1/collab/*`.
 
@@ -141,8 +139,7 @@ page options are complete:
   and display name, expiry. Signed-in inviter: confirm (`pending_owner -> pending_recipient`). Signed-in
   recipient: accept or decline (`pending_recipient -> accepted` + membership). Anyone else: refusal, audit
   `denied`, no state change.
-- `GET /collab/grants/{cgr_id}`: shows project, grantee, operation, expiry, daily quota, classification
-  ceiling and the current authority revision; only the signed-in project owner can confirm. The confirm
+- `GET /collab/grants/{cgr_id}`: shows project, grantee, operation, expiry and the current authority revision; only the signed-in project owner can confirm. The confirm
   POST binds the digest of the shown fields (same as `approval_binding.go`), so a grant changed between
   render and confirm is refused.
 
@@ -153,14 +150,12 @@ bound to who signs in. Single use comes from the CAS on `state`.
 
 Thin wrappers forwarding the caller's token, like `workitems.go`:
 - read-only: `mctl_list_collab_projects`, `mctl_get_collab_project`, `mctl_list_collab_invitations`,
-  `mctl_list_collab_grants`, `mctl_check_collab_access`;
+  `mctl_list_collab_grants`, `mctl_check_collab_access`, `mctl_get_collab_identity` (returns only the caller's own principal id and display name, so a recipient can tell the inviter who they are; the main registry's `mctl_whoami` is not on the Connect endpoint);
 - request-only (create pending records, return `decide_url`, state that the person must open it and that
   the tool cannot decide): `mctl_create_collab_project`, `mctl_request_collab_invitation`,
   `mctl_request_collab_grant`;
 - de-escalation: `mctl_revoke_collab_grant`, `mctl_leave_collab_project` (destructive hint true).
-Ten tools; `TestNewMCPServer_ToolCount` and annotation hints are updated. None are added to
-`docs/portal-allowlist.json`. `mctl_whoami` already shows the caller's principal id, which is how the
-recipient tells the inviter who they are.
+Eleven tools, registered ONLY in the isolated Connect registry (section 6); the main registry and its `TestNewMCPServer_ToolCount` are unchanged, and a new test pins the Connect registry's exact tool list. None are added to `docs/portal-allowlist.json`. 
 
 Tool/scope matrix (also published in `docs/collaboration.md`): every tool requires the `mctl` scope and the
 default audience; no agent run scope (`agent_scope.go`) admits them; reads are limited to the caller's
@@ -172,33 +167,53 @@ own records; no tool reaches `/collab/*` page routes or a confirm/accept endpoin
 - `cmd/api/main.go`: read `COLLAB_ENABLED`, `COLLAB_UI_ENABLED`, page ZITADEL client env (mirroring the
   deploy approval page vars); construct `collab.Store` on the shared pool; pass `Collab` options to the
   router. `helm/values.yaml`: both flags `"false"`; golden file updated.
-- `docs/collaboration.md`: model, state machines, tool/scope matrix, connection instructions for Claude
-  Code (`claude mcp add --transport http mctl <base>/mcp`) and Codex (remote MCP server entry with the same
-  URL), and the onboarding step list with planning targets (<=6 steps, <=15 minutes; not measured).
+- `docs/collaboration.md`: model, state machines, tool/scope matrix, connection instructions for Claude Code (`claude mcp add --transport http mctl-connect https://connect.mctl.ai/mcp`) and Codex (remote MCP server entry with the same URL), and the onboarding step list with planning targets (<=6 steps, <=15 minutes; not measured).
 - `docs/openapi` spec entries for the new routes (`internal/openapi`).
 
+
+### 6. Dedicated Connect endpoint and isolated registry (owner decision 2026-12-02)
+
+Smallest safe topology: a dedicated route and an isolated tool registry inside the existing mctl-api process,
+reusing its identity, policy and persistence. A thin separately deployed Connect service is NOT proposed for
+the MVP: it would add a deployment, a credential path and a second authorization stack for no MVP benefit, and
+it can be split out later because the user-facing URL stays `https://connect.mctl.ai/mcp`.
+
+- Second MCP server instance (`internal/mcp`, built by a new constructor next to `NewMCPServer`) that registers only the eleven collaboration tools. Requests whose Host is the configured Connect host (`CONNECT_PUBLIC_HOST`)
+  are served by this instance at `/mcp`; all other hosts keep the main registry. The Host header only picks
+  the registry and metadata. Every tool call still verifies the token audience and the stored grant.
+- `internal/auth/oauth_resource.go` `ResolveResource`: add one resource value for the Connect URL with its own
+  audience constant. No new scope, no new issuer; the existing authorization server mints the token.
+- Discovery: `/.well-known/oauth-protected-resource` (and its `/mcp` alias) served for the Connect host names
+  the Connect resource and the existing issuer; the main host's metadata is unchanged. Task 2b checks what the public URL needs in metadata so Claude Code and Codex discover the right resource.
+- Both-direction confusion guards: the main API middleware refuses a Connect-audience token everywhere; the
+  collaboration routes and the Connect registry refuse any other audience (including an admin-capable
+  default-audience token). Neither depends on the Host header.
+- Trusted decide pages are served under the Connect host (`/collab/...`) with their own callback path and the
+  existing fresh-sign-in mechanics. Pages are mounted only with `COLLAB_UI_ENABLED=true`.
+- Rollout dependency, not part of this proposal's authorization: DNS record, TLS certificate, ingress host and
+  any mctl-gitops values for `connect.mctl.ai` need their own reviewed PR and owner gate; mctl-gitops is
+  public, so the hostname is fine there but no principal ids or customer names go in.
+
 ## Alternatives
+
 
 1. Add collaborators as GitOps tenant members with role `viewer`. Rejected: grants tenant-wide reads
    (services, logs, work items), which the issue explicitly forbids, and requires a gitops PR per invite.
 2. Reuse `aar_` action approvals for invitations and grants. Rejected: their deciders are human platform
    admins (#571), they authorize one side effect of one execution, and they have no membership or revision
    concept; bending them would change an established contract.
-3. A new OAuth scope or a separate MCP resource (`collab.mctl.ai`) per project. Rejected: the issue asks
-   for no broad scope and one MCP URL; scopes cannot express per-project grants, and a new resource would
-   need the deferred gateway work.
+3. A new OAuth scope, or one MCP resource per project. Rejected: scopes cannot express per-project grants and per-project resources would need the deferred gateway work. A single product resource and audience for Connect (section 6) is adopted instead, by owner decision, because it keeps the admin-capable `api.mctl.ai/mcp` token out of the product endpoint.
+3b. A separately deployed Connect service with its own persistence or issuer. Rejected for the MVP (see section 6); reconsider when an independent release cadence is needed.
 4. Decide invitations through bearer REST calls (owner token). Rejected: an agent holding the owner's MCP
    token could invite or grant on the owner's behalf; only a fresh interactive sign-in distinguishes the
    person (rationale recorded in `deploy_approval_page.go`).
 
 ## Platform impact
 
-- Migrations: five new tables created idempotently at start-up; no change to existing tables. Additive and
-  backward compatible. Rollback leaves unused tables.
-- Default dark: with flags off, routes answer 503, pages are unmounted, tools answer the 503 as a tool
-  error. Tool list grows by ten for every MCP client (description text states the feature may be
-  unavailable).
-- Resource impact: negligible (small tables, per-project row lock, one extra role read on access checks).
+- Migrations: five new tables created idempotently at start-up; no change to existing tables and no placeholder columns for quotas or classification. Additive and backward compatible. Rollback leaves unused tables.
+- Default dark: with flags off, routes answer 503, pages are unmounted and the Connect registry is not served. The main MCP tool list does not grow: collaboration tools live only on the Connect endpoint.
+- Resource impact: negligible (small tables, per-project row lock, one extra role read on access checks); the second registry is in-process.
+  - Token/resource confusion: an admin-capable default-audience token must not work on Connect and a Connect token must not work on the main API; both directions are tested (T11, T14) and mutation-checked (T13).
 - Risks and mitigations:
   - Privilege leak into tenant data: collaboration code never writes `User.Groups`; negative tests assert a
     member gets 404/403 on tenant, service and WorkItem routes of the owner's tenant.
