@@ -81,10 +81,16 @@ It does not depend on them for its synthetic tests, but a pilot does.
   `MCTL_ACADEMY_STATS_ADMINS`. Neither `ACADEMY_MCP` nor `ACADEMY_MCP_AUTH` is a plain
   env var. `secret_env_vars` live in Vault and could not be observed, so the flags'
   absence there is **not observed**, only unconfirmed.
-- 0.1.107 predates #663 (`b6d28de`; release PR #665 `0.1.108` is open). The deployed
-  database therefore most likely lacks `academy_oauth_pair_fence`, `academy_oauth_lock_pair`
-  and `academy_oauth_fence_bump`. The schema itself was not read (no read-only DB tool).
-  The script's preflight (below) refuses to run on such a database.
+- Amendment 2026-12-02 (independent review): release 0.1.108 containing #663 is LIVE
+  (pod config digest verified against the tag; boot log shows
+  `1755400000000_oauth-request-fence (UP)` once). Read-only production check on
+  PostgreSQL 17.11 (owner-approved, `READ ONLY` transaction): `academy_oauth_grant`,
+  `academy_oauth_pair_fence`, the `academy_oauth_*` functions and 11 custom triggers
+  exist, `has_function_privilege(<app role>, 'pg_control_system()', 'execute')` is
+  true, and `oauthConsent`, `oauthAccessToken`, `oauthRefreshToken` hold 0 rows. The
+  preflight below therefore passes on production today and still refuses on any older
+  schema (a rolled-back image, a restored database, a throwaway database without the
+  fence migration).
 - PR #668 (open, owned elsewhere) touches `scripts/migrate.mjs`, `server/app.mjs`,
   `server/db.mjs`, `server/academy/mcp-me.mjs`, `server/academy/progress-tool.mjs` and
   adds `migrations/1755500000000_attempts-user-question-latest-index.mjs`. This
@@ -313,7 +319,7 @@ everything at once. It was dropped because it frees the id for reuse (fence know
   redirect policy is an allow-list with exact match. Scopes and auth method come from
   the frozen invariants, and DB CHECKs remain the backstop.
 - **Risks and mitigations:**
-  - Running against the 0.1.107 database: the preflight refuses.
+  - Running against a database without the fence objects (older image or restore): the preflight refuses.
   - A disable sweep deadlocks with an account or client deletion (fence known cases 1
     and 2): there is a per-pair retry, then exit 3 and a re-run.
   - D1-window consent after disable: the bearer refuses its tokens, and the operator
