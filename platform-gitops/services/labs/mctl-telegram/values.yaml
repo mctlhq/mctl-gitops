@@ -482,7 +482,8 @@ env:
   # the server's published authorization metadata and refuses to start if it
   # cannot be read or disagrees with the values below.
   # Rollback: PA_SERVER_ALICE_ENABLED "false".
-  PA_SERVER_ALICE_ENABLED: "true"
+  # TEMPORARY, R6 drill 2026-12-02: alice server off for one step; restored by the next PR.
+  PA_SERVER_ALICE_ENABLED: "false"
   PA_SERVER_ALICE_CLIENT_ID: chatgpt_978a773bf25a43e49f46e27edb79242a
   PA_SERVER_ALICE_ISSUER: https://alice.mctl.ai
   PA_SERVER_ALICE_AUTHORIZATION_ENDPOINT: https://alice.mctl.ai/oauth/authorize
@@ -495,8 +496,7 @@ env:
   # endpoint; config.LoadPATools refuses to start if these differ from what
   # it publishes. Linking opens t.me/<PA_BOT_USERNAME>/<PA_MINI_APP_NAME>,
   # whose BotFather URL is PA_APP_URL.
-  # TEMPORARY, R6 drill 2026-12-02: tg server off for one step; restored by the next PR.
-  PA_SERVER_TG_ENABLED: "false"
+  PA_SERVER_TG_ENABLED: "true"
   PA_BOT_USERNAME: mctl_pa_bot
   PA_MINI_APP_NAME: link
   PA_APP_URL: https://tg.mctl.ai/pa/link/app
