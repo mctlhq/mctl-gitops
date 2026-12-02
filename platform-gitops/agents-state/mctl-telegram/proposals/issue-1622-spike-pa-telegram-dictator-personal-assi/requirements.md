@@ -60,16 +60,17 @@ evidence could weaken the PA threat model
 - THE SYSTEM SHALL include a gap matrix where every row has: priority, existing
   issue mapping (or "new"), a concrete testable proposal, cost/complexity estimate,
   and one of adopt / experiment / defer / reject.
-- THE SYSTEM SHALL give an explicit verdict on whether a separate local desktop
-  execution spike is justified, with its reasons.
+- THE SYSTEM SHALL give an explicit verdict on whether a separate local desktop execution spike is justified, with its reasons.
+- THE SYSTEM SHALL include a Loom comparison matrix with the columns Loom, A2UI, AG-UI and MCP Apps and at least these rows: UI description model, executable code, interactivity and events, streaming updates, isolation and sandbox, persistence, cross-platform reach, licensing. Every cell carries an evidence label (`VERIFIED`, `VENDOR-DOCUMENTED`, `UNKNOWN`) with its source, and the section builds on the earlier MCTL A2UI and MCP Apps research rather than restarting it.
+- WHEN the report classifies Loom, LoomWidgets or LoomCompilerXPC as unavailable THE SYSTEM SHALL first have searched the public Telegram macOS repository (and recorded the repository, commit and date read); only a search that found nothing at a pinned commit supports `not public`, and an unreachable repository is `UNKNOWN`.
+- WHEN the report compares the Dictator local agent runtime with MCTL THE SYSTEM SHALL compare it not only with PA and the Local Bridge but with the existing MCTL directions for agent security, harness engineering, agent session lifecycle management, execution isolation with a credential proxy, and the multi-provider AI gateway; it SHALL name each existing epic or issue it found (verified with `gh issue view`, otherwise `UNKNOWN`) and map every gap to one of them or to "new" with a reason.
 - WHILE performing the research THE SYSTEM SHALL NOT install or run Dictator, copy
   Dictator source into this repository, access production, change code, schemas,
   flags or deployments.
 - IF a primary source is unreachable or a linked MCTL issue cannot be read THEN THE
   SYSTEM SHALL record the gap as `UNKNOWN` and never infer absence from it.
-- WHEN follow-up work is proposed THE SYSTEM SHALL draft at most four follow-up
-  issues inside the document (title, goal, acceptance) and SHALL NOT file them
-  without owner GO.
+- WHEN follow-up work is proposed THE SYSTEM SHALL draft at most four follow-up issues inside the document (title, goal, acceptance), only for gaps that no existing issue or epic from the comparison above already covers, and SHALL NOT file them without owner GO.
+- WHEN the final research report is ready THE SYSTEM SHALL record, in its header, the versions and read dates of every source, the access limitations hit, and the hypotheses that remain unverified; and SHALL have it independently reviewed (a reviewer other than the author) against an exact commit SHA of the PR head, recording that SHA in the PR. A review of an earlier head is not a review of the final one.
 
 ## Out of scope
 
@@ -77,7 +78,8 @@ evidence could weaken the PA threat model
 - Copying or vendoring any Dictator code, prompts or assets.
 - Any change to PA code (`internal/pa/...`), ADR 0011, the threat model, the Local
   Bridge (`internal/bridge`, `cmd/local`), deployment or feature flags.
-- A new UI renderer; Loom adoption; A2UI/MCP Apps changes beyond comparison.
+- A new UI renderer; Loom adoption; A2UI/AG-UI/MCP Apps changes beyond comparison.
+- Merging the research PR: the author opens it and it passes the review gates; the owner merges.
 - Filing the follow-up issues (drafts only).
 
 ## Open questions
