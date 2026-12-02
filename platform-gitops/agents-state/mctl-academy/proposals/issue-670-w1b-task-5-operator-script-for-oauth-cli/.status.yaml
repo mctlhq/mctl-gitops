@@ -1,5 +1,5 @@
-status: implemented
-updated_at: '2026-12-02T22:19:16Z'
+status: merged
+updated_at: '2026-12-02T22:49:12Z'
 updated_by: mctl-agents[bot]
 execution:
   context_id: ex-1bb2ffa96c490c16
@@ -31,6 +31,8 @@ attempt:
   finished_at: '2026-12-02T09:42:07Z'
 pr: https://github.com/mctlhq/mctl-academy/pull/676
 github:
-  state: open
+  state: merged
   head_sha: af38394be119e21f9e75fc75997cf4e654224dbf
-  observed_at: '2026-12-02T22:19:16Z'
+  observed_at: '2026-12-02T22:49:12Z'
+merged_at: '2026-12-02T22:49:12Z'
+merge_commit: 12097bdcd6e07528ac46aae7a0b63ad08e62c75d
