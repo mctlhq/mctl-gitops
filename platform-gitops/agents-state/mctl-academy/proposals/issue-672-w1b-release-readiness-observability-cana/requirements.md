@@ -83,3 +83,9 @@ Runbook (mctl-academy):
 - Thresholds are first estimates for a single-replica service with no MCP traffic yet. They should be reviewed after the first week of activation.
 - The pod's reported image (`sha256:219637d6...`) differs from `values.yaml`'s `image.digest` (`sha256:db274420...`). This is probably image ID versus manifest digest, but it was not verified. The fence check therefore relies on the pod's self-report (`fence=1`), not on digest matching.
 - `mctl_deploy_service action=deploy` has erased the `env:` block on a tag bump (CLAUDE.md). That loss fails safe (flags off), but it would silently deactivate MCP. Should the runbook require re-checking flags after every tag bump? Assumed: yes, and the heartbeat makes that visible.
+
+## Amendment 2026-12-02
+
+Open question 4 (pod image vs `values.yaml` digest) is resolved by evidence (design.md amendment
+item 3). Open question 5 is answered by requiring the per-pod flag check after every tag bump
+(item 4). No alert activation, flag change, release or deploy is authorized by this proposal.
