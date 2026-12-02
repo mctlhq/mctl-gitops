@@ -918,13 +918,14 @@ spec:
           # could resolve it to full. Move these three back to fix-only
           # before claude-remote's steward is re-enabled, or the two
           # lifecycles race on the merge again (mctl-telegram#730).
-          # Temporary: every service under agents-state/ is listed in SKIP and
-          # FIX_ONLY is empty (fix-only would win over skip). This overrides the
-          # split described above. A newly onboarded service must be added here.
+          # Temporary: one service is in FIX_ONLY and every other service under
+          # agents-state/ is in SKIP (fix-only would win over skip). This
+          # overrides the split described above. A newly onboarded service
+          # must be added here.
           - name: SHEPHERD_FIX_ONLY_SERVICES
-            value: ""
+            value: "mctl-telegram"
           - name: SHEPHERD_SKIP_SERVICES
-            value: ".github,mctl-academy,mctl-agent,mctl-agents,mctl-alice,mctl-api,mctl-claude-remote,mctl-design,mctl-docs,mctl-gitops,mctl-openclaw,mctl-pairdesk,mctl-portal,mctl-support,mctl-telegram,mctl-web,newton-mcp-gateway,portfolio,seerrsense"
+            value: ".github,mctl-academy,mctl-agent,mctl-agents,mctl-alice,mctl-api,mctl-claude-remote,mctl-design,mctl-docs,mctl-gitops,mctl-openclaw,mctl-pairdesk,mctl-portal,mctl-support,mctl-web,newton-mcp-gateway,portfolio,seerrsense"
           # How long run_implementer --review-feedback waits for an
           # asynchronously launched `implementer` sub-agent to reach a
           # terminal status before giving up with exit 46
