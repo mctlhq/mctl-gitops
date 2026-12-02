@@ -449,10 +449,7 @@ env:
   # JOB <= MANAGED_BUDGET_USD_GLOBAL_DAY (unset here, code default 20.00; the
   # managed runtime is off, so that window counts PA spend only).
   PA_BUDGET_USD_JOB: "0.25"
-  # TEMPORARY, R6 drill 2026-12-01 (mctlhq/mctl-telegram#1319): equal to the
-  # per-job reservation, so a principal with any spend today is held.
-  # Restore "20" in the next step.
-  PA_BUDGET_USD_DAY: "0.25"
+  PA_BUDGET_USD_DAY: "20"
   PA_BUDGET_USD_MONTH: "200"
   # Updates one principal may send per hour; commands and button presses
   # count too (code default 20, owner 2026-12-01, mctlhq/mctl-telegram#1603).
@@ -498,7 +495,8 @@ env:
   # endpoint; config.LoadPATools refuses to start if these differ from what
   # it publishes. Linking opens t.me/<PA_BOT_USERNAME>/<PA_MINI_APP_NAME>,
   # whose BotFather URL is PA_APP_URL.
-  PA_SERVER_TG_ENABLED: "true"
+  # TEMPORARY, R6 drill 2026-12-02: tg server off for one step; restored by the next PR.
+  PA_SERVER_TG_ENABLED: "false"
   PA_BOT_USERNAME: mctl_pa_bot
   PA_MINI_APP_NAME: link
   PA_APP_URL: https://tg.mctl.ai/pa/link/app
