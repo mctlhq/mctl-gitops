@@ -28,10 +28,10 @@ image:
   repository: ghcr.io/mctlhq/agent-worker-preview
   tag: "main-af85394"
   digest: "sha256:55af544780117a77d663053ab376b81a8600f2934b7ab0caab92312dbbd0acc5"
-  # Built from mctl-telegram 5b8edb9 (carries pa_mode.go and the streaming path of #1459;
-  # agent-worker-managed-preview stays on its own tag). preview-deploy.yml does not bump this
-  # file yet; until it does, the tag is moved by hand alongside
-  # agent-worker-managed-preview.
+  # Built from mctl-telegram by preview-deploy.yml, which dispatches release-deploy
+  # for this file on every main build (as it does for agent-worker-managed-preview).
+  # The tag carries pa_mode.go, the streaming path of #1459 and, from main-af85394,
+  # AGENT_OPENAI_EXTRA_BODY and the provider error excerpt (mctl-telegram#1613).
 imagePullSecrets:
   - name: ghcr-credentials
 ingress:
@@ -116,14 +116,19 @@ env:
   #   gateway token goes in cf-aig-authorization as before.
   # - The runner sends tool_choice "auto", max_tokens and stream_options only;
   #   forced tool_choice would 400 on this model.
-  # - Thinking is on by default for Claude 5 models and cannot be tuned from
-  #   here, so expect higher latency and output-token spend than the 2.5 s
-  #   DeepSeek bench; thinking tokens are billed as output and count against
-  #   the output cap.
+  # - Thinking is on by default for Claude 5 models; thinking tokens are
+  #   billed as output and count against the output cap. PROBE 1
+  #   (mctl-telegram#1612): AGENT_OPENAI_EXTRA_BODY below sends
+  #   reasoning_effort "low" in every request body. Whether the gateway
+  #   /compat route forwards it to Anthropic is NOT known; judge it by
+  #   output_tokens and model_ms of the same prompts against the run without
+  #   it (jobs 149-166: 143-1268 output tokens, 1.4-9.8 s of model time).
+  #   Rollback: delete the AGENT_OPENAI_EXTRA_BODY line.
   # Prices are Sonnet 5.5 list prices ($2 / $10 per MTok).
   AGENT_MODEL: "anthropic/claude-sonnet-5-5"
   AGENT_OPENAI_BASE_URL: "https://gateway.ai.cloudflare.com/v1/6a09f637d20e1f66a8e9d45ebe778058/mctl-telegram/compat"
   AGENT_OPENAI_MAX_OUTPUT_TOKENS: "16384"
+  AGENT_OPENAI_EXTRA_BODY: '{"reasoning_effort":"low"}'
   MODEL_INPUT_USD_PER_MTOK: "2.00"
   MODEL_OUTPUT_USD_PER_MTOK: "10.00"
   AGENT_WORKER_CONCURRENCY: "1"
