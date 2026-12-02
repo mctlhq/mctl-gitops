@@ -316,3 +316,35 @@ column name for the disabled flag is taken from
     redirect; the page itself handles 401 by offering sign-in with a return to
     the consent URL, but `/login` stays a pilot blocker outside this scope.
 - Deployment: none. No flag change, no client registration, no release.
+
+## Amendment 2026-12-02 (independent review, mctlhq/mctl-academy#671 comment 7330301500)
+
+Binding for the implementer; text-only change to this proposal.
+
+1. **`/login` is part of this slice.** Verified on main (6ef79830): `loginPage: "/login"`
+   exists only in `MCP_AUTH_INVARIANTS` (`server/academy/mcp-auth.mjs:51`); the client
+   router has no such route, so the catch-all serves the not-found page and a signed-out
+   learner can never reach `/oauth/consent`. The slice adds a flag-gated `/login` SPA
+   route (same flag gate and noindex treatment as `/oauth/consent`) that reuses the
+   existing sign-in methods and returns the learner to the pending authorization.
+   The implementer grounds the return mechanism in the pinned provider source
+   (`@better-auth/oauth-provider` 1.7.29, the `loginPage` redirect and the signed
+   `oauth_query`), and the page accepts no free-form return URL: the only target is the
+   provider authorize endpoint on the same origin with the signed query intact (no open
+   redirect).
+2. **Fence refusals are tested on the page.** For each refusal class the page can
+   receive (stale decision after revoke and re-consent, expired signed query, lost
+   race), a test asserts the user-visible outcome and that "Allow" is not offered again
+   without a fresh authorization. Reuse the cases of `tests/oauth-fence.test.mjs`
+   (`outcomeOf`, :122-129 and the redirect case :140-158) instead of re-implementing
+   them.
+3. **Client name via the provider where possible.** `/oauth2/public-client` (GET,
+   session) and `/oauth2/public-client-prelogin` (POST) exist in 1.7.29. Prefer them over
+   a new Academy route; if the Academy route is kept, justify it. Either way a test
+   pins that only allow-listed public fields (no audit `metadata`) are returned.
+4. **Expiry** stays server-authoritative; the signed-query expiry parameter name is not
+   depended on.
+5. **PRIVACY.md retention numbers** must match what the ledger sweep (#669) implements
+   (token hashes up to the refresh TTL plus one hour, ledger rows up to one day after the
+   last token). The PRIVACY section is merged together with the sweep, or states "not yet
+   available" until then. The owner still approves the exact consent copy.

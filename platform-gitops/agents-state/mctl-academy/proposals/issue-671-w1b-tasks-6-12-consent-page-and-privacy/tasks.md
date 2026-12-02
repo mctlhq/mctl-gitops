@@ -94,3 +94,15 @@ commit. No migration, no data, no flag or deployment change to undo. With the
 flag off the route, the client-name route and the connections router are not
 served, so a revert has no learner-visible effect beyond the PRIVACY.md text and
 the ConnectedAppsDialog fixes (the dialog is itself hidden with the flag off).
+
+## Amendment 2026-12-02 (independent review)
+
+- [ ] 11. `/login` route per design.md amendment item 1 (depends on 1). — DoD: a synthetic
+  end-to-end test "signed out -> /login -> sign-in -> /oauth/consent -> allow -> code" passes;
+  the page is noindex and flag-gated (flag off: not found, as today); a test rejects any
+  return target other than the provider authorize URL with a signed query (no open redirect).
+- [ ] 12. Fence refusal outcomes on the page per design.md amendment item 2 (depends on 6).
+  — DoD: one test per refusal class, reusing the `tests/oauth-fence.test.mjs` cases; "Allow"
+  is not offered a second time after a refusal.
+- [ ] 13. Client-name source per design.md amendment item 3 (depends on 3). — DoD: a test pins
+  the returned field set and that no audit `metadata` is present.
