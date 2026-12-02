@@ -117,18 +117,17 @@ env:
   # - The runner sends tool_choice "auto", max_tokens and stream_options only;
   #   forced tool_choice would 400 on this model.
   # - Thinking is on by default for Claude 5 models; thinking tokens are
-  #   billed as output and count against the output cap. PROBE 1
-  #   (mctl-telegram#1612): AGENT_OPENAI_EXTRA_BODY below sends
-  #   reasoning_effort "low" in every request body. Whether the gateway
-  #   /compat route forwards it to Anthropic is NOT known; judge it by
-  #   output_tokens and model_ms of the same prompts against the run without
-  #   it (jobs 149-166: 143-1268 output tokens, 1.4-9.8 s of model time).
-  #   Rollback: delete the AGENT_OPENAI_EXTRA_BODY line.
+  #   billed as output and count against the output cap. Probe 1 of
+  #   mctl-telegram#1612 (AGENT_OPENAI_EXTRA_BODY={"reasoning_effort":"low"},
+  #   2026-12-02) changed nothing measurable: the gateway accepted the field,
+  #   and the same three prompts gave 211 / 151 / 394 output tokens against
+  #   213 / 156 / 435 before, with model_ms within noise. Short commands
+  #   already use ~150-210 output tokens, so there is little thinking to cut;
+  #   the large outputs came from long replies. The env was removed again.
   # Prices are Sonnet 5.5 list prices ($2 / $10 per MTok).
   AGENT_MODEL: "anthropic/claude-sonnet-5-5"
   AGENT_OPENAI_BASE_URL: "https://gateway.ai.cloudflare.com/v1/6a09f637d20e1f66a8e9d45ebe778058/mctl-telegram/compat"
   AGENT_OPENAI_MAX_OUTPUT_TOKENS: "16384"
-  AGENT_OPENAI_EXTRA_BODY: '{"reasoning_effort":"low"}'
   MODEL_INPUT_USD_PER_MTOK: "2.00"
   MODEL_OUTPUT_USD_PER_MTOK: "10.00"
   AGENT_WORKER_CONCURRENCY: "1"
