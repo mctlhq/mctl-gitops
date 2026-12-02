@@ -88,6 +88,17 @@ spec:
             matchLabels:
               app.kubernetes.io/instance: labs-mctl-telegram
               app.kubernetes.io/name: base-service
+        # The production pa-server (the Personal Assistant's server half,
+        # mctlhq/mctl-telegram cmd/pa-server) logs in the same way, as the
+        # same ServiceAccount and role, once it runs (mctlhq/mctl-gitops
+        # services/labs/pa-server). Its pod only, like the server's above.
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: labs
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: labs-pa-server
+              app.kubernetes.io/name: base-service
         # Workflows authenticate via auth/kubernetes/login (provision-database,
         # create-tenant, tpl-vault-write). Workflow pods only, not the Argo
         # server or controller.
