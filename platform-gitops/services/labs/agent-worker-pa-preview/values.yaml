@@ -26,8 +26,8 @@
 replicaCount: 1
 image:
   repository: ghcr.io/mctlhq/agent-worker-preview
-  tag: "main-94567ea"
-  digest: "sha256:57d85d3a3bbaaaa8324621b8270ab0ec0094cf90c2582f49f91dfe2c73c00b61"
+  tag: "main-63f6b6a"
+  digest: "sha256:fc8fb2a1fbf0920431c8503654fe35644fa1da42f2f0c3500c8537c26fdb7a2a"
   # Built from mctl-telegram by preview-deploy.yml, which dispatches release-deploy
   # for this file on every main build (as it does for agent-worker-managed-preview).
   # The tag carries pa_mode.go, the streaming path of #1459 and, from main-af85394,
