@@ -53,8 +53,17 @@ Dedicated Connect endpoint (owner decision 2026-12-02)
   tools SHALL NOT be added to the main registry.
 - THE SYSTEM SHALL register `https://connect.mctl.ai/mcp` as its own RFC 8707 resource with its own access
   audience, distinct from the default API audience, the support resource and the Glovo resource.
-- THE SYSTEM SHALL serve RFC 9728 protected-resource metadata and authorization-server metadata for the public
-  Connect URL that name the Connect resource, so native clients discover the correct resource.
+- THE SYSTEM SHALL keep ONE canonical issuer and authorization server, the existing `BaseURL`; it SHALL NOT serve a
+  second authorization server or authorization-server metadata on the Connect host. On the Connect host it SHALL
+  serve RFC 9728 protected-resource metadata at both `/.well-known/oauth-protected-resource/mcp` and the root
+  `/.well-known/oauth-protected-resource`, and both documents SHALL advertise the identical resource
+  `https://connect.mctl.ai/mcp` (there is no separate protected root resource on the Connect host); the resource
+  resolver SHALL accept exactly that advertised value and no other Connect resource.
+- THE SYSTEM SHALL treat the host `connect.mctl.ai` as a reserved constant of the product, not an optional setting:
+  a request whose Host equals it (case-insensitive, exact, no port) SHALL never be served by the main registry or
+  main routes, whatever the configuration; configuration only decides whether Connect is ready or answers 503.
+  Startup SHALL refuse a build in which this host collides with the main API host or the Glovo basket host, and an
+  unknown Host SHALL gain no authority.
 - WHEN a token minted for the Connect audience is presented to any route or tool of the main API or main MCP
   registry THE SYSTEM SHALL refuse it, AND WHEN a token minted for the default API audience is presented to the
   Connect endpoint or a collaboration route THE SYSTEM SHALL refuse it with 403 `collab_audience_refused`.
@@ -68,9 +77,16 @@ Dedicated Connect endpoint (owner decision 2026-12-02)
   discovery SHALL NOT change.
 - WHEN a token is minted or refreshed THE SYSTEM SHALL preserve the requested resource and refuse a mismatch, and
   SHALL refuse the Connect resource with `invalid_target` while Connect is disabled.
-- WHILE Connect is disabled or misconfigured (collaboration flag off, principal mode off, empty or invalid
-  `CONNECT_PUBLIC_HOST`) THE SYSTEM SHALL answer 503 `connect_unavailable` on the Connect host and SHALL NOT fall
-  back to the main registry.
+- WHILE Connect is not ready (collaboration flag off, principal mode off) THE SYSTEM SHALL answer 503
+  `connect_unavailable` for every request whose Host is `connect.mctl.ai` (MCP, metadata, collab REST, decide pages
+  and callback) and SHALL NOT fall back to the main registry or main routes.
+- THE SYSTEM SHALL serve the trusted decide pages and their callback only on the Connect host (404 on every other
+  host), mount them only when the UI flag, the collaboration flag, principal mode and Connect readiness all hold,
+  and build every absolute `decide_url` from the canonical Connect base constant, never from the incoming Host or
+  forwarded headers.
+- WHEN a grant for the same (project, grantee, operation) is expired but still stored as pending or active THE
+  SYSTEM SHALL retire it under the project lock before inserting the replacement, so an expired record never
+  blocks renewal; retiring an expired record SHALL NOT change the authority revision.
 - A pending invitation or grant SHALL grant nothing and SHALL count toward the fixed limits; only the decide-page
   transition is human consent. Fixed limits SHALL be enforced under a lock so concurrent creates cannot exceed
   them.
