@@ -1212,3 +1212,63 @@ tests:
       - eval_time: 20m
         alertname: MctlPAWorkerDown
         exp_alerts: []
+
+  # ------------------------------------------------------------ pa-server
+  # MctlPAServerDown: silent only for a KNOWN replica count of 0.
+  - interval: 30s
+    name: pa-server down stays silent while the deployment is scaled to 0
+    input_series:
+      - series: 'kube_deployment_spec_replicas{namespace="labs",deployment="labs-pa-server-base-service"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: MctlPAServerDown
+        exp_alerts: []
+
+  - interval: 30s
+    name: pa-server down fires when it is scaled up and scrapes fail
+    input_series:
+      - series: 'kube_deployment_spec_replicas{namespace="labs",deployment="labs-pa-server-base-service"}'
+        values: '1x60'
+      - series: 'up{namespace="labs",service="labs-pa-server-base-service",pod="a"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: MctlPAServerDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: mctl-telegram
+            exp_annotations:
+              summary: "Production pa-server is down"
+              description: "Fewer than half of the expected scrapes of the production pa-server succeeded in the last 10 minutes while its deployment is not scaled to 0, so Personal Assistant webhook updates, account linking and worker claims routed to it fail. This includes a crash loop and a missing scrape target."
+              runbook_url: "https://github.com/mctlhq/mctl-telegram/blob/main/docs/runbook.md#mctlpaserverdown"
+
+  - interval: 30s
+    name: pa-server down fires when the replica count is unknown and nothing is scraped
+    input_series:
+      - series: 'up{namespace="labs",service="labs-pa-server-preview-base-service"}'
+        values: '1x60'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: MctlPAServerDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: mctl-telegram
+            exp_annotations:
+              summary: "Production pa-server is down"
+              description: "Fewer than half of the expected scrapes of the production pa-server succeeded in the last 10 minutes while its deployment is not scaled to 0, so Personal Assistant webhook updates, account linking and worker claims routed to it fail. This includes a crash loop and a missing scrape target."
+              runbook_url: "https://github.com/mctlhq/mctl-telegram/blob/main/docs/runbook.md#mctlpaserverdown"
+
+  - interval: 30s
+    name: pa-server down stays silent while it is scaled up and healthy
+    input_series:
+      - series: 'kube_deployment_spec_replicas{namespace="labs",deployment="labs-pa-server-base-service"}'
+        values: '1x60'
+      - series: 'up{namespace="labs",service="labs-pa-server-base-service",pod="a"}'
+        values: '1x60'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: MctlPAServerDown
+        exp_alerts: []

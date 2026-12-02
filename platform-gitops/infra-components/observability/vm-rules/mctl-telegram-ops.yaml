@@ -1093,3 +1093,43 @@ spec:
               includes a worker scaled to 0 replicas, a crash loop and a
               missing scrape target.
             runbook_url: "https://github.com/mctlhq/mctl-telegram/blob/main/docs/runbook.md#mctlpaworkerdown"
+
+    # Production pa-server (the Personal Assistant's server half, mctlhq/
+    # mctl-telegram cmd/pa-server), scraped by bootstrap/templates/
+    # mctl-platform/mctl-telegram-pa-server-monitor.yaml. It ships with
+    # replicaCount 0 and takes the webhook only at the cutover.
+    - name: mctl-telegram-pa-server
+      rules:
+        - alert: MctlPAServerDown
+          # Same scrape-count form as MctlPAWorkerDown (30s scrapes give 20
+          # per 10 minutes; keep the threshold in step with the monitor's
+          # interval). The difference is `unless ... == 0`: while the
+          # deployment is deliberately at 0 replicas (every state before the
+          # cutover) nothing may fire. Only a replica count that is KNOWN to
+          # be 0 silences it. A missing kube_deployment_spec_replicas series
+          # (kube-state-metrics gap, deployment not created yet) is not a
+          # 0, so the alert fires rather than reading unknown as healthy.
+          # Not covered: a process that serves /metrics but cannot handle
+          # updates (see the webhook and outbox alerts).
+          expr: |
+            (
+              (
+                sum(sum_over_time(up{namespace="labs", service="labs-pa-server-base-service"}[10m]))
+                or vector(0)
+              ) < 10
+            )
+            unless on()
+            (max(kube_deployment_spec_replicas{namespace="labs", deployment="labs-pa-server-base-service"}) == 0)
+          for: 5m
+          labels:
+            severity: critical
+            service: mctl-telegram
+          annotations:
+            summary: "Production pa-server is down"
+            description: >-
+              Fewer than half of the expected scrapes of the production
+              pa-server succeeded in the last 10 minutes while its deployment
+              is not scaled to 0, so Personal Assistant webhook updates,
+              account linking and worker claims routed to it fail. This
+              includes a crash loop and a missing scrape target.
+            runbook_url: "https://github.com/mctlhq/mctl-telegram/blob/main/docs/runbook.md#mctlpaserverdown"

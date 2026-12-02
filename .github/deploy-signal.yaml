@@ -41,6 +41,11 @@ services:
   # is tagged with every mctl-telegram release.
   - path: platform-gitops/services/labs/agent-worker-pa/values.yaml
     release_repo: mctlhq/mctl-telegram
+  # Production PA server half (cmd/pa-server): ghcr.io/mctlhq/pa-server,
+  # tagged with every mctl-telegram release. Inert (replicaCount 0) until the
+  # cutover.
+  - path: platform-gitops/services/labs/pa-server/values.yaml
+    release_repo: mctlhq/mctl-telegram
 
   # --- deployed from main, not from releases ---
   - path: platform-gitops/services/labs/mctl-telegram-preview/values.yaml
