@@ -338,6 +338,13 @@ env:
   PA_BUDGET_USD_JOB: "0.25"
   PA_BUDGET_USD_DAY: "20"
   PA_BUDGET_USD_MONTH: "200"
+  # Updates one principal may send per hour; commands and button presses
+  # count too. Same value as production (owner 2026-12-01,
+  # mctlhq/mctl-telegram#1603). The code default of 20 cut a full A1-A12
+  # acceptance run short on 2026-12-02 (about 20 updates went into A1-A3,
+  # A7 and the four write cards alone). Spend stays bounded by the budgets
+  # above. Rollback: delete the line.
+  PA_RATE_MESSAGES: "100"
   # Streaming (mctlhq/mctl-telegram#1431, owner GO 2026-11-24, preview
   # only): the partial answer and a fixed tool status are shown as a Telegram
   # draft while a run is in progress. The final reply is still sent once
