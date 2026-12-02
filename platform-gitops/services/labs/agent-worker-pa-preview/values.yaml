@@ -105,23 +105,40 @@ env:
   # refuses a zero price or an unset output cap: the worker checks the job
   # cost limit (max_job_cost_usd, sent by the server with each claim)
   # between model calls, and the cap bounds what one call adds past it.
-  AGENT_MODEL: "deepseek-ai/DeepSeek-V4.1-Flash-1017"
-  AGENT_OPENAI_BASE_URL: "https://gateway.ai.cloudflare.com/v1/6a09f637d20e1f66a8e9d45ebe778058/mctl-telegram/custom-nebius/v1"
+  # PREVIEW EXPERIMENT (owner request 2026-12-02): Claude Sonnet 5.5 through
+  # the same mctl-telegram AI Gateway, via its built-in Anthropic provider and
+  # the unified /compat endpoint, instead of DeepSeek via custom-nebius.
+  # Production (agent-worker-pa) is untouched and stays on DeepSeek. Notes:
+  # - The runner appends /chat/completions to the base URL, so the base ends
+  #   at /compat. The model is "<provider>/<model>". No custom provider is
+  #   needed (they cannot be declared in Terraform, see docs/spikes/2262).
+  # - The Anthropic key goes in Authorization (AGENT_OPENAI_API_KEY); the
+  #   gateway token goes in cf-aig-authorization as before.
+  # - The runner sends tool_choice "auto", max_tokens and stream_options only;
+  #   forced tool_choice would 400 on this model.
+  # - Thinking is on by default for Claude 5 models and cannot be tuned from
+  #   here, so expect higher latency and output-token spend than the 2.5 s
+  #   DeepSeek bench; thinking tokens are billed as output and count against
+  #   the output cap.
+  # Prices are Sonnet 5.5 list prices ($2 / $10 per MTok).
+  AGENT_MODEL: "anthropic/claude-sonnet-5-5"
+  AGENT_OPENAI_BASE_URL: "https://gateway.ai.cloudflare.com/v1/6a09f637d20e1f66a8e9d45ebe778058/mctl-telegram/compat"
   AGENT_OPENAI_MAX_OUTPUT_TOKENS: "16384"
-  MODEL_INPUT_USD_PER_MTOK: "0.30"
-  MODEL_OUTPUT_USD_PER_MTOK: "1.20"
+  MODEL_INPUT_USD_PER_MTOK: "2.00"
+  MODEL_OUTPUT_USD_PER_MTOK: "10.00"
   AGENT_WORKER_CONCURRENCY: "1"
   # Non-secret quota-domain label on mctl_agent_credential_domain, its own
-  # value so PA spend is told apart from the managed pool. The key itself is
-  # the managed-preview Nebius key (see the ExternalSecrets below).
-  AGENT_CREDENTIAL_DOMAIN_ID: "platform/labs/agent-worker-pa-preview/openai-nebius"
+  # value so PA spend is told apart from the managed pool and from the
+  # Nebius domain this worker used before.
+  AGENT_CREDENTIAL_DOMAIN_ID: "platform/labs/agent-worker-pa-preview/anthropic"
   # Not set on purpose, although agent-worker-managed-preview sets them: the
   # PA path never reads AGENT_POOL_MODE, AGENT_MAX_TURNS,
   # AGENT_OPENAI_MIN_INTERVAL or AGENT_SYSTEM_PROMPT (all read only after the
   # PA branch returns), and AGENT_MAX_BUDGET_USD is parsed but never passed to
   # the PA worker; the per-job limit comes from the server's claim.
-# One ExternalSecret per credential. openai and gateway reuse the Vault paths
-# of agent-worker-managed-preview; the pool token is this worker's own.
+# One ExternalSecret per credential. The gateway token reuses the Vault path
+# of agent-worker-managed-preview; the pool token and the Anthropic key are
+# this worker's own.
 envFrom:
   - secretRef:
       name: labs-agent-worker-pa-preview-api
@@ -143,8 +160,10 @@ extraExternalSecrets:
       - secretKey: AGENT_API_TOKEN
         remoteKey: secret/data/platform/labs/agent-worker-pa-preview/api
         property: token
-  # Nebius Token Factory key, sent through the gateway (byok). Shared with
-  # agent-worker-managed-preview for the preview window.
+  # Anthropic API key, sent through the gateway in Authorization. Its own
+  # Vault path (not shared with managed-preview), written by the owner
+  # before this lands: an ExternalSecret on a missing path leaves the
+  # Application Degraded.
   labs-agent-worker-pa-preview-openai:
     store: vault-backend
     storeKind: ClusterSecretStore
@@ -152,7 +171,7 @@ extraExternalSecrets:
     targetSecret: labs-agent-worker-pa-preview-openai
     data:
       - secretKey: AGENT_OPENAI_API_KEY
-        remoteKey: secret/data/platform/labs/agent-worker-managed-preview/openai-nebius
+        remoteKey: secret/data/platform/labs/agent-worker-pa-preview/anthropic
         property: token
   # cf-aig-authorization bearer for the mctl-telegram AI Gateway (run only).
   labs-agent-worker-pa-preview-gateway:
