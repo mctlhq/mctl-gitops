@@ -1,14 +1,15 @@
 # Design: issue-1173-spike-devloop-proposalstore-for-private
 
-Planning only. This design describes a research deliverable: one spike report plus a
-recommended ProposalStore option. The implementation sketches below exist only so the comparison
+Planning only. This design describes a research deliverable: one spike report, committed as
+`docs/spikes/1173-private-proposal-store.md` in mctl-agents through a docs-only pull request, plus
+a recommended ProposalStore option. The implementation sketches below exist only so the comparison
 and oracles are concrete. None of them is authorized by this issue.
 
 ## Decision
 
 | Field | Value |
 |---|---|
-| proposal_store_decision | FORGEJO_PRIVATE_REPO |
+| proposal_store_decision | working hypothesis only: FORGEJO_PRIVATE_REPO. The research task writes the final value from the evidence and may change it. |
 
 Option (a): a private repository on the platform Forgejo holds the full proposal directory for
 bound runs. Public surfaces carry the opaque source binding id (`sb_...`, F0 section 6) and a

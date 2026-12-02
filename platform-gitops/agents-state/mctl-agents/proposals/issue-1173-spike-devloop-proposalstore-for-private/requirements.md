@@ -21,7 +21,11 @@ mctlhq/mctl-agents#1174) authorizes **research and planning only**. It asks for:
   content;
 - fail-closed semantics, identity and authority, provider data handling, and a phased estimate.
 
-All outputs land on public surfaces, so they must themselves be sanitized.
+The deliverable is one document committed to the mctl-agents repository through a pull request
+(see the acceptance criteria). It is not a comment on the issue and not a change to any other
+repository. Because that repository and the issue are public, the text itself must be sanitized
+(no addresses, no host names other than `git.mctl.ai`, no private repository, tenant, principal or
+secret names); "public surfaces" here is a sanitization requirement, not a place to post to.
 
 ## User stories
 
