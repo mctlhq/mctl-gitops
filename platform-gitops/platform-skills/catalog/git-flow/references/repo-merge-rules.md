@@ -1,5 +1,8 @@
 # Merge rules per mctlhq repository (snapshot 2026-12-02)
 
+One public repository is left out of the table on purpose: a repository guard
+refuses its name in this reconciled path. Read its rules live.
+
 Effective values for the default branch, the strictest of classic branch
 protection and repository rulesets. A snapshot drifts: re-derive it with the
 command at the bottom before relying on a row, and treat the repository's live
@@ -15,7 +18,6 @@ rules as the truth.
 | mctl-design | 1 | no | no | no | 1 | classic+ruleset |
 | mctl-getmatch | 0 | no | no | no | 0 | none |
 | mctl-api | 1 | no | no | no | 3 | classic+ruleset |
-| mctl-glovo | 1 | no | no | no | 2 | ruleset |
 | mctl-agent | 1 | no | no | no | 2 | classic+ruleset |
 | mctl-web | 1 | no | no | no | 1 | classic+ruleset |
 | mctl-alice | 1 | no | no | no | 1 | ruleset |
