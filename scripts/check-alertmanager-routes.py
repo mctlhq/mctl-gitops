@@ -232,6 +232,13 @@ CASES: list[tuple[str, dict[str, str], list[str]]] = [
      {"alertname": "RedLoopStagingProbeAbsent", "severity": "warning",
       "service": "redloop", "job": "redloop-staging-healthz"},
      ["telegram"]),
+    # Critical AND self-labelled: the severity route must not claim it, or
+    # mctl-agent gets it too and could restart a promtail pod that still holds
+    # undelivered lines.
+    ("critical PromtailNotDelivering pages the operator only",
+     {"alertname": "PromtailNotDelivering", "severity": "critical",
+      "mctl_agent_self": "true"},
+     ["telegram"]),
     ("refused MCP client registration pages the operator only",
      {"alertname": "MctlTelegramOAuthClientRejected", "severity": "warning",
       "job": "mctl-telegram"},
