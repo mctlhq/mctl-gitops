@@ -36,7 +36,7 @@ Deliver one research artifact, `docs/reports/telegram-news-feed-spike.md`, with 
    - Tests to plan: synthetic fixtures with a fake `tg` invoker; layer-skew refusal; not-entitled vs empty; sponsored attached/unavailable; untrusted wrapping; scope filter (`TestToolScopes_CoverEveryRegisteredTool`); descriptor snapshot and product-update entry.
 7. **Backlog verdicts.** GO / DEFER / NO-GO with dependencies and rough estimates. The expected default unless evidence changes it: P1 Added feed and For You read are DEFER until the schema is public in a pinned gotd/td release and the probe is observed. The digest is DEFER, conditional on terms and consent. P2 sources/interests is DEFER and needs the manage scope plus confirm. Thematic monitoring is DEFER/NO-GO pending terms and rate budget. Automatic engagement is NO-GO.
 
-The live probe, if a consenting test account is named, runs out-of-band with a throwaway harness (a local `cmd/mcpprobe`-style script that is not committed, or a branch that is never merged). It is limited to read methods, and only RPC error strings and structural shapes are recorded. Bodies are never recorded (CLAUDE.md safety rules; `internal/audit/redact.go`). If no account or no feed-capable gotd build exists, the matrix records the blocker.
+The live probe is stage GO_PROBE and is not authorized by approving this proposal: it needs a separate owner GO on #1621 naming the account, the method allow-list and the call cap, and it starts only after the terms review and the side-effect classification are done. Without that GO the matrix records `NOT AUTHORIZED`. With the GO it runs out-of-band with a throwaway harness (a local `cmd/mcpprobe`-style script that is not committed, or a branch that is never merged). It is limited to read methods, and only RPC error strings and structural shapes are recorded. Bodies are never recorded (CLAUDE.md safety rules; `internal/audit/redact.go`). If no account or no feed-capable gotd build exists, the matrix records the blocker.
 
 ## Alternatives
 
@@ -48,7 +48,7 @@ The live probe, if a consenting test account is named, runs out-of-band with a t
 
 - Migrations: none. Backward compatibility: no runtime change. Resource impact: none in prod. The probe uses a test account only.
 - Risks and mitigations:
-  - A probe touches a real account: dedicated consenting test account only, read-only methods, bounded calls, no bodies persisted.
+  - A probe touches a real account: only with a separate owner GO (GO_PROBE), a dedicated consenting test account, allow-listed read methods with a known side-effect profile, the GO's call cap, no bodies persisted.
   - A preview API is taken as a contract: every unpinned fact is marked `UNVERIFIED`.
   - A future gotd bump regresses joinChannel, sponsored or updates: the report lists the regression checks the bump PR must carry.
   - Compliance: no feed content reaches a model before a recorded policy decision. The design reuses the `BROADCAST_CONTENT_ENABLED` kill switch.
