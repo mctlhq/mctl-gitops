@@ -1,5 +1,5 @@
 status: implemented
-updated_at: '2026-12-03T00:31:54Z'
+updated_at: '2026-12-03T00:52:51Z'
 updated_by: mctl-agents[bot]
 execution:
   context_id: ex-17d9978c1cce2f7b
@@ -29,3 +29,4 @@ github:
   state: open
   head_sha: 3a3aace8db708b187926e10aaf94833b0e1f1abd
   observed_at: '2026-12-03T00:31:53Z'
+merge_owner: pr-steward
