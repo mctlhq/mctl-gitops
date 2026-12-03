@@ -1,10 +1,10 @@
 status: implemented
-updated_at: '2026-12-03T00:20:42Z'
+updated_at: '2026-12-03T00:31:54Z'
 updated_by: mctl-agents[bot]
 execution:
-  context_id: ex-b701f6356be4f5e7
-  trace_id: 491fb99efe03e542778838e473a92571
-  agent: implementer
+  context_id: ex-17d9978c1cce2f7b
+  trace_id: 60b22656eed6c71ed67be17bb8d79ce3
+  agent: issue-investigator
   version: ''
 source:
   type: github_issue
@@ -24,26 +24,8 @@ approval:
   content_digest: sha256:7e8c5d825f08bde379fcb3f0e5561a496ab9dfcb60dd5bace01f1f8ab64b80c9
   digest_binding: reviewed
   approval_ref: aar_004a135200914faaa0a84dee1ae71449
-attempt:
-  id: 71fcbe70ba3bcc9e93efe6d95e530f36f967da3081a33121a271ad12a8059de2
-  started_at: '2026-12-03T00:19:47Z'
-  expires_at: '2026-12-03T02:29:47Z'
-  finished_at: '2026-12-03T00:20:42Z'
 pr: https://github.com/mctlhq/mctl-telegram/pull/1628
-completion:
-  api_version: completion.mctl.ai/v1alpha1
-  run_id: mctl-agents-implement-a13f58ea
-  authoritative:
-    completion_id: ic-8ef4795b23cf4cb2
-    content_hash: sha256:8ef4795b23cf4cb2daaa84b34eb395cc0f037de71871c11cd11da507677b7e0d
-    proposal_digest: sha256:7e8c5d825f08bde379fcb3f0e5561a496ab9dfcb60dd5bace01f1f8ab64b80c9
-    attempt_id: 71fcbe70ba3bcc9e93efe6d95e530f36f967da3081a33121a271ad12a8059de2
-    step: primary
-    outcome: complete
-    stop_reason: gates_passed
-    head_sha: 3a3aace8db708b187926e10aaf94833b0e1f1abd
-    verification:
-      required_passed: 4
-      required_total: 4
-      optional_total: 2
-  primary_observed: true
+github:
+  state: open
+  head_sha: 3a3aace8db708b187926e10aaf94833b0e1f1abd
+  observed_at: '2026-12-03T00:31:53Z'
