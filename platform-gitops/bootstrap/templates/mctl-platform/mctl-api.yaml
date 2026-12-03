@@ -441,6 +441,27 @@ spec:
             # read answers count: 0; a non-zero count means it is still
             # talking to mctl-api.
             LIFECYCLE_DB_URL: "postgresql://$(DB_USER):$(DB_PASSWORD)@shared-pg-rw.platform-db.svc:5432/mctl-lifecycle?sslmode=require"
+            # Agent Connect (mctlhq/.github#453, mctl-api 4.185.0). Dark: both
+            # switches are "false", and exactly "true" is the only value that
+            # turns either on. COLLAB_ENABLED builds the collaboration store
+            # and may open the Connect host (it also needs TENANT_AUTHZ_MODE
+            # principal above); COLLAB_UI_ENABLED mounts the decide pages and
+            # additionally needs COLLAB_UI_CLIENT_ID/SECRET from the
+            # mctl-api-collab-ui Secret below. Nothing opens a connection to
+            # COLLAB_DB_URL while COLLAB_ENABLED is not "true". Set explicitly
+            # rather than left to the chart default so git states the dark
+            # state. Rollback of an activation: set both back to "false"
+            # (the whole Connect host then answers 503 connect_unavailable).
+            COLLAB_ENABLED: "false"
+            COLLAB_UI_ENABLED: "false"
+            # The collaboration store's OWN database `mctl_collab` and login
+            # (cnpg/shared, mctlhq/mctl-gitops: Database mctl-collab-db). Not
+            # the AUDIT_DB_URL fallback: that would create the five collab_*
+            # tables in mctl-api's database, next to the audit log. $(VAR)
+            # expands the keys of the optional mctl-api-collab-db Secret. Set
+            # in a LATER merge than the Database (the mctl-lifecycle rule:
+            # the Database goes Ready first).
+            COLLAB_DB_URL: "postgresql://$(COLLAB_DB_USER):$(COLLAB_DB_PASSWORD)@shared-pg-rw.platform-db.svc:5432/mctl_collab?sslmode=require"
             # Traefik pod IPs (namespace traefik). X-Forwarded-For is trusted
             # for audit client IP only from these peers (SOC F20). Update if
             # Traefik replicas roll to new IPs.
@@ -626,6 +647,16 @@ spec:
             # ROLLOUT_MARKER.
             - mctl-api-glovo-runtime-db
             - mctl-api-workitems-db
+            # Agent Connect (mctlhq/.github#453). Optional, like the others: a
+            # pod that starts before ESO or the zitadel-iac Job has written
+            # them boots without them, and both stay unread while the
+            # COLLAB_* switches are "false". The DB login comes from Vault
+            # platform/mctl-api/collab-database; the page client from the
+            # zitadel-iac Job (mctl-api-collab.tf). The step that first turns a
+            # switch on bumps ROLLOUT_MARKER, since envFrom is read only at
+            # container start.
+            - mctl-api-collab-db
+            - mctl-api-collab-ui
             {{- if .Values.mctlGlovo.apiConsent }}
             # The consent reader identity (mctl-api-secrets.yaml). Optional
             # like its neighbours; with the switch on and the Secret missing
