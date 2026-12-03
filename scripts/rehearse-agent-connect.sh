@@ -1,142 +1,274 @@
 #!/usr/bin/env bash
 # Rehearse the Agent Connect activation on a throwaway stack, with the REAL
-# release image and no cluster (mctlhq/.github#453,
+# mctl-api image and no cluster (mctlhq/.github#453,
 # docs/runbooks/agent-connect-dark-release.md, "Rehearsal").
 #
 # The Connect host is a constant in mctl-api (auth.ConnectHost), so a cluster
 # preprod cannot be given another name; what CAN be proven without touching
-# production is the behaviour of the binary behind the fixed Host header. This
-# starts a disposable Postgres and the mctl-api image on a private Docker
-# network, then:
+# production is the behaviour of the binary behind the fixed Host header and
+# against two separate databases, which is how production will run.
 #
-#   1. boots the image DARK (COLLAB_ENABLED=false): runs smoke --expect dark and
-#      proves that NO collab_* table was created;
-#   2. boots it READY (COLLAB_ENABLED=true, principal mode, its own database):
-#      runs smoke --expect ready and proves that exactly the five collab_*
-#      tables exist.
+# Stack: one disposable Postgres on a private Docker network with TWO databases
+# and TWO roles, mirroring production:
+#
+#   audit_rehearsal         owned by audit_user   (stands for the mctl-api audit DB)
+#   mctl_collab_rehearsal   owned by collab_user  (stands for mctl_collab)
+#
+# Scenarios (each asserts, and the first failure of a scenario does not stop the
+# others, so one run reports every red):
+#
+#   1 dark          COLLAB_ENABLED=false, valid DSN   smoke --expect dark; no collab_*
+#                   table in either database.
+#   2 ready         COLLAB_ENABLED=true, valid DSN    smoke --expect ready; exactly
+#                   five collab_* tables in the collab database and NONE in audit.
+#   3 invalid DSN   COLLAB_DB_URL set but unparsable  boot refused; no collab_* table
+#                   in audit (the mctl-api#1252 regression).
+#   4 unset DSN     COLLAB_ENABLED=true, no DSN       boot refused; none in audit.
+#   5 audit DSN     COLLAB_DB_URL = the audit DB      boot refused; none in audit.
+#   6 missing       COLLAB_DB_URL carrying the unexpanded $(COLLAB_DB_USER) and
+#     secret        $(COLLAB_DB_PASSWORD), which is what a pod gets when the Secret
+#                   has not synced: not ready (503 on /readyz, 503 on the Connect
+#                   host), and no collab_* table anywhere.
+#   7 detector      smoke --expect dark must FAIL against the ready instance.
+#
+# Scenarios 3-5 need an image that contains the mctl-api#1252 fix. The released
+# 4.185.0 does NOT: it falls back to the audit database, so against it 3 and 4
+# are RED, which is the point of the detector. Pass --image to test a build.
 #
 # Nothing here reads or writes a production credential, Vault, ZITADEL,
-# Cloudflare or the cluster. The OAuth client, the JWT secret, the database
-# password and the synthetic admin principal are generated for this run only and
-# die with the containers. Every container and the network are removed on exit,
-# by name.
+# Cloudflare or the cluster. Every password, the OAuth client, the JWT secret and
+# the synthetic admin principal are generated for this run and die with the
+# containers. The passwords are passed with `docker -e`, so they show in
+# `docker inspect` of a throwaway container: acceptable for generated values,
+# and they are never printed by this script.
 #
-# Usage: rehearse-agent-connect.sh [--image-tag TAG]
-#   default tag: image.tag of admins-mctl-api in the bootstrap template.
+# Usage: rehearse-agent-connect.sh [--image-tag TAG | --image REF]
+#   default: image.tag of admins-mctl-api in the bootstrap template, pulled from
+#   ghcr.io/mctlhq/mctl-api. --image REF uses a local or other image as is
+#   (no pull), for example one built from a branch.
 # Requires: docker (the image is linux/amd64; Apple silicon runs it emulated),
 #           curl, openssl, python3.
-set -euo pipefail
+set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TEMPLATE="$ROOT/platform-gitops/bootstrap/templates/mctl-platform/mctl-api.yaml"
 REPO="ghcr.io/mctlhq/mctl-api"
 TAG=""
+IMAGE=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --image-tag) TAG="${2:-}"; shift 2 ;;
-    -h|--help) sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 2 ;;
+    --image) IMAGE="${2:-}"; shift 2 ;;
+    -h|--help) sed -n '2,/^set -uo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 2 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
-if [ -z "$TAG" ]; then
-  TAG="$(python3 - "$TEMPLATE" <<'PY'
+PULL=1
+if [ -n "$IMAGE" ]; then
+  PULL=0
+else
+  if [ -z "$TAG" ]; then
+    TAG="$(python3 - "$TEMPLATE" <<'PY'
 import re, sys
 s = open(sys.argv[1]).read()
 m = re.search(r'image:\n\s+repository: ghcr\.io/mctlhq/mctl-api\n\s+tag: "([^"]+)"', s)
 print(m.group(1) if m else "")
 PY
 )"
+  fi
+  [ -n "$TAG" ] || { echo "could not read the image tag; pass --image-tag or --image" >&2; exit 2; }
+  IMAGE="${REPO}:${TAG}"
 fi
-[ -n "$TAG" ] || { echo "could not read the image tag; pass --image-tag" >&2; exit 2; }
 
 RUN="connect-rehearsal-$$"
 NET="$RUN-net"
 PG="$RUN-pg"
-APP_DARK="$RUN-dark"
-APP_READY="$RUN-ready"
-PGPASS="$(openssl rand -hex 12)"
+APPS=()
+AUDIT_DB="audit_rehearsal"
+COLLAB_DB="mctl_collab_rehearsal"
+PGPASS="$(openssl rand -hex 12)"      # postgres superuser, used only for the checks
+AUDIT_PASS="$(openssl rand -hex 12)"
+COLLAB_PASS="$(openssl rand -hex 12)"
 JWT="$(openssl rand -hex 24)"
 # A syntactically valid synthetic principal id (prn_ + 26 Crockford chars).
 ADMIN="prn_01ABCDEFGHJKMNPQRSTVWXYZ00"
+FAILS=0
+PORT=""
 
 cleanup() {
-  docker rm -f "$APP_DARK" "$APP_READY" "$PG" >/dev/null 2>&1 || true
-  docker network rm "$NET" >/dev/null 2>&1 || true
+  local a
+  for a in "${APPS[@]:-}"; do [ -n "$a" ] && docker rm -f "$a" >/dev/null 2>&1; done
+  docker rm -f "$PG" >/dev/null 2>&1
+  docker network rm "$NET" >/dev/null 2>&1
 }
 trap cleanup EXIT
 
 step() { printf '\n== %s\n' "$1"; }
-fail() { printf 'FAIL  %s\n' "$1" >&2; exit 1; }
+ok() { printf 'ok    %s\n' "$1"; }
+bad() { FAILS=$((FAILS + 1)); printf 'FAIL  %s\n' "$1"; }
+die() { printf 'FAIL  %s\n' "$1" >&2; exit 1; }
 
-psql_count() {
-  docker exec "$PG" psql -U postgres -d "$1" -Atc \
-    "select count(*) from information_schema.tables where table_name like 'collab\\_%'"
+# tables DB -> number of collab_* tables in DB; "?" when it could not be read.
+tables() {
+  local n
+  n="$(docker exec "$PG" psql -U postgres -d "$1" -Atc \
+    "select count(*) from information_schema.tables where table_name like 'collab\\_%'" 2>/dev/null)" || { echo "?"; return; }
+  [ -n "$n" ] && echo "$n" || echo "?"
 }
 
-start_app() { # name collab_enabled db -> prints the host port
-  local name="$1" enabled="$2" db="$3"
-  docker run -d --name "$name" --network "$NET" --platform linux/amd64 \
-    -p 127.0.0.1::8080 \
-    -e PORT=8080 \
-    -e ALLOW_INSECURE_DB=1 \
-    -e "AUDIT_DB_URL=postgres://postgres:${PGPASS}@${PG}:5432/${db}?sslmode=disable" \
-    -e "OAUTH_DB_URL=postgres://postgres:${PGPASS}@${PG}:5432/${db}?sslmode=disable" \
-    -e TENANT_AUTHZ_MODE=principal \
-    -e "ADMIN_PRINCIPALS=${ADMIN}" \
-    -e "OAUTH_JWT_SECRET=${JWT}" \
-    -e OAUTH_GITHUB_CLIENT_ID=rehearsal-client \
-    -e OAUTH_GITHUB_CLIENT_SECRET=rehearsal-secret \
-    -e SELF_URL=http://localhost:8080 \
-    -e GITOPS_REPO_URL=file:///nonexistent \
-    -e "COLLAB_ENABLED=${enabled}" \
-    -e COLLAB_UI_ENABLED=false \
-    "${REPO}:${TAG}" >/dev/null
-  local port=""
-  for _ in $(seq 1 60); do
-    port="$(docker port "$name" 8080/tcp 2>/dev/null | head -1 | sed 's/.*://')"
-    if [ -n "$port" ] && curl -s -o /dev/null --max-time 2 "http://127.0.0.1:${port}/healthz"; then
-      echo "$port"
-      return 0
-    fi
+# reset_audit: drop what an earlier scenario left in the audit database, so a
+# red in one scenario is not blamed on the next ones. The checks run after it.
+reset_audit() { docker exec "$PG" psql -U postgres -d "$AUDIT_DB" -qAtc "drop owned by audit_user" >/dev/null 2>&1; }
+
+# assert_tables DB WANT LABEL
+assert_tables() {
+  local got; got="$(tables "$1")"
+  if [ "$got" = "$2" ]; then ok "$3: $2 collab_* tables in $1"; else bad "$3: $1 has ${got} collab_* tables, expected $2"; fi
+}
+
+# run_app NAME ENABLED COLLAB_URL   (COLLAB_URL "-" leaves COLLAB_DB_URL unset)
+run_app() {
+  local name="$1" enabled="$2" curl_="$3"
+  APPS+=("$name")
+  local args=(run -d --name "$name" --network "$NET" --platform linux/amd64 -p 127.0.0.1::8080
+    -e PORT=8080 -e ALLOW_INSECURE_DB=1
+    -e "AUDIT_DB_URL=postgres://audit_user:${AUDIT_PASS}@${PG}:5432/${AUDIT_DB}?sslmode=disable"
+    -e "OAUTH_DB_URL=postgres://audit_user:${AUDIT_PASS}@${PG}:5432/${AUDIT_DB}?sslmode=disable"
+    -e TENANT_AUTHZ_MODE=principal -e "ADMIN_PRINCIPALS=${ADMIN}" -e "OAUTH_JWT_SECRET=${JWT}"
+    -e OAUTH_GITHUB_CLIENT_ID=rehearsal-client -e OAUTH_GITHUB_CLIENT_SECRET=rehearsal-secret
+    -e SELF_URL=http://localhost:8080 -e GITOPS_REPO_URL=file:///nonexistent
+    -e "COLLAB_ENABLED=${enabled}" -e COLLAB_UI_ENABLED=false)
+  if [ "$curl_" != "-" ]; then args+=(-e "COLLAB_DB_URL=${curl_}"); fi
+  docker "${args[@]}" "$IMAGE" >/dev/null || return 1
+}
+
+# wait_up NAME: wait for the listener; sets PORT. Fails if the container exits.
+wait_up() {
+  local name="$1"
+  PORT=""
+  for _ in $(seq 1 75); do
+    if [ "$(docker inspect -f '{{.State.Running}}' "$name" 2>/dev/null)" != "true" ]; then return 1; fi
+    PORT="$(docker port "$name" 8080/tcp 2>/dev/null | head -1 | sed 's/.*://')"
+    if [ -n "$PORT" ] && curl -s -o /dev/null --max-time 2 "http://127.0.0.1:${PORT}/healthz"; then return 0; fi
     sleep 2
   done
-  docker logs "$name" 2>&1 | tail -5 >&2
   return 1
 }
 
-step "image ${REPO}:${TAG}"
-docker pull --platform linux/amd64 "${REPO}:${TAG}" >/dev/null || fail "could not pull the image (a pull problem is not a pass)"
+# smoke EXPECT LABEL: run the smoke test against $PORT and record the outcome.
+smoke() {
+  if "$ROOT/scripts/smoke-agent-connect.sh" --expect "$1" --base "http://127.0.0.1:${PORT}" >/dev/null; then ok "$2"; else bad "$2"; fi
+}
 
-step "disposable Postgres on a private network"
-docker network create "$NET" >/dev/null
-docker run -d --name "$PG" --network "$NET" -e "POSTGRES_PASSWORD=${PGPASS}" postgres:16-alpine >/dev/null
-for _ in $(seq 1 40); do
-  docker exec "$PG" pg_isready -U postgres >/dev/null 2>&1 && break
-  sleep 1
-done
-docker exec "$PG" pg_isready -U postgres >/dev/null 2>&1 || fail "postgres did not come up"
-docker exec "$PG" psql -U postgres -c "CREATE DATABASE mctl_collab_rehearsal" >/dev/null
+# expect_refused NAME LABEL: the container must exit non-zero within the wait.
+expect_refused() {
+  local name="$1" label="$2" code
+  for _ in $(seq 1 45); do
+    if [ "$(docker inspect -f '{{.State.Running}}' "$name" 2>/dev/null)" != "true" ]; then
+      code="$(docker inspect -f '{{.State.ExitCode}}' "$name" 2>/dev/null)"
+      if [ "$code" != "0" ]; then ok "$label: boot refused (exit ${code})"; else bad "$label: exited 0, expected a refusal"; fi
+      return
+    fi
+    sleep 2
+  done
+  bad "$label: still running after 90s, the invalid configuration was ACCEPTED"
+}
 
-step "1. DARK boot (COLLAB_ENABLED=false)"
-PORT_DARK="$(start_app "$APP_DARK" false mctl_collab_rehearsal)" || fail "dark instance did not start"
-"$ROOT/scripts/smoke-agent-connect.sh" --expect dark --base "http://127.0.0.1:${PORT_DARK}" || fail "dark smoke"
-N="$(psql_count mctl_collab_rehearsal)"
-[ "$N" = "0" ] || fail "dark boot created ${N} collab_* tables; expected 0"
-echo "ok    no collab_* table after the dark boot"
-docker rm -f "$APP_DARK" >/dev/null
-
-step "2. READY boot (COLLAB_ENABLED=true, own database)"
-PORT_READY="$(start_app "$APP_READY" true mctl_collab_rehearsal)" || fail "ready instance did not start"
-"$ROOT/scripts/smoke-agent-connect.sh" --expect ready --base "http://127.0.0.1:${PORT_READY}" || fail "ready smoke"
-N="$(psql_count mctl_collab_rehearsal)"
-[ "$N" = "5" ] || fail "ready boot created ${N} collab_* tables; expected 5"
-echo "ok    exactly five collab_* tables after the ready boot"
-
-step "3. the detector must also go red"
-if "$ROOT/scripts/smoke-agent-connect.sh" --expect dark --base "http://127.0.0.1:${PORT_READY}" >/dev/null 2>&1; then
-  fail "smoke --expect dark PASSED against a ready instance: the smoke cannot detect a ready host"
+step "image ${IMAGE}"
+if [ "$PULL" -eq 1 ]; then
+  docker pull --platform linux/amd64 "$IMAGE" >/dev/null || die "could not pull the image (a pull problem is not a pass)"
+else
+  docker image inspect "$IMAGE" >/dev/null 2>&1 || die "image ${IMAGE} is not available locally"
 fi
-echo "ok    smoke --expect dark fails against the ready instance"
 
-printf '\nrehearsal passed for %s:%s\n' "$REPO" "$TAG"
+step "disposable Postgres: two databases, two roles"
+docker network create "$NET" >/dev/null || die "network"
+docker run -d --name "$PG" --network "$NET" -e "POSTGRES_PASSWORD=${PGPASS}" postgres:16-alpine >/dev/null || die "postgres"
+for _ in $(seq 1 40); do docker exec "$PG" pg_isready -U postgres >/dev/null 2>&1 && break; sleep 1; done
+docker exec "$PG" pg_isready -U postgres >/dev/null 2>&1 || die "postgres did not come up"
+docker exec -i "$PG" psql -U postgres -v ON_ERROR_STOP=1 >/dev/null <<SQL || die "could not create roles and databases"
+CREATE ROLE audit_user LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD '${AUDIT_PASS}';
+CREATE ROLE collab_user LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT PASSWORD '${COLLAB_PASS}';
+CREATE DATABASE ${AUDIT_DB} OWNER audit_user;
+CREATE DATABASE ${COLLAB_DB} OWNER collab_user;
+SQL
+# The heredoc above only counts if it actually ran: prove both databases exist
+# with their owners before trusting any "0 tables" later.
+[ "$(docker exec "$PG" psql -U postgres -Atc "select count(*) from pg_database d join pg_roles r on r.oid=d.datdba where (d.datname='${AUDIT_DB}' and r.rolname='audit_user') or (d.datname='${COLLAB_DB}' and r.rolname='collab_user')" 2>/dev/null)" = "2" ] \
+  || die "the two databases and their owners were not created"
+# pool_max_conns=4 is what the production URL carries (see the connection budget
+# in the runbook); the ready scenario proves the binary boots with it.
+VALID="postgres://collab_user:${COLLAB_PASS}@${PG}:5432/${COLLAB_DB}?sslmode=disable&pool_max_conns=4"
+
+step "1. DARK (COLLAB_ENABLED=false, valid COLLAB_DB_URL)"
+if run_app "$RUN-dark" false "$VALID" && wait_up "$RUN-dark"; then
+  smoke dark "smoke --expect dark"
+  assert_tables "$AUDIT_DB" 0 "dark"; assert_tables "$COLLAB_DB" 0 "dark"
+else bad "dark instance did not start"; fi
+docker rm -f "$RUN-dark" >/dev/null 2>&1
+
+step "2. READY (COLLAB_ENABLED=true, separate collab database and role)"
+if run_app "$RUN-ready" true "$VALID" && wait_up "$RUN-ready"; then
+  READY_PORT="$PORT"
+  smoke ready "smoke --expect ready"
+  assert_tables "$COLLAB_DB" 5 "ready"; assert_tables "$AUDIT_DB" 0 "ready"
+  # Hold the pool open with a burst of reads, then count the role's backends.
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    curl -s -o /dev/null --max-time 5 -H 'Host: connect.mctl.ai' "http://127.0.0.1:${PORT}/api/v1/collab/identity" &
+  done
+  wait
+  CONN="$(docker exec "$PG" psql -U postgres -Atc "select count(*) from pg_stat_activity where usename='collab_user'" 2>/dev/null)"
+  if [ -n "$CONN" ] && [ "$CONN" -le 4 ]; then ok "collab_user holds ${CONN} connection(s), within pool_max_conns=4"; else bad "collab_user holds '${CONN:-?}' connections, expected at most 4"; fi
+else bad "ready instance did not start"; READY_PORT=""; fi
+
+step "3. INVALID DSN (password containing a slash, unencoded)"
+reset_audit
+BADURL="postgres://collab_user:${COLLAB_PASS}/x@${PG}:5432/${COLLAB_DB}?sslmode=disable"
+docker exec "$PG" psql -U postgres -d "$COLLAB_DB" -qAtc "drop owned by collab_user" >/dev/null 2>&1   # clean slate for the audit check
+if run_app "$RUN-invalid" true "$BADURL"; then expect_refused "$RUN-invalid" "invalid DSN"; else bad "invalid-DSN instance did not start"; fi
+assert_tables "$AUDIT_DB" 0 "invalid DSN"
+docker rm -f "$RUN-invalid" >/dev/null 2>&1
+
+step "4. UNSET COLLAB_DB_URL"
+reset_audit
+if run_app "$RUN-unset" true "-"; then expect_refused "$RUN-unset" "unset DSN"; else bad "unset-DSN instance did not start"; fi
+assert_tables "$AUDIT_DB" 0 "unset DSN"
+docker rm -f "$RUN-unset" >/dev/null 2>&1
+
+step "5. COLLAB_DB_URL naming the audit database"
+reset_audit
+SAME="postgres://collab_user:${COLLAB_PASS}@${PG}:5432/${AUDIT_DB}?sslmode=disable"
+if run_app "$RUN-same" true "$SAME"; then expect_refused "$RUN-same" "audit DSN"; else bad "audit-DSN instance did not start"; fi
+assert_tables "$AUDIT_DB" 0 "audit DSN"
+docker rm -f "$RUN-same" >/dev/null 2>&1
+
+step "6. MISSING SECRET (unexpanded \$(COLLAB_DB_USER) / \$(COLLAB_DB_PASSWORD))"
+reset_audit
+# Single quotes on purpose: the literal text is what a pod gets when the Secret
+# that feeds the variables has not synced.
+# shellcheck disable=SC2016
+UNEXP='postgresql://$(COLLAB_DB_USER):$(COLLAB_DB_PASSWORD)@'"${PG}"':5432/'"${COLLAB_DB}"'?sslmode=disable'
+docker exec "$PG" psql -U postgres -d "$COLLAB_DB" -qAtc "drop owned by collab_user" >/dev/null 2>&1
+if run_app "$RUN-nosecret" true "$UNEXP" && wait_up "$RUN-nosecret"; then
+  RC="$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "http://127.0.0.1:${PORT}/readyz" 2>/dev/null)" || RC="000"
+  if [ "$RC" = "503" ]; then ok "/readyz answers 503 (not ready)"; else bad "/readyz answered ${RC}, expected 503"; fi
+  smoke dark "Connect host stays dark (503 connect_unavailable)"
+else bad "missing-secret instance did not start (a refused boot is also acceptable, but it must be deliberate: check the log)"; fi
+assert_tables "$AUDIT_DB" 0 "missing secret"; assert_tables "$COLLAB_DB" 0 "missing secret"
+docker rm -f "$RUN-nosecret" >/dev/null 2>&1
+
+step "7. the detector must also go red"
+if [ -n "${READY_PORT:-}" ] && docker inspect -f '{{.State.Running}}' "$RUN-ready" 2>/dev/null | grep -q true; then
+  if "$ROOT/scripts/smoke-agent-connect.sh" --expect dark --base "http://127.0.0.1:${READY_PORT}" >/dev/null 2>&1; then
+    bad "smoke --expect dark PASSED against a ready instance: it cannot detect a ready host"
+  else ok "smoke --expect dark fails against the ready instance"; fi
+else bad "no ready instance left to test the detector against"; fi
+
+echo
+if [ "$FAILS" -eq 0 ]; then
+  printf 'rehearsal passed for %s\n' "$IMAGE"
+else
+  printf 'rehearsal FAILED for %s: %d check(s) red\n' "$IMAGE" "$FAILS"
+  exit 1
+fi
