@@ -57,11 +57,12 @@ env:
   PUBLIC_BASE_URL: https://alice.mctl.ai
   AUTH_REQUIRED: "true"
   # OAuth client hosts allowed to register or authorize (mctlhq/mctl-alice#225).
-  # Same hosts as mctl-telegram, plus exact callbacks of the Cloudflare MCP
+  # Same hosts as mctl-telegram, plus opencode.ai (its client metadata
+  # document; live client on 2026-12-03), plus exact callbacks of the Cloudflare MCP
   # portal and of the Personal Assistant (prod and preview). Loopback is always
   # accepted. Ignored by images without the feature. A refusal is logged as
   # "oauth client refused" with the host. Rollback: delete this value.
-  OAUTH_ALLOWED_REDIRECT_HOSTS: "claude.ai,claude.com,chatgpt.com,grok.com,vscode.dev,insiders.vscode.dev,antigravity.google,www.cursor.com,cursor.com,cursor://anysphere.cursor-mcp/oauth/callback,app.notion.com,ray.run,www.town.com,town.com,oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-,oauth-redirect.googleusercontent.com/a/user_bound_custom-mcp-,oauth-redirect-sandbox.googleusercontent.com/r/user_bound_custom-mcp-,oauth-redirect-sandbox.googleusercontent.com/a/user_bound_custom-mcp-,oauth-redirect-test.googleusercontent.com/r/user_bound_custom-mcp-,oauth-redirect-test.googleusercontent.com/a/user_bound_custom-mcp-,https://mcp.mctl.ai/servers-callback,https://dash.cloudflare.com/6a09f637d20e1f66a8e9d45ebe778058/one/access-controls/ai-controls/mcp-server/oauth-callback/alice,https://tg.mctl.ai/pa/oauth/callback/alice,https://tg-preview.mctl.ai/pa/oauth/callback/alice"
+  OAUTH_ALLOWED_REDIRECT_HOSTS: "claude.ai,claude.com,chatgpt.com,grok.com,opencode.ai,vscode.dev,insiders.vscode.dev,antigravity.google,www.cursor.com,cursor.com,cursor://anysphere.cursor-mcp/oauth/callback,app.notion.com,ray.run,www.town.com,town.com,oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-,oauth-redirect.googleusercontent.com/a/user_bound_custom-mcp-,oauth-redirect-sandbox.googleusercontent.com/r/user_bound_custom-mcp-,oauth-redirect-sandbox.googleusercontent.com/a/user_bound_custom-mcp-,oauth-redirect-test.googleusercontent.com/r/user_bound_custom-mcp-,oauth-redirect-test.googleusercontent.com/a/user_bound_custom-mcp-,https://mcp.mctl.ai/servers-callback,https://dash.cloudflare.com/6a09f637d20e1f66a8e9d45ebe778058/one/access-controls/ai-controls/mcp-server/oauth-callback/alice,https://tg.mctl.ai/pa/oauth/callback/alice,https://tg-preview.mctl.ai/pa/oauth/callback/alice"
   # Starts the separate /metrics listener (mctlhq/mctl-alice#93); keep in
   # sync with metrics.port above. Ignored by images without it.
   METRICS_PORT: "9464"
