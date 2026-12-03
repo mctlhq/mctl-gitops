@@ -6,8 +6,9 @@
 # (mctlhq/mctl-telegram#1539, stage C). A copy of agent-worker-pa-preview
 # with production URLs, started with AGENT_WORKER_PA=true, so it runs only
 # the PA loop: it claims PA jobs from /api/pa/v1/jobs/* on
-# labs-mctl-telegram and calls an OpenAI-compatible model in-process. Every
-# tool call is executed server-side by mctl-telegram, never in this pod.
+# labs-pa-server (labs-mctl-telegram before the 2026-12-03 cutover) and calls an
+# OpenAI-compatible model in-process. Every tool call is executed server-side
+# by the PA server (mctl-telegram code), never in this pod.
 #
 # Staged rollout. Stage C landed this inert (replicaCount 0, no credentials).
 # Stage D (owner GO) adds the three credentials and the first replica
@@ -85,11 +86,12 @@ env:
   AGENT_PA_STREAMING: "true"
   # paWorkerFromEnv refuses any runner but openai.
   AGENT_RUNNER: "openai"
-  # mctl-telegram origin, no path: the PA routes are absolute. Plain http is
+  # pa-server origin (since the 2026-12-03 cutover; it was mctl-telegram), no
+  # path: the PA routes are absolute. Plain http is
   # accepted only for a host ending in .svc or .svc.cluster.local (or
   # loopback), because the pool credential and every job token go to it, so
   # the short Service name alone would be refused at startup.
-  AGENT_PA_BASE_URL: "http://labs-mctl-telegram-base-service.labs.svc:8080"
+  AGENT_PA_BASE_URL: "http://labs-pa-server-base-service.labs.svc:8080"
   # Still required by run() before the PA branch; unused by the PA loop.
   AGENT_API_BASE_URL: "http://labs-mctl-telegram-base-service.labs.svc:8080/api/agent/v1"
   # Same gateway and output cap as agent-worker-managed-preview; see the
