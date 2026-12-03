@@ -457,11 +457,16 @@ spec:
             # The collaboration store's OWN database `mctl_collab` and login
             # (cnpg/shared, mctlhq/mctl-gitops: Database mctl-collab-db). Not
             # the AUDIT_DB_URL fallback: that would create the five collab_*
-            # tables in mctl-api's database, next to the audit log. $(VAR)
+            # tables in mctl-api's database, next to the audit log (an image
+            # with mctl-api#1252 refuses to boot rather than fall back; one
+            # without it does fall back, so stage 4 needs that image). $(VAR)
             # expands the keys of the optional mctl-api-collab-db Secret. Set
             # in a LATER merge than the Database (the mctl-lifecycle rule:
-            # the Database goes Ready first).
-            COLLAB_DB_URL: "postgresql://$(COLLAB_DB_USER):$(COLLAB_DB_PASSWORD)@shared-pg-rw.platform-db.svc:5432/mctl_collab?sslmode=require"
+            # the Database goes Ready first). pool_max_conns=4 bounds the
+            # collab pool (default 8): the store is light, and shared-pg has
+            # 197 usable connections shared by 24 roles (runbook, "Connection
+            # budget"). The password in the Vault entry must be hex.
+            COLLAB_DB_URL: "postgresql://$(COLLAB_DB_USER):$(COLLAB_DB_PASSWORD)@shared-pg-rw.platform-db.svc:5432/mctl_collab?sslmode=require&pool_max_conns=4"
             # Traefik pod IPs (namespace traefik). X-Forwarded-For is trusted
             # for audit client IP only from these peers (SOC F20). Update if
             # Traefik replicas roll to new IPs.
