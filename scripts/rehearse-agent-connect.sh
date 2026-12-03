@@ -29,7 +29,16 @@
 #     secret        $(COLLAB_DB_PASSWORD), which is what a pod gets when the Secret
 #                   has not synced: not ready (503 on /readyz, 503 on the Connect
 #                   host), and no collab_* table anywhere.
-#   7 detector      smoke --expect dark must FAIL against the ready instance.
+#   7 detector      smoke --expect dark and smoke --expect ready-ui must FAIL
+#                   against the ready instance (pages off).
+#   8 pages         COLLAB_UI_ENABLED=true with the client credentials and a
+#                   sign-in provider: smoke --expect ready-ui passes, and
+#                   smoke --expect ready and --expect dark FAIL against it.
+#   9 pages, no     COLLAB_UI_ENABLED=true but no COLLAB_UI_CLIENT_ID/SECRET,
+#     credentials   which is what a pod gets when the Secret has not been
+#                   written yet: the pod starts, Connect is ready, the pages are
+#                   silently unmounted. smoke --expect ready passes and
+#                   smoke --expect ready-ui FAILS: that is how stage 6 notices.
 #
 # Scenarios 3-5 need an image that contains the mctl-api#1252 fix. The released
 # 4.185.0 does NOT: it falls back to the audit database, so against it 3 and 4
@@ -130,6 +139,9 @@ assert_tables() {
 }
 
 # run_app NAME ENABLED COLLAB_URL   (COLLAB_URL "-" leaves COLLAB_DB_URL unset)
+# UI (default false) is COLLAB_UI_ENABLED; EXTRA holds further `-e K=V` pairs.
+UI=false
+EXTRA=()
 run_app() {
   local name="$1" enabled="$2" curl_="$3"
   APPS+=("$name")
@@ -140,9 +152,17 @@ run_app() {
     -e TENANT_AUTHZ_MODE=principal -e "ADMIN_PRINCIPALS=${ADMIN}" -e "OAUTH_JWT_SECRET=${JWT}"
     -e OAUTH_GITHUB_CLIENT_ID=rehearsal-client -e OAUTH_GITHUB_CLIENT_SECRET=rehearsal-secret
     -e SELF_URL=http://localhost:8080 -e GITOPS_REPO_URL=file:///nonexistent
-    -e "COLLAB_ENABLED=${enabled}" -e COLLAB_UI_ENABLED=false)
+    -e "COLLAB_ENABLED=${enabled}" -e "COLLAB_UI_ENABLED=${UI}")
   if [ "$curl_" != "-" ]; then args+=(-e "COLLAB_DB_URL=${curl_}"); fi
+  if [ "${#EXTRA[@]}" -gt 0 ]; then args+=("${EXTRA[@]}"); fi
   docker "${args[@]}" "$IMAGE" >/dev/null || return 1
+}
+
+# show_log NAME: the lines of the app log that explain a missing surface (the
+# app names a missing dependency in one log line and carries on). Generated
+# throwaway values only; nothing here is a production credential.
+show_log() {
+  docker logs "$1" 2>&1 | grep -i -E "collab|oidc|connect" | cut -c1-260 | tail -8 | sed 's/^/      log: /'
 }
 
 # wait_up NAME: wait for the listener; sets PORT. Fails if the container exits.
@@ -226,6 +246,13 @@ if [ -n "${READY_PORT:-}" ] && docker inspect -f '{{.State.Running}}' "$RUN-read
     bad "smoke --expect dark PASSED against a ready instance: it cannot detect a ready host"
   else ok "smoke --expect dark fails against the ready instance"; fi
 else bad "no ready instance left to test the detector against"; fi
+# ready-ui must not pass on a host whose pages are off, or it would be a smoke
+# that cannot see the pages missing.
+if [ -n "${READY_PORT:-}" ] && docker inspect -f '{{.State.Running}}' "$RUN-ready" 2>/dev/null | grep -q true; then
+  if "$ROOT/scripts/smoke-agent-connect.sh" --expect ready-ui --base "http://127.0.0.1:${READY_PORT}" >/dev/null 2>&1; then
+    bad "smoke --expect ready-ui PASSED against an instance with the pages off: it cannot detect missing pages"
+  else ok "smoke --expect ready-ui fails against the instance with the pages off"; fi
+fi
 docker rm -f "$RUN-ready" >/dev/null 2>&1
 
 step "3. INVALID DSN (password containing a slash, unencoded)"
@@ -263,6 +290,43 @@ if run_app "$RUN-nosecret" true "$UNEXP" && wait_up "$RUN-nosecret"; then
 else bad "missing-secret instance did not start (a refused boot is also acceptable, but it must be deliberate: check the log)"; fi
 assert_tables "$AUDIT_DB" 0 "missing secret"; assert_tables "$COLLAB_DB" 0 "missing secret"
 docker rm -f "$RUN-nosecret" >/dev/null 2>&1
+
+# The sign-in provider is never contacted by the GET-only smoke (discovery runs
+# on POST /collab/start), so a name that does not resolve is enough here.
+OIDC='[{"name":"zitadel","issuer":"https://zitadel.rehearsal.invalid","audiences":["rehearsal"]}]'
+
+step "8. PAGES (COLLAB_UI_ENABLED=true with client credentials and a sign-in provider)"
+reset_audit
+docker exec "$PG" psql -U postgres -d "$COLLAB_DB" -qAtc "drop owned by collab_user" >/dev/null 2>&1
+UI=true
+EXTRA=(-e "MCTL_OIDC_PROVIDERS=${OIDC}" -e COLLAB_UI_CLIENT_ID=rehearsal-ui-client -e COLLAB_UI_CLIENT_SECRET=rehearsal-ui-secret)
+if run_app "$RUN-pages" true "$VALID" && wait_up "$RUN-pages"; then
+  PAGES_PORT="$PORT"
+  smoke ready-ui "smoke --expect ready-ui"
+  [ "$FAILS" -gt 0 ] && show_log "$RUN-pages"
+  assert_tables "$COLLAB_DB" 5 "pages"; assert_tables "$AUDIT_DB" 0 "pages"
+  if "$ROOT/scripts/smoke-agent-connect.sh" --expect ready --base "http://127.0.0.1:${PAGES_PORT}" >/dev/null 2>&1; then
+    bad "smoke --expect ready PASSED against an instance with the pages on: it cannot detect mounted pages"
+  else ok "smoke --expect ready fails against the instance with the pages on"; fi
+  if "$ROOT/scripts/smoke-agent-connect.sh" --expect dark --base "http://127.0.0.1:${PAGES_PORT}" >/dev/null 2>&1; then
+    bad "smoke --expect dark PASSED against an instance with the pages on"
+  else ok "smoke --expect dark fails against the instance with the pages on"; fi
+else bad "pages instance did not start"; fi
+docker rm -f "$RUN-pages" >/dev/null 2>&1
+
+step "9. PAGES FLAG ON, CLIENT CREDENTIALS MISSING (the Secret has no keys yet)"
+reset_audit
+UI=true
+EXTRA=(-e "MCTL_OIDC_PROVIDERS=${OIDC}")
+if run_app "$RUN-nocreds" true "$VALID" && wait_up "$RUN-nocreds"; then
+  smoke ready "Connect stays ready with the pages unmounted (smoke --expect ready)"
+  if "$ROOT/scripts/smoke-agent-connect.sh" --expect ready-ui --base "http://127.0.0.1:${PORT}" >/dev/null 2>&1; then
+    bad "smoke --expect ready-ui PASSED with the client credentials missing: stage 6 would not notice silent pages"
+  else ok "smoke --expect ready-ui fails when the credentials are missing"; fi
+else bad "no-credentials instance did not start (it should start, with the pages unmounted)"; fi
+docker rm -f "$RUN-nocreds" >/dev/null 2>&1
+UI=false
+EXTRA=()
 
 
 echo
