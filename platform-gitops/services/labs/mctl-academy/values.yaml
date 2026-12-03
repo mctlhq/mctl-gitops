@@ -34,7 +34,7 @@ env:
   APP_ENV: production
   MCTL_ACADEMY_STATS_ADMINS: mashkovd
   ACADEMY_MCP: "on"
-  ACADEMY_MCP_AUTH: "off"
+  ACADEMY_MCP_AUTH: "on"
 ingress:
   enabled: true
   hosts:
