@@ -92,8 +92,8 @@ start_app() { # name collab_enabled db -> prints the host port
     -e "COLLAB_ENABLED=${enabled}" \
     -e COLLAB_UI_ENABLED=false \
     "${REPO}:${TAG}" >/dev/null
-  local port="" i
-  for i in $(seq 1 60); do
+  local port=""
+  for _ in $(seq 1 60); do
     port="$(docker port "$name" 8080/tcp 2>/dev/null | head -1 | sed 's/.*://')"
     if [ -n "$port" ] && curl -s -o /dev/null --max-time 2 "http://127.0.0.1:${port}/healthz"; then
       echo "$port"
