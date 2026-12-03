@@ -259,3 +259,62 @@ tests:
   - eval_time: 25m
     alertname: AcademyRuntimeReportMissing
     exp_alerts: []
+- interval: 1m
+  name: 'auth on and every pod reports fence=0: the empty-vector case still fires'
+  input_series:
+  - series: kube_pod_status_phase{namespace="labs",pod="labs-mctl-academy-base-service-a",phase="Running"}
+    values: 1x30
+  - series: kube_pod_status_phase{namespace="labs",pod="labs-mctl-academy-base-service-b",phase="Running"}
+    values: 1x30
+  - series: academy_runtime_fence{namespace="labs",pod="labs-mctl-academy-base-service-a"}
+    values: '0x30'
+  - series: academy_runtime_fence{namespace="labs",pod="labs-mctl-academy-base-service-b"}
+    values: '0x30'
+  - series: academy_runtime_mcp_auth_on{namespace="labs",pod="labs-mctl-academy-base-service-a"}
+    values: 1x30
+  - series: academy_runtime_mcp_auth_on{namespace="labs",pod="labs-mctl-academy-base-service-b"}
+    values: 1x30
+  alert_rule_test:
+  - eval_time: 5m
+    alertname: AcademyMcpAuthOnWithoutFence
+    exp_alerts:
+    - exp_labels: &id010
+        severity: warning
+        service: mctl-academy
+      exp_annotations: &id011
+        summary: 'mctl-academy: ACADEMY_MCP_AUTH is on but not every running pod reports the request fence'
+        description: 'At least one running labs-mctl-academy pod has no academy_runtime heartbeat with fence=1 while another pod reports mcp_auth_on=1. Rule from docs/mcp-oauth-request-fence.md ("Activation rule"): the flag is on only while every pod runs the fence image. Turn the flag off first (docs/mcp-release-runbook.md), then investigate.'
+- interval: 1m
+  name: a terminated pod with a lingering heartbeat does not mask a new pod without one
+  input_series:
+  - series: kube_pod_status_phase{namespace="labs",pod="labs-mctl-academy-base-service-new",phase="Running"}
+    values: 1x30
+  - series: academy_runtime_fence{namespace="labs",pod="labs-mctl-academy-base-service-old"}
+    values: 1x30
+  - series: academy_runtime_mcp_auth_on{namespace="labs",pod="labs-mctl-academy-base-service-old"}
+    values: '0x30'
+  alert_rule_test:
+  - eval_time: 15m
+    alertname: AcademyRuntimeReportMissing
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        service: mctl-academy
+      exp_annotations:
+        summary: 'mctl-academy: a running pod writes no academy_runtime heartbeat'
+        description: More labs-mctl-academy pods are Running than report an academy_runtime line (every 60 s). Their ACADEMY_MCP and ACADEMY_MCP_AUTH state is unknown, which is not off. Expected briefly after a rollback to an image that predates the heartbeat; otherwise check Promtail and the pod log.
+- interval: 1m
+  name: a lingering fence series of a terminated pod does not hide an unfenced running pod
+  input_series:
+  - series: kube_pod_status_phase{namespace="labs",pod="labs-mctl-academy-base-service-new",phase="Running"}
+    values: 1x30
+  - series: academy_runtime_fence{namespace="labs",pod="labs-mctl-academy-base-service-old"}
+    values: 1x30
+  - series: academy_runtime_mcp_auth_on{namespace="labs",pod="labs-mctl-academy-base-service-old"}
+    values: 1x30
+  alert_rule_test:
+  - eval_time: 5m
+    alertname: AcademyMcpAuthOnWithoutFence
+    exp_alerts:
+    - exp_labels: *id010
+      exp_annotations: *id011

@@ -6,6 +6,9 @@
 # labs-mctl-academy-* pods); the service exposes no /metrics for them.
 #
 # Three rules about reading the series:
+#  - Both pod-set alerts subtract per (namespace, pod) instead of comparing
+#    totals: a total is empty (so silent) when no pod reports, and lingering
+#    series of a terminated pod would mask a new pod without a heartbeat.
 #  - MISSING is not OFF. A pod whose image predates the heartbeat writes no
 #    academy_runtime line, so its flags are unknown. AcademyRuntimeReportMissing
 #    says so instead of letting the flag alerts read "no series" as "off".
@@ -39,8 +42,11 @@ spec:
           expr: |
             max(academy_runtime_mcp_auth_on{namespace="labs", pod=~"labs-mctl-academy-.*"}) > 0
             and on()
-            count(kube_pod_status_phase{namespace="labs", pod=~"labs-mctl-academy-.*", phase="Running"} == 1)
-              > count(academy_runtime_fence{namespace="labs", pod=~"labs-mctl-academy-.*"} == 1)
+            count(
+              (kube_pod_status_phase{namespace="labs", pod=~"labs-mctl-academy-.*", phase="Running"} == 1)
+              unless on(namespace, pod)
+              (academy_runtime_fence{namespace="labs", pod=~"labs-mctl-academy-.*"} == 1)
+            ) > 0
           for: 2m
           labels:
             severity: warning
@@ -57,8 +63,11 @@ spec:
         # Unknown is not off: fewer heartbeats than running pods.
         - alert: AcademyRuntimeReportMissing
           expr: |
-            count(kube_pod_status_phase{namespace="labs", pod=~"labs-mctl-academy-.*", phase="Running"} == 1)
-              > (count(academy_runtime_fence{namespace="labs", pod=~"labs-mctl-academy-.*"}) or vector(0))
+            count(
+              (kube_pod_status_phase{namespace="labs", pod=~"labs-mctl-academy-.*", phase="Running"} == 1)
+              unless on(namespace, pod)
+              academy_runtime_fence{namespace="labs", pod=~"labs-mctl-academy-.*"}
+            ) > 0
           for: 10m
           labels:
             severity: warning
