@@ -9,22 +9,30 @@
 # loop and the connector dispatcher. It serves no MCP, no OAuth issuer and
 # mints no tokens: those stay in labs/mctl-telegram.
 #
-# INERT. replicaCount 0 and nothing routes here. The edge route for /pa/*
-# below still points at labs-mctl-telegram; moving it is a one-line change
-# in this file, made at the cutover under its own owner GO.
+# LIVE since the cutover (2026-12-03, owner GO): one replica, the edge route
+# for /pa/* below targets this chart's own Service, labs/agent-worker-pa
+# claims jobs from it (AGENT_PA_BASE_URL), and labs/mctl-telegram runs with
+# PA_ENABLED "false" (it keeps the KEK and PA_SERVER_* settings: account
+# deletion revokes provider tokens through its connection manager).
 #
 # Same Telegram webhook URL (https://tg.mctl.ai/pa/bot/webhook), so cutover
-# needs no setWebhook call. Rollback is reverting the route target.
+# needs no setWebhook call. Rollback is reverting the cutover PR: replicas 0
+# here, the route back at labs-mctl-telegram, PA_ENABLED "true" on the server
+# and AGENT_PA_BASE_URL back at the server. The server's PA_ENABLED flip is
+# one Recreate restart; never run both with the PA loop on longer than a
+# rollout (update dedup and job leases are in the database, but one loop is
+# the design).
 #
 # Image: ghcr.io/mctlhq/pa-server, built and tagged with every mctl-telegram
 # release (pa-server-release in release-please.yml; one release-please
 # package, so one shared tag). release-deploy bumps the tag below and pins the
 # digest next to it. Until the first release publishes the image nothing
 # pulls it, because replicaCount is 0.
-replicaCount: 0
+replicaCount: 1
 image:
   repository: ghcr.io/mctlhq/pa-server
-  tag: "0.160.0"
+  tag: "0.161.0"
+  digest: "sha256:9ae25c39dc591a892dc5af558204662d8fbabd369ed72f190fe543a0ef6be6b8"
 imagePullSecrets:
   - name: ghcr-credentials
 service:
@@ -195,12 +203,10 @@ extraExternalSecrets:
 # cluster Service (AGENT_PA_BASE_URL), not through the edge, so those are not
 # routed here.
 #
-# TARGET: labs-mctl-telegram-base-service, the server that serves these paths
-# today. The route is therefore a no-op until the cutover (owner GO), which
-# changes the one `name:` below to this chart's own Service
-# ('{{ include "base-service.fullname" . }}') together with replicaCount 1.
-# Rollback is reverting that line. Deleting the route falls back to the
-# server's own Ingress on the same host.
+# TARGET: this chart's own Service, since the cutover. Before it the route
+# pointed at labs-mctl-telegram-base-service, the server that then served
+# these paths. Rollback is reverting that line together with replicaCount.
+# Deleting the route falls back to the server's own Ingress on the same host.
 #
 # Priority 900: above the Ingress rule (Host && PathPrefix(/)), below the
 # /metrics deny route (1000) in labs/mctl-telegram, which does not overlap
@@ -226,7 +232,7 @@ extraObjects:
           kind: Rule
           priority: 900
           services:
-            - name: labs-mctl-telegram-base-service
+            - name: '{{ include "base-service.fullname" . }}'
               port: 8080
       tls:
         secretName: mctl-telegram-tls

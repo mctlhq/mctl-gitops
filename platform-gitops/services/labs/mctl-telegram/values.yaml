@@ -12,8 +12,8 @@ strategy:
   rollingUpdate: null
 image:
   repository: ghcr.io/mctlhq/mctl-telegram
-  tag: "0.160.0"
-  digest: "sha256:9932d7b0d6a2af994200915fcb8fd17b9f4f9bf15346e9e2035965854215dfad"
+  tag: "0.161.0"
+  digest: "sha256:4b0c863a1bd2faa3e527abefbe6ed6099ce53ae06c8c538f39187f9b12e277b6"
 imagePullSecrets:
   - name: ghcr-credentials
 service:
@@ -432,7 +432,15 @@ env:
   # ExternalSecret (envFrom below). The server never calls setWebhook: the
   # operator registers the webhook right before this lands.
   # Rollback: PA_ENABLED "false" (one Recreate restart); pa_* rows stay.
-  PA_ENABLED: "true"
+  #
+  # Since the pa-server cutover (2026-12-03) the PA loop, the webhook and the
+  # linking routes run in labs/pa-server and this server runs with the PA off.
+  # KEEP every PA_KEK_*, PA_SERVER_*_* and PA_EXTERNAL_TOOLS setting below:
+  # config.LoadPAConnections builds the connection manager from them whether
+  # or not PA_ENABLED is set, and account deletion revokes provider tokens
+  # through it. Dropping them refuses the deletion of any account that holds a
+  # PA connection. Revert to "true" only together with the pa-server rollback.
+  PA_ENABLED: "false"
   # Production wraps each connection DEK with the Vault transit key
   # pa-connections (threat model T3); a local KEK is refused outside preview.
   # http only to *.svc.cluster.local is the accepted F15 residual (owner,

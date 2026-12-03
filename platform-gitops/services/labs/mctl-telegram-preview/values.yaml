@@ -15,8 +15,8 @@ strategy:
 
 image:
   repository: ghcr.io/mctlhq/mctl-telegram
-  tag: "main-208ddd8"
-  digest: "sha256:f25d10736d8c82c0397cafe5d6b0456553232843c833dc696466103b812c1a22"
+  tag: "main-6fe8059"
+  digest: "sha256:c11a7e2fe0363ae92b0a4795c3e79b8dbe209330e6f7a46449d1ad386a6dcaf9"
 imagePullSecrets:
   - name: ghcr-credentials
 service:
@@ -61,7 +61,9 @@ env:
   AUTH_MODE: local-jwt
   AUTH_REQUIRED: "true"
   ALLOW_SEND: "true"
-  LOG_LEVEL: info
+  # TEMPORARY (2026-12-03): debug to trace why a synthetic message to the
+  # managed-pool install is not ingested. Revert to info right after the test.
+  LOG_LEVEL: debug
   PUBLIC_BASE_URL: https://tg-preview.mctl.ai
   OAUTH_ISSUER_URL: https://tg-preview.mctl.ai
   OAUTH_CODE_TTL: "30m"
