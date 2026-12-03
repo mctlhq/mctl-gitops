@@ -24,7 +24,7 @@ host, who may register them, how a binding is listed, resolved, revoked and
 aged out, and how one event selects exactly one target without becoming an
 authorization path. The research verdicts are proposed separately for the API
 and for the browser. API: **EXTEND_COMPATIBLY**, which keeps the existing
-table and adds nullable or defaulted columns and routes, with no new database.
+table and extends the existing WorkItem correlation contract with a separately fenced routing enrollment and durable delivery claims in the existing database; physical schema is decided by the child design.
 Browser: **DEFER_BROWSER**.
 
 ## User stories
@@ -63,58 +63,23 @@ Research deliverables (this repository):
   (`DEFER_BROWSER` or a documented alternative), and SHALL leave the spike
   manifest at `lifecycle: proposed` with no `decision` block.
 
-API contract (specified here, implemented only under mctlhq/mctl-api#1234 after its own GO):
+API contract (future #1234, separate GO; revision 2):
 
-- WHEN a human principal acting directly, or a surface relay with a verified
-  `SurfaceIdentityLink`, binds a session to a WorkItem THE SYSTEM SHALL record
-  the binding principal (`bound_by_principal`) from authentication, never from
-  the request body.
-- WHEN a binding is created THE SYSTEM SHALL mark it routable only if the
-  request sets `routable: true`. Existing rows and rows written by older
-  clients SHALL stay non-routable.
-- IF `external_id` contains a URL scheme (`://`), whitespace, or a value that
-  fails the host's normalization rule (for example a non-UUID Claude Code
-  session id) THEN THE SYSTEM SHALL refuse the binding with 400 and store
-  nothing.
-- WHEN the binding principal or a human admin revokes a binding THE SYSTEM
-  SHALL set `revoked_at` and `revoked_by`, append a `surface_unlinked` event
-  without external ids, and stop selecting that binding immediately.
-- WHILE a binding is revoked THE SYSTEM SHALL exclude it from
-  `SurfaceRefBound`, so a revoked row no longer scopes a `sil_` delegation
-  grant.
-- WHEN a caller lists a WorkItem's bindings THE SYSTEM SHALL return
-  `external_id` in clear only to the binding principal or a human admin. Other
-  tenant members SHALL receive the surface, timestamps and a SHA-256 digest
-  of the external id only.
-- WHEN an adapter asks whether its session is the target for
-  `(work_item_id, event_id, state_version)` THE SYSTEM SHALL answer `target`
-  for at most one non-revoked, routable, fresh binding. The selection SHALL be
-  deterministic: the newest `last_seen_at` within the freshness window, then
-  `surface` ascending, then `external_id` ascending.
-- IF the item is outside the caller's tenant, private to another principal,
-  or the caller's principal differs from the binding's `bound_by_principal`
-  THEN THE SYSTEM SHALL answer 404 `work_item_not_found` or `not_target`, and
-  SHALL NOT reveal whether another binding exists.
-- WHILE the work-items store is unavailable THE SYSTEM SHALL answer 503 and
-  adapters SHALL treat that as "unknown, do not deliver", never as "target".
+- Existing SurfaceRef is correlation metadata, never proof of session control or authorization. Legacy writers remain non-routable; existing sil_ semantics must not be widened. Separate correlation from routing enrollment logically, and use a related table if the existing tuple cannot safely express principal/device ownership and lifecycle. No new database or service.
+- Only an explicitly consenting authenticated principal plus a trusted, enrolled local adapter may activate a routable binding. The adapter proves control of the exact host/account/device/session/epoch through a supported local interface and a short-lived, single-use server challenge bound to these values and the WorkItem. A caller-supplied ID, OAuth token alone, URL, or model assertion cannot prove control. If no trustworthy proof exists, keep notification-only.
+- Use canonical principal IDs, tenant, host/account/device and normalized opaque session ID. Binding identity/owner is immutable; same-owner retry is idempotent. Other-principal conflicts fail closed without existence leakage. Legacy LinkSurface upsert cannot refresh or change routing ownership, consent, expiry or epoch. Transfer/rebind requires fresh proof and explicit consent; no implicit resurrection of revoked rows.
+- Only one explicitly preferred active destination per WorkItem and consenting principal; initial MVP selects one owner-designated recipient per WorkItem, no fan-out. Heartbeat updates liveness only, never preference. No implicit fallback on stale, absent or ambiguous target.
+- Bindings have monotonic revision, session epoch, explicit expires_at, revocation and bounded heartbeat freshness; rotate/clear invalidates old epoch immediately. Verify current tenant membership, work-item visibility, principal, adapter enrollment, consent and binding revision on each use. List returns raw IDs only to the binding owner or authorized human admin; others receive minimal redacted metadata, not correlatable hashes. No IDs in query strings or logs.
+- Routing revocation does not grant or silently restore sil_ delegation authority. Keep existing delegation behavior separate unless a separately reviewed migration proves a monotonic revocation fence on every reader, including rollback. If extending shared SurfaceRefBound, prohibit rollback to a reader ignoring revocation while revoked rows exist. Default to routing-only revocation with explicit separate delegation revocation.
+- Define retention, deletion/tombstone, expiry and renewal before any real pilot. Proposed TTL values are configuration candidates only; expire even without a sweeper. Missing/unreadable authority returns explicit unknown and refuses delivery.
 
-Event routing (specified here, implemented only under mctlhq/mctl-claude-remote#194 after its own GO):
+Event routing (future #194 and producer work in #1234, separate GO):
 
-- WHEN a WorkItem event is produced THE SYSTEM SHALL carry only references in
-  a `mctl.events/v1` envelope (`work_item_id`, `state_version`, `event_ref`),
-  never session ids, chat URLs, intent text or any other content.
-- WHEN an adapter receives an event whose `state_version` is lower than the
-  WorkItem's current `state_version` THE SYSTEM SHALL deliver at most an
-  informational, escaped notification and SHALL NOT trigger any create,
-  approve, execute, merge or deploy action.
-- WHEN the same event id is delivered more than once THE SYSTEM SHALL wake the
-  target session at most once (dedupe by envelope `id` per consumer group).
-- IF the event's originating mutation was made by the same surface and
-  external id as the selected target THEN THE SYSTEM SHALL suppress delivery
-  to that target to avoid self-loops.
-- THE SYSTEM SHALL NOT log full conversation URLs, tokens, prompts, assistant
-  replies or transcript content at any stage. Audit and events name the
-  surface only.
+- mctl-api owns transactional WorkItem mutation + reference-only outbox insertion (same transaction/database); stable source event identity, typed version, and relay/ACL/retention contracts. Validate the existing closed envelope, including string state_version; carry no session IDs, URLs or intent text. Mock producer first; real producer requires separate reviewed authorization and GitOps stream/ACL change.
+- Session router atomically persists one target and binding revision/epoch per (tenant, WorkItem, event_id) with a unique durable claim; selection cannot change on redelivery, heartbeat, preference change or worker restart. No consumer-group-only dedup. Never send on failed/unknown read, stale binding, mismatched event or revoked authority.
+- Model claimed -> dispatching -> acknowledged / refused / unknown. Revalidate at dispatch admission; bind a one-use permit to event, target, revision, epoch and expiry. Adapter checks actual local session and epoch immediately before handoff under a local serialized gate. Define revocation/dispatch linearization: revoke before admission refuses; after admission may be in flight, never claim retroactive cancellation. If host cannot enforce exact target/fence, do not deliver. Crash after external handoff or ambiguous response -> unknown, reconcile via supported receipt if available, no blind retry or reroute. Do not promise exactly-once external execution.
+- Current source event provenance lacks authenticated conversation identity. Resolve server-owned origin binding from verified adapter request or a trusted event reference, not from event text or client claims. Unknown origin suppresses automatic wake in MVP. Suppress self-origin, restrict eligible state-transition event types, dedupe and bound causal hops; no events on binding/heartbeat/ack or agent-generated wake chains. Stale versions are dropped (notification-only outside the automatic wake path); future/malformed/unknown versions refuse.
+- A wake is a fixed validated reference-only informational template, never approval, execution grant or instructions to take consequential actions. Retain all existing gates. Durable router receipt is distinct from Valkey XACK and a host/model ack; XACK only according to terminal/unknown reconciliation policy. No transcript collection, private content or external IDs in event/audit/log payloads.
 
 Browser (not authorized by this GO):
 
@@ -149,14 +114,11 @@ Browser (not authorized by this GO):
 - `WORKITEM_SURFACE_RETENTION_DAYS` is documented in
   `docs/work-context-contract.md` under "Configuration (planned)". No code
   reads it at mctl-api `6655fe2`, and the work-items role has no DELETE grant
-  on `work_item_surface_refs`. Should the routable-binding slice wait for the
-  retention sweeper, or carry its own expiry? The proposal assumes a per-row
-  freshness window for selection, with deletion following the planned sweeper.
+  on `work_item_surface_refs`. Routing must have explicit expiry independent of sweeping; retention/tombstone cleanup and deletion grants need a reviewed plan before a real pilot.
 - Which principal should run the resolve call: the end user's own session
   (OAuth through MCP) or a per-surface service principal relaying with
   `X-MCTL-Surface-Actor` (a new `surface:claude_code` / `surface:codex`)?
-  New surface principals are new permissions and need a separate GO. The
-  proposal assumes the user's own authenticated session for the first slice.
+  New surface principals are new permissions and need a separate GO. The first slice assumes user authentication plus independently enrolled adapter proof; service delegation and new permissions remain separate decisions.
 - Freshness window per host (proposed default: 24h for Claude Code, 7d for
   Codex threads). This needs an owner value.
 - Does Claude.ai (web/desktop) or ChatGPT web need any binding at all before a
