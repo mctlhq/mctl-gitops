@@ -19,7 +19,7 @@
 #                    Everything `ready` asserts outside /collab/ still holds.
 #                    Under /collab/ the contract of the application is, with no
 #                    cookie and no store read: a link page for a well-formed id
-#                    answers 200 and sets no cookie, a malformed id 400, the
+#                    answers 200 and sets no cookie of its own, a malformed id 400, the
 #                    callback without state 400, the POST-only start and
 #                    confirm routes 405 on GET, anything else 404. The three
 #                    states are mutually exclusive: a host in one state fails
@@ -136,7 +136,13 @@ check_page() {
   if [ "$CODE" = "000" ]; then bad "${label} (not observed: connection error or timeout)"; return; fi
   if [ "$CODE" != "$want" ]; then bad "${label} (got ${CODE})"; return; fi
   if ! grep -q -F -- "$sub" "$BODY"; then bad "${label} (body lacks: ${sub})"; return; fi
-  if grep -q -i '^set-cookie:' "$HDR"; then bad "${label} (a cookie was set)"; return; fi
+  # The edge may add its own sticky-session cookie (Traefik `mctl_api_affinity`,
+  # set on every response of the service, see the ingress annotations in the
+  # mctl-api template). That one is named and allowed; ANY other cookie, above
+  # all the page cookie `__Host-mctl_collab_page`, means the page set state.
+  local cookies
+  cookies="$(grep -i '^set-cookie:' "$HDR" | sed -E 's/^[Ss]et-[Cc]ookie:[[:space:]]*([^=;]+).*/\1/' | grep -v -x 'mctl_api_affinity' | tr '\n' ' ')"
+  if [ -n "${cookies// /}" ]; then bad "${label} (a cookie was set: ${cookies})"; return; fi
   if ! grep -i '^content-security-policy:' "$HDR" | grep -q -F "frame-ancestors 'none'"; then bad "${label} (CSP lacks frame-ancestors 'none')"; return; fi
   ok "$label"
 }

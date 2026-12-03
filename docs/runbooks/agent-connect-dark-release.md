@@ -247,7 +247,9 @@ Automated proof, in this order, after the rollout:
    three mutually exclusive states (`dark`, `ready`, `ready-ui`); the rehearsal
    proves that each one fails the other two. Under `/collab/`, with no cookie and
    no store read, the contract is: a link page for a well-formed id (`cinv_` or
-   `cgr_` plus 26 characters) answers 200, sets no cookie and forbids framing; a
+   `cgr_` plus 26 characters) answers 200, sets no cookie of its own and forbids framing (the edge's
+   sticky-session cookie `mctl_api_affinity` is the one allowed exception; the
+   page cookie `__Host-mctl_collab_page` must never appear on a link page); a
    malformed id answers 400; `/collab/callback` without state answers 400;
    `/collab/start` and `/collab/confirm` are POST-only and answer 405 to a GET;
    any other `/collab/` path answers 404; the main host still answers 404 for
