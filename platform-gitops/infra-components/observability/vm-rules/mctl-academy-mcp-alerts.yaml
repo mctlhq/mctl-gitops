@@ -21,8 +21,12 @@
 # mctl-agent like any other. Whether AcademyMcpAuthOnWithoutFence deserves a
 # page during the pilot is the owner's routing decision (monitoring.yaml).
 #
-# Not built here (follow-up): blackbox probes of /mcp/me and its metadata
-# document, and counters for the [mcp-me] refusal lines.
+# The probes (infra-components/observability/blackbox/vmprobes.yaml, jobs
+# academy-mcp, academy-mcp-me, academy-mcp-prm) go out through Cloudflare. While a
+# flag is off the personal probes record probe_success=0 (the paths answer 404), so
+# the probe alerts are gated on the flag gauges. The application writes no
+# per-refusal line for /mcp/me, so the only counters are the progress tool's
+# failure line and the rate limiter's refusals.
 apiVersion: operator.victoriametrics.com/v1beta1
 kind: VMRule
 metadata:
@@ -125,3 +129,67 @@ spec:
               An upper bound: any 5xx on a fenced path, or a redirect with
               error=server_error, counts (log msg=oauth_fence_outcome). A
               burst usually means a database problem or a consent race.
+
+        - alert: AcademyMcpUnavailable
+          expr: |
+            (probe_success{job="academy-mcp"} == 0)
+            and on()
+            (max(academy_runtime_mcp_on{namespace="labs", pod=~"labs-mctl-academy-.*"}) > 0)
+          for: 5m
+          labels:
+            severity: warning
+            service: mctl-academy
+          annotations:
+            summary: "mctl-academy: the public MCP endpoint fails its tools/list probe"
+            description: >-
+              POST https://academy.mctl.ai/mcp has not answered 200 with the
+              academy_catalog tool for five minutes while the pods report
+              ACADEMY_MCP on. The probe goes through Cloudflare, so an edge, ingress
+              or origin fault looks the same as an application fault here.
+
+        - alert: AcademyMcpMeChallengeBroken
+          expr: |
+            (min(probe_success{job=~"academy-mcp-me|academy-mcp-prm"}) == 0)
+            and on()
+            (max(academy_runtime_mcp_auth_on{namespace="labs", pod=~"labs-mctl-academy-.*"}) > 0)
+          for: 5m
+          labels:
+            severity: warning
+            service: mctl-academy
+          annotations:
+            summary: "mctl-academy: the personal MCP challenge or its metadata document is broken"
+            description: >-
+              With ACADEMY_MCP_AUTH on, an unauthenticated POST to /mcp/me must
+              answer 401 with a Bearer challenge naming resource_metadata, and the
+              protected-resource metadata document must answer 200. One of the two
+              probes has failed for five minutes. Clients cannot start the OAuth
+              flow. Turn the flag off first (docs/mcp-release-runbook.md).
+
+        - alert: AcademyMcpProgressUnavailable
+          expr: |
+            sum(increase(academy_mcp_progress_unavailable_total{namespace="labs", pod=~"labs-mctl-academy-.*"}[10m])) > 0
+          for: 0m
+          labels:
+            severity: warning
+            service: mctl-academy
+          annotations:
+            summary: "mctl-academy: academy_get_progress answered progress_unavailable"
+            description: >-
+              The personal progress tool could not read a learner's attempts in the
+              last ten minutes (log line "[mcp] academy_get_progress:
+              progress_unavailable"). Likely causes: a database fault, or the
+              attempts_user_question_latest_idx index missing (mctl-academy#674).
+
+        - alert: AcademyMcpRateLimited
+          expr: |
+            sum(increase(academy_mcp_rate_limited_total{namespace="labs", pod=~"labs-mctl-academy-.*"}[10m])) > 30
+          for: 0m
+          labels:
+            severity: warning
+            service: mctl-academy
+          annotations:
+            summary: "mctl-academy: more than 30 MCP requests were rate limited in 10 minutes"
+            description: >-
+              The per-IP or per-token limiter refused more than thirty requests on
+              /mcp or /mcp/me (log line "[rate-limit] rejected ... /mcp"). A burst
+              usually means one misbehaving client or a scan.
