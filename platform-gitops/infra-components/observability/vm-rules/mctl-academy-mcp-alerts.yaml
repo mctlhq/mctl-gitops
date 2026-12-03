@@ -193,3 +193,37 @@ spec:
               The per-IP or per-token limiter refused more than thirty requests on
               /mcp or /mcp/me (log line "[rate-limit] rejected ... /mcp"). A burst
               usually means one misbehaving client or a scan.
+
+        - alert: AcademyAttemptsIndexNotValid
+          expr: |
+            (max(academy_runtime_attempts_index_code{namespace="labs", pod=~"labs-mctl-academy-.*"} == 1) > 0)
+            and on()
+            (max(academy_runtime_mcp_auth_on{namespace="labs", pod=~"labs-mctl-academy-.*"}) > 0)
+          for: 2m
+          labels:
+            severity: warning
+            service: mctl-academy
+          annotations:
+            summary: "mctl-academy: attempts_user_question_latest_idx is missing, invalid or redefined"
+            description: >-
+              With ACADEMY_MCP_AUTH on, a pod reports that the index behind the
+              personal progress read is not valid (heartbeat field attempts_index).
+              academy_get_progress is refusing with progress_unavailable instead of
+              scanning the table once per question. Rebuild the index (see
+              docs/attempts-progress-read.md) and the guard clears at once.
+
+        - alert: AcademyAttemptsIndexUnknown
+          expr: |
+            (max(academy_runtime_attempts_index_code{namespace="labs", pod=~"labs-mctl-academy-.*"} == 2) > 0)
+            and on()
+            (max(academy_runtime_mcp_auth_on{namespace="labs", pod=~"labs-mctl-academy-.*"}) > 0)
+          for: 10m
+          labels:
+            severity: warning
+            service: mctl-academy
+          annotations:
+            summary: "mctl-academy: the attempts index state cannot be read"
+            description: >-
+              With ACADEMY_MCP_AUTH on, the heartbeat has reported attempts_index
+              unknown for ten minutes: the catalog read fails or times out. That is a
+              database problem, not proof that the index is gone.

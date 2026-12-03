@@ -440,3 +440,83 @@ tests:
   - eval_time: 8m
     alertname: AcademyMcpRateLimited
     exp_alerts: []
+- interval: 1m
+  name: index code 1 with auth on fires after two minutes
+  input_series:
+  - series: academy_runtime_attempts_index_code{namespace="labs",pod="labs-mctl-academy-base-service-a"}
+    values: 1x20
+  - series: academy_runtime_mcp_auth_on{namespace="labs",pod="labs-mctl-academy-base-service-a"}
+    values: 1x20
+  alert_rule_test:
+  - eval_time: 4m
+    alertname: AcademyAttemptsIndexNotValid
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        service: mctl-academy
+      exp_annotations:
+        summary: 'mctl-academy: attempts_user_question_latest_idx is missing, invalid or redefined'
+        description: With ACADEMY_MCP_AUTH on, a pod reports that the index behind the personal progress read is not valid (heartbeat field attempts_index). academy_get_progress is refusing with progress_unavailable instead of scanning the table once per question. Rebuild the index (see docs/attempts-progress-read.md) and the guard clears at once.
+  - eval_time: 1m
+    alertname: AcademyAttemptsIndexNotValid
+    exp_alerts: []
+- interval: 1m
+  name: index code 1 with auth off is silent
+  input_series:
+  - series: academy_runtime_attempts_index_code{namespace="labs",pod="labs-mctl-academy-base-service-a"}
+    values: 1x20
+  - series: academy_runtime_mcp_auth_on{namespace="labs",pod="labs-mctl-academy-base-service-a"}
+    values: '0x20'
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: AcademyAttemptsIndexNotValid
+    exp_alerts: []
+- interval: 1m
+  name: index code 0 (valid or off) is silent
+  input_series:
+  - series: academy_runtime_attempts_index_code{namespace="labs",pod="labs-mctl-academy-base-service-a"}
+    values: '0x20'
+  - series: academy_runtime_mcp_auth_on{namespace="labs",pod="labs-mctl-academy-base-service-a"}
+    values: 1x20
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: AcademyAttemptsIndexNotValid
+    exp_alerts: []
+  - eval_time: 15m
+    alertname: AcademyAttemptsIndexUnknown
+    exp_alerts: []
+- interval: 1m
+  name: a missing series (old image) is silent, never read as bad
+  input_series:
+  - series: academy_runtime_mcp_auth_on{namespace="labs",pod="labs-mctl-academy-base-service-a"}
+    values: 1x20
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: AcademyAttemptsIndexNotValid
+    exp_alerts: []
+  - eval_time: 15m
+    alertname: AcademyAttemptsIndexUnknown
+    exp_alerts: []
+- interval: 1m
+  name: unknown for ten minutes fires, unknown alone does not fire the invalid alert
+  input_series:
+  - series: academy_runtime_attempts_index_code{namespace="labs",pod="labs-mctl-academy-base-service-a"}
+    values: 2x30
+  - series: academy_runtime_mcp_auth_on{namespace="labs",pod="labs-mctl-academy-base-service-a"}
+    values: 1x30
+  alert_rule_test:
+  - eval_time: 12m
+    alertname: AcademyAttemptsIndexUnknown
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        service: mctl-academy
+      exp_annotations:
+        summary: 'mctl-academy: the attempts index state cannot be read'
+        description: 'With ACADEMY_MCP_AUTH on, the heartbeat has reported attempts_index unknown for ten minutes: the catalog read fails or times out. That is a database problem, not proof that the index is gone.'
+  - eval_time: 8m
+    alertname: AcademyAttemptsIndexUnknown
+    exp_alerts: []
+  - eval_time: 12m
+    alertname: AcademyAttemptsIndexNotValid
+    exp_alerts: []
