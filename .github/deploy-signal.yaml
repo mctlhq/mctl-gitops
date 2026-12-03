@@ -67,6 +67,11 @@ services:
   # the deployed tags; the tag is moved by hand.
   - path: platform-gitops/services/labs/argocd-mcp/values.yaml
     pinned_to: "0.9.1-portal.2"
+  # Upstream grafana/mcp-grafana publishes tags as vX.Y.Z on GitHub but X.Y.Z on
+  # Docker Hub, so the release comparison would never match; the tag is moved by
+  # hand, with the digest in the same values file.
+  - path: platform-gitops/services/labs/grafana-mcp/values.yaml
+    pinned_to: "2.5.0"
 
   # --- not watched ---
   # These repositories publish no GitHub releases, so there is no release tag
