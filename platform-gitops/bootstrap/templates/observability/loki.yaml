@@ -284,14 +284,34 @@ spec:
                                   academy_mcp_auth_on: mcp_auth_on
                                   academy_fence: fence
                                   academy_attempts_index: attempts_index
-                            # mctl-academy#696: the heartbeat carries a state word. The
-                            # gauge needs a number: 0 = valid or off, 1 = invalid, absent
-                            # or mismatch, 2 = unknown (the read failed). An image
-                            # without the field yields an empty value, which Promtail
-                            # skips, so the series simply does not exist (never 0).
-                            - template:
-                                source: academy_attempts_index_code
-                                template: '{{ if not .academy_attempts_index }}{{ else if or (eq .academy_attempts_index "valid") (eq .academy_attempts_index "off") }}0{{ else if eq .academy_attempts_index "unknown" }}2{{ else }}1{{ end }}'
+                            # mctl-academy#696: the heartbeat carries a state word and the
+                            # gauge needs a number: 0 = valid or off, 1 = invalid, absent or
+                            # mismatch, 2 = unknown (the read failed). NO Go-template braces
+                            # here: this file is rendered by the bootstrap chart and the
+                            # promtail chart passes the config through tpl, so an action
+                            # (a Go-template action) is evaluated by Helm and arrives empty
+                            # (the gauge never appeared after 0.1.115). Constant templates
+                            # inside match stages need no braces. An image without the
+                            # field matches none of them, so the series does not exist
+                            # (never 0).
+                            - match:
+                                selector: '{namespace="labs"} |~ "\"attempts_index\":\"(valid|off)\""'
+                                stages:
+                                  - template:
+                                      source: academy_attempts_index_code
+                                      template: "0"
+                            - match:
+                                selector: '{namespace="labs"} |~ "\"attempts_index\":\"(invalid|absent|mismatch)\""'
+                                stages:
+                                  - template:
+                                      source: academy_attempts_index_code
+                                      template: "1"
+                            - match:
+                                selector: '{namespace="labs"} |= "\"attempts_index\":\"unknown\""'
+                                stages:
+                                  - template:
+                                      source: academy_attempts_index_code
+                                      template: "2"
                             - metrics:
                                 academy_runtime_mcp_on:
                                   type: Gauge
