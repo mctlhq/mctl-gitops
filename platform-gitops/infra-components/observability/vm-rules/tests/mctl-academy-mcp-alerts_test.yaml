@@ -318,3 +318,125 @@ tests:
     exp_alerts:
     - exp_labels: *id010
       exp_annotations: *id011
+- interval: 1m
+  name: public probe failing with the flag on fires after five minutes
+  input_series:
+  - series: probe_success{job="academy-mcp",instance="https://academy.mctl.ai/x"}
+    values: '0x20'
+  - series: academy_runtime_mcp_on{namespace="labs",pod="labs-mctl-academy-base-service-a"}
+    values: 1x20
+  alert_rule_test:
+  - eval_time: 8m
+    alertname: AcademyMcpUnavailable
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        service: mctl-academy
+        job: academy-mcp
+        instance: https://academy.mctl.ai/x
+      exp_annotations:
+        summary: 'mctl-academy: the public MCP endpoint fails its tools/list probe'
+        description: POST https://academy.mctl.ai/mcp has not answered 200 with the academy_catalog tool for five minutes while the pods report ACADEMY_MCP on. The probe goes through Cloudflare, so an edge, ingress or origin fault looks the same as an application fault here.
+  - eval_time: 3m
+    alertname: AcademyMcpUnavailable
+    exp_alerts: []
+- interval: 1m
+  name: public probe failing with the flag off is silent
+  input_series:
+  - series: probe_success{job="academy-mcp",instance="https://academy.mctl.ai/x"}
+    values: '0x20'
+  - series: academy_runtime_mcp_on{namespace="labs",pod="labs-mctl-academy-base-service-a"}
+    values: '0x20'
+  alert_rule_test:
+  - eval_time: 12m
+    alertname: AcademyMcpUnavailable
+    exp_alerts: []
+- interval: 1m
+  name: personal probes failing with auth off (404 by design) are silent
+  input_series:
+  - series: probe_success{job="academy-mcp-me",instance="https://academy.mctl.ai/x"}
+    values: '0x20'
+  - series: probe_success{job="academy-mcp-prm",instance="https://academy.mctl.ai/x"}
+    values: '0x20'
+  - series: academy_runtime_mcp_auth_on{namespace="labs",pod="labs-mctl-academy-base-service-a"}
+    values: '0x20'
+  alert_rule_test:
+  - eval_time: 12m
+    alertname: AcademyMcpMeChallengeBroken
+    exp_alerts: []
+- interval: 1m
+  name: one personal probe failing with auth on fires
+  input_series:
+  - series: probe_success{job="academy-mcp-me",instance="https://academy.mctl.ai/x"}
+    values: '0x20'
+  - series: probe_success{job="academy-mcp-prm",instance="https://academy.mctl.ai/x"}
+    values: 1x20
+  - series: academy_runtime_mcp_auth_on{namespace="labs",pod="labs-mctl-academy-base-service-a"}
+    values: 1x20
+  alert_rule_test:
+  - eval_time: 8m
+    alertname: AcademyMcpMeChallengeBroken
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        service: mctl-academy
+      exp_annotations:
+        summary: 'mctl-academy: the personal MCP challenge or its metadata document is broken'
+        description: With ACADEMY_MCP_AUTH on, an unauthenticated POST to /mcp/me must answer 401 with a Bearer challenge naming resource_metadata, and the protected-resource metadata document must answer 200. One of the two probes has failed for five minutes. Clients cannot start the OAuth flow. Turn the flag off first (docs/mcp-release-runbook.md).
+- interval: 1m
+  name: both personal probes passing with auth on are silent
+  input_series:
+  - series: probe_success{job="academy-mcp-me",instance="https://academy.mctl.ai/x"}
+    values: 1x20
+  - series: probe_success{job="academy-mcp-prm",instance="https://academy.mctl.ai/x"}
+    values: 1x20
+  - series: academy_runtime_mcp_auth_on{namespace="labs",pod="labs-mctl-academy-base-service-a"}
+    values: 1x20
+  alert_rule_test:
+  - eval_time: 12m
+    alertname: AcademyMcpMeChallengeBroken
+    exp_alerts: []
+- interval: 1m
+  name: a progress_unavailable line fires the warning
+  input_series:
+  - series: academy_mcp_progress_unavailable_total{namespace="labs",pod="labs-mctl-academy-base-service-a"}
+    values: 0 0 0 0 0 1 1 1 1 1 1 1
+  alert_rule_test:
+  - eval_time: 8m
+    alertname: AcademyMcpProgressUnavailable
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        service: mctl-academy
+      exp_annotations:
+        summary: 'mctl-academy: academy_get_progress answered progress_unavailable'
+        description: 'The personal progress tool could not read a learner''s attempts in the last ten minutes (log line "[mcp] academy_get_progress: progress_unavailable"). Likely causes: a database fault, or the attempts_user_question_latest_idx index missing (mctl-academy#674).'
+  - eval_time: 3m
+    alertname: AcademyMcpProgressUnavailable
+    exp_alerts: []
+- interval: 1m
+  name: thirty-one rate limited requests fire, thirty do not
+  input_series:
+  - series: academy_mcp_rate_limited_total{namespace="labs",pod="labs-mctl-academy-base-service-a"}
+    values: 0 0 0 0 0 31 31 31 31 31 31 31
+  - series: academy_mcp_rate_limited_total{namespace="labs",pod="labs-mctl-academy-base-service-b"}
+    values: 0 0 0 0 0 30 30 30 30 30 30 30
+  alert_rule_test:
+  - eval_time: 8m
+    alertname: AcademyMcpRateLimited
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        service: mctl-academy
+      exp_annotations:
+        summary: 'mctl-academy: more than 30 MCP requests were rate limited in 10 minutes'
+        description: The per-IP or per-token limiter refused more than thirty requests on /mcp or /mcp/me (log line "[rate-limit] rejected ... /mcp"). A burst usually means one misbehaving client or a scan.
+- interval: 1m
+  name: thirty rate limited requests alone are silent
+  input_series:
+  - series: academy_mcp_rate_limited_total{namespace="labs",pod="labs-mctl-academy-base-service-b"}
+    values: 0 0 0 0 0 30 30 30 30 30 30 30
+  alert_rule_test:
+  - eval_time: 8m
+    alertname: AcademyMcpRateLimited
+    exp_alerts: []

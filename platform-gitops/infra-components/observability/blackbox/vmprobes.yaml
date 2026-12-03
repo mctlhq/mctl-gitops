@@ -264,3 +264,55 @@ spec:
     staticConfig:
       targets:
         - http://redloop-redloop-synthetic-staging-base-service.redloop.svc.cluster.local/healthz
+---
+# mctl-academy MCP probes (mctlhq/mctl-academy#634, #683). While a flag is off
+# the personal probes record probe_success=0 (the paths answer 404); the alerts
+# in vm-rules/mctl-academy-mcp-alerts.yaml are gated on the flag gauges, so
+# nothing fires. One request per minute per probe, far under the 60/min limits.
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMProbe
+metadata:
+  name: academy-mcp
+  namespace: monitoring
+spec:
+  jobName: academy-mcp
+  interval: 60s
+  module: http_mcp_tools_list
+  vmProberSpec:
+    url: blackbox-exporter.monitoring.svc.cluster.local:9115
+  targets:
+    staticConfig:
+      targets:
+        - https://academy.mctl.ai/mcp
+---
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMProbe
+metadata:
+  name: academy-mcp-me
+  namespace: monitoring
+spec:
+  jobName: academy-mcp-me
+  interval: 60s
+  module: http_bearer_challenge
+  vmProberSpec:
+    url: blackbox-exporter.monitoring.svc.cluster.local:9115
+  targets:
+    staticConfig:
+      targets:
+        - https://academy.mctl.ai/mcp/me
+---
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMProbe
+metadata:
+  name: academy-mcp-prm
+  namespace: monitoring
+spec:
+  jobName: academy-mcp-prm
+  interval: 60s
+  module: http_2xx
+  vmProberSpec:
+    url: blackbox-exporter.monitoring.svc.cluster.local:9115
+  targets:
+    staticConfig:
+      targets:
+        - https://academy.mctl.ai/.well-known/oauth-protected-resource/mcp/me

@@ -51,7 +51,7 @@
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: blackbox-exporter-modules-1
+  name: blackbox-exporter-modules-2
   namespace: monitoring
   labels:
     app: blackbox-exporter
@@ -79,6 +79,44 @@ data:
           method: GET
           valid_http_versions: [ "HTTP/1.1", "HTTP/2.0" ]
           valid_status_codes: [ 301 ]
+          follow_redirects: false
+          preferred_ip_protocol: ip4
+          ip_protocol_fallback: false
+      # mctl-academy public MCP (mctlhq/mctl-academy#683): a stateless JSON-RPC
+      # tools/list. Success is a 200 whose body names the catalogue tool, so an
+      # SPA fallback page or a proxy error page with a 200 does not count.
+      http_mcp_tools_list:
+        prober: http
+        timeout: 10s
+        http:
+          method: POST
+          headers:
+            Content-Type: application/json
+            Accept: application/json, text/event-stream
+          body: '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+          valid_http_versions: [ "HTTP/1.1", "HTTP/2.0" ]
+          valid_status_codes: [ 200 ]
+          fail_if_body_not_matches_regexp: [ "academy_catalog" ]
+          follow_redirects: false
+          preferred_ip_protocol: ip4
+          ip_protocol_fallback: false
+      # mctl-academy personal MCP (/mcp/me) WITHOUT a token: the healthy answer
+      # is a 401 whose WWW-Authenticate challenge names the resource metadata.
+      # A 404 (flag off), a 200 or a 5xx all fail. No credential is involved.
+      http_bearer_challenge:
+        prober: http
+        timeout: 10s
+        http:
+          method: POST
+          headers:
+            Content-Type: application/json
+            Accept: application/json, text/event-stream
+          body: '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+          valid_http_versions: [ "HTTP/1.1", "HTTP/2.0" ]
+          valid_status_codes: [ 401 ]
+          fail_if_header_not_matches:
+            - header: WWW-Authenticate
+              regexp: '^Bearer .*resource_metadata='
           follow_redirects: false
           preferred_ip_protocol: ip4
           ip_protocol_fallback: false
@@ -147,7 +185,7 @@ spec:
         - name: config
           configMap:
             # Bump in lockstep with the ConfigMap name above.
-            name: blackbox-exporter-modules-1
+            name: blackbox-exporter-modules-2
 ---
 apiVersion: v1
 kind: Service

@@ -322,6 +322,28 @@ spec:
                             config:
                               match_all: false
                               action: inc
+                      # The progress tool's only failure line, and the rate limiter's
+                      # refusals on the two MCP paths (no identity in either).
+                      - regex:
+                          expression: '(?P<academy_progress_unavailable>\[mcp\] academy_get_progress: progress_unavailable)'
+                      - metrics:
+                          academy_mcp_progress_unavailable_total:
+                            type: Counter
+                            description: "mctl-academy academy_get_progress answered progress_unavailable"
+                            source: academy_progress_unavailable
+                            config:
+                              match_all: false
+                              action: inc
+                      - regex:
+                          expression: '(?P<academy_rate_limited>\[rate-limit\] rejected [A-Z]+ /mcp)'
+                      - metrics:
+                          academy_mcp_rate_limited_total:
+                            type: Counter
+                            description: "mctl-academy MCP requests refused by the rate limiter (/mcp and /mcp/me)"
+                            source: academy_rate_limited
+                            config:
+                              match_all: false
+                              action: inc
                 # The lifecycle observe soak (ADR-010 §12, mctlhq/.github#57).
                 #
                 # A SECOND match block, not extra stages in the one above,
