@@ -1,5 +1,15 @@
 # Tasks: issue-432-spike-chatgpt-revalidate-push-delivery-i
 
+## Priority amendment — mandatory execution order (2026-12-03)
+
+The existing numbered tasks 1–13 and tests T1–T11 are conditional **Track B** (native MCP Events) work; native legs A/B in those tasks mean B-Chat/B-Work. The initial fresh digest-bound approval authorizes only the Track A research/docs PR below, not implementation of the debug server. Do not start native tasks 2–9 before the separate owner decision after review of Track A, and retain the original Gate 1 for deployment.
+
+- [ ] A-R1. Pin current official OpenAI Tasks/Automations and MCP Events sources (URL/date/hash where available). Map scheduled vs external event-triggered tasks, creation/execution/destination surfaces, same-thread versus arbitrary-chat binding, UI notification, supported APIs/event sources, slot/permission/polling constraints and evidence gaps.
+- [ ] A-R2. Add the operator-reported Android observation of 2026-12-03 00:52 CET to the existing report path; no private screenshots/transcript, no inference of execution mode or verified conversation ID. Prepare distinct A0 scheduled control and A1 supported external-trigger synthetic runbooks, including nonce, redacted identifiers, timestamps, before/after conversation identity, execution surface, visible assistant turn, slot/polling cost and cleanup. A1 is conditional on supported capabilities; no private APIs, browser automation or workaround.
+- [ ] A-R3. Publish docs-only PR with dated matrix, separate verdicts for scheduled delivery, external same-chat delivery, arbitrary-chat binding and native push; preserve #300 and assess implications for #457/remote#194. Do not mark any unrun test PASS. Independent review and explicit owner decision on next slice; no new debug endpoint, server code, CI change, registration, task or live event in this PR.
+- [ ] A0/A1 operator tests (optional, **separate owner opt-in** before any task slot or event): use new synthetic test tasks only, do not modify existing automations; check same conversation and visible turn, classify notification/new-chat/Work separately; A1 requires external event without timer/polling or user gesture. Clean up test task/subscription and record evidence. If blocked, report exact stage instead of substituting another surface.
+- [ ] Gate A→B: obtain explicit separate reviewed owner decision on native debug-server code after Track A review (including a documented reason if live A tests are deferred or blocked). Proceed with original Track B tasks only after this decision. Gate 1 remains separately required for live enablement. No production integrations or watcher retirement.
+
 Gate 0: this proposal is approved by a fresh, digest-bound human decision on the DevLoop decide page, after an independent review. Tasks 1-9 are implementer work. They are code and docs only, with no deployment.
 
 - [ ] 1. Pin sources. Fetch https://developers.openai.com/plugins/build/mcp-events and `modelcontextprotocol/ext-events` `specification/beta/events/events.mdx` at a commit SHA. Write `docs/spikes/chatgpt-mcp-events-live/SOURCES.md` with:
