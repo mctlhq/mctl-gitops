@@ -294,18 +294,21 @@ spec:
                             # inside match stages need no braces. An image without the
                             # field matches none of them, so the series does not exist
                             # (never 0).
+                            # Default first: any non-empty state word, including one this
+                            # file does not know, is 1 (not valid). The stages below only
+                            # override it for the known words.
+                            - match:
+                                selector: '{namespace="labs"} |~ "\"attempts_index\":\"[^\"]+\""'
+                                stages:
+                                  - template:
+                                      source: academy_attempts_index_code
+                                      template: "1"
                             - match:
                                 selector: '{namespace="labs"} |~ "\"attempts_index\":\"(valid|off)\""'
                                 stages:
                                   - template:
                                       source: academy_attempts_index_code
                                       template: "0"
-                            - match:
-                                selector: '{namespace="labs"} |~ "\"attempts_index\":\"(invalid|absent|mismatch)\""'
-                                stages:
-                                  - template:
-                                      source: academy_attempts_index_code
-                                      template: "1"
                             - match:
                                 selector: '{namespace="labs"} |= "\"attempts_index\":\"unknown\""'
                                 stages:
