@@ -1,5 +1,5 @@
 status: implemented
-updated_at: '2026-12-03T00:52:51Z'
+updated_at: '2026-12-03T02:02:20Z'
 updated_by: mctl-agents[bot]
 execution:
   context_id: ex-17d9978c1cce2f7b
@@ -27,6 +27,6 @@ approval:
 pr: https://github.com/mctlhq/mctl-telegram/pull/1628
 github:
   state: open
-  head_sha: 3a3aace8db708b187926e10aaf94833b0e1f1abd
-  observed_at: '2026-12-03T00:31:53Z'
+  head_sha: 995dcada9ba2c6659ea72d35afe02ad694541442
+  observed_at: '2026-12-03T02:02:20Z'
 merge_owner: pr-steward
