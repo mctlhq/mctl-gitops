@@ -993,6 +993,12 @@ spec:
       name: mctl-api-orchestrator-devloop-ids
       jsonPointers:
         - /data
+    # Written by the zitadel-iac Job (mctl-api-collab.tf): the Agent Connect
+    # decide-page client (infra-components/mctl-platform/mctl-api/collab-ui.yaml).
+    - kind: Secret
+      name: mctl-api-collab-ui
+      jsonPointers:
+        - /data
     # Written by the zitadel-iac Job (c2-machine-users.tf): the ids of the C2
     # machine users (infra-components/mctl-platform/mctl-api/c2-machine-users.yaml).
     - kind: ConfigMap
