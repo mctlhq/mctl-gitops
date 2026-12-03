@@ -213,14 +213,18 @@ if run_app "$RUN-ready" true "$VALID" && wait_up "$RUN-ready"; then
   READY_PORT="$PORT"
   smoke ready "smoke --expect ready"
   assert_tables "$COLLAB_DB" 5 "ready"; assert_tables "$AUDIT_DB" 0 "ready"
-  # Hold the pool open with a burst of reads, then count the role's backends.
-  for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
-    curl -s -o /dev/null --max-time 5 -H 'Host: connect.mctl.ai' "http://127.0.0.1:${PORT}/api/v1/collab/identity" &
-  done
-  wait
+  # Idle-pool bound only: these requests carry no bearer and never reach the database.
   CONN="$(docker exec "$PG" psql -U postgres -Atc "select count(*) from pg_stat_activity where usename='collab_user'" 2>/dev/null)"
-  if [ -n "$CONN" ] && [ "$CONN" -le 4 ]; then ok "collab_user holds ${CONN} connection(s), within pool_max_conns=4"; else bad "collab_user holds '${CONN:-?}' connections, expected at most 4"; fi
+  if [ -n "$CONN" ] && [ "$CONN" -le 4 ]; then ok "collab_user holds ${CONN} connection(s), within pool_max_conns=4 (idle pool)"; else bad "collab_user holds '${CONN:-?}' connections, expected at most 4"; fi
 else bad "ready instance did not start"; READY_PORT=""; fi
+
+step "7. the detector must also go red (against the ready instance, before anything drops its tables)"
+if [ -n "${READY_PORT:-}" ] && docker inspect -f '{{.State.Running}}' "$RUN-ready" 2>/dev/null | grep -q true; then
+  if "$ROOT/scripts/smoke-agent-connect.sh" --expect dark --base "http://127.0.0.1:${READY_PORT}" >/dev/null 2>&1; then
+    bad "smoke --expect dark PASSED against a ready instance: it cannot detect a ready host"
+  else ok "smoke --expect dark fails against the ready instance"; fi
+else bad "no ready instance left to test the detector against"; fi
+docker rm -f "$RUN-ready" >/dev/null 2>&1
 
 step "3. INVALID DSN (password containing a slash, unencoded)"
 reset_audit
@@ -258,12 +262,6 @@ else bad "missing-secret instance did not start (a refused boot is also acceptab
 assert_tables "$AUDIT_DB" 0 "missing secret"; assert_tables "$COLLAB_DB" 0 "missing secret"
 docker rm -f "$RUN-nosecret" >/dev/null 2>&1
 
-step "7. the detector must also go red"
-if [ -n "${READY_PORT:-}" ] && docker inspect -f '{{.State.Running}}' "$RUN-ready" 2>/dev/null | grep -q true; then
-  if "$ROOT/scripts/smoke-agent-connect.sh" --expect dark --base "http://127.0.0.1:${READY_PORT}" >/dev/null 2>&1; then
-    bad "smoke --expect dark PASSED against a ready instance: it cannot detect a ready host"
-  else ok "smoke --expect dark fails against the ready instance"; fi
-else bad "no ready instance left to test the detector against"; fi
 
 echo
 if [ "$FAILS" -eq 0 ]; then

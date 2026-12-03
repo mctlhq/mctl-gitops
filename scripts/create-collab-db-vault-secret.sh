@@ -39,9 +39,15 @@ vault token lookup >/dev/null 2>&1 || {
   exit 1
 }
 
-# Refuse to continue when the entry exists, or when that cannot be told.
-if vault kv metadata get -mount="$MOUNT" "$KVPATH" >/dev/null 2>&1; then
+# Refuse to continue when the entry exists, or when that cannot be told. Only
+# Vault's own "no value found" answer means absent; any other failure (403,
+# network error, wrong mount) stops here instead of falling through to the write.
+if EXISTING="$(vault kv metadata get -mount="$MOUNT" "$KVPATH" 2>&1)"; then
   echo "REFUSED: ${MOUNT}/${KVPATH} already exists. Nothing was changed." >&2
+  exit 1
+elif ! printf '%s' "$EXISTING" | grep -q "No value found"; then
+  echo "REFUSED: could not tell whether ${MOUNT}/${KVPATH} exists. Nothing was changed. Vault said:" >&2
+  printf '%s\n' "$EXISTING" | sed 's/^/  /' >&2
   exit 1
 fi
 

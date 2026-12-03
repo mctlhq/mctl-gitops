@@ -47,12 +47,12 @@ holds (an unreadable count is a failure, never a zero):
 | # | Scenario | Expected |
 |---|---|---|
 | 1 | dark, valid DSN | `smoke --expect dark`; no `collab_*` table in either database |
-| 2 | ready, valid DSN (`pool_max_conns=4`) | `smoke --expect ready`; five tables in the collab database, none in audit; the role holds at most 4 connections |
+| 2 | ready, valid DSN (`pool_max_conns=4`) | `smoke --expect ready`; five tables in the collab database, none in audit; the role holds at most 4 connections (idle pool only: unauthenticated requests do not touch the database, so the load case is not exercised) |
 | 3 | `COLLAB_DB_URL` unparsable (password with a `/`) | boot refused; none in audit |
 | 4 | `COLLAB_DB_URL` unset, `COLLAB_ENABLED=true` | boot refused; none in audit |
 | 5 | `COLLAB_DB_URL` naming the audit database | boot refused; none in audit |
 | 6 | unexpanded `$(COLLAB_DB_USER)` / `$(COLLAB_DB_PASSWORD)` (the Secret has not synced) | `/readyz` 503, Connect host 503, no table anywhere |
-| 7 | detector | `smoke --expect dark` fails against the ready instance |
+| 7 | detector (run right after 2, against the ready instance) | `smoke --expect dark` fails |
 
 **The image must contain the mctl-api#1252 fix** (PR mctl-api#1253). Run on
 2026-12-03:
@@ -131,10 +131,10 @@ the *shape* of the password are shown. It is create-only (`-cas=0`): it refuses
 to run when the entry exists, so it cannot overwrite a password the database role
 already uses.
 
-Without the script, the same thing in one command (the output is metadata only):
+Without the script, the same thing in one command (the output is metadata only). The `printf '%s'` matters: `openssl` ends its output with a newline, `password=-` stores stdin exactly as given, and a stored newline would make `COLLAB_DB_URL` unparsable:
 
 ```
-openssl rand -hex 24 | VAULT_ADDR=https://secrets.mctl.ai vault kv put -mount=secret -cas=0 platform/mctl-api/collab-database username=mctl_collab password=- >/dev/null && echo created
+printf '%s' "$(openssl rand -hex 24)" | VAULT_ADDR=https://secrets.mctl.ai vault kv put -mount=secret -cas=0 platform/mctl-api/collab-database username=mctl_collab password=- >/dev/null && echo created
 ```
 
 **The password must be hex or alphanumeric:** `COLLAB_DB_URL` embeds it without
@@ -198,7 +198,8 @@ Proof, in order:
    the flag to `"false"`.
 2. `\dt` on `mctl_collab` lists exactly five `collab_*` tables; `\dt` on
    the audit database lists none; `pg_stat_activity` shows the `mctl_collab`
-   role at no more than 4 connections per pod.
+   role at no more than 4 connections per pod (the rehearsal only checks the idle
+   pool; the load case is observed here, for the first time).
 3. `scripts/smoke-agent-connect.sh --expect ready --base <port-forward>`: 11/11.
 4. Main surface unchanged: the main MCP tool list (compare with a capture taken
    before the flip; mctl-api has no golden file for it), and the main
