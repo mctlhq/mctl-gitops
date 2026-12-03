@@ -1,0 +1,33 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: grafana-mcp
+  namespace: labs
+  description: "Read-only Grafana MCP server (grafana/mcp-grafana) for grafana.mctl.ai"
+  annotations:
+    backstage.io/kubernetes-label-selector: app.kubernetes.io/instance=labs-grafana-mcp
+    backstage.io/kubernetes-id: grafana-mcp
+    backstage.io/kubernetes-namespace: labs
+    argocd/app-name: labs-grafana-mcp
+    github.com/source-repo: grafana/mcp-grafana
+    # Deploys are deliberate: a third-party image, so a new tag is a decision about
+    # what code runs next to Grafana, not an automatic bump.
+    mctl.me/auto-deploy: "false"
+  links:
+    - url: https://ops.mctl.ai/applications/argocd/labs-grafana-mcp
+      title: ArgoCD
+      icon: dashboard
+    - url: https://github.com/grafana/mcp-grafana
+      title: Source Repository
+      icon: github
+    - url: https://grafana.mctl.ai
+      title: Grafana
+      icon: web
+  labels:
+    team: labs
+    env: apps
+spec:
+  type: service
+  lifecycle: production
+  owner: group:default/labs
+  system: system:default/team-labs
