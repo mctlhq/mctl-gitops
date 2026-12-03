@@ -1,5 +1,13 @@
 # Design: issue-432-spike-chatgpt-revalidate-push-delivery-i
 
+## Priority amendment — Track A before Track B (2026-12-03)
+
+The existing design describes conditional **Track B**, not the first implementation commitment. The original native leg A is B-Chat and leg B is B-Work; all original native protocol/SSRF/auth/verdict invariants remain. Before creating debug-server code, research the supported Automations delivery path and submit a docs-only report PR. A separately recorded owner decision after review of this report is required before proceeding with native debug-server code; the original live enablement gate remains separate.
+
+Track A uses no new service. Map the official OpenAI Tasks/Automations and MCP Events source snapshots to the account capabilities and distinguish schedule/event admission, task execution surface, result destination, conversation binding and UI notification. The 2026-12-03 00:52 CET Android observation is operator evidence of a task result in the ongoing conversation, not proof of arbitrary binding or external push. Use a matrix with separate rows for A0 (scheduled positive control), A1 (supported external trigger) and B-Chat/B-Work (native protocol). A0 and A1 each require a distinct nonce, timestamp, redacted task/event IDs, privately checked before/after conversation identity, execution surface if observable, visible assistant turn, trigger type and slots/polling cost. A1 additionally requires no timer/polling or user action at delivery. Record notification-only, new task chat, Work target, unsupported route and unknown separately. If the official route is unavailable, do not emulate it via private APIs or Playwright.
+
+The first PR prepares the evidence matrix, source pins and synthetic runbook only. No new automation, slot consumption, modification of existing tasks, live event, production data, code or deployment without its separate owner gate. A0/A1 live tests have their own explicit owner opt-in and cleanup of only the new synthetic test task. Track A verdicts are independent from the native classifier. If A1 is supported, compare a reference-only WorkItem/DevLoop/GitHub/CI event route with #457, without integrating or retiring watchers. Preserve #300. If A1 is blocked or inconclusive, the original native debug-server design remains available after the separate decision.
+
 This is a live compatibility spike. Its code is an isolated, ephemeral debug server. The artifacts and the live run are gated by two separate human decisions:
 
 1. A fresh, digest-bound approval of this proposal on the DevLoop decide page. This lets the implementer write code, tests and docs. It deploys nothing.
