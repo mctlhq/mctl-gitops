@@ -71,6 +71,27 @@ spec:
               - /release
             hosts:
               - host: api.mctl.ai
+              # Agent Connect (mctlhq/.github#453): the fixed Connect host. A
+              # host with its own paths routes exactly those and not the
+              # global list, so the main surface (/oauth, /devloop, /api,
+              # /identity, /docs, ...) is never reachable on this name: a
+              # second layer, because mctl-api itself already answers 404 for
+              # everything but these paths on the Connect host and 503
+              # connect_unavailable for all of them while COLLAB_ENABLED is
+              # not "true". Prefix matching is by path element, so /collab
+              # covers /collab/... and /api/v1/collab covers the REST routes.
+              # Routed LAST, only after the image, the store and the settings
+              # are verified on the pods (a host routed before the image has
+              # the Connect wrapper would reach the main router of an older
+              # image). Rollback: delete this entry (plain
+              # Traefik 404 returns); set the COLLAB_* switches back first if
+              # they were on, and remove this entry BEFORE reverting the image.
+              - host: connect.mctl.ai
+                paths:
+                  - /mcp
+                  - /.well-known/oauth-protected-resource
+                  - /api/v1/collab
+                  - /collab
 
           env:
             GITOPS_REPO_URL: https://github.com/mctlhq/mctl-gitops.git
