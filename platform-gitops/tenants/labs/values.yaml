@@ -97,7 +97,7 @@ tenant:
     # #3177, replicaCount 0) could not create its Service and its Argo app sat
     # OutOfSync with "exceeded quota: labs-quota, services=25". One more
     # service for it; pods (23/30) and the limits had headroom.
-    services: "26"
+    services: "50"
   limitRange:
     enabled: true
     default:
