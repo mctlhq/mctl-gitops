@@ -171,6 +171,11 @@ spec:
       # Job only; the runtime role holds DML grants, applied by the migrator.
       - host mctl-glovo glovo_c2_runtime all scram-sha-256
       - host mctl-glovo glovo_c2_migrator all scram-sha-256
+      # Agent Connect collaboration store (mctlhq/.github#453): its own
+      # database, one login role. The rule is scoped to this one database;
+      # without it a connection falls through to the reject-all below and the
+      # store never initialises.
+      - host mctl_collab mctl_collab all scram-sha-256
       - host all all 0.0.0.0/0 reject
 
   managed:
@@ -294,6 +299,30 @@ spec:
         ensure: present
         passwordSecret:
           name: glovo-c2-migrator-db-creds
+      # Agent Connect collaboration store (mctl-api internal/collab,
+      # mctlhq/.github#453). One role that OWNS its own database `mctl_collab`
+      # (databases.yaml): the store creates its five collab_* tables at
+      # startup with CREATE TABLE IF NOT EXISTS, so it needs DDL there, and
+      # nowhere else (no superuser, no createdb, no createrole, and a pg_hba
+      # rule for this one database only). The password comes from Vault
+      # platform/mctl-api/collab-database through the ExternalSecret in
+      # secrets.yaml; the owner creates that entry BEFORE this lands.
+      # connectionLimit: mctl-api opens one shared pool per database URL,
+      # 8 connections by default (DB_POOL_MAX_CONNS), and a rolling update
+      # runs three pods at once: 3 x 8 = 24, plus headroom for the schema
+      # step. Rollback: remove this role, the pg_hba rule and the Database.
+      - name: mctl_collab
+        login: true
+        inherit: false
+        superuser: false
+        createdb: false
+        createrole: false
+        replication: false
+        bypassrls: false
+        connectionLimit: 32
+        ensure: present
+        passwordSecret:
+          name: mctl-collab-db-creds
       # Team app roles
       - name: admins-mctl-support
         login: true
