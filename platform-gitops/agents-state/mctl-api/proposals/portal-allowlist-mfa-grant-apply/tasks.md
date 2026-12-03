@@ -39,7 +39,11 @@ workflow or merges a pull request.
     read-only tool.
   - Refuse an empty diff, an unregistered name, a change to `portal`,
     `server`, or `default_disabled`, and a reason that fails the existing
-    floor.
+    floor. `name`, `enabled`, and `reason` are required on every item. A
+    duplicate `name` is refused.
+  - `changes` and `approval_id` are mutually exclusive. Both, or neither, is
+    refused before a pull request is opened. `approval_id` alone reads that
+    grant and does not create another.
   - Open one pull request against `mctl-api` `main` touching only
     `docs/portal-allowlist.json`. The same change against the same base
     returns that pull request only while it is open and its grant is pending
@@ -52,11 +56,18 @@ workflow or merges a pull request.
   `POST /api/v1/release/grants`.
   - Absent `grant_type` keeps the `repository` + `version` release path,
     including `DisallowUnknownFields` for that shape.
-  - The new type accepts `repository` and `pull_request_number` only. The
-    server reads that open pull request (base `main`, only
+  - The new type accepts `pull_request_number` and `repository` only when
+    `repository` is `mctlhq/mctl-api`. Any other repository is
+    `release_grant_invalid_input` and is not fetched.
+  - The server reads that open pull request (base `main`, only
     `docs/portal-allowlist.json` changed), hashes the head blob, and renders
     the diff from the head and base blobs. It stores those bytes, that hash,
     and that diff. A body `diff`, `sha256`, or file content is refused.
+  - Before storing the grant it applies the tool's rules to that rendered
+    diff: read-only enable only, no disable of a `mutatingOnPortal` name, no
+    change to `portal`, `server`, or `default_disabled`, registered names
+    only, the reason floor, and no duplicate name. A hand-opened pull request
+    that fails any of these gets no grant.
   - Root is pinned to `infrastructure/cloudflare/portal` and `allow_destroy`
     to false. They are not body fields. The artifact resolver is not called.
   - Response includes `decide_url`. A bearer token cannot decide the grant.
@@ -64,8 +75,10 @@ workflow or merges a pull request.
     `enabled`, and old and new reason, from the stored server-rendered diff.
 
   DoD: a release-grant test for `{repository, version}` still passes. A body
-  that pairs a diff with a sha256 is refused. A page test shows two named
-  flips taken from the stored bytes, not from the request body.
+  that pairs a diff with a sha256 is refused. A pull request in another
+  repository, and a pull request that enables a mutating tool, are refused
+  with no grant. A page test shows two named flips taken from the stored
+  bytes, not from the request body.
 - [ ] 6. (depends on 5) Dispatch `cloudflare-apply.yml` after the gate holds.
   - Gate: mctl-gitops `main`'s `allowlists/api.json` is byte-identical to the
     stored bytes, `sources.json` for `api` names a commit whose
@@ -126,9 +139,14 @@ workflow or merges a pull request.
 - [ ] T5. The opened pull request changes only the named read-only tool.
   Every other entry, including the previously disabled ones, is unchanged.
 - [ ] T6. `POST /api/v1/release/grants` without `grant_type` still resolves a
-  release artifact. `grant_type: cloudflare-apply` reads the pull request,
-  refuses a body diff or sha256, and pins the portal root with
-  `allow_destroy` false.
+  release artifact. `grant_type: cloudflare-apply` reads only an
+  `mctlhq/mctl-api` pull request, refuses another repository, refuses a body
+  diff or sha256, refuses a rendered diff that enables a mutating tool or
+  breaks the reason floor, and pins the portal root with `allow_destroy`
+  false.
+- [ ] T6b. A call with both `changes` and `approval_id`, a call with neither,
+  a change missing `reason`, and a `changes` list with a duplicate `name` are
+  refused before a pull request is opened.
 - [ ] T7. The decide page lists each flipped tool's name and both `enabled`
   values from the stored bytes. A request that would have shown a different
   diff than those bytes cannot create a grant.

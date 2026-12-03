@@ -75,11 +75,15 @@ Add `mctl_propose_allowlist_change` next to `mctl_propose_release_window`
 (`internal/mcp/release_window.go`). Admin-only, mutating, not idempotent, not
 destructive. Arguments:
 
-- `changes`: a list of `{name, enabled, reason}`. `enabled` is required on
-  every item so a missing key cannot mean false.
-- `approval_id`: optional. Set alone, it reads that grant and, when the gate
-  below holds and nothing has been dispatched, runs the dispatch. It does not
-  create a second grant.
+- `changes`: a list of `{name, enabled, reason}`. All three fields are
+  required on every item. A missing `reason` does not mean "keep the current
+  one". A repeated `name` is refused, so a later item cannot overwrite an
+  earlier one.
+- `approval_id`: set alone, it reads that grant and, when the gate below holds
+  and nothing has been dispatched, runs the dispatch. It does not create a
+  second grant.
+- The call carries `changes` or `approval_id`, never both and never neither.
+  Anything else is refused before a pull request or a dispatch.
 
 The handler checks the caller, builds the next `docs/portal-allowlist.json`
 from `main`, and refuses unless every change is a read-only enable or a
@@ -104,21 +108,29 @@ Extend `POST /api/v1/release/grants` with a grant type. Decode twice:
   resolver, today's audit. `DisallowUnknownFields` still applies to that
   shape.
 - `grant_type: "cloudflare-apply"`: do not call the artifact resolver. The
-  body is `repository` and `pull_request_number` only. `DisallowUnknownFields`
-  applies. A `diff`, a `sha256`, file bytes, a `root`, or `allow_destroy` in
-  the body is `release_grant_invalid_input`. Unknown `grant_type` values are
-  refused. Root and `allow_destroy` are not inputs: the server pins them to
-  `infrastructure/cloudflare/portal` and false.
+  body is `pull_request_number` and, if present, `repository`. `repository`
+  must be exactly `mctlhq/mctl-api`; any other value is
+  `release_grant_invalid_input` and the server does not fetch that pull
+  request. `DisallowUnknownFields` applies. A `diff`, a `sha256`, file bytes,
+  a `root`, or `allow_destroy` in the body is `release_grant_invalid_input`.
+  Unknown `grant_type` values are refused. Root and `allow_destroy` are not
+  inputs: the server pins them to `infrastructure/cloudflare/portal` and false.
 
-The server then reads the pull request. It must be open, base `main`, and the
-only changed file `docs/portal-allowlist.json`. It reads the head blob and the
-base blob, computes the sha256 of the head blob, and renders the tool diff
-from those two blobs. It runs the same read-only checks on that rendered diff
-and refuses if they fail. The grant stores the head bytes, the sha256 of those
-bytes, and the diff rendered from them. The MCP tool, which just pushed the
-commit, still goes through this read. It does not hand the grant a hash it
-computed locally and a diff it computed separately. An admin calling the route
-directly cannot show the page one change and bind the gate to another file.
+The server then reads the pull request in `mctlhq/mctl-api` only. It must be
+open, base `main`, and the only changed file `docs/portal-allowlist.json`. It
+reads the head blob and the base blob, computes the sha256 of the head blob,
+and renders the tool diff from those two blobs. It then applies the same
+rules the tool applies, and refuses the grant if any fail: enable only a
+tool recorded read-only, refuse disabling a `mutatingOnPortal` name, every
+changed name is registered, `portal` / `server` / `default_disabled` are
+unchanged, every new reason clears the 40-character floor, and no name is
+repeated. A hand-opened pull request that enables a mutating tool gets no
+grant. The grant stores the head bytes, the sha256 of those bytes, and the
+diff rendered from them. The MCP tool, which just pushed the commit, still
+goes through this read. It does not hand the grant a hash it computed locally
+and a diff it computed separately. An admin calling the route directly cannot
+show the page one change and bind the gate to another file, and cannot point
+the route at some other repository's pull request.
 
 The grant is stored on the same action-approval record the release grant uses,
 with its own action kind so a release-artifact row cannot be executed as an

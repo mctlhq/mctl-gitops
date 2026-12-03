@@ -68,8 +68,21 @@ runs list URL. GitHub's dispatch response has no run id.
   who is not a CI principal.
 - IF the caller is unauthenticated, not an admin, or a CI principal THEN THE
   SYSTEM SHALL refuse and SHALL open no pull request and create no grant.
+- WHEN the caller sends `changes` and does not send `approval_id` THE SYSTEM
+  SHALL treat the call as a new proposal.
+- WHEN the caller sends `approval_id` and does not send `changes` THE SYSTEM
+  SHALL read that grant and, when the ordering gate holds and nothing has
+  been dispatched, dispatch it. THE SYSTEM SHALL NOT create a second grant.
+- IF the caller sends both `changes` and `approval_id`, or sends neither,
+  THEN THE SYSTEM SHALL refuse.
 
 ### What the change may contain
+
+- WHEN the caller names a tool THE SYSTEM SHALL require `name`, `enabled`, and
+  `reason` on that item. A missing `reason` SHALL NOT mean "keep the current
+  reason".
+- IF `changes` names one tool twice THEN THE SYSTEM SHALL refuse. The first
+  item SHALL NOT be overwritten by a later one.
 
 - WHEN the caller enables a tool THE SYSTEM SHALL allow it only when
   `recordedHints` in `internal/mcp/annotations_test.go` records that tool as
@@ -113,13 +126,24 @@ runs list URL. GitHub's dispatch response has no run id.
 - WHEN `grant_type` is absent THE SYSTEM SHALL keep today's release-artifact
   behaviour: body `{"repository", "version"}`, artifact resolution, and no
   Cloudflare dispatch.
-- WHEN `grant_type` is `cloudflare-apply` THE SYSTEM SHALL accept only the
-  pull request coordinates (repository and number). THE SYSTEM SHALL read that
-  pull request from GitHub, require it open against `main` with
-  `docs/portal-allowlist.json` as its only change, and SHALL compute the file
-  sha256 and the tool diff from the head bytes and the base bytes it read.
-  THE SYSTEM SHALL store those bytes and that server-rendered diff. A body
-  field carrying a diff, a sha256, or file bytes SHALL be refused.
+- WHEN `grant_type` is `cloudflare-apply` THE SYSTEM SHALL accept only
+  `pull_request_number`, and `repository` only when it is exactly
+  `mctlhq/mctl-api`. Any other repository SHALL be refused with
+  `release_grant_invalid_input`. THE SYSTEM SHALL NOT read a pull request from
+  any other repository.
+- THE SYSTEM SHALL read that pull request from GitHub, require it open against
+  `main` with `docs/portal-allowlist.json` as its only change, and SHALL
+  compute the file sha256 and the tool diff from the head bytes and the base
+  bytes it read. THE SYSTEM SHALL store those bytes and that server-rendered
+  diff. A body field carrying a diff, a sha256, or file bytes SHALL be refused.
+- WHEN the grant route has rendered that diff THE SYSTEM SHALL apply the same
+  rules as the tool, and SHALL refuse the grant if any fail: an enable is
+  allowed only for a tool recorded read-only; a disable of a tool
+  `mutatingOnPortal` names is refused; every changed tool is registered;
+  `portal`, `server`, and `default_disabled` are unchanged; each new reason
+  clears the existing reason floor; no tool name appears twice. A pull
+  request opened by hand that enables a mutating tool SHALL NOT receive a
+  grant.
 - THE SYSTEM SHALL bind root to `infrastructure/cloudflare/portal` and
   `allow_destroy` to false. THE SYSTEM SHALL refuse any other root and SHALL
   refuse `allow_destroy: true`.
