@@ -2,15 +2,36 @@
 
 ## Priority amendment — mandatory execution order (2026-12-03)
 
-The existing numbered tasks 1–13 and tests T1–T11 are conditional **Track B** (native MCP Events) work; native legs A/B in those tasks mean B-Chat/B-Work. The initial fresh digest-bound approval authorizes only the Track A research/docs PR below, not implementation of the debug server. Do not start native tasks 2–9 before the separate owner decision after review of Track A, and retain the original Gate 1 for deployment.
+The existing numbered tasks 1–13 and tests T1–T11 are conditional **Track B** (native MCP Events) work; native legs A/B in those tasks mean B-Chat/B-Work. Gate A authorizes only Track A research/docs. All numbered native tasks 1–9 require Gate B, and tasks 10–13 also require Gate Live (original Gate 1).
 
 - [ ] A-R1. Pin current official OpenAI Tasks/Automations and MCP Events sources (URL/date/hash where available). Map scheduled vs external event-triggered tasks, creation/execution/destination surfaces, same-thread versus arbitrary-chat binding, UI notification, supported APIs/event sources, slot/permission/polling constraints and evidence gaps.
-- [ ] A-R2. Add the operator-reported Android observation of 2026-12-03 00:52 CET to the existing report path; no private screenshots/transcript, no inference of execution mode or verified conversation ID. Prepare distinct A0 scheduled control and A1 supported external-trigger synthetic runbooks, including nonce, redacted identifiers, timestamps, before/after conversation identity, execution surface, visible assistant turn, slot/polling cost and cleanup. A1 is conditional on supported capabilities; no private APIs, browser automation or workaround.
+- [ ] A-R2. Add the operator-reported Android observation of 2026-12-03 00:52 CET to the existing report path; no private screenshots/transcript, no inference of execution mode or verified conversation ID. Prepare distinct A0 scheduled control, A1 Monitoring, A2 GitHub and A3 custom MCP external-trigger synthetic runbooks, including nonce, redacted identifiers, timestamps, before/after conversation identity, execution surface, visible assistant turn, slot/polling cost and cleanup. A2/A3 are conditional on supported capabilities; no private APIs, browser automation or workaround.
 - [ ] A-R3. Publish docs-only PR with dated matrix, separate verdicts for scheduled delivery, external same-chat delivery, arbitrary-chat binding and native push; preserve #300 and assess implications for #457/remote#194. Do not mark any unrun test PASS. Independent review and explicit owner decision on next slice; no new debug endpoint, server code, CI change, registration, task or live event in this PR.
-- [ ] A0/A1 operator tests (optional, **separate owner opt-in** before any task slot or event): use new synthetic test tasks only, do not modify existing automations; check same conversation and visible turn, classify notification/new-chat/Work separately; A1 requires external event without timer/polling or user gesture. Clean up test task/subscription and record evidence. If blocked, report exact stage instead of substituting another surface.
-- [ ] Gate A→B: obtain explicit separate reviewed owner decision on native debug-server code after Track A review (including a documented reason if live A tests are deferred or blocked). Proceed with original Track B tasks only after this decision. Gate 1 remains separately required for live enablement. No production integrations or watcher retirement.
+- [ ] A0–A3 operator tests (optional, **separate owner opt-in** before any task slot or event): use new synthetic test tasks only, do not modify existing automations; check same conversation and visible turn, classify notification/new-chat/Work separately; A2/A3 require external event without timer/polling or user gesture. Clean up test task/subscription and record evidence. If blocked, report exact stage instead of substituting another surface.
+- [ ] Gate A→B: stop after Track A report; record outcome/deferral and obtain Gate B through a new digest-bound human grant as defined below. All original Track B tasks remain blocked until Gate B; Gate Live is separately required for deployment. No production integrations or watcher retirement.
 
-Gate 0: this proposal is approved by a fresh, digest-bound human decision on the DevLoop decide page, after an independent review. Tasks 1-9 are implementer work. They are code and docs only, with no deployment.
+### Authorization boundaries
+
+Gate A (initial fresh digest-bound approval on the DevLoop decide page) authorizes only the Track A research/docs deliverable. Stop after that deliverable and review; do not continue to native implementation automatically. Gate B requires a separately reviewed, Track-B-scoped proposal/digest and a fresh human grant decided on the DevLoop decide page through the normal lifecycle after Track A review. Record Track A result/deferral and the decision to proceed in the review record; no reuse of Gate A's grant, chat GO, issue comment, or .status.yaml edit as authorization. If the current DevLoop cannot park again for a separate grant, stop it at the Track A boundary and use a separately authorized successor work item/DevLoop through the standard process; do not bypass the gate. Gate Live (the original Gate 1) is a separate recorded owner enablement for deploying and running the native matrix, after Gate B code review. Track A live tests have separate explicit opt-in, not implied by Gate A or Gate B.
+
+### Track A test matrix and binding controls
+
+| ID | Trigger | Qualification |
+|---|---|---|
+| A0 | Scheduled timer / one-shot or daily | Positive control; timer is expected, not event push. |
+| A1 | Monitoring | Characterize actual trigger cadence/condition, slot cost and delivery. UI label alone is not proof of a webhook or absence of polling. |
+| A2 | Official GitHub event-triggered automation | Only an officially supported path; no timer/polling or user gesture at delivery. |
+| A3 | Official custom MCP event-triggered automation | Only if an officially supported automation path exists; no timer/polling or user gesture at delivery. Distinct from native protocol Track B. |
+| B-Work / B0 | Native MCP event → Work | Original positive control. |
+| B-Chat / B1 | Native MCP event → ordinary Chat | Original no-slot/no-polling native acceptance. |
+
+For each A row, record separate binding variants: C0 = the originating conversation where the test task is created, C1 = a different pre-existing ordinary Chat created before the test task and explicitly selected through a supported mechanism. For C1 record privately the distinct creation and target conversation IDs before task creation and the target ID after delivery; only a nonce-bearing new assistant turn in that target qualifies. A new task-owned chat, Work destination, notification alone, or delivery only to C0 does not prove C1. If a supported selector/binding is unavailable, record the last stage, source and BLOCKED / NOT_SUPPORTED (only with affirmative evidence) or INCONCLUSIVE; do not invent a binding or use private APIs. Record creation surface, execution surface (unknown if not observable), destination surface, trigger type, scheduler/slot use, timestamps and redacted correlation IDs separately. No existing task changes. Every live variant requires separate owner opt-in and cleanup; use one synthetic task at a time where feasible.
+
+The 2026-12-03 Grok Bot task UI shows “Monitoring”; its 00:52 CET result is A1 operator evidence only, not a verified timer A0, C1, external push, execution mode or formal PASS. A0 still requires a synthetic timer control. Report A0/A1/A2/A3 and C0/C1 separately; do not infer any other row from A1 or B-Work. For A2/A3 distinguish event admission and delivery to the task from delivery to the target chat; an accepted webhook or task execution alone is not PASS.
+
+## Conditional Track B tasks — Gate B required before tasks 1–9
+
+Tasks 1–9 are code and docs only, with no deployment.
 
 - [ ] 1. Pin sources. Fetch https://developers.openai.com/plugins/build/mcp-events and `modelcontextprotocol/ext-events` `specification/beta/events/events.mdx` at a commit SHA. Write `docs/spikes/chatgpt-mcp-events-live/SOURCES.md` with:
   - URLs, retrieval date and the sha256 of the fetched text;
@@ -57,9 +78,9 @@ Gate 0: this proposal is approved by a fresh, digest-bound human decision on the
 
   Every commit carries the `Agent:` trailer. DoD: the roadmap validation and workflow tests pass in CI.
 
-Gate 1: the owner records an explicit enablement decision on #432, giving the profile, the hosting path, `EXPIRES_AT` and the callback and redirect allowlists. Tasks 10-13 are performed manually by the operator and owner.
+Gate Live (original Gate 1): the owner records an explicit enablement decision on #432, giving the profile, the hosting path, `EXPIRES_AT` and the callback and redirect allowlists. Tasks 10-13 are performed manually by the operator and owner.
 
-- [ ] 10. Enable (depends on 9 and Gate 1).
+- [ ] 10. Enable (depends on 9 and Gate Live).
   - Check the labs `services` quota with `mctl_get_resource_usage`. If it is full, apply the recorded fallback.
   - Onboard `labs/mcp-events-debug` with secrets passed through `secret_env_vars`.
   - Verify the deployment with `refclient` against `https://labs-mcp-events-debug.mctl.ai`.
