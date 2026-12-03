@@ -101,14 +101,32 @@ extraContainers: []
 # run in a read-only database session (PGOPTIONS), so they cannot write whatever the
 # role may do. Only DATABASE_URL and PUBLIC_BASE_URL are injected: none of
 # BETTER_AUTH_SECRET or the GitHub client secret reaches these pods.
-# DO NOT write double braces anywhere in these objects except the renderIf and the
-# image line: Helm evaluates them (see the observability loki.yaml note).
+# DO NOT write double braces anywhere in these objects except the renderIf, the trigger
+# ConfigMap data and the image line: Helm evaluates them (see the observability loki.yaml note).
 oauthOps:
   list: "true"
   createDryRun: "false"
   create: "false"
   disable: "false"
+# Argo CD runs a PostSync hook only inside a sync, and a change that touches only
+# hook resources never makes the app OutOfSync, so flipping a flag alone starts
+# nothing (observed on gitops#3210: merged, app Synced, no Job). This plain
+# ConfigMap records the flag state, so a flip is a real diff, the auto-sync fires
+# and the hooks below run. Nothing mounts it: no pod restarts.
 extraObjects:
+  - apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: labs-mctl-academy-oauth-ops-trigger
+      labels:
+        app.kubernetes.io/name: mctl-academy
+        app.kubernetes.io/part-of: mctl-platform
+        mctl.me/component: oauth-ops
+    data:
+      list: '{{ .Values.oauthOps.list }}'
+      createDryRun: '{{ .Values.oauthOps.createDryRun }}'
+      create: '{{ .Values.oauthOps.create }}'
+      disable: '{{ .Values.oauthOps.disable }}'
   - renderIf: '{{ eq (.Values.oauthOps.list | toString) "true" }}'
     apiVersion: batch/v1
     kind: Job
