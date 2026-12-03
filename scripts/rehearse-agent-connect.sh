@@ -59,7 +59,6 @@ PGPASS="$(openssl rand -hex 12)"
 JWT="$(openssl rand -hex 24)"
 # A syntactically valid synthetic principal id (prn_ + 26 Crockford chars).
 ADMIN="prn_01ABCDEFGHJKMNPQRSTVWXYZ00"
-PASS=0
 
 cleanup() {
   docker rm -f "$APP_DARK" "$APP_READY" "$PG" >/dev/null 2>&1 || true
@@ -112,7 +111,7 @@ docker pull --platform linux/amd64 "${REPO}:${TAG}" >/dev/null || fail "could no
 step "disposable Postgres on a private network"
 docker network create "$NET" >/dev/null
 docker run -d --name "$PG" --network "$NET" -e "POSTGRES_PASSWORD=${PGPASS}" postgres:16-alpine >/dev/null
-for i in $(seq 1 40); do
+for _ in $(seq 1 40); do
   docker exec "$PG" pg_isready -U postgres >/dev/null 2>&1 && break
   sleep 1
 done

@@ -17,9 +17,11 @@ Observed in the repositories on 2026-12-03 (mctl-api `main`, mctl-gitops
   `connect.mctl.ai`), as are the OAuth audience `https://connect.mctl.ai/mcp`
   and the decide-page callback `https://connect.mctl.ai/collab/callback`. No
   environment variable moves them, so no other name can serve Connect.
-- **There is no separate preprod cluster.** `infrastructure/k3s-preview` *is*
-  the running platform (`docs/soc2/system-description.md`). "Preprod" can only
-  mean a separate namespace and database on this cluster, or no cluster at all.
+- **There is one cluster, and it is production.** The cluster is named
+  `mctl-preprod`, but `docs/soc2/system-description.md` states that there is no
+  separate production cluster: preprod *is* the running platform. A "preprod"
+  for Connect can only mean a separate namespace and database on this cluster,
+  or no cluster at all.
 - Default boot (the pods run 4.185.0, checked 2026-12-03 through a
   port-forward): a request with `Host: connect.mctl.ai` answers 503
   `connect_unavailable` on every path; the collaboration paths on the main host
@@ -82,7 +84,11 @@ start a stage before the previous proof is green.
 
 Owner first, with a fresh login (`vault login -method=oidc`): create the Vault
 entry the ExternalSecrets read, `platform/mctl-api/collab-database` with
-`username=mctl_collab` and a random `password`. A managed role whose
+`username=mctl_collab` and a random `password`. **The password must be hex or
+alphanumeric** (for example `openssl rand -hex 24`): `COLLAB_DB_URL` embeds it
+without percent-encoding, and a `/`, `#` or `@` makes the URL unparsable. mctl-api
+then silently falls back to `AUDIT_DB_URL` and would create the five `collab_*`
+tables in the audit database, defeating the isolation. A managed role whose
 `passwordSecret` is missing is not reconciled, so this must exist before the
 merge. Then run `scripts/test-reserved-hosts-policy.sh --admit <dump>` against
 a dump of the live Ingress objects (`docs/runbooks/reserved-hosts.md`).
@@ -114,7 +120,8 @@ Rollback: revert; the Job destroys the client on its next apply.
 ### Stage 4: first enablement, data isolated
 
 Change: `COLLAB_ENABLED: "true"` (UI stays `"false"`) and a `ROLLOUT_MARKER`
-bump, because `envFrom` is read at container start. No Ingress entry exists, so
+bump so the rollout is explicit and also picks up the Secrets if they were
+written after the pods started (`envFrom` is read at container start). No Ingress entry exists, so
 the Connect host is not reachable from outside; it is reachable only through a
 port-forward that sets the Host header. Data is isolated in `mctl_collab`.
 
@@ -124,15 +131,18 @@ ready). That token is accepted only on the Connect host, which has no route. So
 this stage is a real activation of the OAuth path and needs its own GO.
 
 Proof, in order:
-1. Both pods ready; the log shows the store built and no
-   `collaboration store unavailable` line; `/readyz` has no failed store.
+1. Both pods ready; the log shows the store built, no
+   `collaboration store unavailable` line and no `postgres url tls enforce
+   failed` line (that one means `COLLAB_DB_URL` was rejected and the audit
+   database is being used); `/readyz` has no failed store.
 2. `\dt` on `mctl_collab` lists exactly five `collab_*` tables; `\dt` on
    `mctl-api` lists none.
 3. `scripts/smoke-agent-connect.sh --expect ready --base <port-forward>`: 11/11.
-4. Main surface unchanged: the main MCP tool list, the main
+4. Main surface unchanged: the main MCP tool list (compare with a capture taken
+   before the flip; mctl-api has no golden file for it), and the main
    `/.well-known/oauth-authorization-server` and the Glovo discovery document
-   are identical to before (the golden files are in mctl-api
-   `internal/api/testdata/discovery/`).
+   (golden files in mctl-api `internal/api/testdata/discovery/`) are identical
+   to before.
 5. By hand, never printing a token: mint one Connect token through a real
    client login, call `tools/list` on the Connect `/mcp` through the
    port-forward, expect exactly the eleven Connect tools and none of the main
