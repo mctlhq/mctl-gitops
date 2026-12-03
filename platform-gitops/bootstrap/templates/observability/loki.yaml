@@ -283,6 +283,15 @@ spec:
                                   academy_mcp_on: mcp_on
                                   academy_mcp_auth_on: mcp_auth_on
                                   academy_fence: fence
+                                  academy_attempts_index: attempts_index
+                            # mctl-academy#696: the heartbeat carries a state word. The
+                            # gauge needs a number: 0 = valid or off, 1 = invalid, absent
+                            # or mismatch, 2 = unknown (the read failed). An image
+                            # without the field yields an empty value, which Promtail
+                            # skips, so the series simply does not exist (never 0).
+                            - template:
+                                source: academy_attempts_index_code
+                                template: '{{ if not .academy_attempts_index }}{{ else if or (eq .academy_attempts_index "valid") (eq .academy_attempts_index "off") }}0{{ else if eq .academy_attempts_index "unknown" }}2{{ else }}1{{ end }}'
                             - metrics:
                                 academy_runtime_mcp_on:
                                   type: Gauge
@@ -300,6 +309,12 @@ spec:
                                   type: Gauge
                                   description: "1 when the pod's image contains the OAuth request fence"
                                   source: academy_fence
+                                  config:
+                                    action: set
+                                academy_runtime_attempts_index_code:
+                                  type: Gauge
+                                  description: "attempts index state per pod (0 valid or off, 1 invalid/absent/mismatch, 2 unknown)"
+                                  source: academy_attempts_index_code
                                   config:
                                     action: set
                       - regex:
