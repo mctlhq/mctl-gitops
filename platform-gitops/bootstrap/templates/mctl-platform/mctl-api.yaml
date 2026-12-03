@@ -462,7 +462,8 @@ spec:
             # read answers count: 0; a non-zero count means it is still
             # talking to mctl-api.
             LIFECYCLE_DB_URL: "postgresql://$(DB_USER):$(DB_PASSWORD)@shared-pg-rw.platform-db.svc:5432/mctl-lifecycle?sslmode=require"
-            # Agent Connect (mctlhq/.github#453, mctl-api 4.185.1). Stage 6 of
+            # Agent Connect (mctlhq/.github#453, mctl-api 4.185.2: the first release
+            # that mounts the decide pages, mctlhq/mctl-api#1255). Stage 6 of
             # docs/runbooks/agent-connect-dark-release.md: both switches are
             # "true". COLLAB_ENABLED builds the collaboration store and opens
             # the Connect host (routed since stage 5); COLLAB_UI_ENABLED mounts
