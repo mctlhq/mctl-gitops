@@ -1,0 +1,261 @@
+# Unit tests for mctl-academy-mcp-alerts.yaml (group mctl-academy.mcp).
+# Synthetic series only; pod names are fictional. Each alert has a fire case and
+# a no-fire case, including "unknown is not off" (a pod with no heartbeat).
+rule_files:
+- generated/mctl-academy-mcp-alerts.yaml
+evaluation_interval: 1m
+tests:
+- interval: 1m
+  name: 'flags off, every pod reports: silent'
+  input_series:
+  - &id002
+    series: kube_pod_status_phase{namespace="labs",pod="labs-mctl-academy-base-service-a",phase="Running"}
+    values: 1x30
+  - &id003
+    series: kube_pod_status_phase{namespace="labs",pod="labs-mctl-academy-base-service-b",phase="Running"}
+    values: 1x30
+  - &id004
+    series: academy_runtime_fence{namespace="labs",pod="labs-mctl-academy-base-service-a"}
+    values: 1x30
+  - &id005
+    series: academy_runtime_fence{namespace="labs",pod="labs-mctl-academy-base-service-b"}
+    values: 1x30
+  - &id006
+    series: academy_runtime_mcp_auth_on{namespace="labs",pod="labs-mctl-academy-base-service-a"}
+    values: '0x30'
+  - &id007
+    series: academy_runtime_mcp_auth_on{namespace="labs",pod="labs-mctl-academy-base-service-b"}
+    values: '0x30'
+  - &id008
+    series: academy_runtime_mcp_on{namespace="labs",pod="labs-mctl-academy-base-service-a"}
+    values: 1x30
+  - &id009
+    series: academy_runtime_mcp_on{namespace="labs",pod="labs-mctl-academy-base-service-b"}
+    values: 1x30
+  alert_rule_test:
+  - eval_time: 25m
+    alertname: AcademyMcpAuthOnWithoutFence
+    exp_alerts: []
+  - eval_time: 25m
+    alertname: AcademyRuntimeReportMissing
+    exp_alerts: []
+  - eval_time: 25m
+    alertname: AcademyMcpAuthFlagMixed
+    exp_alerts: []
+  - eval_time: 25m
+    alertname: AcademyOauthDeadlockFailed
+    exp_alerts: []
+  - eval_time: 25m
+    alertname: AcademyFenceRefusals
+    exp_alerts: []
+- interval: 1m
+  name: 'auth on, one running pod without a fence report: fires'
+  input_series:
+  - series: kube_pod_status_phase{namespace="labs",pod="labs-mctl-academy-base-service-a",phase="Running"}
+    values: 1x30
+  - series: kube_pod_status_phase{namespace="labs",pod="labs-mctl-academy-base-service-b",phase="Running"}
+    values: 1x30
+  - series: academy_runtime_fence{namespace="labs",pod="labs-mctl-academy-base-service-a"}
+    values: 1x30
+  - series: academy_runtime_mcp_auth_on{namespace="labs",pod="labs-mctl-academy-base-service-a"}
+    values: 1x30
+  alert_rule_test:
+  - eval_time: 5m
+    alertname: AcademyMcpAuthOnWithoutFence
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        service: mctl-academy
+      exp_annotations:
+        summary: 'mctl-academy: ACADEMY_MCP_AUTH is on but not every running pod reports the request fence'
+        description: 'At least one running labs-mctl-academy pod has no academy_runtime heartbeat with fence=1 while another pod reports mcp_auth_on=1. Rule from docs/mcp-oauth-request-fence.md ("Activation rule"): the flag is on only while every pod runs the fence image. Turn the flag off first (docs/mcp-release-runbook.md), then investigate.'
+  - eval_time: 1m
+    alertname: AcademyMcpAuthOnWithoutFence
+    exp_alerts: []
+- interval: 1m
+  name: 'flags off, one pod without a heartbeat: only the missing-report alert fires'
+  input_series:
+  - series: kube_pod_status_phase{namespace="labs",pod="labs-mctl-academy-base-service-a",phase="Running"}
+    values: 1x30
+  - series: kube_pod_status_phase{namespace="labs",pod="labs-mctl-academy-base-service-b",phase="Running"}
+    values: 1x30
+  - series: academy_runtime_fence{namespace="labs",pod="labs-mctl-academy-base-service-a"}
+    values: 1x30
+  - series: academy_runtime_mcp_auth_on{namespace="labs",pod="labs-mctl-academy-base-service-a"}
+    values: '0x30'
+  alert_rule_test:
+  - eval_time: 15m
+    alertname: AcademyRuntimeReportMissing
+    exp_alerts:
+    - exp_labels: &id001
+        severity: warning
+        service: mctl-academy
+      exp_annotations:
+        summary: 'mctl-academy: a running pod writes no academy_runtime heartbeat'
+        description: More labs-mctl-academy pods are Running than report an academy_runtime line (every 60 s). Their ACADEMY_MCP and ACADEMY_MCP_AUTH state is unknown, which is not off. Expected briefly after a rollback to an image that predates the heartbeat; otherwise check Promtail and the pod log.
+  - eval_time: 5m
+    alertname: AcademyRuntimeReportMissing
+    exp_alerts: []
+  - eval_time: 15m
+    alertname: AcademyMcpAuthOnWithoutFence
+    exp_alerts: []
+- interval: 1m
+  name: 'no heartbeat series at all while a pod runs: missing-report fires (unknown is not off)'
+  input_series:
+  - series: kube_pod_status_phase{namespace="labs",pod="labs-mctl-academy-base-service-a",phase="Running"}
+    values: 1x30
+  alert_rule_test:
+  - eval_time: 15m
+    alertname: AcademyRuntimeReportMissing
+    exp_alerts:
+    - exp_labels: *id001
+      exp_annotations:
+        summary: 'mctl-academy: a running pod writes no academy_runtime heartbeat'
+        description: More labs-mctl-academy pods are Running than report an academy_runtime line (every 60 s). Their ACADEMY_MCP and ACADEMY_MCP_AUTH state is unknown, which is not off. Expected briefly after a rollback to an image that predates the heartbeat; otherwise check Promtail and the pod log.
+  - eval_time: 15m
+    alertname: AcademyMcpAuthOnWithoutFence
+    exp_alerts: []
+- interval: 1m
+  name: 'pods disagree about the flag for ten minutes: fires; converged auth-on pods stay quiet'
+  input_series:
+  - series: kube_pod_status_phase{namespace="labs",pod="labs-mctl-academy-base-service-a",phase="Running"}
+    values: 1x30
+  - series: kube_pod_status_phase{namespace="labs",pod="labs-mctl-academy-base-service-b",phase="Running"}
+    values: 1x30
+  - series: academy_runtime_fence{namespace="labs",pod="labs-mctl-academy-base-service-a"}
+    values: 1x30
+  - series: academy_runtime_fence{namespace="labs",pod="labs-mctl-academy-base-service-b"}
+    values: 1x30
+  - series: academy_runtime_mcp_auth_on{namespace="labs",pod="labs-mctl-academy-base-service-a"}
+    values: 1x30
+  - series: academy_runtime_mcp_auth_on{namespace="labs",pod="labs-mctl-academy-base-service-b"}
+    values: '0x30'
+  alert_rule_test:
+  - eval_time: 15m
+    alertname: AcademyMcpAuthFlagMixed
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        service: mctl-academy
+      exp_annotations:
+        summary: 'mctl-academy: pods disagree about ACADEMY_MCP_AUTH'
+        description: Some pods report mcp_auth_on=1 and others 0 for more than ten minutes. A rollout takes a few minutes; longer means a stuck rollout or a per-pod config difference.
+  - eval_time: 15m
+    alertname: AcademyMcpAuthOnWithoutFence
+    exp_alerts: []
+- interval: 1m
+  name: 'auth on and every pod reports the fence: silent'
+  input_series:
+  - series: kube_pod_status_phase{namespace="labs",pod="labs-mctl-academy-base-service-a",phase="Running"}
+    values: 1x30
+  - series: kube_pod_status_phase{namespace="labs",pod="labs-mctl-academy-base-service-b",phase="Running"}
+    values: 1x30
+  - series: academy_runtime_fence{namespace="labs",pod="labs-mctl-academy-base-service-a"}
+    values: 1x30
+  - series: academy_runtime_fence{namespace="labs",pod="labs-mctl-academy-base-service-b"}
+    values: 1x30
+  - series: academy_runtime_mcp_auth_on{namespace="labs",pod="labs-mctl-academy-base-service-a"}
+    values: 1x30
+  - series: academy_runtime_mcp_auth_on{namespace="labs",pod="labs-mctl-academy-base-service-b"}
+    values: 1x30
+  alert_rule_test:
+  - eval_time: 25m
+    alertname: AcademyMcpAuthOnWithoutFence
+    exp_alerts: []
+  - eval_time: 25m
+    alertname: AcademyRuntimeReportMissing
+    exp_alerts: []
+  - eval_time: 25m
+    alertname: AcademyMcpAuthFlagMixed
+    exp_alerts: []
+  - eval_time: 25m
+    alertname: AcademyOauthDeadlockFailed
+    exp_alerts: []
+  - eval_time: 25m
+    alertname: AcademyFenceRefusals
+    exp_alerts: []
+- interval: 1m
+  name: a conflict that survived its retry fires the warning
+  input_series:
+  - *id002
+  - *id003
+  - *id004
+  - *id005
+  - *id006
+  - *id007
+  - *id008
+  - *id009
+  - series: academy_oauth_db_conflict_failed_total{namespace="labs",pod="labs-mctl-academy-base-service-a"}
+    values: 0 0 0 0 0 1 1 1 1 1 1 1
+  alert_rule_test:
+  - eval_time: 8m
+    alertname: AcademyOauthDeadlockFailed
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        service: mctl-academy
+      exp_annotations:
+        summary: 'mctl-academy: a deadlock or serialization failure survived its retry'
+        description: 'A revocation, sign-out or account deletion hit 40P01 or 40001 twice (log msg=oauth_db_conflict outcome=failed; mctl-academy#666, #693). Nothing stale passes, but the caller got a 500 and has to repeat the operation.'
+  - eval_time: 3m
+    alertname: AcademyOauthDeadlockFailed
+    exp_alerts: []
+- interval: 1m
+  name: five fence refusals with auth on fire the info alert
+  input_series:
+  - *id002
+  - *id003
+  - *id004
+  - *id005
+  - *id008
+  - *id009
+  - series: academy_runtime_mcp_auth_on{namespace="labs",pod="labs-mctl-academy-base-service-a"}
+    values: 1x30
+  - series: academy_runtime_mcp_auth_on{namespace="labs",pod="labs-mctl-academy-base-service-b"}
+    values: 1x30
+  - series: academy_oauth_fence_refused_total{namespace="labs",pod="labs-mctl-academy-base-service-a"}
+    values: 0 0 0 0 0 5 5 5 5 5 5 5
+  alert_rule_test:
+  - eval_time: 8m
+    alertname: AcademyFenceRefusals
+    exp_alerts:
+    - exp_labels:
+        severity: info
+        service: mctl-academy
+      exp_annotations:
+        summary: 'mctl-academy: more than three fenced OAuth requests were refused in 30 minutes'
+        description: 'An upper bound: any 5xx on a fenced path, or a redirect with error=server_error, counts (log msg=oauth_fence_outcome). A burst usually means a database problem or a consent race.'
+- interval: 1m
+  name: the same refusals with auth off are silent
+  input_series:
+  - *id002
+  - *id003
+  - *id004
+  - *id005
+  - *id006
+  - *id007
+  - *id008
+  - *id009
+  - series: academy_oauth_fence_refused_total{namespace="labs",pod="labs-mctl-academy-base-service-a"}
+    values: 0 0 0 0 0 5 5 5 5 5 5 5
+  alert_rule_test:
+  - eval_time: 8m
+    alertname: AcademyFenceRefusals
+    exp_alerts: []
+- interval: 1m
+  name: a running pod of another service is ignored
+  input_series:
+  - *id002
+  - *id003
+  - *id004
+  - *id005
+  - *id006
+  - *id007
+  - *id008
+  - *id009
+  - series: kube_pod_status_phase{namespace="labs",pod="labs-other-base-service-1",phase="Running"}
+    values: 1x30
+  alert_rule_test:
+  - eval_time: 25m
+    alertname: AcademyRuntimeReportMissing
+    exp_alerts: []
