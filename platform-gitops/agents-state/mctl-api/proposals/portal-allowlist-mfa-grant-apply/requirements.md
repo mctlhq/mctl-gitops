@@ -97,8 +97,12 @@ runs list URL. GitHub's dispatch response has no run id.
 - WHEN the change is accepted THE SYSTEM SHALL open one pull request on
   `mctlhq/mctl-api` against `main` whose only file change is
   `docs/portal-allowlist.json`.
-- WHEN the same admin repeats the same change against the same base file THE
-  SYSTEM SHALL return the existing pull request and the existing grant.
+- WHEN the same admin repeats the same change against the same base file, and
+  an open pull request plus a grant that is still pending or approved and not
+  yet dispatched already exist for that change, THE SYSTEM SHALL return those.
+- IF the earlier pull request is closed, or the earlier grant is rejected,
+  expired, or already dispatched, THEN THE SYSTEM SHALL open a new pull
+  request and create a new grant. A finished attempt SHALL NOT block another.
 
 ### MFA grant
 
@@ -109,27 +113,46 @@ runs list URL. GitHub's dispatch response has no run id.
 - WHEN `grant_type` is absent THE SYSTEM SHALL keep today's release-artifact
   behaviour: body `{"repository", "version"}`, artifact resolution, and no
   Cloudflare dispatch.
-- WHEN `grant_type` is `cloudflare-apply` THE SYSTEM SHALL bind the grant to
-  the exact approved file bytes, the sorted list of tool enable/disable
-  changes, root `infrastructure/cloudflare/portal`, and `allow_destroy: false`.
-  THE SYSTEM SHALL refuse any other root and SHALL refuse `allow_destroy: true`.
+- WHEN `grant_type` is `cloudflare-apply` THE SYSTEM SHALL accept only the
+  pull request coordinates (repository and number). THE SYSTEM SHALL read that
+  pull request from GitHub, require it open against `main` with
+  `docs/portal-allowlist.json` as its only change, and SHALL compute the file
+  sha256 and the tool diff from the head bytes and the base bytes it read.
+  THE SYSTEM SHALL store those bytes and that server-rendered diff. A body
+  field carrying a diff, a sha256, or file bytes SHALL be refused.
+- THE SYSTEM SHALL bind root to `infrastructure/cloudflare/portal` and
+  `allow_destroy` to false. THE SYSTEM SHALL refuse any other root and SHALL
+  refuse `allow_destroy: true`.
 - IF a bearer token is presented to decide this grant THEN THE SYSTEM SHALL
   refuse, the same way a release grant refuses.
-- WHEN the owner opens the decide page THE SYSTEM SHALL show each changed
-  tool's name, the old `enabled` value, the new `enabled` value, and the old
-  and new reason. A count of enabled tools SHALL NOT be the only description
-  of the change.
+- WHEN the owner opens the decide page THE SYSTEM SHALL show the
+  server-rendered diff: each changed tool's name, the old `enabled` value, the
+  new `enabled` value, and the old and new reason. A count of enabled tools
+  SHALL NOT be the only description of the change. The page SHALL render the
+  diff stored from the bytes the server read, so a caller cannot pair a benign
+  diff with a different file hash.
 
 ### Ordering, then dispatch
 
 - WHEN the grant is approved AND `infrastructure/cloudflare/portal/allowlists/api.json`
-  on mctl-gitops `main` is byte-identical to the approved document AND that
-  main still satisfies `scripts/validate-portal-allowlists.py` (so a widening
-  has its scoped `baseline.json` bump for server `api` in the merged vendor
-  pull request) THEN THE SYSTEM SHALL dispatch
+  on mctl-gitops `main` is byte-identical to the stored file bytes AND
+  `sources.json` for server `api` names a commit whose
+  `docs/portal-allowlist.json` is those same bytes AND that gitops `main`
+  still satisfies `scripts/validate-portal-allowlists.py` (so a widening has
+  its scoped `baseline.json` bump for server `api` in the merged vendor pull
+  request) THEN THE SYSTEM SHALL dispatch
   `.github/workflows/cloudflare-apply.yml` with `workflow_dispatch`, `ref`
   `main`, `root` `infrastructure/cloudflare/portal`, `allow_destroy` false,
   and `request_id` set to the approval id.
+- IF a later commit on mctl-api `main` changes `docs/portal-allowlist.json`
+  after those bytes were vendored (for example `go generate` inserting another
+  disabled tool) THEN THE SYSTEM SHALL still dispatch. The apply reads gitops
+  `main`, and that file is the approved bytes. Current mctl-api `main` is not
+  a second byte gate.
+- IF those bytes never land on gitops `main` (the vendor pull request was
+  superseded) THEN THE SYSTEM SHALL NOT dispatch. That grant stays
+  undispatched, and a new request is required. Applying a different file under
+  the old grant is the outcome this gate refuses.
 - IF the grant is approved while that gate does not hold THEN THE SYSTEM SHALL
   NOT dispatch, SHALL keep the approval, and SHALL dispatch later with no
   second MFA decision and no person starting the workflow once the gate holds.
@@ -138,9 +161,11 @@ runs list URL. GitHub's dispatch response has no run id.
   `https://github.com/mctlhq/mctl-gitops/actions/workflows/cloudflare-apply.yml`
   and the `request_id`. THE SYSTEM SHALL NOT return a run id. Dispatch returns
   none.
-- WHEN a specific run is needed THE SYSTEM SHALL find it by `request_id`
-  (workflow input or run name containing that id). THE SYSTEM SHALL NOT choose
-  the newest run.
+- WHEN a specific run is needed THE SYSTEM SHALL find it only when the
+  workflow input `request_id` equals the approval id, or the run name equals
+  `cloudflare-apply infrastructure/cloudflare/portal <approval id>`. A name
+  that merely contains the id, or an id that is a prefix of another, SHALL
+  NOT match. THE SYSTEM SHALL NOT choose the newest run.
 - IF a run with that `request_id` already exists THEN THE SYSTEM SHALL NOT
   dispatch a second time.
 - IF GitHub refuses the dispatch THEN THE SYSTEM SHALL leave the approval

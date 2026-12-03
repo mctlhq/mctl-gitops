@@ -42,7 +42,9 @@ workflow or merges a pull request.
     floor.
   - Open one pull request against `mctl-api` `main` touching only
     `docs/portal-allowlist.json`. The same change against the same base
-    returns that pull request.
+    returns that pull request only while it is open and its grant is pending
+    or approved and not yet dispatched. A closed pull request, or a rejected,
+    expired, or already dispatched grant, starts a new pair.
 
   DoD: tests cover each refusal with no pull request opened, and one allowed
   read-only flip whose diff is that tool alone.
@@ -50,22 +52,29 @@ workflow or merges a pull request.
   `POST /api/v1/release/grants`.
   - Absent `grant_type` keeps the `repository` + `version` release path,
     including `DisallowUnknownFields` for that shape.
-  - The new type stores the file sha256, the sorted diff, the pull request
-    URL, root `infrastructure/cloudflare/portal`, and `allow_destroy: false`.
-    Any other root or `allow_destroy: true` is refused. The artifact resolver
-    is not called.
+  - The new type accepts `repository` and `pull_request_number` only. The
+    server reads that open pull request (base `main`, only
+    `docs/portal-allowlist.json` changed), hashes the head blob, and renders
+    the diff from the head and base blobs. It stores those bytes, that hash,
+    and that diff. A body `diff`, `sha256`, or file content is refused.
+  - Root is pinned to `infrastructure/cloudflare/portal` and `allow_destroy`
+    to false. They are not body fields. The artifact resolver is not called.
   - Response includes `decide_url`. A bearer token cannot decide the grant.
   - The release approval page renders every changed tool's name, old and new
-    `enabled`, and old and new reason, from the stored diff.
+    `enabled`, and old and new reason, from the stored server-rendered diff.
 
-  DoD: a release-grant test for `{repository, version}` still passes, and a
-  page test shows two named flips rather than only a count.
+  DoD: a release-grant test for `{repository, version}` still passes. A body
+  that pairs a diff with a sha256 is refused. A page test shows two named
+  flips taken from the stored bytes, not from the request body.
 - [ ] 6. (depends on 5) Dispatch `cloudflare-apply.yml` after the gate holds.
-  - Gate: mctl-api `main`'s `docs/portal-allowlist.json` and mctl-gitops
-    `main`'s `allowlists/api.json` are both byte-identical to the granted
-    file, and `validate-portal-allowlists.py` would accept that gitops main
-    (the scoped `api` baseline bump is already merged when the enabled set
-    grew).
+  - Gate: mctl-gitops `main`'s `allowlists/api.json` is byte-identical to the
+    stored bytes, `sources.json` for `api` names a commit whose
+    `docs/portal-allowlist.json` is those bytes, and
+    `validate-portal-allowlists.py` would accept that gitops main (the scoped
+    `api` baseline bump is already merged when the enabled set grew). Current
+    mctl-api `main` may have moved; that alone does not close the gate. If
+    the stored bytes are not on gitops `main`, do not dispatch and do not
+    retarget the grant.
   - If the gate fails, keep the approval and do not dispatch.
   - A pass over approved-but-not-dispatched grants of this type retries later
     with no second MFA and no Actions click.
@@ -74,14 +83,18 @@ workflow or merges a pull request.
   - On success return `workflow_runs_url`
     `https://github.com/mctlhq/mctl-gitops/actions/workflows/cloudflare-apply.yml`
     and `request_id`. Do not return a run id.
-  - Before dispatch, look for a run whose input or run name carries that
-    `request_id`. If one exists, do not dispatch again. Never select by
-    newest run.
+  - Before dispatch, look for a run whose input `request_id` equals the
+    approval id, or whose run name equals
+    `cloudflare-apply infrastructure/cloudflare/portal <approval id>`. A
+    substring or a prefix is not a match. If an exact run exists, do not
+    dispatch again. Never select by newest run.
   - A dispatch GitHub refuses returns the claim to approved.
 
   DoD: tests with a fake dispatcher and a fake git client cover gate-closed,
-  gate-open, duplicate `request_id`, refused dispatch, and a lookup that
-  ignores a newer run with a different id.
+  gate-open while mctl-api `main` has an extra disabled tool, a superseded
+  vendor file that must not dispatch, duplicate `request_id`, refused
+  dispatch, and a lookup that ignores both a newer run and a run whose name
+  only contains the id as a prefix.
 - [ ] 7. GitOps: optional `request_id` on `.github/workflows/cloudflare-apply.yml`.
   - Add input `request_id`, string, not required, default empty.
   - A non-empty value that fails `^[A-Za-z0-9._-]{1,80}$` fails the run
@@ -113,16 +126,21 @@ workflow or merges a pull request.
 - [ ] T5. The opened pull request changes only the named read-only tool.
   Every other entry, including the previously disabled ones, is unchanged.
 - [ ] T6. `POST /api/v1/release/grants` without `grant_type` still resolves a
-  release artifact. `grant_type: cloudflare-apply` does not, and rejects a
-  different root and `allow_destroy: true`.
+  release artifact. `grant_type: cloudflare-apply` reads the pull request,
+  refuses a body diff or sha256, and pins the portal root with
+  `allow_destroy` false.
 - [ ] T7. The decide page lists each flipped tool's name and both `enabled`
-  values.
+  values from the stored bytes. A request that would have shown a different
+  diff than those bytes cannot create a grant.
 - [ ] T8. Dispatch is skipped while gitops `main` `allowlists/api.json`
-  differs from the granted bytes, and runs once they match and the baseline
-  check passes. Inputs are `main`, the portal root, `allow_destroy` false,
-  and the approval id.
+  differs from the stored bytes, and runs once they match, `sources.json`
+  names the producing commit, and the baseline check passes, even if mctl-api
+  `main` has since gained a disabled tool. Inputs are `main`, the portal
+  root, `allow_destroy` false, and the approval id.
 - [ ] T9. The success body has `workflow_runs_url` and `request_id` and no
-  run id. A newer run with another id is not treated as this grant's run.
+  run id. A newer run, and a run whose name only has the id as a prefix, are
+  not this grant's run. A closed pull request does not satisfy the repeat
+  path; a new grant is created.
 - [ ] T10. `TestPortalAllowlist_CoversEveryRegisteredTool` passes without an
   edit to that test.
 

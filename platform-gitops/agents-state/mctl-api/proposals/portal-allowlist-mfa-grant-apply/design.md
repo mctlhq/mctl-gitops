@@ -84,8 +84,13 @@ destructive. Arguments:
 The handler checks the caller, builds the next `docs/portal-allowlist.json`
 from `main`, and refuses unless every change is a read-only enable or a
 read-only disable as the requirements state. It then opens the mctl-api pull
-request (one file, base `main`) and creates the grant. The first response
-carries `decide_url`, `pr_url`, and `approval_id`. It does not carry a run id.
+request (one file, base `main`) and creates the grant from the bytes it just
+wrote, not from a caller-supplied hash. Repeating the same change returns
+that pull request and grant only while the pull request is open and the grant
+is pending or approved and not yet dispatched. A closed pull request, or a
+grant that was rejected, expired, or already dispatched, starts a new pair.
+The first response carries `decide_url`, `pr_url`, and `approval_id`. It does
+not carry a run id.
 
 The new tool is registered with `readOnly: false` in `recordedHints`. `go
 generate` inserts it into `docs/portal-allowlist.json` as disabled. It is not
@@ -99,16 +104,27 @@ Extend `POST /api/v1/release/grants` with a grant type. Decode twice:
   resolver, today's audit. `DisallowUnknownFields` still applies to that
   shape.
 - `grant_type: "cloudflare-apply"`: do not call the artifact resolver. The
-  body is the bound diff, the sha256 of the exact file bytes, the mctl-api
-  pull request URL, and the pinned dispatch parameters. Any `root` other than
-  `infrastructure/cloudflare/portal`, or `allow_destroy: true`, is
-  `release_grant_invalid_input`. Unknown `grant_type` values are refused.
+  body is `repository` and `pull_request_number` only. `DisallowUnknownFields`
+  applies. A `diff`, a `sha256`, file bytes, a `root`, or `allow_destroy` in
+  the body is `release_grant_invalid_input`. Unknown `grant_type` values are
+  refused. Root and `allow_destroy` are not inputs: the server pins them to
+  `infrastructure/cloudflare/portal` and false.
+
+The server then reads the pull request. It must be open, base `main`, and the
+only changed file `docs/portal-allowlist.json`. It reads the head blob and the
+base blob, computes the sha256 of the head blob, and renders the tool diff
+from those two blobs. It runs the same read-only checks on that rendered diff
+and refuses if they fail. The grant stores the head bytes, the sha256 of those
+bytes, and the diff rendered from them. The MCP tool, which just pushed the
+commit, still goes through this read. It does not hand the grant a hash it
+computed locally and a diff it computed separately. An admin calling the route
+directly cannot show the page one change and bind the gate to another file.
 
 The grant is stored on the same action-approval record the release grant uses,
 with its own action kind so a release-artifact row cannot be executed as an
 apply. The decide page is the existing release approval page, branched on
 that kind, with the same fresh sign-in and second factor. The page renders
-one block per changed tool:
+the stored diff, one block per changed tool:
 
 ```text
 mctl_get_example
@@ -117,9 +133,10 @@ mctl_get_example
          -> <new>
 ```
 
-Tools that did not change are omitted. The page reads the diff stored on the
-grant, not a fresh copy of the branch, so a later push cannot change what was
-approved.
+Tools that did not change are omitted. A later push to the branch does not
+change the page or the gate: both use the bytes stored when the grant was
+created. If the pull request head moves, a repeat call sees a different file,
+and that is a new grant rather than a silent rewrite of the approved one.
 
 ### Why dispatch-on-approval keeps the two decisions
 
@@ -158,20 +175,33 @@ before the vendor pull request merges would plan the previous allowlist, and
 the environment reviewer would be asked to approve the wrong plan.
 
 The dispatcher reads these from GitHub and proceeds only when all of them
-hold:
+hold. The comparison is against the bytes stored on the grant, not against a
+hash the caller sent.
 
-1. `docs/portal-allowlist.json` on mctl-api `main` is byte-identical to the
-   file the grant bound (the owner pull request has merged, which is what
-   fires `portal-allowlist-dispatch.yml`).
-2. `infrastructure/cloudflare/portal/allowlists/api.json` on mctl-gitops
-   `main` is byte-identical to that same document (the vendor pull request
+1. `infrastructure/cloudflare/portal/allowlists/api.json` on mctl-gitops
+   `main` is byte-identical to those stored bytes (the vendor pull request
    has merged).
-3. `scripts/validate-portal-allowlists.py` would accept that main. For a
-   widening, that is true only after the scoped `baseline.json` bump: server
-   `api`'s `enabled_tools` names every enabled tool and `tools_enabled`
+2. `sources.json` for server `api` records a commit whose
+   `docs/portal-allowlist.json` is those same bytes. That is the provenance
+   of the vendored copy. It is not a requirement that current mctl-api `main`
+   still be that file.
+3. `scripts/validate-portal-allowlists.py` would accept that gitops `main`.
+   For a widening, that is true only after the scoped `baseline.json` bump:
+   server `api`'s `enabled_tools` names every enabled tool and `tools_enabled`
    matches that list. Other servers' baseline entries are not part of the
    change. A narrowing does not need a baseline edit, which is the rule the
    validator already has.
+
+`cloudflare-apply` checks out gitops `main`. Once the vendored file is the
+approved bytes, a later mctl-api commit that only inserts another disabled
+tool does not change what the plan will apply, and it does not cancel the
+grant. Requiring current mctl-api `main` to stay byte-identical would strand
+that grant on a file the apply will not read.
+
+If the approved bytes never become `allowlists/api.json` on gitops `main`,
+because a newer allowlist commit superseded the vendor pull request, the gate
+stays closed. The grant is not retargeted at the newer file. The owner
+requests again. That stranding is intended.
 
 Until then the grant stays approved and undispatched. The approval handler
 tries once. A pass inside mctl-api retries approved-but-not-dispatched grants
@@ -202,11 +232,14 @@ therefore returns:
 - `request_id`
 - no run id field, and no run URL
 
-A later lookup lists runs of that workflow and keeps the one whose dispatch
-inputs `request_id` equals the approval id, or whose run name contains that
-id. It never sorts by `created_at` and takes the first. If the lookup finds a
-run already carrying that id, it does not dispatch again. Two applies of this
-root share one concurrency group; the id is what tells them apart.
+A later lookup lists runs of that workflow and keeps a run only when its
+dispatch input `request_id` is equal to the approval id, or its run name is
+exactly `cloudflare-apply infrastructure/cloudflare/portal <approval id>`.
+Equality is of the whole input or the whole name. A name that contains the id
+as a substring, or an id that is a prefix of another id, is a different run.
+The lookup never sorts by `created_at` and takes the first. If it finds a
+matching run, it does not dispatch again. Two applies of this root share one
+concurrency group; the id is what tells them apart.
 
 A dispatch GitHub did not accept returns the claim to approved. A timeout
 after GitHub may have accepted it is resolved by the same lookup: if the run
@@ -218,6 +251,9 @@ lookup is sure.
 - Reusing the release-artifact body (`repository` + `version`) for this grant.
   That binds an apply to an image digest and would let a portal change look
   like a release. The new type is a separate decode on the same route.
+- Accepting a caller-supplied diff and sha256 on the grant. The page would
+  show one change while the gate authorized another file. The server reads
+  the pull request and derives both from those bytes.
 - Dispatching from the MFA approval handler with no look at gitops `main`.
   The plan would be whatever `main` happens to contain.
 - Treating the newest `cloudflare-apply` run as the one this grant started.
@@ -237,6 +273,11 @@ lookup is sure.
   approved grant sitting undispatched. The recheck pass is what starts the
   run later. If that pass is down, the apply does not start; the environment
   is not approved in its place, and a person can still dispatch by hand.
+- A newer allowlist commit can supersede the vendor pull request before it
+  merges. The grant then never dispatches, which is intended: the approved
+  bytes are not what gitops `main` would apply. The owner requests again.
+  A later disabled-tool insert that lands on mctl-api `main` after the
+  approved bytes are already vendored does not do this. The gate reads gitops.
 - A `request_id` that collides with another grant would suppress a second
   dispatch. Approval ids are the id, so a collision is a repeated grant, which
   is the idempotency we want.
