@@ -48,8 +48,10 @@ usage() {
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --expect) EXPECT="${2:-}"; shift 2 ;;
-    --base) BASE="${2:-}"; shift 2 ;;
+    --expect|--base)
+      [ $# -ge 2 ] || { echo "$1 needs a value" >&2; exit 2; }
+      if [ "$1" = "--expect" ]; then EXPECT="$2"; else BASE="$2"; fi
+      shift 2 ;;
     --public) PUBLIC=1; shift ;;
     -h|--help) usage ;;
     *) echo "unknown argument: $1" >&2; usage ;;

@@ -58,8 +58,10 @@ IMAGE=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --image-tag) TAG="${2:-}"; shift 2 ;;
-    --image) IMAGE="${2:-}"; shift 2 ;;
+    --image-tag|--image)
+      [ $# -ge 2 ] || { echo "$1 needs a value" >&2; exit 2; }
+      if [ "$1" = "--image" ]; then IMAGE="$2"; else TAG="$2"; fi
+      shift 2 ;;
     -h|--help) sed -n '2,/^set -uo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 2 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
