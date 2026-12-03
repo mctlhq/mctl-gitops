@@ -1,0 +1,127 @@
+# Alerts for the personal MCP endpoint of mctl-academy (labs/mctl-academy),
+# epic mctlhq/mctl-academy#634, design in the #672 proposal (section C).
+#
+# The series come from the Promtail metrics stages in
+# bootstrap/templates/observability/loki.yaml (a separate match block for
+# labs-mctl-academy-* pods); the service exposes no /metrics for them.
+#
+# Three rules about reading the series:
+#  - Both pod-set alerts subtract per (namespace, pod) instead of comparing
+#    totals: a total is empty (so silent) when no pod reports, and lingering
+#    series of a terminated pod would mask a new pod without a heartbeat.
+#  - MISSING is not OFF. A pod whose image predates the heartbeat writes no
+#    academy_runtime line, so its flags are unknown. AcademyRuntimeReportMissing
+#    says so instead of letting the flag alerts read "no series" as "off".
+#  - The flag alerts are gated on the flag gauge, so with ACADEMY_MCP_AUTH off
+#    (production today) nothing here can fire except the heartbeat-missing one.
+#  - A quiet fence-refusal counter proves nothing (a stale write is skipped by a
+#    database trigger without an error); a non-zero one is an upper bound.
+#
+# No alert here routes to Telegram: severity is warning, so they reach
+# mctl-agent like any other. Whether AcademyMcpAuthOnWithoutFence deserves a
+# page during the pilot is the owner's routing decision (monitoring.yaml).
+#
+# Not built here (follow-up): blackbox probes of /mcp/me and its metadata
+# document, and counters for the [mcp-me] refusal lines.
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMRule
+metadata:
+  name: mctl-academy-mcp-alerts
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: mctl-platform
+    app.kubernetes.io/component: mctl-academy
+spec:
+  groups:
+    - name: mctl-academy.mcp
+      rules:
+        # With ACADEMY_MCP_AUTH on, every running pod must report that its image
+        # carries the request fence. A pod without that report (older image) while
+        # the flag is on elsewhere is exactly the unsafe mixed state.
+        - alert: AcademyMcpAuthOnWithoutFence
+          expr: |
+            max(academy_runtime_mcp_auth_on{namespace="labs", pod=~"labs-mctl-academy-.*"}) > 0
+            and on()
+            count(
+              (kube_pod_status_phase{namespace="labs", pod=~"labs-mctl-academy-.*", phase="Running"} == 1)
+              unless on(namespace, pod)
+              (academy_runtime_fence{namespace="labs", pod=~"labs-mctl-academy-.*"} == 1)
+            ) > 0
+          for: 2m
+          labels:
+            severity: warning
+            service: mctl-academy
+          annotations:
+            summary: "mctl-academy: ACADEMY_MCP_AUTH is on but not every running pod reports the request fence"
+            description: >-
+              At least one running labs-mctl-academy pod has no academy_runtime
+              heartbeat with fence=1 while another pod reports mcp_auth_on=1.
+              Rule from docs/mcp-oauth-request-fence.md ("Activation rule"):
+              the flag is on only while every pod runs the fence image. Turn the
+              flag off first (docs/mcp-release-runbook.md), then investigate.
+
+        # Unknown is not off: fewer heartbeats than running pods.
+        - alert: AcademyRuntimeReportMissing
+          expr: |
+            count(
+              (kube_pod_status_phase{namespace="labs", pod=~"labs-mctl-academy-.*", phase="Running"} == 1)
+              unless on(namespace, pod)
+              academy_runtime_fence{namespace="labs", pod=~"labs-mctl-academy-.*"}
+            ) > 0
+          for: 10m
+          labels:
+            severity: warning
+            service: mctl-academy
+          annotations:
+            summary: "mctl-academy: a running pod writes no academy_runtime heartbeat"
+            description: >-
+              More labs-mctl-academy pods are Running than report an
+              academy_runtime line (every 60 s). Their ACADEMY_MCP and
+              ACADEMY_MCP_AUTH state is unknown, which is not off. Expected
+              briefly after a rollback to an image that predates the heartbeat;
+              otherwise check Promtail and the pod log.
+
+        - alert: AcademyMcpAuthFlagMixed
+          expr: |
+            min(academy_runtime_mcp_auth_on{namespace="labs", pod=~"labs-mctl-academy-.*"})
+              != max(academy_runtime_mcp_auth_on{namespace="labs", pod=~"labs-mctl-academy-.*"})
+          for: 10m
+          labels:
+            severity: warning
+            service: mctl-academy
+          annotations:
+            summary: "mctl-academy: pods disagree about ACADEMY_MCP_AUTH"
+            description: >-
+              Some pods report mcp_auth_on=1 and others 0 for more than ten
+              minutes. A rollout takes a few minutes; longer means a stuck
+              rollout or a per-pod config difference.
+
+        - alert: AcademyOauthDeadlockFailed
+          expr: |
+            sum(increase(academy_oauth_db_conflict_failed_total{namespace="labs", pod=~"labs-mctl-academy-.*"}[30m])) > 0
+          for: 0m
+          labels:
+            severity: warning
+            service: mctl-academy
+          annotations:
+            summary: "mctl-academy: a deadlock or serialization failure survived its retry"
+            description: >-
+              A revocation, sign-out or account deletion hit 40P01 or 40001
+              twice (log msg=oauth_db_conflict outcome=failed; mctl-academy#666,
+              #693). Nothing stale passes, but the caller got a 500 and has to
+              repeat the operation.
+
+        - alert: AcademyFenceRefusals
+          expr: |
+            sum(increase(academy_oauth_fence_refused_total{namespace="labs", pod=~"labs-mctl-academy-.*"}[30m])) > 3
+              and on() max(academy_runtime_mcp_auth_on{namespace="labs", pod=~"labs-mctl-academy-.*"}) > 0
+          for: 0m
+          labels:
+            severity: info
+            service: mctl-academy
+          annotations:
+            summary: "mctl-academy: more than three fenced OAuth requests were refused in 30 minutes"
+            description: >-
+              An upper bound: any 5xx on a fenced path, or a redirect with
+              error=server_error, counts (log msg=oauth_fence_outcome). A
+              burst usually means a database problem or a consent race.

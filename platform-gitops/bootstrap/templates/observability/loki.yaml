@@ -257,6 +257,71 @@ spec:
                             config:
                               match_all: false
                               action: inc
+                # mctl-academy release-readiness signals (mctlhq/mctl-academy#634,
+                # #672, #677). The app writes fixed-shape JSON lines through one
+                # allow-listed writer (server/academy/runtime-report.mjs: no
+                # user, client or token id can be added), and exposes no
+                # /metrics for them. A SEPARATE match block, so the counters of
+                # the block above keep their scope.
+                #  - academy_runtime: heartbeat every 60 s per pod. The three
+                #    gauges below are one series per pod (Promtail drops an
+                #    idle series after max_idle_duration), so a pod that runs
+                #    an image without the heartbeat is visible as MISSING, and
+                #    missing is never read as "off".
+                #  - oauth_fence_outcome / outcome=refused: an upper bound on
+                #    request-fence refusals (any 5xx on a fenced path counts).
+                #  - oauth_db_conflict / outcome=failed: a deadlock or
+                #    serialization failure that survived its one retry.
+                - match:
+                    selector: '{namespace="labs", pod=~"labs-mctl-academy-.*"}'
+                    stages:
+                      - match:
+                          selector: '{namespace="labs"} |= "\"msg\":\"academy_runtime\""'
+                          stages:
+                            - json:
+                                expressions:
+                                  academy_mcp_on: mcp_on
+                                  academy_mcp_auth_on: mcp_auth_on
+                                  academy_fence: fence
+                            - metrics:
+                                academy_runtime_mcp_on:
+                                  type: Gauge
+                                  description: "ACADEMY_MCP flag as reported by the pod's heartbeat (1 = on)"
+                                  source: academy_mcp_on
+                                  config:
+                                    action: set
+                                academy_runtime_mcp_auth_on:
+                                  type: Gauge
+                                  description: "ACADEMY_MCP_AUTH flag as reported by the pod's heartbeat (1 = on)"
+                                  source: academy_mcp_auth_on
+                                  config:
+                                    action: set
+                                academy_runtime_fence:
+                                  type: Gauge
+                                  description: "1 when the pod's image contains the OAuth request fence"
+                                  source: academy_fence
+                                  config:
+                                    action: set
+                      - regex:
+                          expression: '(?P<academy_fence_refused>"msg":"oauth_fence_outcome".*"outcome":"refused")'
+                      - metrics:
+                          academy_oauth_fence_refused_total:
+                            type: Counter
+                            description: "mctl-academy fenced OAuth requests answered 5xx or server_error (upper bound on refusals)"
+                            source: academy_fence_refused
+                            config:
+                              match_all: false
+                              action: inc
+                      - regex:
+                          expression: '(?P<academy_conflict_failed>"msg":"oauth_db_conflict".*"outcome":"failed")'
+                      - metrics:
+                          academy_oauth_db_conflict_failed_total:
+                            type: Counter
+                            description: "mctl-academy deadlock or serialization failures that survived their retry"
+                            source: academy_conflict_failed
+                            config:
+                              match_all: false
+                              action: inc
                 # The lifecycle observe soak (ADR-010 §12, mctlhq/.github#57).
                 #
                 # A SECOND match block, not extra stages in the one above,
