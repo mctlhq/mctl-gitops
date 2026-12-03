@@ -104,7 +104,7 @@ extraContainers: []
 # DO NOT write double braces anywhere in these objects except the renderIf and the
 # image line: Helm evaluates them (see the observability loki.yaml note).
 oauthOps:
-  list: "false"
+  list: "true"
   createDryRun: "false"
   create: "false"
   disable: "false"
