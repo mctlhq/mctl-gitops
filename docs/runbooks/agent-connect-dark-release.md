@@ -36,19 +36,40 @@ Observed in the repositories on 2026-12-03 (mctl-api `main`, mctl-gitops
 
 ## Rehearsal (no cluster, no secrets)
 
-`scripts/rehearse-agent-connect.sh` starts a disposable Postgres and the
-release image on a private Docker network, boots it dark and then ready, and
-proves both states with `scripts/smoke-agent-connect.sh`. It uses generated,
-throwaway credentials only and removes everything it started.
+`scripts/rehearse-agent-connect.sh` starts a disposable Postgres with **two
+databases and two roles** (an audit database and a collab database, separate
+owners, no superuser: how production will run) and the mctl-api image on a
+private Docker network. It uses generated, throwaway credentials only and
+removes everything it started. `--image REF` tests a local build instead of a
+published tag. Scenarios, each proving how many `collab_*` tables every database
+holds (an unreadable count is a failure, never a zero):
 
-Run on 2026-12-03 for `ghcr.io/mctlhq/mctl-api:4.185.0`: dark smoke 8/8 with
-zero `collab_*` tables; ready smoke 11/11 with exactly five; and
-`smoke --expect dark` fails against the ready instance (the detector goes red
-as well as green). Rerun it for every new mctl-api tag before stage 4.
+| # | Scenario | Expected |
+|---|---|---|
+| 1 | dark, valid DSN | `smoke --expect dark`; no `collab_*` table in either database |
+| 2 | ready, valid DSN (`pool_max_conns=4`) | `smoke --expect ready`; five tables in the collab database, none in audit; the role holds at most 4 connections |
+| 3 | `COLLAB_DB_URL` unparsable (password with a `/`) | boot refused; none in audit |
+| 4 | `COLLAB_DB_URL` unset, `COLLAB_ENABLED=true` | boot refused; none in audit |
+| 5 | `COLLAB_DB_URL` naming the audit database | boot refused; none in audit |
+| 6 | unexpanded `$(COLLAB_DB_USER)` / `$(COLLAB_DB_PASSWORD)` (the Secret has not synced) | `/readyz` 503, Connect host 503, no table anywhere |
+| 7 | detector | `smoke --expect dark` fails against the ready instance |
 
-What the rehearsal does not prove: Helm, Traefik, TLS, the database role and
-its `pg_hba` rule, two replicas, a real sign-in, a minted token, or the eleven
-tools on a live client. The stages below prove those, in this order.
+**The image must contain the mctl-api#1252 fix** (PR mctl-api#1253). Run on
+2026-12-03:
+
+- against a build of that PR: all checks green;
+- against the released `ghcr.io/mctlhq/mctl-api:4.185.0`: scenarios 3, 4 and 5 are
+  red, because 4.185.0 falls back to the audit database and creates the five
+  `collab_*` tables there (and accepts the invalid and the audit DSN).
+
+So the rehearsal is also the regression detector for that defect: it was
+confirmed red on the unfixed image and green on the fixed one. Rerun it for the
+exact tag that stage 4 will run, and do not start stage 4 on a tag it has not
+passed.
+
+What the rehearsal does not prove: Helm, Traefik, TLS, the real role's `pg_hba`
+rule, two replicas, a real sign-in, a minted token, or the eleven tools on a
+live client. The stages below prove those, in this order.
 
 ### Why a second in-cluster instance is not part of this plan
 
@@ -69,6 +90,18 @@ separate proposal.
 Each stage lists its change, its gate, its proof and its rollback. Do not
 start a stage before the previous proof is green.
 
+The five PRs map to stages as follows. PR descriptions use these stage numbers
+and no other; "step N of 4" in an older description means the stage given here.
+
+| PR | Stage |
+|---|---|
+| mctl-gitops#3192 | 1 |
+| mctl-gitops#3194 | 2 |
+| mctl-gitops#3193 | 3 |
+| mctl-gitops#3195 | 5 |
+| mctl-gitops#3196 | docs and scripts, merges first, changes nothing in the cluster |
+| mctl-api#1253 | prerequisite of stage 4: a release that contains it |
+
 | # | Change | Where | Owner decision |
 |---|---|---|---|
 | 0 | Rehearsal | local | none (rerun per tag) |
@@ -82,16 +115,35 @@ start a stage before the previous proof is green.
 
 ### Stage 1: host and database
 
-Owner first, with a fresh login (`vault login -method=oidc`): create the Vault
-entry the ExternalSecrets read, `platform/mctl-api/collab-database` with
-`username=mctl_collab` and a random `password`. **The password must be hex or
-alphanumeric** (for example `openssl rand -hex 24`): `COLLAB_DB_URL` embeds it
-without percent-encoding, and a `/`, `#` or `@` makes the URL unparsable. mctl-api
-then silently falls back to `AUDIT_DB_URL` and would create the five `collab_*`
-tables in the audit database, defeating the isolation. A managed role whose
-`passwordSecret` is missing is not reconciled, so this must exist before the
-merge. Then run `scripts/test-reserved-hosts-policy.sh --admit <dump>` against
-a dump of the live Ingress objects (`docs/runbooks/reserved-hosts.md`).
+Owner first. Log in with the admin token kept out of the transcript, then create
+the Vault entry the ExternalSecrets read:
+
+```
+VAULT_ADDR=https://secrets.mctl.ai vault login -no-print -method=oidc -path=mctl
+scripts/create-collab-db-vault-secret.sh
+```
+
+The script creates `secret/platform/mctl-api/collab-database` with
+`username=mctl_collab` and a generated 48-hex-character `password`. The password
+is generated locally, piped to `vault kv put` on stdin, and never printed, put
+on a command line or written to a file; only the version number, the username and
+the *shape* of the password are shown. It is create-only (`-cas=0`): it refuses
+to run when the entry exists, so it cannot overwrite a password the database role
+already uses.
+
+Without the script, the same thing in one command (the output is metadata only):
+
+```
+openssl rand -hex 24 | VAULT_ADDR=https://secrets.mctl.ai vault kv put -mount=secret -cas=0 platform/mctl-api/collab-database username=mctl_collab password=- >/dev/null && echo created
+```
+
+**The password must be hex or alphanumeric:** `COLLAB_DB_URL` embeds it without
+percent-encoding, and a `/`, `#` or `@` makes the URL unparsable. On an image
+with the mctl-api#1252 fix that refuses to boot; on 4.185.0 it silently fell back
+to the audit database. A managed role whose `passwordSecret` is missing is not
+reconciled, so the entry must exist before the merge. Then run
+`scripts/test-reserved-hosts-policy.sh --admit <dump>` against a dump of the live
+Ingress objects (`docs/runbooks/reserved-hosts.md`).
 
 Proof after merge (reads only): the `Database` `mctl-collab-db` is
 `applied: true`; `\du mctl_collab` shows no superuser, createdb or createrole;
@@ -111,13 +163,20 @@ Rollback: revert the PR (a pod restart; nothing was created).
 ### Stage 3: ZITADEL client
 
 Merging creates the client in the production ZITADEL and its secret in the
-cluster, so it has its own GO. It is only needed for stage 6 and may wait.
+cluster, so it has its own GO. It is only needed for stage 6 and may wait, but it
+must be merged and applied **before** the stage 6 flag PR, which carries the
+`ROLLOUT_MARKER` bump that makes the pods read the two new keys.
 Proof: the Job log is clean, `mctl-api-collab-ui` has the two keys (names only,
 never values), and the client has exactly one redirect.
 
 Rollback: revert; the Job destroys the client on its next apply.
 
 ### Stage 4: first enablement, data isolated
+
+Prerequisites: stages 1 and 2 done; the running image is a release that contains
+mctl-api#1252 (mctl-api#1253), bumped through the normal release flow with its own
+approval; and the rehearsal passed for that exact tag. Without that image an
+invalid `COLLAB_DB_URL` would put the tables in the audit database.
 
 Change: `COLLAB_ENABLED: "true"` (UI stays `"false"`) and a `ROLLOUT_MARKER`
 bump so the rollout is explicit and also picks up the Secrets if they were
@@ -131,12 +190,15 @@ ready). That token is accepted only on the Connect host, which has no route. So
 this stage is a real activation of the OAuth path and needs its own GO.
 
 Proof, in order:
-1. Both pods ready; the log shows the store built, no
-   `collaboration store unavailable` line and no `postgres url tls enforce
-   failed` line (that one means `COLLAB_DB_URL` was rejected and the audit
-   database is being used); `/readyz` has no failed store.
+1. Both pods ready; the log shows the store built and no `collaboration store
+   unavailable` line; `/readyz` has no failed store. A bad `COLLAB_DB_URL` shows
+   up differently on the fixed image: the new pod exits at boot with `needs its
+   own COLLAB_DB_URL` or `names the same database as AUDIT_DB_URL`, the rolling
+   update stalls on that pod, and the old pods keep serving. Roll back by setting
+   the flag to `"false"`.
 2. `\dt` on `mctl_collab` lists exactly five `collab_*` tables; `\dt` on
-   `mctl-api` lists none.
+   the audit database lists none; `pg_stat_activity` shows the `mctl_collab`
+   role at no more than 4 connections per pod.
 3. `scripts/smoke-agent-connect.sh --expect ready --base <port-forward>`: 11/11.
 4. Main surface unchanged: the main MCP tool list (compare with a capture taken
    before the flip; mctl-api has no golden file for it), and the main
@@ -183,6 +245,44 @@ Rollback: `COLLAB_UI_ENABLED: "false"` (pages unmount, 404).
 
 Outside this plan: a named user, and a record of every prompt, time and outcome
 in mctl-api `docs/collaboration-pilot-record.md`.
+
+## Connection budget
+
+Measured on 2026-12-03 with read-only queries on `shared-pg-1` (aggregate counts
+from `pg_stat_activity` and `pg_roles`; no query text and no data were read):
+
+| Quantity | Value |
+|---|---|
+| `max_connections` | 200 |
+| `superuser_reserved_connections` | 3, so 197 usable |
+| client backends now | 76 (0 active; 83 including background workers) |
+| of which role `mctl-api` | 9, role limit 64 |
+| sum of `connectionLimit` over the 35 limited roles | 710 |
+| mctl-api replicas / rolling update | 2 / `maxSurge` 25% rounded up, so **3 pods** during a rollout |
+
+The sum of role limits (710) is far above `max_connections` and was before this
+change: the limits are per-role ceilings, not reservations, so what matters is
+real use. The new role adds:
+
+- `mctl_collab`, `connectionLimit` 32 (stage 1), no connection until
+  `COLLAB_ENABLED` is `"true"`. The store builds one pool per URL; the URL carries
+  `pool_max_conns=4` (stage 2), so 3 pods x 4 = **12** during a rolling update
+  (24 with the default pool of 8, still inside the role limit of 32). A fourth pod
+  would make it 16.
+- The store holds one extra connection only while it creates its tables at
+  start-up.
+
+Result: 76 + 12 = 88 of 197 usable, 109 spare (55%). Pessimistic case: the
+`mctl-api` role at its limit of 64 (55 more than now) plus the 12: 143 of 197. The
+existing `mctl-api` worst case (57 against its limit of 64) is unchanged because
+the collab store does not use that role.
+
+Limits of this number: one snapshot of a quiet moment; other roles can burst
+(`temporal` has a limit of 140, `backstage` 100) and nothing here reserves
+connections for `mctl_collab`. Recheck the same aggregate (`select usename,
+count(*) from pg_stat_activity where backend_type = 'client backend' group by 1`)
+immediately before stage 4 and after it, and abort stage 4 if the total is above
+150 before the flip. Stages 1 to 3 add no connection.
 
 ## Rollback order, in one place
 
