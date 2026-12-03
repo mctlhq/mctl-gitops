@@ -52,7 +52,9 @@ holds (an unreadable count is a failure, never a zero):
 | 4 | `COLLAB_DB_URL` unset, `COLLAB_ENABLED=true` | boot refused; none in audit |
 | 5 | `COLLAB_DB_URL` naming the audit database | boot refused; none in audit |
 | 6 | unexpanded `$(COLLAB_DB_USER)` / `$(COLLAB_DB_PASSWORD)` (the Secret has not synced) | `/readyz` 503, Connect host 503, no table anywhere |
-| 7 | detector (run right after 2, against the ready instance) | `smoke --expect dark` fails |
+| 7 | detector (run right after 2, against the ready instance) | `smoke --expect dark` and `smoke --expect ready-ui` fail |
+| 8 | `COLLAB_UI_ENABLED=true` with the client credentials and a sign-in provider | `smoke --expect ready-ui` passes; `smoke --expect ready` and `smoke --expect dark` fail; five tables in the collab database, none in audit |
+| 9 | `COLLAB_UI_ENABLED=true`, client credentials missing (the Secret has no keys yet) | the pod starts, Connect is ready and the pages are silently unmounted: `smoke --expect ready` passes, `smoke --expect ready-ui` fails |
 
 **The image must contain the mctl-api#1252 fix** (PR mctl-api#1253). Run on
 2026-12-03:
@@ -234,8 +236,29 @@ entry before reverting the image**, never the other way round.
 
 ### Stage 6: decide pages
 
-Needs stage 3. Change: `COLLAB_UI_ENABLED: "true"` and a `ROLLOUT_MARKER` bump.
-Proof, by hand with the owner at the screen: one invitation and one grant
+Needs stage 3 (the Secret `mctl-api-collab-ui` holds both keys: check the field
+ownership in `managedFields`, never `.data`) and stage 5. Change:
+`COLLAB_UI_ENABLED: "true"` and a `ROLLOUT_MARKER` bump.
+
+Automated proof, in this order, after the rollout:
+
+1. Both pods ready, no `collab page` or startup error in the logs.
+2. `scripts/smoke-agent-connect.sh --expect ready-ui --public`. The smoke has
+   three mutually exclusive states (`dark`, `ready`, `ready-ui`); the rehearsal
+   proves that each one fails the other two. Under `/collab/`, with no cookie and
+   no store read, the contract is: a link page for a well-formed id (`cinv_` or
+   `cgr_` plus 26 characters) answers 200, sets no cookie and forbids framing; a
+   malformed id answers 400; `/collab/callback` without state answers 400;
+   `/collab/start` and `/collab/confirm` are POST-only and answer 405 to a GET;
+   any other `/collab/` path answers 404; the main host still answers 404 for
+   all of it. **A red `ready-ui` with a green `ready` means the pages did not
+   mount** (a missing client key or a missing sign-in provider logs one line and
+   leaves them off): fix the Secret, bump `ROLLOUT_MARKER`, do not widen the
+   check.
+3. The earlier stages still hold: `--expect ready` is no longer the right
+   expectation once the pages are on, so use `ready-ui` from here on.
+
+Proof by hand, with the owner at the screen: one invitation and one grant
 completed on the decide pages with a fresh sign-in; an agent token cannot
 confirm anything; a replayed form is refused; a forged `Host` or
 `X-Forwarded-Host` has no effect.
