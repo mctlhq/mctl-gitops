@@ -2,16 +2,30 @@
 
 ## Priority amendment — Track A before Track B (2026-12-03)
 
-The existing design describes conditional **Track B**, not the first implementation commitment. The original native leg A is B-Chat and leg B is B-Work; all original native protocol/SSRF/auth/verdict invariants remain. Before creating debug-server code, research the supported Automations delivery path and submit a docs-only report PR. A separately recorded owner decision after review of this report is required before proceeding with native debug-server code; the original live enablement gate remains separate.
+The existing design describes conditional **Track B**, not the first implementation commitment. The original native leg A is B-Chat and leg B is B-Work; all original native protocol/SSRF/auth/verdict invariants remain. Before creating debug-server code, research the supported Automations delivery path and submit a docs-only report PR. Gate B as defined below is required before proceeding with native debug-server code; the original live enablement gate remains separate.
 
-Track A uses no new service. Map the official OpenAI Tasks/Automations and MCP Events source snapshots to the account capabilities and distinguish schedule/event admission, task execution surface, result destination, conversation binding and UI notification. The 2026-12-03 00:52 CET Android observation is operator evidence of a task result in the ongoing conversation, not proof of arbitrary binding or external push. Use a matrix with separate rows for A0 (scheduled positive control), A1 (supported external trigger) and B-Chat/B-Work (native protocol). A0 and A1 each require a distinct nonce, timestamp, redacted task/event IDs, privately checked before/after conversation identity, execution surface if observable, visible assistant turn, trigger type and slots/polling cost. A1 additionally requires no timer/polling or user action at delivery. Record notification-only, new task chat, Work target, unsupported route and unknown separately. If the official route is unavailable, do not emulate it via private APIs or Playwright.
+Track A uses no new service. Map the official OpenAI Tasks/Automations and MCP Events source snapshots to the account capabilities and distinguish schedule/event admission, task execution surface, result destination, conversation binding and UI notification. The 2026-12-03 00:52 CET Android observation is operator evidence of a task result in the ongoing conversation, not proof of arbitrary binding or external push. Use a matrix with separate rows for A0 (scheduled positive control), A1 (Monitoring), A2 (GitHub external trigger), A3 (custom MCP external trigger) and B-Chat/B-Work (native protocol). Each A row requires a distinct nonce, timestamp, redacted task/event IDs, privately checked before/after conversation identity, execution surface if observable, visible assistant turn, trigger type and slots/polling cost. A2/A3 additionally require no timer/polling or user action at delivery. Record notification-only, new task chat, Work target, unsupported route and unknown separately. If the official route is unavailable, do not emulate it via private APIs or Playwright.
 
-The first PR prepares the evidence matrix, source pins and synthetic runbook only. No new automation, slot consumption, modification of existing tasks, live event, production data, code or deployment without its separate owner gate. A0/A1 live tests have their own explicit owner opt-in and cleanup of only the new synthetic test task. Track A verdicts are independent from the native classifier. If A1 is supported, compare a reference-only WorkItem/DevLoop/GitHub/CI event route with #457, without integrating or retiring watchers. Preserve #300. If A1 is blocked or inconclusive, the original native debug-server design remains available after the separate decision.
+The first PR prepares the evidence matrix, source pins and synthetic runbook only. No new automation, slot consumption, modification of existing tasks, live event, production data, code or deployment without its separate owner gate. A0–A3 live tests have their own explicit owner opt-in and cleanup of only the new synthetic test task. Track A verdicts are independent from the native classifier. If A2/A3 is supported, compare a reference-only WorkItem/DevLoop/GitHub/CI event route with #457, without integrating or retiring watchers. Preserve #300. If A2/A3 are blocked or inconclusive, the original native debug-server design remains available after the separate decision.
 
-This is a live compatibility spike. Its code is an isolated, ephemeral debug server. The artifacts and the live run are gated by two separate human decisions:
+### Authorization boundaries
 
-1. A fresh, digest-bound approval of this proposal on the DevLoop decide page. This lets the implementer write code, tests and docs. It deploys nothing.
-2. An explicit owner enablement decision recorded on #432 before the operator deploys the server and runs the live matrix.
+Gate A (initial fresh digest-bound approval on the DevLoop decide page) authorizes only the Track A research/docs deliverable. Stop after that deliverable and review; do not continue to native implementation automatically. Gate B requires a separately reviewed, Track-B-scoped proposal/digest and a fresh human grant decided on the DevLoop decide page through the normal lifecycle after Track A review. Record Track A result/deferral and the decision to proceed in the review record; no reuse of Gate A's grant, chat GO, issue comment, or .status.yaml edit as authorization. If the current DevLoop cannot park again for a separate grant, stop it at the Track A boundary and use a separately authorized successor work item/DevLoop through the standard process; do not bypass the gate. Gate Live (the original Gate 1) is a separate recorded owner enablement for deploying and running the native matrix, after Gate B code review. Track A live tests have separate explicit opt-in, not implied by Gate A or Gate B.
+
+### Track A test matrix and binding controls
+
+| ID | Trigger | Qualification |
+|---|---|---|
+| A0 | Scheduled timer / one-shot or daily | Positive control; timer is expected, not event push. |
+| A1 | Monitoring | Characterize actual trigger cadence/condition, slot cost and delivery. UI label alone is not proof of a webhook or absence of polling. |
+| A2 | Official GitHub event-triggered automation | Only an officially supported path; no timer/polling or user gesture at delivery. |
+| A3 | Official custom MCP event-triggered automation | Only if an officially supported automation path exists; no timer/polling or user gesture at delivery. Distinct from native protocol Track B. |
+| B-Work / B0 | Native MCP event → Work | Original positive control. |
+| B-Chat / B1 | Native MCP event → ordinary Chat | Original no-slot/no-polling native acceptance. |
+
+For each A row, record separate binding variants: C0 = the originating conversation where the test task is created, C1 = a different pre-existing ordinary Chat created before the test task and explicitly selected through a supported mechanism. For C1 record privately the distinct creation and target conversation IDs before task creation and the target ID after delivery; only a nonce-bearing new assistant turn in that target qualifies. A new task-owned chat, Work destination, notification alone, or delivery only to C0 does not prove C1. If a supported selector/binding is unavailable, record the last stage, source and BLOCKED / NOT_SUPPORTED (only with affirmative evidence) or INCONCLUSIVE; do not invent a binding or use private APIs. Record creation surface, execution surface (unknown if not observable), destination surface, trigger type, scheduler/slot use, timestamps and redacted correlation IDs separately. No existing task changes. Every live variant requires separate owner opt-in and cleanup; use one synthetic task at a time where feasible.
+
+The 2026-12-03 Grok Bot task UI shows “Monitoring”; its 00:52 CET result is A1 operator evidence only, not a verified timer A0, C1, external push, execution mode or formal PASS. A0 still requires a synthetic timer control. Report A0/A1/A2/A3 and C0/C1 separately; do not infer any other row from A1 or B-Work. For A2/A3 distinguish event admission and delivery to the task from delivery to the target chat; an accepted webhook or task execution alone is not PASS.
 
 The earlier research-only #432 proposal (Scout over Work plus Voice) is superseded. #300 is cited and unchanged.
 
@@ -67,7 +81,7 @@ The earlier research-only #432 proposal (Scout over Work plus Voice) is supersed
   - the OpenAI callback source hosts;
   - mctl-api's OAuth redirect allowlist (not re-read; cited from the earlier #432 proposal).
 
-## Proposed solution
+## Proposed solution — conditional Track B (requires Gate B)
 
 ### Artifacts (implementer PR in `mctlhq/.github`)
 
