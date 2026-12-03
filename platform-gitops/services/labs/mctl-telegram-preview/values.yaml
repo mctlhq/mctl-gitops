@@ -61,9 +61,7 @@ env:
   AUTH_MODE: local-jwt
   AUTH_REQUIRED: "true"
   ALLOW_SEND: "true"
-  # TEMPORARY (2026-12-03): debug to trace why a synthetic message to the
-  # managed-pool install is not ingested. Revert to info right after the test.
-  LOG_LEVEL: debug
+  LOG_LEVEL: info
   PUBLIC_BASE_URL: https://tg-preview.mctl.ai
   OAUTH_ISSUER_URL: https://tg-preview.mctl.ai
   OAUTH_CODE_TTL: "30m"
