@@ -1624,11 +1624,16 @@ jobs:
       - name: Prove the Docker pull retry helper
         run: scripts/test-docker-pull-retry.sh
 
-      # The Agent Connect smoke test may send a token to a loopback
-      # port-forward over plain http: it must never reach a proxy. It also
-      # proves which tool names the smoke requires with the inbox on and off.
-      - name: Prove the Agent Connect smoke token handling and tool lists
-        run: scripts/test-smoke-agent-connect.sh
+      # The Agent Connect scripts may send a token to a loopback
+      # port-forward over plain http: it must never reach a proxy. The smoke
+      # test also proves which tool names it requires with the inbox on and
+      # off, and the archive test that an irreversible call is sent only when
+      # confirmed and is never reported done without the server saying so.
+      - name: Prove the Agent Connect script token handling, tool lists and archive verdicts
+        run: |
+          set -euo pipefail
+          scripts/test-smoke-agent-connect.sh
+          scripts/test-archive-collab-project.sh
 
       - name: Prove the reserved-host admission policies
         run: |

@@ -442,11 +442,12 @@ owner unshares first** (`mctl_unshare_collab_snapshot` on the proof project; it
 also discards stages) and sees the project count above at 0, and only then is
 the flag turned off: with the flag off the unshare tool is gone and the
 synthetic content would stay until it expires. If the unshare fails or the count
-stays above 0, turn the flag off and archive the proof project (see "Stored
-content"). A count that is still above 0 after the next purge run leaves the
-manual delete there, with the owner's approval. A purge failure that names a
-contradiction is also an abort: turning a flag off neither repairs nor deletes
-the row.
+stays above 0, turn the flag off and archive the proof project (see "Archiving a
+project"; there is no supported way to get its token yet). A count that is still
+above 0 after the next purge run, or a project that could not be archived,
+leaves the manual delete under "Stored content", with the owner's approval. A
+purge failure that names a contradiction is also an abort: turning a flag off
+neither repairs nor deletes the row.
 
 Rollback: `COLLAB_SNAPSHOTS_ENABLED: "false"` and a `ROLLOUT_MARKER` bump (after
 stage 9, `COLLAB_INBOX_ENABLED: "false"` in the same change: the inbox is not
@@ -521,14 +522,11 @@ without the feature.
 
 While the snapshot flag is off, the unshare tool and route are gone with the
 rest. An owner who needs content deleted before it expires archives the project
-(the project owner, on the Connect host: `PATCH /api/v1/collab/projects/{id}`
-with `{"archived":true}`; it needs `COLLAB_ENABLED: "true"`). Archiving ends the
-whole project, not only its snapshots; the documents go on the next purge run. No
-tool archives, and mctl-api `docs/collaboration.md` records that no supported
-client path for this call exists yet (how a person obtains such a token outside
-their MCP client is not defined) and that it has not been rehearsed. Wherever
-this runbook says to archive, do not count on it before that is settled: the
-manual delete below is the fallback.
+(see "Archiving a project"; it needs `COLLAB_ENABLED: "true"`). Archiving ends
+the whole project, not only its snapshots; the documents go on the next purge
+run. The call has a script, but there is no supported way yet to get the token
+it needs. Wherever this runbook says to archive, do not count on it before that
+is settled: the manual delete below is the fallback.
 
 If `COLLAB_ENABLED` is turned off or the image is downgraded, one of these two
 is **required**:
@@ -778,9 +776,11 @@ stages, ends the publication and every request pinned to it, and deletes their
 content) and sees both counts at 0, the request count of proof 5 and the
 document count of stage 8 proof 5, even if no request exists. Only then are the
 flags changed. If the unshare fails or a count stays above 0 or cannot be read,
-turn the inbox flag off and archive the proof project. Where the unshare failed
-because the inbox table cannot be read, the purge of the archived project fails
-for the same reason: that leaves the manual delete under "Stored content", stage
+turn the inbox flag off and archive the proof project (see "Archiving a
+project"; where that is not possible, the manual delete under "Stored content",
+stage 8, with the owner's approval). Where the unshare failed because the inbox
+table cannot be read, the purge of the archived project fails for the same
+reason: that leaves the manual delete under "Stored content", stage
 8, with the owner's approval, or repairing the table first.
 
 A draft can still be rejected on a reply page that is already open when the
@@ -826,8 +826,8 @@ the purge ends it, and earlier through a new publication or an unshare while
 snapshots are still mounted. Do not count on this on a reverted image.
 
 An owner who needs content deleted at once, with the inbox off, unshares the
-project while snapshots are on, or archives it (as under "Stored content",
-stage 8; the content goes on the next purge run).
+project while snapshots are on, or archives it (see "Archiving a project" and
+what it lacks today; the content goes on the next purge run).
 
 If `COLLAB_ENABLED` is turned off or the image is reverted to a release without
 the inbox, one of these two is **required**:
@@ -876,6 +876,66 @@ the inbox, one of these two is **required**:
   configuration is left.
 
 Neither the purge nor this delete rewrites database backups taken earlier.
+
+## Archiving a project
+
+Only the project owner can archive, and **archiving cannot be undone**. It ends
+the whole project; the next purge run deletes its stored content (see "Stored
+content" and "Stored requests"). It needs Connect ready (`COLLAB_ENABLED:
+"true"`). No MCP tool and no page archives. The only call is
+`PATCH /api/v1/collab/projects/{id}` with `{"archived":true}` on the Connect
+host, and `scripts/archive-collab-project.sh` makes it:
+
+```
+scripts/archive-collab-project.sh <cprj_...> --token-file <file> \
+  --public --confirm-irreversible
+```
+
+`--base http://127.0.0.1:<port>` instead of `--public` goes through a
+port-forward. The token file is handled as in stage 8 proof 4. The script reads
+the project first, sends the request only if that read shows it not archived,
+and reads it back.
+
+| Exit | Last line starts with | Meaning |
+|---|---|---|
+| 0 | `ARCHIVED:` | the request answered 200 with `archived_at` and the read back shows it |
+| 4 | `ALREADY ARCHIVED:` | a read shows it archived; this run got no success answer of its own |
+| 1 | `REFUSED:` | mctl-api refused (401, 403, 404 project not found, 400): this run archived nothing |
+| 2 | (usage message) | nothing was sent |
+| 3 | `UNKNOWN:` | no answer, a 5xx, a rate limit, an unreadable answer, or a success the read back does not confirm. It is neither archived nor not archived. Run it again: it reads first |
+
+Only exit 0 or 4 lets a rollback step count the project as archived.
+
+**The token is the missing part.** The file must hold a Connect access token
+(audience exactly `https://connect.mctl.ai/mcp`) of the owner as a person; a
+default-audience token is refused with 403 `collab_audience_refused`. **No
+supported way to put such a token into a file exists today:**
+
+- the MCP clients (Claude Code, Codex) sign in to Connect and keep the token to
+  themselves; taking it out of a client's credential store is not a supported
+  path and this runbook does not describe it;
+- `mctl auth login` (`cli/mctl`) asks for no resource, so its token has the
+  default audience, and the Connect host serves no authorization server metadata
+  to point it at;
+- mctl-api `docs/collaboration.md` records the same: how a person obtains such a
+  token outside their MCP client is not defined.
+
+So the script is ready, but **the archive path is not yet usable by an owner
+during an abort or a rollback**. Closing that takes a login helper that requests
+the Connect resource and writes the token to a 0600 file (or another way to
+archive), with its own review. Until then, plan every abort on the unshare and
+the manual delete. The same gap applies to the proofs above that take
+`--token-file`.
+
+Rehearsed on 2026-12-04, locally only: the script against the Connect router,
+the authentication middleware and the collaboration store of mctl-api `b7e68c6`
+on a throwaway Postgres, with synthetic people and tokens signed by the test
+itself (no login). The owner's run archived the project and wrote
+`project_archived`; a second run reported it already archived; a member who is
+not the owner, a stranger, an absent id, a default-audience token and a garbage
+token were refused with nothing archived; a stopped server was `UNKNOWN`. It has
+not been run against production, the purge that follows was not part of that
+run, and no token from a real sign-in was used.
 
 ## Connection budget
 
