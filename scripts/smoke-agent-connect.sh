@@ -48,7 +48,10 @@
 #                    header explicitly: the Host header is the only routing
 #                    input of the Connect host, so this proves the behaviour of
 #                    the pod without any ingress or DNS. The main-host checks
-#                    send Host: api.mctl.ai the same way.
+#                    send Host: api.mctl.ai the same way. A loopback base
+#                    (127.0.0.1 or localhost) is always reached directly: proxy
+#                    variables are ignored, so a token on plain http never
+#                    leaves the machine.
 #   --public         reach the real names: https://connect.mctl.ai for Connect
 #                    and https://api.mctl.ai for the main host. Use it only
 #                    after the Ingress entry exists.
@@ -125,6 +128,13 @@ if [ -n "$TOKEN_FILE" ]; then
   [[ "$TOKEN" =~ ^[A-Za-z0-9._~+/=-]+$ ]] || { echo "--token-file: the file must hold one bare token on one line" >&2; exit 2; }
 fi
 
+# A loopback base is reached directly. curl would otherwise hand a plain http
+# request, Authorization header included, to the proxy named by http_proxy or
+# ALL_PROXY unless no_proxy happens to list the loopback names.
+DIRECT=()
+LOOPBACK_BASE='^https?://(127\.0\.0\.1|localhost)(:[0-9]+)?(/.*)?$'
+if [ "$PUBLIC" -eq 0 ] && [[ "$BASE" =~ $LOOPBACK_BASE ]]; then DIRECT=(--noproxy '*'); fi
+
 PASS=0
 FAIL=0
 BODY="$(mktemp)"
@@ -141,7 +151,7 @@ probe() {
     CODE="$(curl -s -o "$BODY" -D "$HDR" -w '%{http_code}' --max-time "$TIMEOUT" "$url" 2>/dev/null)" || CODE="000"
   else
     url="${BASE%/}${path}"
-    CODE="$(curl -s -o "$BODY" -D "$HDR" -w '%{http_code}' --max-time "$TIMEOUT" -H "Host: ${host}" "$url" 2>/dev/null)" || CODE="000"
+    CODE="$(curl -s -o "$BODY" -D "$HDR" -w '%{http_code}' --max-time "$TIMEOUT" ${DIRECT[@]+"${DIRECT[@]}"} -H "Host: ${host}" "$url" 2>/dev/null)" || CODE="000"
   fi
 }
 
@@ -212,7 +222,9 @@ check_tools() {
     url="${BASE%/}/mcp"
     args=(-H "Host: ${CONNECT_HOST}")
   fi
-  CODE="$(curl -s -o "$BODY" -w '%{http_code}' --max-time "$TIMEOUT" ${args[@]+"${args[@]}"} \
+  # -q (it must come first): no curlrc may redirect, trace or proxy a request
+  # that carries the token.
+  CODE="$(curl -q -s -o "$BODY" -w '%{http_code}' --max-time "$TIMEOUT" ${DIRECT[@]+"${DIRECT[@]}"} ${args[@]+"${args[@]}"} \
     -H "@${AUTH}" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
     --data '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' "$url" 2>/dev/null)" || CODE="000"
   if [ "$CODE" = "000" ]; then bad "${label} (not observed: connection error or timeout)"; return; fi

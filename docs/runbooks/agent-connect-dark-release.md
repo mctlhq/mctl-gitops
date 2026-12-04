@@ -32,8 +32,9 @@ Observed in the repositories on 2026-12-03 (mctl-api `main`, mctl-gitops
 - Connect is ready only when `COLLAB_ENABLED` is exactly `true`,
   `TENANT_AUTHZ_MODE=principal` and the collaboration store was built. The store
   creates its five `collab_*` tables when it is built, so nothing exists in the
-  database until the flag is on (proven in the rehearsal below). With
-  `COLLAB_SNAPSHOTS_ENABLED` exactly `true` (stage 8) it creates two more.
+  database until the flag is on (proven in the rehearsal below). What
+  `COLLAB_SNAPSHOTS_ENABLED` adds is not an observation of that date: see
+  stage 8.
 - Routing: the Ingress entry for the host is the last thing added, because a
   host routed before the running image has the Connect wrapper would reach the
   main router of an older image.
@@ -300,13 +301,26 @@ A project owner stages selected documents, publishes them on a trusted page, and
 the named members read that version (mctl-api#1231). Stored content is new here:
 the two snapshot tables hold document text in `mctl_collab` until it is deleted.
 
+**Agreed behaviour, not yet an observation.** What this runbook says
+`COLLAB_SNAPSHOTS_ENABLED` does (the two tables, the mount rule, the log line
+when snapshots are not mounted, the hourly purge) is the contract of
+mctl-api#1231, delivered by its mctl-api wiring change. On 2026-12-04 mctl-api
+`main` (`d752737`) did not have it: nothing read the flag, there was no
+publication page and nothing called the purge. Check this section against that
+change once it merges.
+
 Prerequisites, all of them:
 
 - the stage 6 proofs are green, including the ones by hand at the decide pages;
 - the live-client proof of M1 is done on the public host: a real client login,
   exactly the eleven Connect tools, and the refusals of stage 4 proof 5;
-- the running image is a release that contains published snapshots, bumped
-  through the normal release flow with its own approval;
+- the running image is a release that contains published snapshots **and their
+  wiring**, bumped through the normal release flow with its own approval. In the
+  mctl-api source of that tag the application reads `COLLAB_SNAPSHOTS_ENABLED`
+  and runs a loop that calls `PurgeSnapshotContent`
+  (`git grep -n -E 'COLLAB_SNAPSHOTS_ENABLED|PurgeSnapshotContent' <tag> -- cmd`
+  shows both). A release with the store and the tools but without the loop
+  purges nothing, and the rehearsal does not exercise the purge;
 - the rehearsal passed for that exact tag, with scenarios 10 and 11 run (not
   `--without-snapshots`);
 - an owner GO for this activation. It does not follow from any earlier GO, and
@@ -321,7 +335,9 @@ with the flag on.
 Proof, in this order:
 
 1. Both pods ready, and no log line saying that snapshots were not mounted or
-   that the collaboration store is unavailable.
+   that the collaboration store is unavailable. Read the log of each pod by
+   name, from its start: a read that fails, covers one pod only or does not
+   reach back to start-up shows nothing and is not green.
 2. `\dt` on `mctl_collab` lists exactly the seven tables named under
    "Rehearsal"; `\dt` on the audit database lists none.
 3. `scripts/smoke-agent-connect.sh --expect ready-ui --snapshots on --public`.
@@ -340,12 +356,56 @@ Proof, in this order:
      page shows the exact text, the audience and the retention, and publishes.
    - The member lists, searches and reads it. The text and `content_sha256`
      match what was staged (`shasum -a 256` of the same bytes).
-   - The owner calls `mctl_unshare_collab_snapshot`. The member's next read is
-     refused, and `select count(*) from collab_snapshot_documents` is 0 (if
-     nothing else has been published in between).
-   - The marker string appears in no mctl-api log line and no audit record.
+   - Before the unshare, this count on `mctl_collab` for the proof project is 1
+     (so that a later 0 is not a wrong id):
 
-Abort and roll back on any red proof.
+     ```sql
+     select count(*)
+     from collab_snapshot_documents d
+     join collab_snapshots s on s.id = d.snapshot_id
+     where s.project_id = '<proof project id, cprj_...>';
+     ```
+
+   - The owner calls `mctl_unshare_collab_snapshot`. The member's next read is
+     refused, and the same count is 0. Other projects may hold content of their
+     own, so the count over the whole table proves nothing.
+   - The marker string appears in no mctl-api log line and no audit record. An
+     absence counts only if the same read is shown to see the proof:
+     - audit database, for the time since just before the stage: the rows that
+       name the `csn_` id include `collab.snapshot.stage`,
+       `collab.page.publication.publish`, `collab.snapshot.read` and
+       `collab.snapshot.unshare`, all succeeded; then no row of that window
+       contains the marker:
+
+       ```sql
+       select operation, status, count(*)
+       from audit_events a
+       where timestamp >= '<just before the stage, UTC>'
+         and row_to_json(a)::text like '%<csn_ id>%'
+       group by operation, status
+       order by operation, status;
+
+       select count(*)
+       from audit_events a
+       where timestamp >= '<just before the stage, UTC>'
+         and row_to_json(a)::text like '%<marker>%';
+       ```
+
+     - logs: read each pod by name, for both pods, from the same time, with no
+       restart since. Together the two reads hold the `audit` lines of those
+       four operations (the log lines carry the operation, not the id), and
+       neither contains the marker.
+
+     A failed or empty read, a missing pod or a missing control line is a red
+     proof, not a clean one.
+
+Abort and roll back on any red proof. If anything has been staged by then, **the
+owner unshares first** (`mctl_unshare_collab_snapshot` on the proof project; it
+also discards stages) and sees the project count above at 0, and only then is
+the flag turned off: with the flag off the unshare tool is gone and the
+synthetic content would stay until it expires. If the unshare fails or the count
+stays above 0, turn the flag off and archive the proof project (see "Stored
+content").
 
 Rollback: `COLLAB_SNAPSHOTS_ENABLED: "false"` and a `ROLLOUT_MARKER` bump. The
 six tools, the snapshot routes and the publication page vanish
@@ -357,6 +417,10 @@ client cannot be recalled.
 
 Turning the flag off deletes nothing by itself. What happens next depends on
 what is still running:
+
+"Image with the feature" below means a release that has the wiring, the purge
+loop included (the stage 8 prerequisite). Any other release counts as one
+without the feature.
 
 | State after the change | Readable | Purge of stored content |
 |---|---|---|
@@ -377,20 +441,33 @@ is **required**:
 - restore a configuration that purges (`COLLAB_ENABLED: "true"` on a release
   with the feature; the snapshot flag may stay off) before the earliest content
   falls due. Read the deadline first, on `mctl_collab` (metadata only; content
-  of an archived project is due at once):
+  of an archived project is due from the moment it was archived). An
+  `earliest_due` in the past means content is overdue now:
 
   ```sql
-  select state, count(*),
-         min(case state when 'staged' then stage_expires_at else retain_until end) as earliest_due
-  from collab_snapshots
-  where state in ('staged', 'published') and ended_at is null
-  group by state;
+  select s.state, p.archived_at is not null as archived, count(*),
+         min(case
+               when p.archived_at is not null then p.archived_at
+               when s.state = 'staged' then s.stage_expires_at
+               else s.retain_until
+             end) as earliest_due
+  from collab_snapshots s
+  join collab_projects p on p.id = s.project_id
+  where s.state in ('staged', 'published') and s.ended_at is null
+  group by s.state, p.archived_at is not null
+  order by earliest_due;
   ```
 
 - or, with the owner's explicit approval, delete the content by hand. This
   removes the documents of every snapshot (text, paths, section and revision
   labels) and ends the open rows, in one transaction. It writes no collaboration
-  event, so record who approved it and when:
+  event, so record who approved it and when.
+
+  Run it only after **every** mctl-api pod runs a configuration that does not
+  serve snapshots (a flag off, or the reverted image): the rollout is complete
+  and no pod of the previous configuration is left, also none kept by a stalled
+  rollout. The delete takes no project lock, so a pod that still serves can
+  commit a new stage or publication after it, and nothing would purge that.
 
   ```sql
   begin;
@@ -400,6 +477,14 @@ is **required**:
          ended_at = now()
    where state in ('staged', 'published') and ended_at is null;
   commit;
+  ```
+
+  Then check again; both counts must be 0:
+
+  ```sql
+  select (select count(*) from collab_snapshot_documents) as documents,
+         (select count(*) from collab_snapshots
+           where state in ('staged', 'published') and ended_at is null) as open_rows;
   ```
 
 Neither the purge nor this delete rewrites database backups taken earlier.
