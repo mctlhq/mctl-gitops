@@ -83,6 +83,10 @@ rehearsal mints no token, signs nobody in, publishes nothing and asks nothing,
 so it does not exercise the snapshot or inbox tools, a publication, a question,
 a reply or the purge of stored content.
 
+Run on 2026-12-04 with every scenario, against an image built from the unmerged
+mctl-api inbox wiring (commit `27f8e9a`): all checks green. That is not a run
+against a release tag, which stages 8 and 9 still require.
+
 **The image must contain the mctl-api#1252 fix** (PR mctl-api#1253). Run on
 2026-12-03:
 
@@ -490,12 +494,14 @@ is **required**:
 - or, with the owner's explicit approval, delete the content by hand. This
   removes the documents of every snapshot (text, paths, section and revision
   labels) and ends the open rows, in one transaction. On a database that has the
-  inbox table it also ends every request pinned to a publication, completed ones
-  included, and deletes its question and reply. It writes no collaboration
-  event, so record who approved it and when.
-
-  After stage 9 this delete is not enough: it ends no request. Run the delete
-  under "Stored requests" as well.
+  inbox table the same transaction also ends, as `authority_lost`, every inbox
+  request that is open or completed, and deletes its question, draft and reply.
+  Every request is pinned to a publication by construction
+  (`collab_requests.snapshot_id`, `snapshot_version` and `manifest_digest` are
+  `NOT NULL`, and an ask pins the current publication), so no filter on the
+  publication is needed. Refused, cancelled and already lost requests are left as
+  they are: the application deleted their content when they ended. It writes no
+  collaboration event, so record who approved it and when.
 
   Run it only after **every** mctl-api pod runs a configuration that does not
   serve snapshots (a flag off, or the reverted image): the rollout is complete
@@ -523,7 +529,7 @@ is **required**:
   commit;
   ```
 
-  Then check again; both counts must be 0:
+  Then check again. Both counts of the first statement must be 0:
 
   ```sql
   select (select count(*) from collab_snapshot_documents) as documents,
@@ -531,7 +537,37 @@ is **required**:
            where state in ('staged', 'published') and ended_at is null) as open_rows;
   ```
 
-Neither the purge nor this delete rewrites database backups taken earlier.
+  The second statement checks the inbox requests, on a database with or without
+  their table. It must print one of its two notices: `collab_requests: absent`
+  (the database never had the inbox) or `collab_requests: 0 open, completed or
+  holding content`. It raises an error while any request is open or completed, or
+  holds a question, a draft or a reply in any state. An error, or no notice, is
+  not green.
+
+  ```sql
+  do $$
+  declare n bigint;
+  begin
+    if to_regclass('collab_requests') is null then
+      raise notice 'collab_requests: absent';
+      return;
+    end if;
+    select count(*) into n
+    from collab_requests
+    where state in ('pending', 'claimed', 'running', 'awaiting_approval', 'completed')
+       or question is not null or reply_outcome is not null or reply_text is not null
+       or reply_citations is not null or reply_digest is not null;
+    if n > 0 then
+      raise exception 'collab_requests: % open, completed or holding content', n;
+    end if;
+    raise notice 'collab_requests: 0 open, completed or holding content';
+  end $$;
+  ```
+
+Neither the purge nor this delete rewrites database backups taken earlier. After
+stage 9 the first of the two options above must also satisfy "Stored requests"
+under stage 9: a release with snapshots but without the inbox deletes no request
+content by time.
 
 ### Stage 9: question inbox
 
@@ -543,14 +579,21 @@ push, no automatic claim, no automatic reply. Stored content is new again:
 `collab_requests` holds the question, the draft and the reply in `mctl_collab`
 until they are deleted.
 
-**Agreed behaviour, not yet an observation.** What this stage says
+**Checked against unmerged source.** What this stage says
 `COLLAB_INBOX_ENABLED` does (the mount rule, what is mounted, the table being
-created, the purge of request content in the hourly loop, an inbox that is off
-refusing the ask grant) is the contract of mctl-api#1232, delivered by its
-mctl-api wiring change. On 2026-12-04 mctl-api `main` (`8c2f779`) had the store,
-the routes, the tools and the reply page, but not that change: nothing read the
-flag, nothing gave the inbox its view of published snapshots and nothing called
-the purge. Check this stage against that change once it merges.
+created, the log lines, the purge of request content in the hourly loop, an inbox
+that is off refusing the ask grant) was checked on 2026-12-04 against commit
+`27f8e9a` of the mctl-api inbox wiring change (mctlhq/mctl-api#1232), which was
+not merged then, and the rehearsal ran against an image built from it. Check this
+stage again against the merged change. It is not an observation of a release or
+of a deployment. The log messages of that source, beside those of stage 8, are:
+
+| Message | Meaning |
+|---|---|
+| `collab inbox mounted` | the eight tools, the inbox routes and the reply page are served, and `agent.question.ask` is allowed |
+| `collab inbox not mounted`, with `reason` | the flag is on and has no effect on the surface |
+| `collab request purge deleted content` | a purge run removed request content |
+| `collab request purge failed` | a purge run did not finish; the next run retries |
 
 Prerequisites, all of them:
 
@@ -559,7 +602,7 @@ Prerequisites, all of them:
   wiring**, bumped through the normal release flow with its own approval. In the
   mctl-api source of that tag the application reads `COLLAB_INBOX_ENABLED`, sets
   a snapshot gate on the store and calls `PurgeRequestContent` in its purge loop
-  (`git grep -n -E 'COLLAB_INBOX_ENABLED|SnapshotGate|PurgeRequestContent' <tag> -- cmd`
+  (`git grep -n -E 'COLLAB_INBOX_ENABLED|SnapshotGate|PurgeRequestContent' <tag> -- cmd ':(exclude)*_test.go'`
   shows all three). Without the gate every question fails; without the purge call
   no request content is deleted by time, and the rehearsal exercises neither;
 - the rehearsal passed for that exact tag with every scenario run (neither
@@ -570,17 +613,22 @@ Prerequisites, all of them:
 
 Change, in a PR of its own: `COLLAB_INBOX_ENABLED: "true"` and a
 `ROLLOUT_MARKER` bump. The inbox is mounted only if its flag is exactly `true`
-**and** published snapshots are mounted; otherwise the application serves
-without it. The table is created when the store is built with the flag on. While
+**and** published snapshots are mounted; otherwise the application logs why
+(`collab inbox not mounted`) and serves without it. The table is created when the
+store is built with the flag on, mounted or not, and a failed schema change of it
+fails the whole collaboration store. While
 pods of both configurations serve during the rollout, an old one does not know
 the inbox and refuses the `agent.question.ask` operation; that voids nothing.
 Start the proof when the rollout is complete.
 
 Proof, in this order:
 
-1. Both pods ready, and no log line saying that snapshots or the inbox were not
-   mounted, that the collaboration store is unavailable or that a purge failed.
-   Read the log of each pod by name, from its start, as in stage 8.
+1. Both pods ready. The log of each pod holds `collab snapshots mounted` and
+   `collab inbox mounted`, and none of `collab snapshots not mounted`,
+   `collab inbox not mounted`,
+   `collaboration store init failed; connect not ready`,
+   `collab snapshot purge failed` or `collab request purge failed`. Read the log
+   of each pod by name, from its start, as in stage 8.
 2. `\dt` on `mctl_collab` lists exactly the eight tables named under
    "Rehearsal"; `\dt` on the audit database lists none.
 3. `scripts/smoke-agent-connect.sh --expect ready-ui --snapshots on --inbox on --public`.
@@ -623,12 +671,14 @@ Proof, in this order:
      and so is the document count of stage 8 proof 5.
    - None of the three markers appears in an mctl-api log line or an audit
      record, with the positive controls of stage 8 proof 5:
-     - audit database, from just before the publication was staged: the rows that
-       name the `creq_` id include `collab.request.ask`, `collab.request.inbox`,
-       `collab.request.claim`, `collab.request.start`, `collab.reply.stage`,
-       `collab.page.reply.approve` and `collab.request.status`, each succeeded;
-       then no row of that window contains any marker (the two queries of stage 8
-       proof 5, with the `creq_` id and each marker);
+     - audit database, from just before the publication was staged: among the rows
+       that name the `creq_` id, each of `collab.request.ask`,
+       `collab.request.inbox`, `collab.request.claim`, `collab.request.start`,
+       `collab.reply.stage`, `collab.page.reply.approve` and
+       `collab.request.status` has at least one succeeded row (other rows, such
+       as the page sign-in, are expected beside them). Then no row of that window
+       contains any marker (the two queries of stage 8 proof 5, with the `creq_`
+       id and each marker);
      - logs: both pods by name, from the same time, with no restart since.
        Together the reads hold the `audit` lines of those operations, and none
        contains a marker.
@@ -658,7 +708,9 @@ cannot be recalled.
 
 Turning a flag off deletes nothing by itself. "Image with the inbox" below means
 a release that has the wiring, the call of `PurgeRequestContent` in the purge
-loop included (the stage 9 prerequisite).
+loop included (the stage 9 prerequisite). The purge runs only where the
+collaboration store was built: while a pod logs
+`collaboration store init failed; connect not ready`, it purges nothing.
 
 | State after the change | Readable | Deletion of request content |
 |---|---|---|
@@ -699,42 +751,21 @@ the inbox, one of these two is **required**:
   order by earliest_due;
   ```
 
-- or, with the owner's explicit approval, delete the content by hand. This
-  empties the content columns (question, outcome, text, citations, reply digest)
-  of every request and ends those still open or completed as `authority_lost`,
-  as the application does; the rows stay as records. It writes no collaboration
-  event, so record who approved it and when.
+- or, with the owner's explicit approval, delete the content by hand, with the
+  statements under "Stored content", stage 8:
+  - if the snapshot content goes too, run that manual delete and both of its
+    checks. It already ends the requests and deletes their content; nothing more
+    is needed here;
+  - if the snapshots stay (for example on a release that has snapshots but not
+    the inbox), run only the `do $$ ... end $$;` statement inside that delete, as
+    a transaction of its own, and then the second check (the one on
+    `collab_requests`). Do not run the rest of that block: it deletes every
+    snapshot document.
 
-  Run it only after **every** mctl-api pod runs a configuration that does not
-  serve the inbox and no pod of the previous configuration is left. The update
-  takes no project lock.
-
-  ```sql
-  begin;
-  update collab_requests
-     set state = case when state in ('pending', 'claimed', 'running', 'awaiting_approval', 'completed')
-                      then 'authority_lost' else state end,
-         ended_at = coalesce(ended_at, now()),
-         claim_key = null,
-         lease_expires_at = null,
-         question = null,
-         reply_outcome = null,
-         reply_text = null,
-         reply_citations = null,
-         reply_digest = null
-   where question is not null or reply_outcome is not null or reply_text is not null
-      or reply_citations is not null or reply_digest is not null;
-  commit;
-  ```
-
-  Then check again; the count must be 0:
-
-  ```sql
-  select count(*)
-  from collab_requests
-  where question is not null or reply_outcome is not null or reply_text is not null
-     or reply_citations is not null or reply_digest is not null;
-  ```
+  The statement writes no collaboration event, so record who approved it and
+  when. It takes no project lock: run it only after **every** mctl-api pod runs a
+  configuration that does not serve the inbox and no pod of the previous
+  configuration is left.
 
 Neither the purge nor this delete rewrites database backups taken earlier.
 
