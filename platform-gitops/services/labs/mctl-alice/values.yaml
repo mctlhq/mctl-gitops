@@ -66,6 +66,12 @@ env:
   # Starts the separate /metrics listener (mctlhq/mctl-alice#93); keep in
   # sync with metrics.port above. Ignored by images without it.
   METRICS_PORT: "9464"
+  # Socket watchdog (mctlhq/mctl-alice#230): keeps one smart socket of the
+  # operator's account on and exports its state; alerts in
+  # vm-rules/mctl-alice-alerts.yaml. For maintenance on the powered host set
+  # "observe" (readings only, nothing is sent). Account and device ids come
+  # from the Secret below, never from this file. Ignored by images without it.
+  DEVICE_WATCHDOG_MODE: "keep-on"
   # Rate-limit key for anonymous clients (mctl-alice >= 2.2.9). Traefik
   # rewrites X-Forwarded-For to the Cloudflare edge address, so the client is
   # only visible in CF-Connecting-IP, which Cloudflare overwrites on every
@@ -103,12 +109,31 @@ envFrom:
       name: mctl-alice-secrets
   - secretRef:
       name: labs-mctl-alice-db-creds
+  # Optional: without it the watchdog stays off (and
+  # MctlAliceWatchdogAbsent fires); the service itself starts either way.
+  - secretRef:
+      name: mctl-alice-watchdog
+      optional: true
 # PostgreSQL storage backend: SQLite data (oauth.db & telemetry.db) from the
 # dedicated 10Gi PVC was backed up out-of-band prior to cutover. Dedicated
 # volume persistence is removed in favor of shared-pg in platform-db.
 dbSecret:
   vaultPath: teams/labs/mctl-alice/database
   secretName: labs-mctl-alice-db-creds
+# A Secret of its own, so a missing watchdog entry in Vault cannot stop the
+# service's main Secret from syncing.
+extraExternalSecrets:
+  labs-mctl-alice-watchdog:
+    store: vault-backend
+    storeKind: ClusterSecretStore
+    targetSecret: mctl-alice-watchdog
+    data:
+      - secretKey: DEVICE_WATCHDOG_USER_ID
+        remoteKey: teams/labs/mctl-alice/watchdog
+        property: user_id
+      - secretKey: DEVICE_WATCHDOG_DEVICE_ID
+        remoteKey: teams/labs/mctl-alice/watchdog
+        property: device_id
 externalSecret:
   targetSecret: mctl-alice-secrets
   data:
