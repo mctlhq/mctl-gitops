@@ -24,7 +24,13 @@
 #
 # Rollback, in order: account back to runtime "own", replicaCount 0, revoke the
 # pool token jti, MANAGED_RUNTIME_ENABLED "false" in mctl-telegram-preview.
-replicaCount: 1
+#
+# Parked 2026-12-04: the managed runtime now runs on prod (agent-worker-managed,
+# mctlhq/mctl-telegram#1627) and the preview pool token expired, so this worker
+# only crash-looped on 401. Before scaling back up, mint a new pool token, and
+# make sure no account is managed on both preview and prod: two live instances
+# would both answer the same chat.
+replicaCount: 0
 image:
   repository: ghcr.io/mctlhq/agent-worker-preview
   tag: "main-a2c3092"
