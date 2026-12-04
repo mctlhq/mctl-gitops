@@ -5,7 +5,8 @@ Pins, on the bootstrap render of loki.yaml:
   - a promtail match block selects the shared-pg postgres log streams;
   - its pattern extracts the role from a CNPG JSON log line, and does not match
     a logged statement that only quotes the phrase;
-  - the counter is the one SharedPgRoleConnectionRefused reads, labelled by role.
+  - the counter is the one SharedPgRoleConnectionRefused reads, labelled by role;
+  - lines replayed after a Promtail restart are dropped before they are counted.
 
 Run: python3 tests/test_promtail_shared_pg_refusals.py   (needs helm, pyyaml)
 """
@@ -51,6 +52,10 @@ def main():
     failures = []
     if 'container="postgres"' not in selector:
         failures.append("selector does not pin the postgres container")
+    kinds = [next(iter(s)) for s in stages]
+    drop = next((s["drop"] for s in stages if "drop" in s), {})
+    if drop.get("older_than") != "30m" or "metrics" not in kinds or kinds.index("drop") > kinds.index("metrics"):
+        failures.append("replayed old lines are not dropped before they are counted (#1664)")
     regex = next(s["regex"]["expression"] for s in stages if "regex" in s)
     labels = next((s["labels"] for s in stages if "labels" in s), {})
     metrics = next((s["metrics"] for s in stages if "metrics" in s), {})
