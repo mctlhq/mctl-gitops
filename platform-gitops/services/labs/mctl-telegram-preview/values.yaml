@@ -15,8 +15,8 @@ strategy:
 
 image:
   repository: ghcr.io/mctlhq/mctl-telegram
-  tag: "main-06ec958"
-  digest: "sha256:ddead1668a6b0ac11a5e45b550b4859172472db93ff59fbe6540d87e0fabf7b4"
+  tag: "main-990f2cf"
+  digest: "sha256:a99b9a0c7b8d7008530701d75495c3d430488e58b4eb7bcfb5a86d20d25aedd3"
 imagePullSecrets:
   - name: ghcr-credentials
 service:
@@ -61,9 +61,7 @@ env:
   AUTH_MODE: local-jwt
   AUTH_REQUIRED: "true"
   ALLOW_SEND: "true"
-  # TEMPORARY (2026-12-03): debug to trace why a synthetic message to the
-  # managed-pool install is not ingested. Revert to info right after the test.
-  LOG_LEVEL: debug
+  LOG_LEVEL: info
   PUBLIC_BASE_URL: https://tg-preview.mctl.ai
   OAUTH_ISSUER_URL: https://tg-preview.mctl.ai
   OAUTH_CODE_TTL: "30m"
@@ -297,7 +295,9 @@ env:
   # replicaCount 0, revoke the pool jti, then this flag back to "false".
   MANAGED_RUNTIME_ENABLED: "true"
   MANAGED_RUNTIME_MAX_ACCOUNTS: "1"
-  MANAGED_BUDGET_USD_PER_ACCOUNT_DAY: "1.00"
+  # Raised from "1.00" (owner, 2026-12-03) for the hr-recruiter pilot on a
+  # real account (mctlhq/mctl-telegram#1627).
+  MANAGED_BUDGET_USD_PER_ACCOUNT_DAY: "5.00"
   # Raised x10 from "5.00" (owner, 2026-11-28): the global day window sums the
   # managed ledger AND pa_usage, so it caps the PA too. Managed spend stays
   # bounded by MANAGED_BUDGET_USD_PER_ACCOUNT_DAY x MANAGED_RUNTIME_MAX_ACCOUNTS.

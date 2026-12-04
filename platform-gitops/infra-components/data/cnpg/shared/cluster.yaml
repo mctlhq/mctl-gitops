@@ -360,9 +360,11 @@ spec:
         ensure: present
         passwordSecret:
           name: labs-mctl-alice-db-creds
+      # Two pg pools per pod (6 + 4, mctl-academy server/db-pool.mjs), two pods
+      # during a rolling update, plus the migration client and operator Jobs.
       - name: labs-mctl-academy
         login: true
-        connectionLimit: 10
+        connectionLimit: 30
         ensure: present
         passwordSecret:
           name: labs-mctl-academy-db-creds

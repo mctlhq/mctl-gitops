@@ -97,6 +97,10 @@ tenant:
     # #3177, replicaCount 0) could not create its Service and its Argo app sat
     # OutOfSync with "exceeded quota: labs-quota, services=25". One more
     # service for it; pods (23/30) and the limits had headroom.
+    # Bumped 2026-12-04: 26/26 used, so labs/agent-worker-managed
+    # (mctlhq/mctl-telegram#1627) could not create its Service. One more.
+    # Raised 2026-12-04: 27/27 used again, so previews and new services were
+    # blocked. Services are free objects, so leave real headroom this time.
     services: "50"
   limitRange:
     enabled: true
