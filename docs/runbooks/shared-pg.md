@@ -88,7 +88,7 @@ Safety rules:
 
 ## SharedPgRoleConnectionRefused
 
-**Meaning.** Postgres refused a connection with "too many connections for role" in the last 30 minutes. The role in the `pg_role` label hit its `connectionLimit`; any role can raise this, listed in SharedPgRoleConnectionsHigh or not. The counter comes from Promtail reading the shared-pg logs, so it says nothing while Promtail is not delivering (see the Promtail alerts).
+**Meaning.** Postgres refused a connection with "too many connections for role" in the last 30 minutes. The role in the `pg_role` label hit its `connectionLimit`; any role can raise this, listed in SharedPgRoleConnectionsHigh or not. The counter comes from Promtail reading the shared-pg logs, so it says nothing while Promtail is not delivering (see the Promtail alerts). Lines older than 30 minutes when Promtail reads them are neither counted nor shipped, because a restart replays whole files (#1664); the pod's own log still has them.
 
 **First checks.** Loki: `{namespace="platform-db", container="postgres", pg_role="<role>"}`; the record's `connection_from` is the refused client. Then `pg_stat_activity` grouped by `usename, application_name, client_addr`. Add up the pool sizes of every pod and job that logs in as the role, rolling updates included.
 

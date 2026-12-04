@@ -474,6 +474,13 @@ spec:
                 - match:
                     selector: '{namespace="platform-db", container="postgres"} |= "too many connections for role"'
                     stages:
+                      # Promtail cannot persist its positions (#1664), so every
+                      # restart replays whole log files. Without this the replay
+                      # recounted weeks-old refusals and fired the alert for
+                      # four roles. The window matches the alert's.
+                      - drop:
+                          older_than: 30m
+                          drop_counter_reason: shared_pg_refusal_replayed
                       - regex:
                           expression: '"message":"too many connections for role \\"(?P<pg_role>[A-Za-z0-9_-]+)\\""'
                       - labels:
