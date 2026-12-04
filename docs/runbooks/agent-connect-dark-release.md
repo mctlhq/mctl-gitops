@@ -84,7 +84,8 @@ so it does not exercise the snapshot or inbox tools, a publication, a question,
 a reply or the purge of stored content.
 
 Run on 2026-12-04 with every scenario, against an image built from the unmerged
-mctl-api inbox wiring (commit `27f8e9a`): all checks green. That is not a run
+mctl-api inbox wiring (pull request mctlhq/mctl-api#1280, commit `d1c71c8`): all
+checks green. That is not a run
 against a release tag, which stages 8 and 9 still require.
 
 **The image must contain the mctl-api#1252 fix** (PR mctl-api#1253). Run on
@@ -321,7 +322,11 @@ the two snapshot tables hold document text in `mctl_collab` until it is deleted.
 `COLLAB_SNAPSHOTS_ENABLED` does (the two tables, the mount rule, the log lines,
 the hourly purge) was checked on 2026-12-04 against mctl-api `main` at the merge
 of the snapshot wiring (mctlhq/mctl-api#1277, `e1dc1d8`). It is not yet an
-observation of a deployed release. The log messages of that source are:
+observation of a deployed release. The inbox wiring (pull request
+mctlhq/mctl-api#1280) changes how stored content is read and purged; what this
+stage marks "with mctl-api#1280" was read at its commit `d1c71c8`, which was not
+merged then, and is **not** in `e1dc1d8` or in a release without that change. The
+log messages are:
 
 | Message | Meaning |
 |---|---|
@@ -330,7 +335,8 @@ observation of a deployed release. The log messages of that source are:
 | `collaboration store init failed; connect not ready` | the store is unavailable, a failed snapshot schema change included |
 | `connect: not ready; connect.mctl.ai answers 503`, with `reason` | the whole Connect host is down |
 | `collab snapshot purge deleted content` | a purge run removed stored content |
-| `collab snapshot purge failed` | a purge run did not finish; the next run retries |
+| `collab snapshot purge failed` | a purge run did not finish; the next run retries. With mctl-api#1280 also: the run found or deleted a row that contradicts its record (see "Stored rows that contradict their record"); a retry alone does not clear a row that is kept |
+| `collab request purge failed` | with mctl-api#1280, on a database that has the inbox table: the same for inbox requests, also while the inbox flag is off |
 
 Prerequisites, all of them:
 
@@ -364,8 +370,9 @@ Proof, in this order:
 
 1. Both pods ready. The log of each pod holds `collab snapshots mounted` and
    none of `collab snapshots not mounted`,
-   `collaboration store init failed; connect not ready` or
-   `collab snapshot purge failed`. Read the log of each pod by name, from its
+   `collaboration store init failed; connect not ready`,
+   `collab snapshot purge failed`, `collab request purge failed` or
+   `collab inbox schema failed`. Read the log of each pod by name, from its
    start: a read that fails, covers one pod only or does not reach back to
    start-up shows nothing and is not green.
 2. `\dt` on `mctl_collab` lists exactly the seven tables named under
@@ -436,7 +443,10 @@ also discards stages) and sees the project count above at 0, and only then is
 the flag turned off: with the flag off the unshare tool is gone and the
 synthetic content would stay until it expires. If the unshare fails or the count
 stays above 0, turn the flag off and archive the proof project (see "Stored
-content").
+content"). A count that is still above 0 after the next purge run leaves the
+manual delete there, with the owner's approval. A purge failure that names a
+contradiction is also an abort: turning a flag off neither repairs nor deletes
+the row.
 
 Rollback: `COLLAB_SNAPSHOTS_ENABLED: "false"` and a `ROLLOUT_MARKER` bump (after
 stage 9, `COLLAB_INBOX_ENABLED: "false"` in the same change: the inbox is not
@@ -445,6 +455,53 @@ six tools, the snapshot routes and the publication page vanish
 (`scripts/smoke-agent-connect.sh --expect ready-ui --public`, and `--token-file`
 shows the eleven). M1 keeps working. Content already delivered to a member or a
 client cannot be recalled.
+
+#### Stored rows that contradict their record
+
+This applies with mctl-api#1280 (read at `d1c71c8`, not merged then). A release
+with published snapshots but without it, `main` at `e1dc1d8` included, has none
+of these checks, ceilings or messages: it purges by the times stored on the row.
+`git grep -n 'contradicts its record' <tag> -- internal/collab` shows nothing on
+such a tag.
+
+The application holds the stored times and state of snapshots and requests, the
+invitation an audience entry names and the archive mark of a project to other
+stored facts, mostly the project events. A call that meets a contradiction
+answers 409 `collab_digest_mismatch` and releases, voids and deletes nothing;
+one such snapshot fails a whole snapshot list it would be part of. Both purges
+keep the content of such a row, past its retention, and fail their run. The
+text is in the `error` field of `collab snapshot purge failed` or
+`collab request purge failed`:
+
+| Error text | Meaning |
+|---|---|
+| `snapshot <id> contradicts its record and keeps its content` | due by its stored times, not deleted |
+| `<n> requests contradict their record and keep their content` | the same for requests |
+| `project <id> is stored as archived without having been archived` | there is no `project_archived` event: nothing is deleted for the archive; what is due by its own expiry still goes |
+| `project is archived at the revision of an open request` | the same kind of damage as a mounted inbox meets it on an open or completed request |
+| `snapshot <id> contradicted its record past any retention; its content was deleted` | the ceiling was reached |
+| `<n> requests contradicted their record past any retention; their content was deleted` | the ceiling was reached |
+| `snapshot <id> is older than any retention by its history but not by its record, and keeps its content` | the row agrees with itself and only its staging event is older: not deleted early, reported on every run |
+
+The ceiling is 31 days for snapshot documents, counted from the
+`snapshot_staged` event, and 33 days for request content, counted from the
+`request_asked` event. Past it the content of a row that contradicts its record,
+or of an ended snapshot that still has documents, is deleted, and that run both
+logs the deletion and fails. Without the event
+the age is taken from the latest time on the row, so the ceiling does not bound
+a row whose event is missing and whose times were moved forward. A row moved
+forward is also not found due, and nothing reports it before the ceiling. Some
+rewrites are not detected at all (mctl-api `docs/collaboration.md`).
+
+A failure of this kind is not one the next run clears. Do not wait for the
+ceiling. Unsharing, refusing and cancelling still work on such a row: the owner
+unshares the project while snapshots are mounted (this ends its snapshots and
+the open and completed requests pinned to the publication; discarding a stage may
+not work, because its page has to read the stage first) or archives it. Content
+that neither removes, such as content on a request in a state that should hold
+none, goes with an archive, at the ceiling, or by hand with the owner's approval
+(the manual delete under "Stored content"). That delete removes content and does
+not repair a damaged row, which can go on answering `collab_digest_mismatch`.
 
 #### Stored content
 
@@ -457,7 +514,7 @@ without the feature.
 
 | State after the change | Readable | Purge of stored content |
 |---|---|---|
-| snapshot flag off, `COLLAB_ENABLED: "true"`, image with the feature | no | continues, hourly: documents of expired stages (24h after staging), of publications past retention (at most 30 days) and of archived projects |
+| snapshot flag off, `COLLAB_ENABLED: "true"`, image with the feature | no | continues, hourly: documents of expired stages (24h after staging), of publications past retention (at most 30 days) and of archived projects; with mctl-api#1280, rows that contradict their record are the exception below |
 | `COLLAB_UI_ENABLED` off, otherwise unchanged | no (snapshots need the pages) | continues |
 | `COLLAB_ENABLED` not `"true"` | no | **none** |
 | image reverted to a release without the feature | no | **none**; the tables stay, unused |
@@ -474,19 +531,29 @@ is **required**:
 - restore a configuration that purges (`COLLAB_ENABLED: "true"` on a release
   with the feature; the snapshot flag may stay off) before the earliest content
   falls due. Read the deadline first, on `mctl_collab` (metadata only; content
-  of an archived project is due from the moment it was archived). An
-  `earliest_due` in the past means content is overdue now:
+  of an archived project is due from the moment it was archived, if the archive
+  has its event (see above), content of an ended row from its end). The query takes the earlier of what the row says and
+  the 31 day ceiling from its staging event, so that a row with moved times does
+  not push the answer out. An `earliest_due` in the past means content is
+  overdue now, and `-infinity` that no due time can be read, which counts as
+  overdue:
 
   ```sql
   select s.state, p.archived_at is not null as archived, count(*),
-         min(case
-               when p.archived_at is not null then p.archived_at
-               when s.state = 'staged' then s.stage_expires_at
-               else s.retain_until
-             end) as earliest_due
+         min(coalesce(least(
+               case
+                 when p.archived_at is not null then p.archived_at
+                 when s.ended_at is not null then s.ended_at
+                 when s.state = 'staged' then s.stage_expires_at
+                 else s.retain_until
+               end,
+               (select min(e.created_at) from collab_events e
+                 where e.project_id = s.project_id and e.kind = 'snapshot_staged'
+                   and e.detail->>'snapshot_id' = s.id) + interval '31 days'
+             ), '-infinity')) as earliest_due
   from collab_snapshots s
   join collab_projects p on p.id = s.project_id
-  where s.state in ('staged', 'published') and s.ended_at is null
+  where exists (select 1 from collab_snapshot_documents d where d.snapshot_id = s.id)
   group by s.state, p.archived_at is not null
   order by earliest_due;
   ```
@@ -495,12 +562,12 @@ is **required**:
   removes the documents of every snapshot (text, paths, section and revision
   labels) and ends the open rows, in one transaction. On a database that has the
   inbox table the same transaction also ends, as `authority_lost`, every inbox
-  request that is open or completed, and deletes its question, draft and reply.
-  Every request is pinned to a publication by construction
+  request that is open or completed, and deletes the question, draft and reply of
+  every request in any state. Content on a request in another state is damage; its
+  state is kept. Every request is pinned to a publication by construction
   (`collab_requests.snapshot_id`, `snapshot_version` and `manifest_digest` are
   `NOT NULL`, and an ask pins the current publication), so no filter on the
-  publication is needed. Refused, cancelled and already lost requests are left as
-  they are: the application deleted their content when they ended. It writes no
+  publication is needed. It writes no
   collaboration event, so record who approved it and when.
 
   Run it only after **every** mctl-api pod runs a configuration that does not
@@ -524,6 +591,11 @@ is **required**:
              claim_key = null, question = null, reply_outcome = null,
              reply_text = null, reply_citations = null, reply_digest = null
        where state in ('pending', 'claimed', 'running', 'awaiting_approval', 'completed');
+      update collab_requests
+         set question = null, reply_outcome = null, reply_text = null,
+             reply_citations = null, reply_digest = null
+       where question is not null or reply_outcome is not null or reply_text is not null
+          or reply_citations is not null or reply_digest is not null;
     end if;
   end $$;
   commit;
@@ -583,7 +655,8 @@ until they are deleted.
 `COLLAB_INBOX_ENABLED` does (the mount rule, what is mounted, the table being
 created, the log lines, the purge of request content in the hourly loop, an inbox
 that is off refusing the ask grant) was checked on 2026-12-04 against commit
-`27f8e9a` of the mctl-api inbox wiring change (mctlhq/mctl-api#1232), which was
+`d1c71c8` of the mctl-api inbox wiring change (pull request
+mctlhq/mctl-api#1280, for mctlhq/mctl-api#1232), which was
 not merged then, and the rehearsal ran against an image built from it. Check this
 stage again against the merged change. It is not an observation of a release or
 of a deployment. The log messages of that source, beside those of stage 8, are:
@@ -592,8 +665,9 @@ of a deployment. The log messages of that source, beside those of stage 8, are:
 |---|---|
 | `collab inbox mounted` | the eight tools, the inbox routes and the reply page are served, and `agent.question.ask` is allowed |
 | `collab inbox not mounted`, with `reason` | the flag is on and has no effect on the surface |
+| `collab inbox schema failed`, with `error` | the inbox schema step failed after its retries; Connect and snapshots are still served, and `collab inbox not mounted` is logged as well |
 | `collab request purge deleted content` | a purge run removed request content |
-| `collab request purge failed` | a purge run did not finish; the next run retries |
+| `collab request purge failed` | a purge run did not finish; the next run retries. It also reports rows that contradict their record, which a retry alone does not clear (stage 8, "Stored rows that contradict their record") |
 
 Prerequisites, all of them:
 
@@ -615,8 +689,14 @@ Change, in a PR of its own: `COLLAB_INBOX_ENABLED: "true"` and a
 `ROLLOUT_MARKER` bump. The inbox is mounted only if its flag is exactly `true`
 **and** published snapshots are mounted; otherwise the application logs why
 (`collab inbox not mounted`) and serves without it. The table is created when the
-store is built with the flag on, mounted or not, and a failed schema change of it
-fails the whole collaboration store. While
+store is built with the flag on, mounted or not. Its schema step runs after, and
+apart from, that of Connect and the snapshots, and is retried within the start
+budget. If it still fails, that pod logs `collab inbox schema failed`, serves
+Connect and snapshots, leaves the inbox unmounted and tries again only at its
+next start, so one pod can serve the inbox while the other does not. Its request
+purge then deletes by age and archive only. If a `collab_requests` table exists
+that cannot be read, that purge fails, and so does every end of a published
+snapshot on that pod (publishing over it, unsharing, its purge). While
 pods of both configurations serve during the rollout, an old one does not know
 the inbox and refuses the `agent.question.ask` operation; that voids nothing.
 Start the proof when the rollout is complete.
@@ -625,7 +705,7 @@ Proof, in this order:
 
 1. Both pods ready. The log of each pod holds `collab snapshots mounted` and
    `collab inbox mounted`, and none of `collab snapshots not mounted`,
-   `collab inbox not mounted`,
+   `collab inbox not mounted`, `collab inbox schema failed`,
    `collaboration store init failed; connect not ready`,
    `collab snapshot purge failed` or `collab request purge failed`. Read the log
    of each pod by name, from its start, as in stage 8.
@@ -693,7 +773,15 @@ stages, ends the publication and every request pinned to it, and deletes their
 content) and sees both counts at 0, the request count of proof 5 and the
 document count of stage 8 proof 5, even if no request exists. Only then are the
 flags changed. If the unshare fails or a count stays above 0 or cannot be read,
-turn the inbox flag off and archive the proof project.
+turn the inbox flag off and archive the proof project. Where the unshare failed
+because the inbox table cannot be read, the purge of the archived project fails
+for the same reason: that leaves the manual delete under "Stored content", stage
+8, with the owner's approval, or repairing the table first.
+
+A draft can still be rejected on a reply page that is already open when the
+snapshot can no longer be read, or when the page changed around the same draft
+(a renamed project, a changed record). It deletes the draft that was shown and no
+other; a newer draft is kept. A page opened after the damage does not offer it.
 
 Rollback: `COLLAB_INBOX_ENABLED: "false"` and a `ROLLOUT_MARKER` bump. The eight
 tools, the inbox routes and the reply page vanish
@@ -714,14 +802,21 @@ collaboration store was built: while a pod logs
 
 | State after the change | Readable | Deletion of request content |
 |---|---|---|
-| inbox flag off, or snapshots or pages off, `COLLAB_ENABLED: "true"`, image with the inbox | no | continues, hourly: 30 days after a request ended (after its deadline if it never did), and every request of an archived project |
+| inbox flag off, or snapshots or pages off, `COLLAB_ENABLED: "true"`, image with the inbox | no | continues, hourly: 30 days after a request ended (after its deadline if it never did), unless the row contradicts its record, which keeps its content until the 33 day ceiling; and every request of an archived project that has its `project_archived` event |
 | `COLLAB_ENABLED` not `"true"` | no | **none** |
 | image reverted to a release without the inbox | no | **none by time or by archive**; the table stays |
+
+While the inbox is mounted the same purge also ends every request whose authority
+is definitively gone, those of an archived project included, and deletes in an
+archived project the content still on refused, cancelled and already lost
+requests. Rows that contradict their record are handled as under "Stored rows
+that contradict their record", stage 8.
 
 While the inbox is not mounted the purge checks no authority: a revoked grant or
 a removed member deletes nothing early. The end of the pinned publication still
 ends the request and deletes its content, on an image whose store knows the
-inbox: at the latest when the publication passes retention (at most 30 days) and
+inbox: at the latest when the publication passes retention (at most 30 days; a
+publication that contradicts its record, at the 31 day ceiling) and
 the purge ends it, and earlier through a new publication or an unshare while
 snapshots are still mounted. Do not count on this on a reverted image.
 
@@ -734,15 +829,23 @@ the inbox, one of these two is **required**:
 
 - restore a configuration that purges (`COLLAB_ENABLED: "true"` on an image with
   the inbox; both feature flags may stay off) before the earliest content falls
-  due. Read the deadline first, on `mctl_collab` (metadata only). An
-  `earliest_due` in the past means content is overdue now:
+  due. Read the deadline first, on `mctl_collab` (metadata only). The query takes
+  the earlier of what the row says and the 33 day ceiling from the event of the
+  ask. An `earliest_due` in the past means content is overdue now, and
+  `-infinity` that no due time can be read, which counts as overdue:
 
   ```sql
   select r.state, p.archived_at is not null as archived, count(*),
-         min(case
-               when p.archived_at is not null then p.archived_at
-               else coalesce(r.ended_at, r.deadline) + interval '30 days'
-             end) as earliest_due
+         min(coalesce(least(
+               case
+                 when p.archived_at is not null then p.archived_at
+                 when r.state in ('refused', 'cancelled', 'authority_lost') then r.ended_at
+                 else coalesce(r.ended_at, r.deadline) + interval '30 days'
+               end,
+               (select min(e.created_at) from collab_events e
+                 where e.project_id = r.project_id and e.kind = 'request_asked'
+                   and e.detail->>'request_id' = r.id) + interval '33 days'
+             ), '-infinity')) as earliest_due
   from collab_requests r
   join collab_projects p on p.id = r.project_id
   where r.question is not null or r.reply_outcome is not null or r.reply_text is not null
