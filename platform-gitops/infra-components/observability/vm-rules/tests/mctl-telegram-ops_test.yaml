@@ -924,7 +924,7 @@ tests:
   - interval: 1m
     name: pool worker down fires with managed accounts and no up series
     input_series:
-      - series: 'mctl_agent_managed_accounts'
+      - series: 'mctl_agent_managed_accounts{namespace="labs",service="labs-mctl-telegram-preview-base-service"}'
         values: '1x20'
     alert_rule_test:
       - eval_time: 15m
@@ -934,14 +934,14 @@ tests:
               severity: warning
               service: mctl-telegram
             exp_annotations:
-              summary: "Managed-runtime pool worker is down while managed accounts exist"
-              description: "Accounts are on the managed runtime but no labs-agent-worker-managed-preview scrape target has been up for 10 minutes. This includes a worker scaled to 0 replicas."
+              summary: "Preview managed-runtime pool worker is down while managed accounts exist"
+              description: "Preview accounts are on the managed runtime but no labs-agent-worker-managed-preview scrape target has been up for 10 minutes. This includes a worker scaled to 0 replicas."
               runbook_url: "https://github.com/mctlhq/mctl-telegram/blob/main/docs/runbook.md#mctlagentmanagedpoolworkerdown"
 
   - interval: 1m
     name: pool worker down stays silent while the worker is up
     input_series:
-      - series: 'mctl_agent_managed_accounts'
+      - series: 'mctl_agent_managed_accounts{namespace="labs",service="labs-mctl-telegram-preview-base-service"}'
         values: '1x20'
       - series: 'up{namespace="labs",service="labs-agent-worker-managed-preview-base-service"}'
         values: '1x20'
@@ -953,7 +953,19 @@ tests:
   - interval: 1m
     name: pool worker down stays silent with no managed accounts
     input_series:
-      - series: 'mctl_agent_managed_accounts'
+      - series: 'mctl_agent_managed_accounts{namespace="labs",service="labs-mctl-telegram-preview-base-service"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: MctlAgentManagedPoolWorkerDown
+        exp_alerts: []
+
+  - interval: 1m
+    name: pool worker down ignores production managed accounts
+    input_series:
+      - series: 'mctl_agent_managed_accounts{namespace="labs",service="labs-mctl-telegram-base-service"}'
+        values: '1x20'
+      - series: 'mctl_agent_managed_accounts{namespace="labs",service="labs-mctl-telegram-preview-base-service"}'
         values: '0x20'
     alert_rule_test:
       - eval_time: 15m
