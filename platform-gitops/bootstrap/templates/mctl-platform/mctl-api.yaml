@@ -480,6 +480,12 @@ spec:
             # Connect host then answers 503 connect_unavailable).
             COLLAB_ENABLED: "true"
             COLLAB_UI_ENABLED: "true"
+            # Published snapshots (mctl-api#1231), off. Stated explicitly so
+            # git shows the state. Exactly "true" turns it on, in its own PR
+            # with its own owner GO and a ROLLOUT_MARKER bump: stage 8 of
+            # docs/runbooks/agent-connect-dark-release.md, which also says what
+            # happens to stored content on rollback.
+            COLLAB_SNAPSHOTS_ENABLED: "false"
             # The collaboration store's OWN database `mctl_collab` and login
             # (cnpg/shared, mctlhq/mctl-gitops: Database mctl-collab-db). Not
             # the AUDIT_DB_URL fallback: that would create the five collab_*

@@ -5,6 +5,9 @@ from merged-and-dark to a live pilot. Nothing here activates anything by
 itself: every stage is its own reviewed change and its own owner GO, and the
 production flags stay `"false"` until stage 4.
 
+Published snapshots (mctl-api#1231) are a later, separate activation on top of
+that plan: stage 8.
+
 Related: `docs/runbooks/reserved-hosts.md`, `docs/runbooks/glovo-c2-cutover.md`
 (the same "route last" rule), mctl-api `docs/collaboration.md`.
 
@@ -29,7 +32,8 @@ Observed in the repositories on 2026-12-03 (mctl-api `main`, mctl-gitops
 - Connect is ready only when `COLLAB_ENABLED` is exactly `true`,
   `TENANT_AUTHZ_MODE=principal` and the collaboration store was built. The store
   creates its five `collab_*` tables when it is built, so nothing exists in the
-  database until the flag is on (proven in the rehearsal below).
+  database until the flag is on (proven in the rehearsal below). With
+  `COLLAB_SNAPSHOTS_ENABLED` exactly `true` (stage 8) it creates two more.
 - Routing: the Ingress entry for the host is the last thing added, because a
   host routed before the running image has the Connect wrapper would reach the
   main router of an older image.
@@ -41,20 +45,33 @@ databases and two roles** (an audit database and a collab database, separate
 owners, no superuser: how production will run) and the mctl-api image on a
 private Docker network. It uses generated, throwaway credentials only and
 removes everything it started. `--image REF` tests a local build instead of a
-published tag. Scenarios, each proving how many `collab_*` tables every database
-holds (an unreadable count is a failure, never a zero):
+published tag. Scenarios, each proving by name which `collab_*` tables every
+database holds (an unreadable list is a failure, never an empty one). The five
+M1 tables are `collab_events`, `collab_grants`, `collab_invitations`,
+`collab_memberships` and `collab_projects`; snapshots add `collab_snapshots` and
+`collab_snapshot_documents`. `COLLAB_SNAPSHOTS_ENABLED` is `"false"` in every
+scenario but 10:
 
 | # | Scenario | Expected |
 |---|---|---|
 | 1 | dark, valid DSN | `smoke --expect dark`; no `collab_*` table in either database |
-| 2 | ready, valid DSN (`pool_max_conns=4`) | `smoke --expect ready`; five tables in the collab database, none in audit; the role holds at most 4 connections (idle pool only: unauthenticated requests do not touch the database, so the load case is not exercised) |
+| 2 | ready, valid DSN (`pool_max_conns=4`) | `smoke --expect ready`; the five M1 tables in the collab database, none in audit; the role holds at most 4 connections (idle pool only: unauthenticated requests do not touch the database, so the load case is not exercised) |
 | 3 | `COLLAB_DB_URL` unparsable (password with a `/`) | boot refused; none in audit |
 | 4 | `COLLAB_DB_URL` unset, `COLLAB_ENABLED=true` | boot refused; none in audit |
 | 5 | `COLLAB_DB_URL` naming the audit database | boot refused; none in audit |
 | 6 | unexpanded `$(COLLAB_DB_USER)` / `$(COLLAB_DB_PASSWORD)` (the Secret has not synced) | `/readyz` 503, Connect host 503, no table anywhere |
 | 7 | detector (run right after 2, against the ready instance) | `smoke --expect dark` and `smoke --expect ready-ui` fail |
-| 8 | `COLLAB_UI_ENABLED=true` with the client credentials and a sign-in provider | `smoke --expect ready-ui` passes; `smoke --expect ready` and `smoke --expect dark` fail; five tables in the collab database, none in audit |
+| 8 | `COLLAB_UI_ENABLED=true` with the client credentials and a sign-in provider | `smoke --expect ready-ui` passes; `smoke --expect ready`, `smoke --expect dark` and `smoke --expect ready-ui --snapshots on` fail; the five M1 tables in the collab database, none in audit |
 | 9 | `COLLAB_UI_ENABLED=true`, client credentials missing (the Secret has no keys yet) | the pod starts, Connect is ready and the pages are silently unmounted: `smoke --expect ready` passes, `smoke --expect ready-ui` fails |
+| 10 | scenario 8 plus `COLLAB_SNAPSHOTS_ENABLED=true` | `smoke --expect ready-ui --snapshots on` passes, the same smoke expecting snapshots off fails; the seven tables in the collab database, none in audit |
+| 11 | the snapshot flag back to `"false"` over the database of scenario 10 | `smoke --expect ready-ui` passes (the publication page is gone); the seven tables stay |
+
+Scenarios 10 and 11 need a release that contains published snapshots and are red
+against an older tag. `--without-snapshots` skips them, for rehearsing such a tag
+only: the last line then says they were not run, and that run does not count for
+stage 8. The rehearsal mints no token, signs nobody in and publishes nothing, so
+it does not exercise the snapshot tools, a publication or the purge of stored
+content.
 
 **The image must contain the mctl-api#1252 fix** (PR mctl-api#1253). Run on
 2026-12-03:
@@ -114,6 +131,7 @@ and no other; "step N of 4" in an older description means the stage given here.
 | 5 | Route `connect.mctl.ai` | gitops #3195 | explicit GO |
 | 6 | Decide pages on (`COLLAB_UI_ENABLED`) | gitops (flag PR) | explicit GO |
 | 7 | Pilot | none | separate GO |
+| 8 | Published snapshots on (`COLLAB_SNAPSHOTS_ENABLED`) | gitops (flag PR) | explicit GO |
 
 ### Stage 1: host and database
 
@@ -213,13 +231,16 @@ Proof, in order:
    port-forward, expect exactly the eleven Connect tools and none of the main
    ones; call a Connect token against `api.mctl.ai` and expect 401
    `invalid_token`; call a default-audience token against the Connect host and
-   expect 403 `collab_audience_refused`.
+   expect 403 `collab_audience_refused`. The tool list can be checked by name
+   with `scripts/smoke-agent-connect.sh --expect ready --base <port-forward>
+   --token-file <file>` (see stage 8 for how to handle the file).
 
 Abort and roll back on any red proof.
 
 Rollback: `COLLAB_ENABLED: "false"` and a `ROLLOUT_MARKER` bump. The whole host
 answers 503 again, the pages unmount and access checks fail closed. The
-`collab_*` tables stay and are inert. Tokens already minted stay verifiable but
+`collab_*` tables stay and are inert. Once stage 8 has run this also stops the
+purge of snapshot content: follow "Stored content" under stage 8. Tokens already minted stay verifiable but
 are bounded by `OAUTH_TOKEN_TTL` and unusable without a route.
 
 ### Stage 5: route the host
@@ -265,12 +286,123 @@ completed on the decide pages with a fresh sign-in; an agent token cannot
 confirm anything; a replayed form is refused; a forged `Host` or
 `X-Forwarded-Host` has no effect.
 
-Rollback: `COLLAB_UI_ENABLED: "false"` (pages unmount, 404).
+Rollback: `COLLAB_UI_ENABLED: "false"` (pages unmount, 404). After stage 8 this
+unmounts published snapshots too, since they need the pages.
 
 ### Stage 7: pilot
 
 Outside this plan: a named user, and a record of every prompt, time and outcome
 in mctl-api `docs/collaboration-pilot-record.md`.
+
+### Stage 8: published snapshots
+
+A project owner stages selected documents, publishes them on a trusted page, and
+the named members read that version (mctl-api#1231). Stored content is new here:
+the two snapshot tables hold document text in `mctl_collab` until it is deleted.
+
+Prerequisites, all of them:
+
+- the stage 6 proofs are green, including the ones by hand at the decide pages;
+- the live-client proof of M1 is done on the public host: a real client login,
+  exactly the eleven Connect tools, and the refusals of stage 4 proof 5;
+- the running image is a release that contains published snapshots, bumped
+  through the normal release flow with its own approval;
+- the rehearsal passed for that exact tag, with scenarios 10 and 11 run (not
+  `--without-snapshots`);
+- an owner GO for this activation. It does not follow from any earlier GO, and
+  it authorizes no pilot.
+
+Change, in a PR of its own: `COLLAB_SNAPSHOTS_ENABLED: "true"` and a
+`ROLLOUT_MARKER` bump. Snapshots are mounted only if the flag is exactly `true`,
+Connect is ready and the decide pages are configured; otherwise the application
+logs why and serves M1 only. The two tables are created when the store is built
+with the flag on.
+
+Proof, in this order:
+
+1. Both pods ready, and no log line saying that snapshots were not mounted or
+   that the collaboration store is unavailable.
+2. `\dt` on `mctl_collab` lists exactly the seven tables named under
+   "Rehearsal"; `\dt` on the audit database lists none.
+3. `scripts/smoke-agent-connect.sh --expect ready-ui --snapshots on --public`.
+4. Authenticated `tools/list` shows 17 tools: the same command with
+   `--token-file <file>`, where the file holds one Connect access token from a
+   real client login. Create the file outside any repository with mode 0600
+   (`umask 077`), never print the token or put it on a command line, and delete
+   the file afterwards. The script compares the names, not only the count.
+5. One synthetic publication, with the owner at the screen. Use text written for
+   this proof, containing a unique marker string, and no real document.
+   - In a project with one accepted second member who holds a live
+     `agent.context.query` grant, the owner's client stages that one document
+     with that member as the audience (`mctl_stage_collab_snapshot`). Nothing is
+     readable by the member yet.
+   - The owner opens the returned `decide_url`, signs in afresh, checks that the
+     page shows the exact text, the audience and the retention, and publishes.
+   - The member lists, searches and reads it. The text and `content_sha256`
+     match what was staged (`shasum -a 256` of the same bytes).
+   - The owner calls `mctl_unshare_collab_snapshot`. The member's next read is
+     refused, and `select count(*) from collab_snapshot_documents` is 0 (if
+     nothing else has been published in between).
+   - The marker string appears in no mctl-api log line and no audit record.
+
+Abort and roll back on any red proof.
+
+Rollback: `COLLAB_SNAPSHOTS_ENABLED: "false"` and a `ROLLOUT_MARKER` bump. The
+six tools, the snapshot routes and the publication page vanish
+(`scripts/smoke-agent-connect.sh --expect ready-ui --public`, and `--token-file`
+shows the eleven). M1 keeps working. Content already delivered to a member or a
+client cannot be recalled.
+
+#### Stored content
+
+Turning the flag off deletes nothing by itself. What happens next depends on
+what is still running:
+
+| State after the change | Readable | Purge of stored content |
+|---|---|---|
+| snapshot flag off, `COLLAB_ENABLED: "true"`, image with the feature | no | continues, hourly: documents of expired stages (24h after staging), of publications past retention (at most 30 days) and of archived projects |
+| `COLLAB_UI_ENABLED` off, otherwise unchanged | no (snapshots need the pages) | continues |
+| `COLLAB_ENABLED` not `"true"` | no | **none** |
+| image reverted to a release without the feature | no | **none**; the tables stay, unused |
+
+While the snapshot flag is off, the unshare tool and route are gone with the
+rest. An owner who needs content deleted before it expires archives the project
+(the project owner, on the Connect host: `PATCH /api/v1/collab/projects/{id}`
+with `{"archived":true}`; it needs `COLLAB_ENABLED: "true"`). Archiving ends the
+whole project, not only its snapshots; the documents go on the next purge run.
+
+If `COLLAB_ENABLED` is turned off or the image is downgraded, one of these two
+is **required**:
+
+- restore a configuration that purges (`COLLAB_ENABLED: "true"` on a release
+  with the feature; the snapshot flag may stay off) before the earliest content
+  falls due. Read the deadline first, on `mctl_collab` (metadata only; content
+  of an archived project is due at once):
+
+  ```sql
+  select state, count(*),
+         min(case state when 'staged' then stage_expires_at else retain_until end) as earliest_due
+  from collab_snapshots
+  where state in ('staged', 'published') and ended_at is null
+  group by state;
+  ```
+
+- or, with the owner's explicit approval, delete the content by hand. This
+  removes the documents of every snapshot (text, paths, section and revision
+  labels) and ends the open rows, in one transaction. It writes no collaboration
+  event, so record who approved it and when:
+
+  ```sql
+  begin;
+  delete from collab_snapshot_documents;
+  update collab_snapshots
+     set state = case state when 'published' then 'unshared' else 'discarded' end,
+         ended_at = now()
+   where state in ('staged', 'published') and ended_at is null;
+  commit;
+  ```
+
+Neither the purge nor this delete rewrites database backups taken earlier.
 
 ## Connection budget
 
@@ -312,8 +444,10 @@ immediately before stage 4 and after it, and abort stage 4 if the total is above
 
 ## Rollback order, in one place
 
-1. Flags to `"false"` (UI first, then `COLLAB_ENABLED`), with a `ROLLOUT_MARKER`
-   bump.
+1. Flags to `"false"` (`COLLAB_SNAPSHOTS_ENABLED` first, then UI, then
+   `COLLAB_ENABLED`), with a `ROLLOUT_MARKER` bump. To withdraw snapshots alone,
+   stop after the first. After stage 8, going further stops the purge of stored
+   content: see "Stored content" under stage 8.
 2. Remove the Ingress entry for `connect.mctl.ai`.
 3. Only then revert the image, never before step 2.
 4. The `mctl_collab` Database, role, Vault entry and ZITADEL client are removed
