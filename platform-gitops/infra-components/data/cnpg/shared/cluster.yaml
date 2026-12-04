@@ -354,9 +354,14 @@ spec:
         ensure: present
         passwordSecret:
           name: labs-seerrsense-db-creds
+      # Per pod: two pg pools of up to 10 (storage and telemetry) = 20. Two
+      # pods during a rolling update = 40, plus 5 for operator and restore-check
+      # jobs = 45. At 10 the app was refused (#3242). Raising a pool or adding a
+      # replica changes this sum. SharedPgRoleConnectionsHigh mirrors this limit
+      # at 80% (36).
       - name: labs-mctl-alice
         login: true
-        connectionLimit: 10
+        connectionLimit: 45
         ensure: present
         passwordSecret:
           name: labs-mctl-alice-db-creds
@@ -417,9 +422,14 @@ spec:
         ensure: present
         passwordSecret:
           name: labs-mctl-telegram-db-creds
+      # Per pod: two uvicorn workers (WEB_CONCURRENCY 2) and the temporal-worker
+      # container, each with a SQLAlchemy pool of 2 plus 3 overflow = 15. Two
+      # pods during a rolling update = 30, plus 5 for migrations and operator
+      # jobs = 35. At 10 the app was refused (#3242). Raising a pool, a worker
+      # count or a replica changes this sum.
       - name: labs-kuptsi-app
         login: true
-        connectionLimit: 10
+        connectionLimit: 35
         ensure: present
         passwordSecret:
           name: labs-kuptsi-app-db-creds
