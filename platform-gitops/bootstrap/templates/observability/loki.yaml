@@ -463,18 +463,6 @@ spec:
                             config:
                               match_all: false
                               action: inc
-                # Vault's audit log (vault-human-auth-iac iac/audit.tf): the
-                # `stdout` file device writes one JSON entry per request and
-                # one per response to the vault container's stdout; Vault's
-                # own log is on stderr. Two counters, read by
-                # vm-rules/vault-audit-alerts.yaml, so a disabled device or a
-                # failing one pages instead of leaving a silent gap.
-                #
-                # The entry pattern is the entry's last key, `type`, with the
-                # closing brace: an entry over containerd's 16 KiB line limit
-                # arrives split, and only its final piece carries it. Key
-                # names are never HMAC'd and values here are, so a response
-                # body cannot fake it with a value of "request".
                 # shared-pg refusing a role at its connectionLimit (#3242):
                 # CNPG writes each Postgres log record as one JSON line. The
                 # pattern is anchored on the start of the "message" value, so
@@ -499,6 +487,18 @@ spec:
                             config:
                               match_all: false
                               action: inc
+                # Vault's audit log (vault-human-auth-iac iac/audit.tf): the
+                # `stdout` file device writes one JSON entry per request and
+                # one per response to the vault container's stdout; Vault's
+                # own log is on stderr. Two counters, read by
+                # vm-rules/vault-audit-alerts.yaml, so a disabled device or a
+                # failing one pages instead of leaving a silent gap.
+                #
+                # The entry pattern is the entry's last key, `type`, with the
+                # closing brace: an entry over containerd's 16 KiB line limit
+                # arrives split, and only its final piece carries it. Key
+                # names are never HMAC'd and values here are, so a response
+                # body cannot fake it with a value of "request".
                 - match:
                     selector: '{namespace="vault", container="vault"}'
                     stages:
