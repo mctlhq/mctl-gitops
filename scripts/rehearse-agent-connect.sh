@@ -48,12 +48,29 @@
 #  11 rollback      the flag back to "false" over the database of scenario 10:
 #                   the publication page is gone (smoke --expect ready-ui) and
 #                   the seven tables stay.
+#  12 inbox         scenario 10 plus COLLAB_INBOX_ENABLED=true (mctl-api#1232),
+#                   over the database of scenario 11, as production would turn
+#                   it on: smoke --expect ready-ui --snapshots on --inbox on
+#                   passes, the same without --inbox on FAILS, and the collab
+#                   database holds exactly the eight tables, NONE in audit.
+#  13 inbox         the inbox flag back to "false", snapshots still on: the
+#     rollback      reply page is gone (smoke --expect ready-ui --snapshots on)
+#                   and the eight tables stay.
+#  14 inbox without the inbox flag "true" with the snapshot flag "false", over
+#     snapshots     an emptied collab database: the inbox is not mounted without
+#                   snapshots, so neither page is there (smoke --expect
+#                   ready-ui), and the store creates exactly the five M1 tables
+#                   and collab_requests, because table creation follows the
+#                   flag, not the mount. NONE in audit.
 #
-# Every other scenario runs with COLLAB_SNAPSHOTS_ENABLED=false. Scenarios 10
-# and 11 need an image that has published snapshots and are red against an older
-# one. --without-snapshots skips them, for rehearsing such a tag only; the last
-# line then says they were not run, and such a rehearsal does not allow turning
-# the flag on.
+# The snapshot flag is "true" only in scenarios 10, 12 and 13, the inbox flag
+# only in 12 and 14; every other scenario runs with them "false". Scenarios 10
+# and 11 need an image that has published snapshots, 12-14 one that has the
+# question inbox wiring (the application reads COLLAB_INBOX_ENABLED; inbox code
+# without the wiring is not enough), and each is red against one without.
+# --without-inbox skips 12-14, --without-snapshots skips 10-14, for rehearsing
+# such a tag only; the last line then says what was not run, and such a
+# rehearsal does not allow turning the skipped flag on.
 #
 # Scenarios 3-5 need an image that contains the mctl-api#1252 fix. The released
 # 4.185.0 does NOT: it falls back to the audit database, so against it 3 and 4
@@ -66,7 +83,8 @@
 # `docker inspect` of a throwaway container: acceptable for generated values,
 # and they are never printed by this script.
 #
-# Usage: rehearse-agent-connect.sh [--image-tag TAG | --image REF] [--without-snapshots]
+# Usage: rehearse-agent-connect.sh [--image-tag TAG | --image REF]
+#                                  [--without-inbox | --without-snapshots]
 #   default: image.tag of admins-mctl-api in the bootstrap template, pulled from
 #   ghcr.io/mctlhq/mctl-api. --image REF uses a local or other image as is
 #   (no pull), for example one built from a branch.
@@ -80,10 +98,12 @@ REPO="ghcr.io/mctlhq/mctl-api"
 TAG=""
 IMAGE=""
 SNAPSHOT_SCENARIOS=1
+INBOX_SCENARIOS=1
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --without-snapshots) SNAPSHOT_SCENARIOS=0; shift ;;
+    --without-inbox) INBOX_SCENARIOS=0; shift ;;
     --image-tag|--image)
       [ $# -ge 2 ] || { echo "$1 needs a value" >&2; exit 2; }
       if [ "$1" = "--image" ]; then IMAGE="$2"; else TAG="$2"; fi
@@ -92,6 +112,8 @@ while [ $# -gt 0 ]; do
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
+# The inbox is mounted only with snapshots, and 12-14 build on 10 and 11.
+if [ "$SNAPSHOT_SCENARIOS" -eq 0 ]; then INBOX_SCENARIOS=0; fi
 PULL=1
 if [ -n "$IMAGE" ]; then
   PULL=0
@@ -127,7 +149,7 @@ PORT=""
 cleanup() {
   local a
   for a in "${APPS[@]:-}"; do [ -n "$a" ] && docker rm -f "$a" >/dev/null 2>&1; done
-  docker rm -f "$PG" >/dev/null 2>&1
+  docker rm -f -v "$PG" >/dev/null 2>&1
   docker network rm "$NET" >/dev/null 2>&1
 }
 trap cleanup EXIT
@@ -142,6 +164,8 @@ die() { printf 'FAIL  %s\n' "$1" >&2; exit 1; }
 NO_TABLES="none"
 M1_TABLES="collab_events collab_grants collab_invitations collab_memberships collab_projects"
 SNAPSHOT_TABLES="collab_events collab_grants collab_invitations collab_memberships collab_projects collab_snapshot_documents collab_snapshots"
+INBOX_TABLES="collab_events collab_grants collab_invitations collab_memberships collab_projects collab_requests collab_snapshot_documents collab_snapshots"
+INBOX_ONLY_TABLES="collab_events collab_grants collab_invitations collab_memberships collab_projects collab_requests"
 
 # tables DB -> the collab_* table names in DB, space separated, or "none"; "?"
 # when it could not be read. The query always returns one row, so empty output
@@ -165,9 +189,11 @@ assert_tables() {
 
 # run_app NAME ENABLED COLLAB_URL   (COLLAB_URL "-" leaves COLLAB_DB_URL unset)
 # UI (default false) is COLLAB_UI_ENABLED, SNAP (default false) is
-# COLLAB_SNAPSHOTS_ENABLED; EXTRA holds further `-e K=V` pairs.
+# COLLAB_SNAPSHOTS_ENABLED, INBOX (default false) is COLLAB_INBOX_ENABLED; EXTRA
+# holds further `-e K=V` pairs.
 UI=false
 SNAP=false
+INBOX=false
 EXTRA=()
 run_app() {
   local name="$1" enabled="$2" curl_="$3"
@@ -180,7 +206,7 @@ run_app() {
     -e OAUTH_GITHUB_CLIENT_ID=rehearsal-client -e OAUTH_GITHUB_CLIENT_SECRET=rehearsal-secret
     -e SELF_URL=http://localhost:8080 -e GITOPS_REPO_URL=file:///nonexistent
     -e "COLLAB_ENABLED=${enabled}" -e "COLLAB_UI_ENABLED=${UI}"
-    -e "COLLAB_SNAPSHOTS_ENABLED=${SNAP}")
+    -e "COLLAB_SNAPSHOTS_ENABLED=${SNAP}" -e "COLLAB_INBOX_ENABLED=${INBOX}")
   if [ "$curl_" != "-" ]; then args+=(-e "COLLAB_DB_URL=${curl_}"); fi
   if [ "${#EXTRA[@]}" -gt 0 ]; then args+=("${EXTRA[@]}"); fi
   docker "${args[@]}" "$IMAGE" >/dev/null || return 1
@@ -375,6 +401,9 @@ if [ "$SNAPSHOT_SCENARIOS" -eq 1 ]; then
     if "$ROOT/scripts/smoke-agent-connect.sh" --expect ready-ui --base "http://127.0.0.1:${PORT}" >/dev/null 2>&1; then
       bad "smoke with snapshots expected off PASSED against an instance with snapshots on"
     else ok "smoke with snapshots expected off fails against the snapshot instance"; fi
+    if "$ROOT/scripts/smoke-agent-connect.sh" --expect ready-ui --snapshots on --inbox on --base "http://127.0.0.1:${PORT}" >/dev/null 2>&1; then
+      bad "smoke --inbox on PASSED with COLLAB_INBOX_ENABLED=false: it cannot detect a missing inbox"
+    else ok "smoke --inbox on fails with the inbox flag off"; fi
     assert_tables "$COLLAB_DB" "$SNAPSHOT_TABLES" "snapshots"; assert_tables "$AUDIT_DB" "$NO_TABLES" "snapshots"
   else bad "snapshot instance did not start"; fi
   docker rm -f "$RUN-snap" >/dev/null 2>&1
@@ -387,11 +416,64 @@ if [ "$SNAPSHOT_SCENARIOS" -eq 1 ]; then
   else bad "rolled-back instance did not start"; fi
   docker rm -f "$RUN-rollback" >/dev/null 2>&1
 else
-  NOTE=" (snapshot scenarios 10 and 11 NOT run: --without-snapshots)"
   step "10, 11. SNAPSHOTS: SKIPPED (--without-snapshots)"
+fi
+
+if [ "$INBOX_SCENARIOS" -eq 1 ]; then
+  # No reset of either database: the inbox is turned on over the tables that
+  # scenarios 10 and 11 left, as it would be in production.
+  step "12. INBOX (snapshots on and COLLAB_INBOX_ENABLED=true)"
+  UI=true
+  SNAP=true
+  INBOX=true
+  EXTRA=(-e "MCTL_OIDC_PROVIDERS=${OIDC}" -e COLLAB_UI_CLIENT_ID=rehearsal-ui-client -e COLLAB_UI_CLIENT_SECRET=rehearsal-ui-secret)
+  if run_app "$RUN-inbox" true "$VALID" && wait_up "$RUN-inbox"; then
+    before=$FAILS
+    smoke ready-ui "smoke --expect ready-ui --snapshots on --inbox on" --snapshots on --inbox on
+    [ "$FAILS" -gt "$before" ] && show_log "$RUN-inbox"
+    if "$ROOT/scripts/smoke-agent-connect.sh" --expect ready-ui --snapshots on --base "http://127.0.0.1:${PORT}" >/dev/null 2>&1; then
+      bad "smoke with the inbox expected off PASSED against an instance with the inbox on"
+    else ok "smoke with the inbox expected off fails against the inbox instance"; fi
+    assert_tables "$COLLAB_DB" "$INBOX_TABLES" "inbox"; assert_tables "$AUDIT_DB" "$NO_TABLES" "inbox"
+  else bad "inbox instance did not start"; fi
+  docker rm -f "$RUN-inbox" >/dev/null 2>&1
+
+  step "13. INBOX ROLLBACK (the inbox flag back to false, snapshots still on)"
+  INBOX=false
+  if run_app "$RUN-inbox-rollback" true "$VALID" && wait_up "$RUN-inbox-rollback"; then
+    smoke ready-ui "smoke --expect ready-ui --snapshots on: the reply page is gone" --snapshots on
+    assert_tables "$COLLAB_DB" "$INBOX_TABLES" "inbox rollback"; assert_tables "$AUDIT_DB" "$NO_TABLES" "inbox rollback"
+  else bad "inbox rolled-back instance did not start"; fi
+  docker rm -f "$RUN-inbox-rollback" >/dev/null 2>&1
+
+  step "14. INBOX FLAG WITHOUT SNAPSHOTS (inbox flag true, snapshot flag false, emptied database)"
+  # Emptied on purpose: over the tables of scenario 12 this could not tell
+  # whether this instance creates anything. A failed drop leaves the eight
+  # tables and turns the table check red.
+  reset_audit
+  docker exec "$PG" psql -U postgres -d "$COLLAB_DB" -qAtc "drop owned by collab_user" >/dev/null 2>&1
+  SNAP=false
+  INBOX=true
+  if run_app "$RUN-inbox-alone" true "$VALID" && wait_up "$RUN-inbox-alone"; then
+    before=$FAILS
+    smoke ready-ui "smoke --expect ready-ui: neither the publication nor the reply page is there"
+    [ "$FAILS" -gt "$before" ] && show_log "$RUN-inbox-alone"
+    assert_tables "$COLLAB_DB" "$INBOX_ONLY_TABLES" "inbox without snapshots"; assert_tables "$AUDIT_DB" "$NO_TABLES" "inbox without snapshots"
+  else bad "inbox-without-snapshots instance did not start"; fi
+  docker rm -f "$RUN-inbox-alone" >/dev/null 2>&1
+elif [ "$SNAPSHOT_SCENARIOS" -eq 1 ]; then
+  step "12-14. INBOX: SKIPPED (--without-inbox)"
+else
+  step "12-14. INBOX: SKIPPED (--without-snapshots)"
+fi
+if [ "$SNAPSHOT_SCENARIOS" -eq 0 ]; then
+  NOTE=" (snapshot scenarios 10 and 11 and inbox scenarios 12-14 NOT run: --without-snapshots)"
+elif [ "$INBOX_SCENARIOS" -eq 0 ]; then
+  NOTE=" (inbox scenarios 12-14 NOT run: --without-inbox)"
 fi
 UI=false
 SNAP=false
+INBOX=false
 EXTRA=()
 
 echo

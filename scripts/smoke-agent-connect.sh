@@ -33,10 +33,18 @@
 #                    200 like the other link pages, a malformed id 400, and the
 #                    main host 404.
 #
+# Question inbox (mctl-api#1232, COLLAB_INBOX_ENABLED):
+#   --inbox off      the default. Under ready-ui the reply page
+#                    /collab/replies/{creq_...} answers 404.
+#   --inbox on       only with --snapshots on, since the inbox is mounted only
+#                    with snapshots: the reply page answers 200 like the other
+#                    link pages, a malformed id 400, and the main host 404.
+#
 #   --token-file F   with ready or ready-ui: also send one POST tools/list to
 #                    the Connect /mcp with the Connect access token held in
 #                    file F, and require exactly the eleven M1 tools, plus the
-#                    six snapshot tools with --snapshots on (17). The token is
+#                    six snapshot tools with --snapshots on (17), plus the eight
+#                    inbox tools with --inbox on (25). The token is
 #                    read from the file, handed to curl through a private
 #                    header file (never on a command line) and never printed.
 #                    Needs python3. A --base that is not https or loopback is
@@ -61,8 +69,8 @@
 # code is 0 only when every check observed what it expected.
 #
 # What this does NOT prove (done by hand, see the runbook): how a Connect token
-# is obtained by a real client login, the tools on that client, a publication,
-# and the decide pages with a real sign-in.
+# is obtained by a real client login, the tools on that client, a publication, a
+# question and its reply, and the decide pages with a real sign-in.
 set -u
 
 CONNECT_HOST="connect.mctl.ai"
@@ -71,6 +79,7 @@ EXPECT=""
 BASE=""
 PUBLIC=0
 SNAPSHOTS="off"
+INBOX="off"
 TOKEN_FILE=""
 TIMEOUT=15
 
@@ -82,6 +91,9 @@ mctl_list_collab_invitations mctl_list_collab_projects mctl_request_collab_grant
 mctl_request_collab_invitation mctl_revoke_collab_grant"
 SNAPSHOT_TOOLS="mctl_get_collab_snapshot mctl_list_collab_snapshots mctl_read_collab_source
 mctl_search_collab_snapshot mctl_stage_collab_snapshot mctl_unshare_collab_snapshot"
+INBOX_TOOLS="mctl_ask_collab_question mctl_cancel_collab_request mctl_claim_collab_request
+mctl_get_collab_request mctl_list_collab_inbox mctl_refuse_collab_request
+mctl_stage_collab_reply mctl_start_collab_request"
 
 usage() {
   sed -n '2,/^set -u/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'
@@ -90,12 +102,13 @@ usage() {
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --expect|--base|--snapshots|--token-file)
+    --expect|--base|--snapshots|--inbox|--token-file)
       [ $# -ge 2 ] || { echo "$1 needs a value" >&2; exit 2; }
       case "$1" in
         --expect) EXPECT="$2" ;;
         --base) BASE="$2" ;;
         --snapshots) SNAPSHOTS="$2" ;;
+        --inbox) INBOX="$2" ;;
         --token-file)
           [ -n "$2" ] || { echo "--token-file needs a path" >&2; exit 2; }
           TOKEN_FILE="$2" ;;
@@ -113,6 +126,10 @@ if [ "$PUBLIC" -eq 0 ] && [ -z "$BASE" ]; then echo "give --base URL or --public
 case "$SNAPSHOTS" in on|off) ;; *) echo "--snapshots is on or off" >&2; exit 2 ;; esac
 if [ "$SNAPSHOTS" = on ] && [ "$EXPECT" != ready-ui ]; then
   echo "--snapshots on needs --expect ready-ui: snapshots are mounted only with the decide pages" >&2; exit 2
+fi
+case "$INBOX" in on|off) ;; *) echo "--inbox is on or off" >&2; exit 2 ;; esac
+if [ "$INBOX" = on ] && [ "$SNAPSHOTS" != on ]; then
+  echo "--inbox on needs --snapshots on: the inbox is mounted only with snapshots" >&2; exit 2
 fi
 command -v curl >/dev/null 2>&1 || { echo "curl is required" >&2; exit 2; }
 TOKEN=""
@@ -259,13 +276,14 @@ if got != want:
     sys.exit(1)
 '
 
-echo "== Agent Connect smoke: expect=${EXPECT} snapshots=${SNAPSHOTS} target=$([ "$PUBLIC" -eq 1 ] && echo public || echo "$BASE")"
+echo "== Agent Connect smoke: expect=${EXPECT} snapshots=${SNAPSHOTS} inbox=${INBOX} target=$([ "$PUBLIC" -eq 1 ] && echo public || echo "$BASE")"
 
 # Well-formed ids (cinv_ / cgr_ plus 26 Crockford base32 characters). They name
 # no record: a link page reads no store, so these never touch the database.
 INV_ID="cinv_00000000000000000000000000"
 GR_ID="cgr_00000000000000000000000000"
 SNAP_ID="csn_00000000000000000000000000"
+REQ_ID="creq_00000000000000000000000000"
 
 if [ "$EXPECT" = dark ]; then
   for p in /mcp /.well-known/oauth-protected-resource /.well-known/oauth-protected-resource/mcp /api/v1/collab/identity /collab/start /healthz; do
@@ -302,10 +320,17 @@ else
     else
       check connect "/collab/publications/${SNAP_ID}" 404
     fi
+    if [ "$INBOX" = on ]; then
+      check_page "/collab/replies/${REQ_ID}" 200 "Review an Agent Connect reply"
+      check connect /collab/replies/not-an-id 400 "This link is malformed"
+    else
+      check connect "/collab/replies/${REQ_ID}" 404
+    fi
   fi
   if [ -n "$TOKEN_FILE" ]; then
     want_tools="$BASE_TOOLS"
     if [ "$SNAPSHOTS" = on ]; then want_tools="$want_tools $SNAPSHOT_TOOLS"; fi
+    if [ "$INBOX" = on ]; then want_tools="$want_tools $INBOX_TOOLS"; fi
     # Word splitting is intended: the lists are tool names.
     # shellcheck disable=SC2086
     check_tools $want_tools
@@ -320,6 +345,7 @@ if [ "$EXPECT" = ready-ui ]; then
   check main "/collab/invitations/${INV_ID}" 404
   check main /collab/callback 404
   if [ "$SNAPSHOTS" = on ]; then check main "/collab/publications/${SNAP_ID}" 404; fi
+  if [ "$INBOX" = on ]; then check main "/collab/replies/${REQ_ID}" 404; fi
 fi
 
 echo "== ${PASS} passed, ${FAIL} failed"

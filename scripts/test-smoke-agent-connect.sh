@@ -3,6 +3,9 @@
 # to a loopback base over plain http must go there directly, whatever proxy the
 # environment or a curlrc names. Two local stubs, a generated throwaway token,
 # no network beyond loopback. Needs curl and python3.
+#
+# It also checks which tool names --inbox on and off require (mctl-api#1232),
+# since the rehearsal mints no token and so never runs that check.
 set -u
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -15,13 +18,13 @@ cleanup() {
 trap cleanup EXIT
 
 # One process, two listeners. Each appends "METHOD target auth|noauth" to its
-# own log. The target answers tools/list with the M1 tools; the proxy answers
-# 502, so nothing it sees can turn a check green.
+# own log. The target answers tools/list with the names in $WORK/tools; the
+# proxy answers 502, so nothing it sees can turn a check green.
 cat >"$WORK/stubs.py" <<'PY'
 import json, os, sys, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-work, tools = sys.argv[1], sys.argv[2].split()
+work = sys.argv[1]
 
 def serve(name, is_proxy):
     class H(BaseHTTPRequestHandler):
@@ -31,8 +34,12 @@ def serve(name, is_proxy):
                 f.write("%s %s %s\n" % (self.command, self.path,
                         "auth" if self.headers.get("Authorization") else "noauth"))
             ok = not is_proxy and self.command == "POST" and self.path == "/mcp"
-            body = json.dumps({"jsonrpc": "2.0", "id": 1, "result": {
-                "tools": [{"name": t} for t in tools]}}).encode() if ok else b""
+            body = b""
+            if ok:
+                with open(os.path.join(work, "tools")) as f:
+                    tools = f.read().split()
+                body = json.dumps({"jsonrpc": "2.0", "id": 1, "result": {
+                    "tools": [{"name": t} for t in tools]}}).encode()
             self.send_response(200 if ok else (502 if is_proxy else 404))
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
@@ -54,7 +61,13 @@ TOOLS="mctl_check_collab_access mctl_create_collab_project mctl_get_collab_ident
 mctl_get_collab_project mctl_leave_collab_project mctl_list_collab_grants
 mctl_list_collab_invitations mctl_list_collab_projects mctl_request_collab_grant
 mctl_request_collab_invitation mctl_revoke_collab_grant"
-python3 -I "$WORK/stubs.py" "$WORK" "$TOOLS" &
+SNAPSHOT_TOOLS="mctl_get_collab_snapshot mctl_list_collab_snapshots mctl_read_collab_source
+mctl_search_collab_snapshot mctl_stage_collab_snapshot mctl_unshare_collab_snapshot"
+INBOX_TOOLS="mctl_ask_collab_question mctl_cancel_collab_request mctl_claim_collab_request
+mctl_get_collab_request mctl_list_collab_inbox mctl_refuse_collab_request
+mctl_stage_collab_reply mctl_start_collab_request"
+printf '%s\n' "$TOOLS" >"$WORK/tools"
+python3 -I "$WORK/stubs.py" "$WORK" &
 STUB_PID=$!
 for _ in $(seq 1 100); do [ -f "$WORK/ports" ] && break; sleep 0.1; done
 [ -f "$WORK/ports" ] || { echo "FAIL  the stubs did not start" >&2; exit 1; }
@@ -106,5 +119,32 @@ run_case "ALL_PROXY, localhost" "http://localhost:${TARGET_PORT}" ALL_PROXY="$PR
 run_case "curlrc proxy" "http://127.0.0.1:${TARGET_PORT}" HOME="$WORK/home"
 # --noproxy does not cover connect-to; only ignoring the curlrc does.
 LEAK=' auth$' run_case "curlrc connect-to" "http://127.0.0.1:${TARGET_PORT}" HOME="$WORK/home-connect"
+
+# tools_case NAME SERVED WANT_LINE SMOKE_ARG...: the target lists the SERVED
+# names; the smoke must print a line matching WANT_LINE for the tools check.
+tools_case() {
+  local name="$1" served="$2" want="$3"; shift 3
+  printf '%s\n' "$served" >"$WORK/tools"
+  env -u no_proxy -u NO_PROXY -u http_proxy -u https_proxy -u HTTPS_PROXY -u all_proxy -u ALL_PROXY -u CURL_HOME \
+    "$HERE/smoke-agent-connect.sh" --expect ready-ui --base "http://127.0.0.1:${TARGET_PORT}" --token-file "$WORK/token" "$@" >"$WORK/out" 2>&1
+  if grep -q "$want" "$WORK/out"; then ok "$name"; else bad "$name"; fi
+}
+
+ALL_TOOLS="$TOOLS $SNAPSHOT_TOOLS $INBOX_TOOLS"
+GREEN='^ok    connect /mcp tools/list is exactly the'
+RED='^FAIL  connect /mcp tools/list is exactly the'
+tools_case "inbox on: the 25 tools pass" "$ALL_TOOLS" "$GREEN 25 expected" --snapshots on --inbox on
+tools_case "inbox on: a missing inbox tool fails" "${ALL_TOOLS/mctl_list_collab_inbox/}" \
+  "$RED 25 expected.*missing: mctl_list_collab_inbox;" --snapshots on --inbox on
+tools_case "inbox off: the inbox tools are unexpected" "$ALL_TOOLS" "$RED 17 expected" --snapshots on
+tools_case "inbox on: the 17 tools without the inbox fail" "$TOOLS $SNAPSHOT_TOOLS" "$RED 25 expected" --snapshots on --inbox on
+
+"$HERE/smoke-agent-connect.sh" --expect ready-ui --inbox on --base "http://127.0.0.1:${TARGET_PORT}" >"$WORK/out" 2>&1
+RC=$?
+if [ "$RC" -eq 2 ] && grep -q -- '--inbox on needs --snapshots on' "$WORK/out"; then
+  ok "--inbox on without --snapshots on is refused"
+else
+  bad "--inbox on without --snapshots on: exit ${RC}, expected the refusal"
+fi
 
 [ "$FAILED" -eq 0 ]
