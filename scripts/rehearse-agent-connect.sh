@@ -56,17 +56,21 @@
 #  13 inbox         the inbox flag back to "false", snapshots still on: the
 #     rollback      reply page is gone (smoke --expect ready-ui --snapshots on)
 #                   and the eight tables stay.
-#  14 inbox without the inbox flag "true" with the snapshot flag "false": the
-#     snapshots     inbox is not mounted without snapshots, so neither page is
-#                   there (smoke --expect ready-ui) and the eight tables stay.
+#  14 inbox without the inbox flag "true" with the snapshot flag "false", over
+#     snapshots     an emptied collab database: the inbox is not mounted without
+#                   snapshots, so neither page is there (smoke --expect
+#                   ready-ui), and the store creates exactly the five M1 tables
+#                   and collab_requests, because table creation follows the
+#                   flag, not the mount. NONE in audit.
 #
 # The snapshot flag is "true" only in scenarios 10, 12 and 13, the inbox flag
 # only in 12 and 14; every other scenario runs with them "false". Scenarios 10
 # and 11 need an image that has published snapshots, 12-14 one that has the
-# question inbox, and each is red against an older one. --without-inbox skips
-# 12-14, --without-snapshots skips 10-14, for rehearsing such a tag only; the
-# last line then says what was not run, and such a rehearsal does not allow
-# turning the skipped flag on.
+# question inbox wiring (the application reads COLLAB_INBOX_ENABLED; inbox code
+# without the wiring is not enough), and each is red against one without.
+# --without-inbox skips 12-14, --without-snapshots skips 10-14, for rehearsing
+# such a tag only; the last line then says what was not run, and such a
+# rehearsal does not allow turning the skipped flag on.
 #
 # Scenarios 3-5 need an image that contains the mctl-api#1252 fix. The released
 # 4.185.0 does NOT: it falls back to the audit database, so against it 3 and 4
@@ -161,6 +165,7 @@ NO_TABLES="none"
 M1_TABLES="collab_events collab_grants collab_invitations collab_memberships collab_projects"
 SNAPSHOT_TABLES="collab_events collab_grants collab_invitations collab_memberships collab_projects collab_snapshot_documents collab_snapshots"
 INBOX_TABLES="collab_events collab_grants collab_invitations collab_memberships collab_projects collab_requests collab_snapshot_documents collab_snapshots"
+INBOX_ONLY_TABLES="collab_events collab_grants collab_invitations collab_memberships collab_projects collab_requests"
 
 # tables DB -> the collab_* table names in DB, space separated, or "none"; "?"
 # when it could not be read. The query always returns one row, so empty output
@@ -441,14 +446,19 @@ if [ "$INBOX_SCENARIOS" -eq 1 ]; then
   else bad "inbox rolled-back instance did not start"; fi
   docker rm -f "$RUN-inbox-rollback" >/dev/null 2>&1
 
-  step "14. INBOX FLAG WITHOUT SNAPSHOTS (inbox flag true, snapshot flag false)"
+  step "14. INBOX FLAG WITHOUT SNAPSHOTS (inbox flag true, snapshot flag false, emptied database)"
+  # Emptied on purpose: over the tables of scenario 12 this could not tell
+  # whether this instance creates anything. A failed drop leaves the eight
+  # tables and turns the table check red.
+  reset_audit
+  docker exec "$PG" psql -U postgres -d "$COLLAB_DB" -qAtc "drop owned by collab_user" >/dev/null 2>&1
   SNAP=false
   INBOX=true
   if run_app "$RUN-inbox-alone" true "$VALID" && wait_up "$RUN-inbox-alone"; then
     before=$FAILS
     smoke ready-ui "smoke --expect ready-ui: neither the publication nor the reply page is there"
     [ "$FAILS" -gt "$before" ] && show_log "$RUN-inbox-alone"
-    assert_tables "$COLLAB_DB" "$INBOX_TABLES" "inbox without snapshots"; assert_tables "$AUDIT_DB" "$NO_TABLES" "inbox without snapshots"
+    assert_tables "$COLLAB_DB" "$INBOX_ONLY_TABLES" "inbox without snapshots"; assert_tables "$AUDIT_DB" "$NO_TABLES" "inbox without snapshots"
   else bad "inbox-without-snapshots instance did not start"; fi
   docker rm -f "$RUN-inbox-alone" >/dev/null 2>&1
 elif [ "$SNAPSHOT_SCENARIOS" -eq 1 ]; then

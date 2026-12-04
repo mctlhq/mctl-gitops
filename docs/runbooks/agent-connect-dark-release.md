@@ -70,16 +70,18 @@ M1 tables are `collab_events`, `collab_grants`, `collab_invitations`,
 | 11 | the snapshot flag back to `"false"` over the database of scenario 10 | `smoke --expect ready-ui` passes (the publication page is gone); the seven tables stay |
 | 12 | scenario 10 plus `COLLAB_INBOX_ENABLED=true`, over the database of scenario 11 | `smoke --expect ready-ui --snapshots on --inbox on` passes, the same smoke expecting the inbox off fails; the eight tables in the collab database, none in audit |
 | 13 | the inbox flag back to `"false"`, snapshots still on | `smoke --expect ready-ui --snapshots on` passes (the reply page is gone); the eight tables stay |
-| 14 | inbox flag `"true"`, snapshot flag `"false"` | `smoke --expect ready-ui` passes: the inbox is not mounted without snapshots; the eight tables stay |
+| 14 | inbox flag `"true"`, snapshot flag `"false"`, over an emptied collab database | `smoke --expect ready-ui` passes: the inbox is not mounted without snapshots; exactly the five M1 tables and `collab_requests` are created in the collab database (table creation follows the flag, not the mount), none in audit |
 
 Scenarios 10 and 11 need a release that contains published snapshots, 12 to 14
-one that contains the question inbox, and each is red against an older tag.
-`--without-inbox` skips 12 to 14, and `--without-snapshots` skips 10 to 14, for
-rehearsing such a tag only: the last line then says what was not run. A run that
-skipped 10 and 11 does not count for stage 8, and one that skipped 12 to 14 does
-not count for stage 9. The rehearsal mints no token, signs nobody in, publishes
-nothing and asks nothing, so it does not exercise the snapshot or inbox tools, a
-publication, a question, a reply or the purge of stored content.
+one that contains the question inbox wiring (the application reads
+`COLLAB_INBOX_ENABLED`; inbox code without the wiring is not enough), and each
+is red against a tag without. `--without-inbox` skips 12 to 14, and
+`--without-snapshots` skips 10 to 14, for rehearsing such a tag only: the last
+line then says what was not run. A run that skipped 10 and 11 does not count for
+stage 8, and one that skipped 12 to 14 does not count for stage 9. The
+rehearsal mints no token, signs nobody in, publishes nothing and asks nothing,
+so it does not exercise the snapshot or inbox tools, a publication, a question,
+a reply or the purge of stored content.
 
 **The image must contain the mctl-api#1252 fix** (PR mctl-api#1253). Run on
 2026-12-03:
@@ -140,7 +142,7 @@ and no other; "step N of 4" in an older description means the stage given here.
 | 6 | Decide pages on (`COLLAB_UI_ENABLED`) | gitops (flag PR) | explicit GO |
 | 7 | Pilot | none | separate GO |
 | 8 | Published snapshots on (`COLLAB_SNAPSHOTS_ENABLED`) | gitops (flag PR) | explicit GO |
-| 9 | Question inbox on (`COLLAB_INBOX_ENABLED`) | gitops (flag PR) | explicit GO of its own (M4-C) |
+| 9 | Question inbox on (`COLLAB_INBOX_ENABLED`) | gitops (flag PR) | explicit GO of its own |
 
 ### Stage 1: host and database
 
@@ -339,8 +341,9 @@ Prerequisites, all of them:
   shows both). A release with the store and the tools but without the loop
   purges nothing, and the rehearsal does not exercise the purge;
 - the rehearsal passed for that exact tag, with scenarios 10 and 11 run (not
-  `--without-snapshots`; `--without-inbox` is for a tag that predates the
-  question inbox);
+  `--without-snapshots`; `--without-inbox` is for a tag without the inbox
+  wiring, one whose application does not read `COLLAB_INBOX_ENABLED`, even if
+  it already contains inbox code);
 - an owner GO for this activation. It does not follow from any earlier GO, and
   it authorizes no pilot.
 
@@ -561,8 +564,9 @@ Prerequisites, all of them:
   no request content is deleted by time, and the rehearsal exercises neither;
 - the rehearsal passed for that exact tag with every scenario run (neither
   `--without-inbox` nor `--without-snapshots`);
-- an owner GO of its own for this activation (M4-C). It does not follow from the
-  stage 8 GO or any earlier one.
+- an owner GO of its own for this activation. It does not follow from the
+  stage 8 GO or any earlier one, and it authorizes no pilot: M4-C is a later,
+  separate GO.
 
 Change, in a PR of its own: `COLLAB_INBOX_ENABLED: "true"` and a
 `ROLLOUT_MARKER` bump. The inbox is mounted only if its flag is exactly `true`
@@ -632,11 +636,14 @@ Proof, in this order:
      A failed or empty read, a missing pod or a missing control line is a red
      proof, not a clean one.
 
-Abort and roll back on any red proof. If anything has been asked by then, **the
-owner unshares the proof project first** (that ends every request pinned to the
-publication and deletes its content) and sees both counts at 0, and only then are
-the flags changed. If the unshare fails or a count stays above 0, turn the inbox
-flag off and archive the proof project.
+Abort and roll back on any red proof. If anything has been staged, published or
+asked by then, or that cannot be ruled out (a call whose outcome is unknown
+counts as done), **the owner unshares the proof project first** (that discards
+stages, ends the publication and every request pinned to it, and deletes their
+content) and sees both counts at 0, the request count of proof 5 and the
+document count of stage 8 proof 5, even if no request exists. Only then are the
+flags changed. If the unshare fails or a count stays above 0 or cannot be read,
+turn the inbox flag off and archive the proof project.
 
 Rollback: `COLLAB_INBOX_ENABLED: "false"` and a `ROLLOUT_MARKER` bump. The eight
 tools, the inbox routes and the reply page vanish
