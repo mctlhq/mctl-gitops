@@ -523,7 +523,12 @@ While the snapshot flag is off, the unshare tool and route are gone with the
 rest. An owner who needs content deleted before it expires archives the project
 (the project owner, on the Connect host: `PATCH /api/v1/collab/projects/{id}`
 with `{"archived":true}`; it needs `COLLAB_ENABLED: "true"`). Archiving ends the
-whole project, not only its snapshots; the documents go on the next purge run.
+whole project, not only its snapshots; the documents go on the next purge run. No
+tool archives, and mctl-api `docs/collaboration.md` records that no supported
+client path for this call exists yet (how a person obtains such a token outside
+their MCP client is not defined) and that it has not been rehearsed. Wherever
+this runbook says to archive, do not count on it before that is settled: the
+manual delete below is the fallback.
 
 If `COLLAB_ENABLED` is turned off or the image is downgraded, one of these two
 is **required**:
