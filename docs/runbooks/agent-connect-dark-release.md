@@ -6,7 +6,8 @@ itself: every stage is its own reviewed change and its own owner GO, and the
 production flags stay `"false"` until stage 4.
 
 Published snapshots (mctl-api#1231) are a later, separate activation on top of
-that plan: stage 8.
+that plan: stage 8. The question inbox (mctl-api#1232) is another one on top of
+that: stage 9.
 
 Related: `docs/runbooks/reserved-hosts.md`, `docs/runbooks/glovo-c2-cutover.md`
 (the same "route last" rule), mctl-api `docs/collaboration.md`.
@@ -33,8 +34,8 @@ Observed in the repositories on 2026-12-03 (mctl-api `main`, mctl-gitops
   `TENANT_AUTHZ_MODE=principal` and the collaboration store was built. The store
   creates its five `collab_*` tables when it is built, so nothing exists in the
   database until the flag is on (proven in the rehearsal below). What
-  `COLLAB_SNAPSHOTS_ENABLED` adds is not an observation of that date: see
-  stage 8.
+  `COLLAB_SNAPSHOTS_ENABLED` and `COLLAB_INBOX_ENABLED` add is not an
+  observation of that date: see stages 8 and 9.
 - Routing: the Ingress entry for the host is the last thing added, because a
   host routed before the running image has the Connect wrapper would reach the
   main router of an older image.
@@ -50,8 +51,9 @@ published tag. Scenarios, each proving by name which `collab_*` tables every
 database holds (an unreadable list is a failure, never an empty one). The five
 M1 tables are `collab_events`, `collab_grants`, `collab_invitations`,
 `collab_memberships` and `collab_projects`; snapshots add `collab_snapshots` and
-`collab_snapshot_documents`. `COLLAB_SNAPSHOTS_ENABLED` is `"false"` in every
-scenario but 10:
+`collab_snapshot_documents`; the question inbox adds `collab_requests`.
+`COLLAB_SNAPSHOTS_ENABLED` is `"true"` only in scenarios 10, 12 and 13,
+`COLLAB_INBOX_ENABLED` only in 12 and 14:
 
 | # | Scenario | Expected |
 |---|---|---|
@@ -64,15 +66,20 @@ scenario but 10:
 | 7 | detector (run right after 2, against the ready instance) | `smoke --expect dark` and `smoke --expect ready-ui` fail |
 | 8 | `COLLAB_UI_ENABLED=true` with the client credentials and a sign-in provider | `smoke --expect ready-ui` passes; `smoke --expect ready`, `smoke --expect dark` and `smoke --expect ready-ui --snapshots on` fail; the five M1 tables in the collab database, none in audit |
 | 9 | `COLLAB_UI_ENABLED=true`, client credentials missing (the Secret has no keys yet) | the pod starts, Connect is ready and the pages are silently unmounted: `smoke --expect ready` passes, `smoke --expect ready-ui` fails |
-| 10 | scenario 8 plus `COLLAB_SNAPSHOTS_ENABLED=true` | `smoke --expect ready-ui --snapshots on` passes, the same smoke expecting snapshots off fails; the seven tables in the collab database, none in audit |
+| 10 | scenario 8 plus `COLLAB_SNAPSHOTS_ENABLED=true` | `smoke --expect ready-ui --snapshots on` passes; the same smoke expecting snapshots off fails, and so does one expecting the inbox on; the seven tables in the collab database, none in audit |
 | 11 | the snapshot flag back to `"false"` over the database of scenario 10 | `smoke --expect ready-ui` passes (the publication page is gone); the seven tables stay |
+| 12 | scenario 10 plus `COLLAB_INBOX_ENABLED=true`, over the database of scenario 11 | `smoke --expect ready-ui --snapshots on --inbox on` passes, the same smoke expecting the inbox off fails; the eight tables in the collab database, none in audit |
+| 13 | the inbox flag back to `"false"`, snapshots still on | `smoke --expect ready-ui --snapshots on` passes (the reply page is gone); the eight tables stay |
+| 14 | inbox flag `"true"`, snapshot flag `"false"` | `smoke --expect ready-ui` passes: the inbox is not mounted without snapshots; the eight tables stay |
 
-Scenarios 10 and 11 need a release that contains published snapshots and are red
-against an older tag. `--without-snapshots` skips them, for rehearsing such a tag
-only: the last line then says they were not run, and that run does not count for
-stage 8. The rehearsal mints no token, signs nobody in and publishes nothing, so
-it does not exercise the snapshot tools, a publication or the purge of stored
-content.
+Scenarios 10 and 11 need a release that contains published snapshots, 12 to 14
+one that contains the question inbox, and each is red against an older tag.
+`--without-inbox` skips 12 to 14, and `--without-snapshots` skips 10 to 14, for
+rehearsing such a tag only: the last line then says what was not run. A run that
+skipped 10 and 11 does not count for stage 8, and one that skipped 12 to 14 does
+not count for stage 9. The rehearsal mints no token, signs nobody in, publishes
+nothing and asks nothing, so it does not exercise the snapshot or inbox tools, a
+publication, a question, a reply or the purge of stored content.
 
 **The image must contain the mctl-api#1252 fix** (PR mctl-api#1253). Run on
 2026-12-03:
@@ -133,6 +140,7 @@ and no other; "step N of 4" in an older description means the stage given here.
 | 6 | Decide pages on (`COLLAB_UI_ENABLED`) | gitops (flag PR) | explicit GO |
 | 7 | Pilot | none | separate GO |
 | 8 | Published snapshots on (`COLLAB_SNAPSHOTS_ENABLED`) | gitops (flag PR) | explicit GO |
+| 9 | Question inbox on (`COLLAB_INBOX_ENABLED`) | gitops (flag PR) | explicit GO of its own (M4-C) |
 
 ### Stage 1: host and database
 
@@ -241,7 +249,8 @@ Abort and roll back on any red proof.
 Rollback: `COLLAB_ENABLED: "false"` and a `ROLLOUT_MARKER` bump. The whole host
 answers 503 again, the pages unmount and access checks fail closed. The
 `collab_*` tables stay and are inert. Once stage 8 has run this also stops the
-purge of snapshot content: follow "Stored content" under stage 8. Tokens already minted stay verifiable but
+purge of snapshot content: follow "Stored content" under stage 8, and after
+stage 9 also "Stored requests" under stage 9. Tokens already minted stay verifiable but
 are bounded by `OAUTH_TOKEN_TTL` and unusable without a route.
 
 ### Stage 5: route the host
@@ -288,7 +297,8 @@ confirm anything; a replayed form is refused; a forged `Host` or
 `X-Forwarded-Host` has no effect.
 
 Rollback: `COLLAB_UI_ENABLED: "false"` (pages unmount, 404). After stage 8 this
-unmounts published snapshots too, since they need the pages.
+unmounts published snapshots too, since they need the pages, and after stage 9
+the question inbox, since it needs snapshots.
 
 ### Stage 7: pilot
 
@@ -329,7 +339,8 @@ Prerequisites, all of them:
   shows both). A release with the store and the tools but without the loop
   purges nothing, and the rehearsal does not exercise the purge;
 - the rehearsal passed for that exact tag, with scenarios 10 and 11 run (not
-  `--without-snapshots`);
+  `--without-snapshots`; `--without-inbox` is for a tag that predates the
+  question inbox);
 - an owner GO for this activation. It does not follow from any earlier GO, and
   it authorizes no pilot.
 
@@ -420,7 +431,9 @@ synthetic content would stay until it expires. If the unshare fails or the count
 stays above 0, turn the flag off and archive the proof project (see "Stored
 content").
 
-Rollback: `COLLAB_SNAPSHOTS_ENABLED: "false"` and a `ROLLOUT_MARKER` bump. The
+Rollback: `COLLAB_SNAPSHOTS_ENABLED: "false"` and a `ROLLOUT_MARKER` bump (after
+stage 9, `COLLAB_INBOX_ENABLED: "false"` in the same change: the inbox is not
+mounted without snapshots anyway, see stage 9 for its stored requests). The
 six tools, the snapshot routes and the publication page vanish
 (`scripts/smoke-agent-connect.sh --expect ready-ui --public`, and `--token-file`
 shows the eleven). M1 keeps working. Content already delivered to a member or a
@@ -478,6 +491,9 @@ is **required**:
   included, and deletes its question and reply. It writes no collaboration
   event, so record who approved it and when.
 
+  After stage 9 this delete is not enough: it ends no request. Run the delete
+  under "Stored requests" as well.
+
   Run it only after **every** mctl-api pod runs a configuration that does not
   serve snapshots (a flag off, or the reverted image): the rollout is complete
   and no pod of the previous configuration is left, also none kept by a stalled
@@ -510,6 +526,207 @@ is **required**:
   select (select count(*) from collab_snapshot_documents) as documents,
          (select count(*) from collab_snapshots
            where state in ('staged', 'published') and ended_at is null) as open_rows;
+  ```
+
+Neither the purge nor this delete rewrites database backups taken earlier.
+
+### Stage 9: question inbox
+
+A member who holds both grants asks the project owner one question about the
+current publication; the owner's client claims it and stages a reply with
+citations; the owner approves that exact text on a trusted page; only then can
+the member read it (mctl-api#1232). The server runs nothing for the owner: no
+push, no automatic claim, no automatic reply. Stored content is new again:
+`collab_requests` holds the question, the draft and the reply in `mctl_collab`
+until they are deleted.
+
+**Agreed behaviour, not yet an observation.** What this stage says
+`COLLAB_INBOX_ENABLED` does (the mount rule, what is mounted, the table being
+created, the purge of request content in the hourly loop, an inbox that is off
+refusing the ask grant) is the contract of mctl-api#1232, delivered by its
+mctl-api wiring change. On 2026-12-04 mctl-api `main` (`8c2f779`) had the store,
+the routes, the tools and the reply page, but not that change: nothing read the
+flag, nothing gave the inbox its view of published snapshots and nothing called
+the purge. Check this stage against that change once it merges.
+
+Prerequisites, all of them:
+
+- the stage 8 proofs are green and the snapshot flag is on;
+- the running image is a release that contains the question inbox **and its
+  wiring**, bumped through the normal release flow with its own approval. In the
+  mctl-api source of that tag the application reads `COLLAB_INBOX_ENABLED`, sets
+  a snapshot gate on the store and calls `PurgeRequestContent` in its purge loop
+  (`git grep -n -E 'COLLAB_INBOX_ENABLED|SnapshotGate|PurgeRequestContent' <tag> -- cmd`
+  shows all three). Without the gate every question fails; without the purge call
+  no request content is deleted by time, and the rehearsal exercises neither;
+- the rehearsal passed for that exact tag with every scenario run (neither
+  `--without-inbox` nor `--without-snapshots`);
+- an owner GO of its own for this activation (M4-C). It does not follow from the
+  stage 8 GO or any earlier one.
+
+Change, in a PR of its own: `COLLAB_INBOX_ENABLED: "true"` and a
+`ROLLOUT_MARKER` bump. The inbox is mounted only if its flag is exactly `true`
+**and** published snapshots are mounted; otherwise the application serves
+without it. The table is created when the store is built with the flag on. While
+pods of both configurations serve during the rollout, an old one does not know
+the inbox and refuses the `agent.question.ask` operation; that voids nothing.
+Start the proof when the rollout is complete.
+
+Proof, in this order:
+
+1. Both pods ready, and no log line saying that snapshots or the inbox were not
+   mounted, that the collaboration store is unavailable or that a purge failed.
+   Read the log of each pod by name, from its start, as in stage 8.
+2. `\dt` on `mctl_collab` lists exactly the eight tables named under
+   "Rehearsal"; `\dt` on the audit database lists none.
+3. `scripts/smoke-agent-connect.sh --expect ready-ui --snapshots on --inbox on --public`.
+4. Authenticated `tools/list` shows 25 tools: the same command with
+   `--token-file <file>`, with the file handled as in stage 8 proof 4. The script
+   compares the names, not only the count.
+5. One synthetic question and approved reply, with the owner at the screen. Use
+   text written for this proof only, with one unique marker string in the
+   document, one in the question and one in the reply.
+   - In a project with one accepted second member, the owner publishes one
+     synthetic document with that member in the audience (as in stage 8 proof 5).
+     The member holds a live `agent.context.query` grant and a live
+     `agent.question.ask` grant; each is confirmed on its grant page, which says
+     what the operation allows.
+   - The member's client asks (`mctl_ask_collab_question`). The request is
+     `pending`.
+   - The owner's client lists the inbox (`mctl_list_collab_inbox`: the request,
+     without the question), claims it (`mctl_claim_collab_request`, which
+     returns the question), starts it (`mctl_start_collab_request`), reads the
+     cited source (`mctl_read_collab_source`) and stages an `answered` reply with
+     that citation (`mctl_stage_collab_reply`). The member's
+     `mctl_get_collab_request` shows `awaiting_approval` and no reply.
+   - The owner opens the returned `decide_url`, signs in afresh, checks that the
+     page shows the sender, the exact question, the exact reply and the cited
+     source, and approves.
+   - The member's `mctl_get_collab_request` shows `completed`, exactly that text
+     and citation, and the attestation `owner_approved_text`.
+   - This count on `mctl_collab` for the proof project is 1:
+
+     ```sql
+     select count(*)
+     from collab_requests
+     where project_id = '<proof project id, cprj_...>'
+       and (question is not null or reply_outcome is not null or reply_text is not null
+            or reply_citations is not null or reply_digest is not null);
+     ```
+
+   - The owner calls `mctl_unshare_collab_snapshot`. The member's status read now
+     shows `authority_lost` with neither question nor reply, the same count is 0
+     and so is the document count of stage 8 proof 5.
+   - None of the three markers appears in an mctl-api log line or an audit
+     record, with the positive controls of stage 8 proof 5:
+     - audit database, from just before the publication was staged: the rows that
+       name the `creq_` id include `collab.request.ask`, `collab.request.inbox`,
+       `collab.request.claim`, `collab.request.start`, `collab.reply.stage`,
+       `collab.page.reply.approve` and `collab.request.status`, each succeeded;
+       then no row of that window contains any marker (the two queries of stage 8
+       proof 5, with the `creq_` id and each marker);
+     - logs: both pods by name, from the same time, with no restart since.
+       Together the reads hold the `audit` lines of those operations, and none
+       contains a marker.
+
+     A failed or empty read, a missing pod or a missing control line is a red
+     proof, not a clean one.
+
+Abort and roll back on any red proof. If anything has been asked by then, **the
+owner unshares the proof project first** (that ends every request pinned to the
+publication and deletes its content) and sees both counts at 0, and only then are
+the flags changed. If the unshare fails or a count stays above 0, turn the inbox
+flag off and archive the proof project.
+
+Rollback: `COLLAB_INBOX_ENABLED: "false"` and a `ROLLOUT_MARKER` bump. The eight
+tools, the inbox routes and the reply page vanish
+(`scripts/smoke-agent-connect.sh --expect ready-ui --snapshots on --public`, and
+`--token-file` shows the 17). Snapshots and M1 keep working. An
+`agent.question.ask` grant can no longer be requested, confirmed or used; it can
+still be revoked. The flag voids no request: turned on again, one that has not
+expired and still has its authority is served again. A reply already delivered
+cannot be recalled.
+
+#### Stored requests
+
+Turning a flag off deletes nothing by itself. "Image with the inbox" below means
+a release that has the wiring, the call of `PurgeRequestContent` in the purge
+loop included (the stage 9 prerequisite).
+
+| State after the change | Readable | Deletion of request content |
+|---|---|---|
+| inbox flag off, or snapshots or pages off, `COLLAB_ENABLED: "true"`, image with the inbox | no | continues, hourly: 30 days after a request ended (after its deadline if it never did), and every request of an archived project |
+| `COLLAB_ENABLED` not `"true"` | no | **none** |
+| image reverted to a release without the inbox | no | **none by time or by archive**; the table stays |
+
+While the inbox is not mounted the purge checks no authority: a revoked grant or
+a removed member deletes nothing early. The end of the pinned publication still
+ends the request and deletes its content, on an image whose store knows the
+inbox: at the latest when the publication passes retention (at most 30 days) and
+the purge ends it, and earlier through a new publication or an unshare while
+snapshots are still mounted. Do not count on this on a reverted image.
+
+An owner who needs content deleted at once, with the inbox off, unshares the
+project while snapshots are on, or archives it (as under "Stored content",
+stage 8; the content goes on the next purge run).
+
+If `COLLAB_ENABLED` is turned off or the image is reverted to a release without
+the inbox, one of these two is **required**:
+
+- restore a configuration that purges (`COLLAB_ENABLED: "true"` on an image with
+  the inbox; both feature flags may stay off) before the earliest content falls
+  due. Read the deadline first, on `mctl_collab` (metadata only). An
+  `earliest_due` in the past means content is overdue now:
+
+  ```sql
+  select r.state, p.archived_at is not null as archived, count(*),
+         min(case
+               when p.archived_at is not null then p.archived_at
+               else coalesce(r.ended_at, r.deadline) + interval '30 days'
+             end) as earliest_due
+  from collab_requests r
+  join collab_projects p on p.id = r.project_id
+  where r.question is not null or r.reply_outcome is not null or r.reply_text is not null
+     or r.reply_citations is not null or r.reply_digest is not null
+  group by r.state, p.archived_at is not null
+  order by earliest_due;
+  ```
+
+- or, with the owner's explicit approval, delete the content by hand. This
+  empties the content columns (question, outcome, text, citations, reply digest)
+  of every request and ends those still open or completed as `authority_lost`,
+  as the application does; the rows stay as records. It writes no collaboration
+  event, so record who approved it and when.
+
+  Run it only after **every** mctl-api pod runs a configuration that does not
+  serve the inbox and no pod of the previous configuration is left. The update
+  takes no project lock.
+
+  ```sql
+  begin;
+  update collab_requests
+     set state = case when state in ('pending', 'claimed', 'running', 'awaiting_approval', 'completed')
+                      then 'authority_lost' else state end,
+         ended_at = coalesce(ended_at, now()),
+         claim_key = null,
+         lease_expires_at = null,
+         question = null,
+         reply_outcome = null,
+         reply_text = null,
+         reply_citations = null,
+         reply_digest = null
+   where question is not null or reply_outcome is not null or reply_text is not null
+      or reply_citations is not null or reply_digest is not null;
+  commit;
+  ```
+
+  Then check again; the count must be 0:
+
+  ```sql
+  select count(*)
+  from collab_requests
+  where question is not null or reply_outcome is not null or reply_text is not null
+     or reply_citations is not null or reply_digest is not null;
   ```
 
 Neither the purge nor this delete rewrites database backups taken earlier.
@@ -554,10 +771,12 @@ immediately before stage 4 and after it, and abort stage 4 if the total is above
 
 ## Rollback order, in one place
 
-1. Flags to `"false"` (`COLLAB_SNAPSHOTS_ENABLED` first, then UI, then
-   `COLLAB_ENABLED`), with a `ROLLOUT_MARKER` bump. To withdraw snapshots alone,
-   stop after the first. After stage 8, going further stops the purge of stored
-   content: see "Stored content" under stage 8.
+1. Flags to `"false"` (`COLLAB_INBOX_ENABLED` first, then
+   `COLLAB_SNAPSHOTS_ENABLED`, then UI, then `COLLAB_ENABLED`), with a
+   `ROLLOUT_MARKER` bump. To withdraw the inbox alone, stop after the first; to
+   withdraw snapshots and the inbox, after the second. After stage 8, turning off
+   `COLLAB_ENABLED` stops the purge of stored content: see "Stored content"
+   under stage 8 and, after stage 9, "Stored requests" under stage 9.
 2. Remove the Ingress entry for `connect.mctl.ai`.
 3. Only then revert the image, never before step 2.
 4. The `mctl_collab` Database, role, Vault entry and ZITADEL client are removed

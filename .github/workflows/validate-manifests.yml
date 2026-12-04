@@ -1618,8 +1618,9 @@ jobs:
         run: scripts/test-docker-pull-retry.sh
 
       # The Agent Connect smoke test may send a token to a loopback
-      # port-forward over plain http: it must never reach a proxy.
-      - name: Prove the Agent Connect smoke keeps its token off proxies
+      # port-forward over plain http: it must never reach a proxy. It also
+      # proves which tool names the smoke requires with the inbox on and off.
+      - name: Prove the Agent Connect smoke token handling and tool lists
         run: scripts/test-smoke-agent-connect.sh
 
       - name: Prove the reserved-host admission policies
