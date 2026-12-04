@@ -149,7 +149,7 @@ PORT=""
 cleanup() {
   local a
   for a in "${APPS[@]:-}"; do [ -n "$a" ] && docker rm -f "$a" >/dev/null 2>&1; done
-  docker rm -f "$PG" >/dev/null 2>&1
+  docker rm -f -v "$PG" >/dev/null 2>&1
   docker network rm "$NET" >/dev/null 2>&1
 }
 trap cleanup EXIT
