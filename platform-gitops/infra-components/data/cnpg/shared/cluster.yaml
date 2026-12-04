@@ -404,9 +404,16 @@ spec:
         ensure: present
         passwordSecret:
           name: labs-mctl-telegram-preview-db-creds
+      # One role, two services: the mctl-telegram server and pa-server each
+      # open a pool of up to 10 (DB_MAX_OPEN_CONNS default). Budget: server 10
+      # (strategy Recreate, never two) + two pa-server pods during a rolling
+      # update 20 + 5 for the CronJobs that psql with the same credentials and
+      # operator jobs = 35. At 10 the server was refused from the pa-server
+      # split on (#3242). Raising a pool or adding a replica changes this sum.
+      # SharedPgRoleConnectionsHigh mirrors this limit at 80% (28).
       - name: labs-mctl-telegram
         login: true
-        connectionLimit: 10
+        connectionLimit: 35
         ensure: present
         passwordSecret:
           name: labs-mctl-telegram-db-creds

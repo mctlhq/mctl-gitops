@@ -400,7 +400,7 @@ tests:
       - series: 'cnpg_backends_total{namespace="platform-db",pod="shared-pg-1",datname="labs-mctl-alice",usename="labs-mctl-alice",state="active"}'
         values: '9x30'
       - series: 'cnpg_backends_total{namespace="platform-db",pod="shared-pg-1",datname="labs-mctl-telegram",usename="labs-mctl-telegram",state="active"}'
-        values: '8x30'
+        values: '28x30'
       - series: 'cnpg_backends_total{namespace="platform-db",pod="shared-pg-1",datname="forgejo",usename="forgejo",state="idle"}'
         values: '90x30'
     alert_rule_test:
@@ -435,3 +435,26 @@ tests:
               description: >-
                 Role labs-mctl-alice holds 9 connections, over 80% of its connectionLimit. New connections for this role start failing at the limit even though shared-pg has free slots.
                 Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/shared-pg.md#sharedpgroleconnectionshigh
+
+  # The counter is absent until a refusal, appears at 1, and Promtail drops it
+  # after 5 idle minutes: a lone refusal must fire, then clear 30m later.
+  - interval: 1m
+    name: a lone refusal fires SharedPgRoleConnectionRefused and clears
+    input_series:
+      - series: 'shared_pg_role_connection_refused_total{namespace="platform-db",pod="shared-pg-1",pg_role="labs-mctl-telegram"}'
+        values: '_x10 1 1 1 1 1 stale _x60'
+    alert_rule_test:
+      - {eval_time: 5m, alertname: SharedPgRoleConnectionRefused, exp_alerts: []}
+      - eval_time: 12m
+        alertname: SharedPgRoleConnectionRefused
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: shared-pg
+              pg_role: labs-mctl-telegram
+            exp_annotations:
+              summary: "shared-pg refused connections for role labs-mctl-telegram"
+              description: >-
+                Postgres logged "too many connections for role" for labs-mctl-telegram in the last 30 minutes: that role hit its connectionLimit.
+                Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/shared-pg.md#sharedpgroleconnectionrefused
+      - {eval_time: 60m, alertname: SharedPgRoleConnectionRefused, exp_alerts: []}

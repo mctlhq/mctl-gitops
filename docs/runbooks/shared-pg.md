@@ -80,11 +80,19 @@ Safety rules:
 
 ## SharedPgRoleConnectionsHigh
 
-**Meaning.** One of mctl-api, temporal or backstage holds over 80% of its role `connectionLimit` in `infra-components/data/cnpg/shared/cluster.yaml`. At the limit that role's new connections fail with "too many connections for role" while shared-pg still has free slots.
+**Meaning.** One of mctl-api, temporal, backstage, labs-mctl-alice or labs-mctl-telegram holds over 80% of its role `connectionLimit` in `infra-components/data/cnpg/shared/cluster.yaml`. At the limit that role's new connections fail with "too many connections for role" while shared-pg still has free slots.
 
 **First checks.** `sum by (usename) (cnpg_backends_total{namespace="platform-db"})`; `pg_stat_activity` grouped by `usename, application_name, client_addr` to find the pod. Is a rolling update running (three mctl-api pods)?
 
 **Safe actions.** Restart the pod holding the excess, not the database. mctl-api's budget is `DB_POOL_MAX_CONNS` (default 8) per database URL per pod; temporal's is `maxConns` in `bootstrap/templates/data/temporal.yaml`. Raise a `connectionLimit` only together with the threshold in this rule.
+
+## SharedPgRoleConnectionRefused
+
+**Meaning.** Postgres refused a connection with "too many connections for role" in the last 30 minutes. The role in the `pg_role` label hit its `connectionLimit`; any role can raise this, listed in SharedPgRoleConnectionsHigh or not. The counter comes from Promtail reading the shared-pg logs, so it says nothing while Promtail is not delivering (see the Promtail alerts).
+
+**First checks.** Loki: `{namespace="platform-db", container="postgres", pg_role="<role>"}`; the record's `connection_from` is the refused client. Then `pg_stat_activity` grouped by `usename, application_name, client_addr`. Add up the pool sizes of every pod and job that logs in as the role, rolling updates included.
+
+**Safe actions.** If the sum of pools exceeds the limit, raise `connectionLimit` in `infra-components/data/cnpg/shared/cluster.yaml` or shrink a pool; keep the SharedPgRoleConnectionsHigh threshold in step. Restart a client only if it is leaking connections.
 
 ## SharedPgVolumeFillingUp
 
