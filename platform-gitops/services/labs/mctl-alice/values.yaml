@@ -104,6 +104,10 @@ ingress:
     - secretName: mctl-alice-tls
       hosts:
         - alice.mctl.ai
+# Bump to restart the pod after the watchdog Secret changes: envFrom is read at
+# start only, and nothing in the cluster rolls a Deployment on a Secret change.
+podAnnotations:
+  mctl.ai/watchdog-secret-revision: "1"
 envFrom:
   - secretRef:
       name: mctl-alice-secrets
