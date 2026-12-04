@@ -9,15 +9,14 @@
 # with preview and the PA worker; the pool token and the model key are
 # production's own.
 #
-# Staged rollout. This file lands inert (replicaCount 0) with its three
-# ExternalSecrets (step A4); both production Vault paths must exist first,
-# because base-service renders every extraExternalSecrets entry
-# unconditionally. Step A5 is a separate PR setting replicaCount 1.
+# Staged rollout. It landed inert (replicaCount 0) with its three
+# ExternalSecrets (step A4, both production Vault paths written first);
+# step A5 started one replica.
 # Needs MANAGED_RUNTIME_ENABLED "true" on labs/mctl-telegram (step A1).
 #
 # Rollback, in order: account back to runtime "own", replicaCount 0, revoke the
 # pool token jti, MANAGED_RUNTIME_ENABLED "false" in mctl-telegram.
-replicaCount: 0
+replicaCount: 1
 # tag is set by release-deploy (component agent-worker-managed; the
 # mctl-telegram release workflow dispatches it once this file is on main).
 # Keep tag directly under repository: the bump matches the two adjacent lines.
