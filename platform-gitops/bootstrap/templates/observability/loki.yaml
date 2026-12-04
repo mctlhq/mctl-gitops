@@ -475,6 +475,30 @@ spec:
                 # arrives split, and only its final piece carries it. Key
                 # names are never HMAC'd and values here are, so a response
                 # body cannot fake it with a value of "request".
+                # shared-pg refusing a role at its connectionLimit (#3242):
+                # CNPG writes each Postgres log record as one JSON line. The
+                # pattern is anchored on the start of the "message" value, so
+                # query text that merely quotes the phrase cannot match: a
+                # logged statement's message starts with "duration:" and its
+                # quotes are JSON-escaped. Read by SharedPgRoleConnectionRefused
+                # in vm-rules/shared-pg-alerts.yaml. pg_role is bounded by the
+                # roles in cluster.yaml, since only an existing role has a limit.
+                - match:
+                    selector: '{namespace="platform-db", container="postgres"} |= "too many connections for role"'
+                    stages:
+                      - regex:
+                          expression: '"message":"too many connections for role \\"(?P<pg_role>[A-Za-z0-9_-]+)\\""'
+                      - labels:
+                          pg_role:
+                      - metrics:
+                          shared_pg_role_connection_refused_total:
+                            type: Counter
+                            description: "shared-pg connections refused at a role's connectionLimit"
+                            source: pg_role
+                            max_idle_duration: 5m
+                            config:
+                              match_all: false
+                              action: inc
                 - match:
                     selector: '{namespace="vault", container="vault"}'
                     stages:
