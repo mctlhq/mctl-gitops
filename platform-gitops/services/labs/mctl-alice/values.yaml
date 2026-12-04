@@ -121,11 +121,11 @@ dbSecret:
   vaultPath: teams/labs/mctl-alice/database
   secretName: labs-mctl-alice-db-creds
 # A Secret of its own, so a missing watchdog entry in Vault cannot stop the
-# service's main Secret from syncing.
+# service's main Secret from syncing. Default store (tenant-store): the path is
+# under teams/labs/, which the cluster-wide vault-backend role may not read
+# (403 on the first sync).
 extraExternalSecrets:
   labs-mctl-alice-watchdog:
-    store: vault-backend
-    storeKind: ClusterSecretStore
     targetSecret: mctl-alice-watchdog
     data:
       - secretKey: DEVICE_WATCHDOG_USER_ID
