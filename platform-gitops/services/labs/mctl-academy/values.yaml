@@ -35,6 +35,7 @@ env:
   MCTL_ACADEMY_STATS_ADMINS: mashkovd
   ACADEMY_MCP: "on"
   ACADEMY_MCP_AUTH: "on"
+  ACADEMY_MCP_CIMD: "on"
 ingress:
   enabled: true
   hosts:
