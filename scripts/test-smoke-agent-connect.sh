@@ -82,8 +82,8 @@ fi
 
 # run_case NAME BASE ENV...: run the smoke with the given proxy settings. The
 # GET checks carry no token and may follow a curlrc: only a request with
-# Authorization counts against the connect-to case. The smoke as a whole is red (the stub serves only /mcp); only the tools check and
-# the two logs are judged.
+# Authorization counts against the connect-to case. The smoke as a whole is red
+# (the stub serves only /mcp); only the tools check and the two logs are judged.
 run_case() {
   local name="$1" base="$2"; shift 2
   : >"$WORK/proxy.log"; : >"$WORK/target.log"

@@ -301,13 +301,20 @@ A project owner stages selected documents, publishes them on a trusted page, and
 the named members read that version (mctl-api#1231). Stored content is new here:
 the two snapshot tables hold document text in `mctl_collab` until it is deleted.
 
-**Agreed behaviour, not yet an observation.** What this runbook says
-`COLLAB_SNAPSHOTS_ENABLED` does (the two tables, the mount rule, the log line
-when snapshots are not mounted, the hourly purge) is the contract of
-mctl-api#1231, delivered by its mctl-api wiring change. On 2026-12-04 mctl-api
-`main` (`d752737`) did not have it: nothing read the flag, there was no
-publication page and nothing called the purge. Check this section against that
-change once it merges.
+**Checked against the source.** What this runbook says
+`COLLAB_SNAPSHOTS_ENABLED` does (the two tables, the mount rule, the log lines,
+the hourly purge) was checked on 2026-12-04 against mctl-api `main` at the merge
+of the snapshot wiring (mctlhq/mctl-api#1277, `e1dc1d8`). It is not yet an
+observation of a deployed release. The log messages of that source are:
+
+| Message | Meaning |
+|---|---|
+| `collab snapshots mounted` | the tools, routes and publication page are served |
+| `collab snapshots not mounted`, with `reason` | the flag is on and has no effect on the surface |
+| `collaboration store init failed; connect not ready` | the store is unavailable, a failed snapshot schema change included |
+| `connect: not ready; connect.mctl.ai answers 503`, with `reason` | the whole Connect host is down |
+| `collab snapshot purge deleted content` | a purge run removed stored content |
+| `collab snapshot purge failed` | a purge run did not finish; the next run retries |
 
 Prerequisites, all of them:
 
@@ -329,15 +336,20 @@ Prerequisites, all of them:
 Change, in a PR of its own: `COLLAB_SNAPSHOTS_ENABLED: "true"` and a
 `ROLLOUT_MARKER` bump. Snapshots are mounted only if the flag is exactly `true`,
 Connect is ready and the decide pages are configured; otherwise the application
-logs why and serves M1 only. The two tables are created when the store is built
-with the flag on.
+logs why (`collab snapshots not mounted`) and does not serve them. M1 keeps
+working only while Connect itself is ready: if it is not, the whole Connect host
+answers 503 `connect_unavailable`, and a failed schema change of the snapshot
+tables fails the whole collaboration store. The two tables are created when the
+store is built with the flag on.
 
 Proof, in this order:
 
-1. Both pods ready, and no log line saying that snapshots were not mounted or
-   that the collaboration store is unavailable. Read the log of each pod by
-   name, from its start: a read that fails, covers one pod only or does not
-   reach back to start-up shows nothing and is not green.
+1. Both pods ready. The log of each pod holds `collab snapshots mounted` and
+   none of `collab snapshots not mounted`,
+   `collaboration store init failed; connect not ready` or
+   `collab snapshot purge failed`. Read the log of each pod by name, from its
+   start: a read that fails, covers one pod only or does not reach back to
+   start-up shows nothing and is not green.
 2. `\dt` on `mctl_collab` lists exactly the seven tables named under
    "Rehearsal"; `\dt` on the audit database lists none.
 3. `scripts/smoke-agent-connect.sh --expect ready-ui --snapshots on --public`.
@@ -371,11 +383,12 @@ Proof, in this order:
      own, so the count over the whole table proves nothing.
    - The marker string appears in no mctl-api log line and no audit record. An
      absence counts only if the same read is shown to see the proof:
-     - audit database, for the time since just before the stage: the rows that
-       name the `csn_` id include `collab.snapshot.stage`,
+     - audit database, for the time since just before the stage: among the rows
+       that name the `csn_` id, each of `collab.snapshot.stage`,
        `collab.page.publication.publish`, `collab.snapshot.read` and
-       `collab.snapshot.unshare`, all succeeded; then no row of that window
-       contains the marker:
+       `collab.snapshot.unshare` has at least one succeeded row. Other rows are
+       expected beside them (the page sign-in, search and list, and a denied
+       read after the unshare). Then no row of that window contains the marker:
 
        ```sql
        select operation, status, count(*)
@@ -460,7 +473,9 @@ is **required**:
 
 - or, with the owner's explicit approval, delete the content by hand. This
   removes the documents of every snapshot (text, paths, section and revision
-  labels) and ends the open rows, in one transaction. It writes no collaboration
+  labels) and ends the open rows, in one transaction. On a database that has the
+  inbox table it also ends every request pinned to a publication, completed ones
+  included, and deletes its question and reply. It writes no collaboration
   event, so record who approved it and when.
 
   Run it only after **every** mctl-api pod runs a configuration that does not
@@ -476,6 +491,16 @@ is **required**:
      set state = case state when 'published' then 'unshared' else 'discarded' end,
          ended_at = now()
    where state in ('staged', 'published') and ended_at is null;
+  do $$
+  begin
+    if to_regclass('collab_requests') is not null then
+      update collab_requests
+         set state = 'authority_lost', ended_at = now(), lease_expires_at = null,
+             claim_key = null, question = null, reply_outcome = null,
+             reply_text = null, reply_citations = null, reply_digest = null
+       where state in ('pending', 'claimed', 'running', 'awaiting_approval', 'completed');
+    end if;
+  end $$;
   commit;
   ```
 
