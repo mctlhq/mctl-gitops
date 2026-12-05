@@ -7,13 +7,15 @@ Issue mctlhq/mctl-academy#706 (epic #634, roadmap v1.2 / A3, manifest
 dashboard in chat that reuses `academy_get_progress` and the canonical progress
 projection, with "compact dashboard/mistakes/recommendation tools only if
 justified", a read-only UI, no new write scopes and exact web/MCP parity. The
-owner GO of 2026-12-05 (comment on #634) puts A3 through the full cycle: read
-scope only.
+owner GO of 2026-12-05 (comment on #634, 00:59:32Z) puts A3 through the full
+cycle, read scope only: implementation in a working session (as for #730) and
+flag activation after tests, review and smoke PASS, which includes the
+"separate personal pilot activation GO" named in #706.
 
 Evidence is pinned to mctl-academy main
-`b52500b15219a04affd188068d96b7eefc46e7fb` (release 0.1.124, the image in
-`labs`). The anonymous catalogue view that this proposal copies is mctl-academy
-PR #730, open, head `579a898c1cc64f1767c5180d3ace5a998982eca9`.
+`5dc6c7807bdae8be9054507ffdf09810a4816e06` (after PR #731; `labs` runs image
+0.1.124). The anonymous catalogue view that this proposal copies is mctl-academy
+PR #730, open, head `819bf5557700795664adc5fb9a7c5112d68e4a23`.
 
 Today `/mcp/me` serves three tools and one view: `academy_get_progress` draws
 `ui://mctl-academy/progress`, a single-course card that never calls a tool
@@ -71,6 +73,9 @@ Disclosure
   `structuredContent` of `academy_get_progress` byte-identical and add only the
   view-facing `_meta["ai.mctl.academy/recommendation"] = { domainId }`
   (`domainId` a domain of the course, or `null` when every domain is solved).
+  The text path does not carry the recommendation. Result `_meta` is sent to the
+  app; the MCP Apps spec calls it not intended for model context, which is not a
+  guarantee about a host.
 - THE CARD SHALL NOT call `ui/update-model-context`, `ui/message`, any storage
   API or any tool other than `academy_catalog` and `academy_get_progress`.
 
@@ -82,25 +87,42 @@ Parity
   `correct < total`, ordered by `correct/total` ascending, then mock weight
   descending, then `domainId`
   (`client/src/dashboard/DashboardScreen.vue:33-45`).
-- THE CARD SHALL show no cross-course total or other figure that the web
-  dashboard does not define.
+- THE CARD SHALL show only figures that the web dashboard shows or that are
+  directly derivable from one result (per-domain open mistakes), and no
+  cross-course total.
 - THE CARD SHALL state that counts cover attempts recorded on the server and
   are not exam readiness.
+- Parity means: equal to the web dashboard on a fresh browser profile after one
+  successful sync, with the same bundle. The known device-side exceptions are
+  listed in design.md, "Parity exceptions".
 
 Fail closed
-- IF a result is an error, is declined, times out (10 s), lacks a required
+- IF a result is an error, is declined, times out (30 s), lacks a required
   field, breaks a count invariant or names another course than requested THEN
   THE CARD SHALL show that course as unreadable or not loaded, never as zero and
   never with an earlier value presented as current.
+- WHEN any call fails for a reason other than the typed `not_found` THE CARD
+  SHALL drop every previously read course, so that rows of another account or of
+  a withdrawn grant do not stay beside the failure.
 - IF a result carries no recommendation `_meta` THEN THE CARD SHALL show no
   recommendation, and SHALL NOT claim that everything is solved.
+- IF the originating result names its course in neither `_meta` nor tool input
+  (`structuredContent` carries no course id) THEN THE CARD SHALL show its
+  numbers without a course name, Refresh or links.
 
 Load
 - WHEN the card mounts THE CARD SHALL render the delivered result and call no
-  tool.
-- THE CARD SHALL call tools only on a learner activation, at most one call in
-  flight, with no automatic retry, and at most 10 progress calls per
-  activation; a batch SHALL stop at its first failure.
+  tool. IF no result arrives within the 10 s wait THEN, with `serverTools`, THE
+  CARD SHALL offer "All courses" and still call nothing by itself.
+- THE CARD SHALL call tools only on an explicit learner click, with at most one
+  call in flight and no automatic retry. One click makes one tool call, except
+  "Load progress", which makes at most 10 sequential progress calls.
+- THE "Load progress" BUTTON SHALL say that it reads every available course (or,
+  above 10, the first 10 of N). Each click SHALL clear previously read rows and
+  read all of those courses again. The batch SHALL stop at its first failure.
+- THE SYSTEM SHALL add no aggregate endpoint, tool or cross-course total. On
+  these three conditions (explicit click, button says what it reads, no
+  aggregate) the list is within the consent sentence "for one course at a time".
 - THE SYSTEM SHALL leave rate limits, request guards, pool sizes and role
   limits unchanged.
 
@@ -121,13 +143,14 @@ marketplace submission.
 
 ## Dependencies
 
-- A2 #705 (open). The manifest declares `a3 dependsOn a2`. Implementation and
-  activation follow A2, unless the owner waives that.
+- A2 #705 (open). The manifest declares `a3 dependsOn a2`, and it stays: merge
+  and flag-on follow recorded A2 evidence.
 - External dependencies #672 and #666 are closed.
-- PR #730 should merge first (shared view pattern, `package.json` test list).
+- PR #730 merges first (shared view pattern, `ACADEMY_MCP_APPS`, test list).
 
 ## GO / NO-GO
 
-GO for one bounded implementation PR after approval of this proposal. NO-GO for
-flag-on until: tests green, independent review without P1/P2, flag-off deploy
-smoke PASS, and the owner's activation GO (open question 2).
+GO for one bounded implementation PR in a working session. NO-GO for merge until
+A2 evidence is recorded, tests and CI are green and an independent review has no
+P1/P2. NO-GO for flag-on until, in addition, the flag-off deploy smoke passes.
+No further owner GO is needed for these steps (owner GO of 2026-12-05).

@@ -1,7 +1,7 @@
 # Design: issue-706-academy-a3-personal-dashboard
 
 All `file:line` references are at mctl-academy
-`b52500b15219a04affd188068d96b7eefc46e7fb`.
+`5dc6c7807bdae8be9054507ffdf09810a4816e06`.
 
 ## Current state
 
@@ -20,7 +20,7 @@ All `file:line` references are at mctl-academy
 - Tool `server/academy/progress-tool.mjs`: strict input (`:23`), identity then
   scope then index guard then bounded read then shape check (`:91-124`), typed
   errors, stats (`:126`), course name in view-only `_meta` (`:127-132`).
-- Read: `server/db.mjs:259-306`, one row per scope question, tie-break
+- Read: `server/db.mjs:322-369`, one row per scope question, tie-break
   `attempted_at DESC, id DESC`. Pools 6 app + 4 auth, 5 s connect timeout
   (`server/db-pool.mjs:16`); role `connectionLimit: 30` in mctl-gitops
   `platform-gitops/infra-components/data/cnpg/shared/cluster.yaml:370-372`.
@@ -75,23 +75,28 @@ in-card calls where a cross-course answer is needed, or measured 429s.
    (`ACADEMY_MCP_DASHBOARD === "on"`) and then also registers the new resource.
    When the flag is on and the mount did not happen, `app.mjs` logs
    `[boot] ACADEMY_MCP_DASHBOARD=on ignored: /mcp/me is not mounted`. When
-   mounted with it, one line `[mcp] dashboard view: on`. The heartbeat
-   (`server/academy/runtime-report.mjs`) is unchanged: Promtail rules match its
-   shape.
+   mounted with it, one line `[mcp] dashboard view: on`. That boot line is the
+   evidence of the flag in a deployed pod: the heartbeat
+   (`server/academy/runtime-report.mjs`) is unchanged because Promtail rules
+   match its shape, and a smoke without a token cannot see `/mcp/me`.
 
 Deviation from #730 on purpose: `ACADEMY_MCP_APPS` without `ACADEMY_MCP`
 refuses to boot. Here a refusal would make runbook step 1 (AUTH off,
 `docs/mcp-release-runbook.md:30`) crash-loop the new pod while the old one keeps
-serving with AUTH on. Inert is the fail-closed choice.
+serving with AUTH on. Inert is the fail-closed choice, with a precedent:
+`ACADEMY_MCP_CIMD=on` is already inert with AUTH off
+(`server/academy/mcp-auth.mjs:12-13,161-162,195`).
 
 The two flags are independent. Catalogue tools on `/mcp/me` get no `_meta`.
 
 ## The view
 
 Bridge as `catalog-widget.html` of #730: `ui/initialize` `2026-01-26` with a
-timeout, `event.source === window.parent`, ping, teardown, theme, size,
-`textContent` only, one `tools/call` per activation, a turn counter that drops
-late answers, host notifications ignored after the learner navigates.
+10 s timeout, 30 s per `tools/call`, 10 s wait for the originating result,
+`event.source === window.parent`, ping, teardown, theme, size, `textContent`
+only, one call in flight, a turn counter that drops late answers, host
+notifications ignored after the learner navigates. Each in-card call is bound to
+its requested course by the JSON-RPC id, so it needs no course `_meta`.
 
 Screens:
 - Course: title, solved percent, solved/total, unseen, open mistakes, accuracy,
@@ -100,9 +105,12 @@ Screens:
   total), time the card received the numbers, Refresh, All courses.
 - All courses: the catalogue list. Each available course shows its numbers if
   read in this card, else "Not loaded". Unavailable courses show "Coming soon"
-  and are never called. "All courses" makes the `academy_catalog` call if
-  needed; "Load progress" then reads missing courses one by one, at most 10 per
-  activation, in catalogue order. No cross-course sum.
+  and are never called. "All courses" makes the one `academy_catalog` call if
+  needed. The button "Read progress for all N available courses" (above 10:
+  "for the first 10 of N") first clears every read row, then reads them one by
+  one in catalogue order. No cross-course sum.
+- No result after the 10 s wait (remount): only "All courses", if
+  `serverTools`.
 - Error: fixed texts. `not_found` is distinct; everything else is "Progress
   could not be read. The service may be busy, or this app may need to be
   reconnected." with a manual retry.
@@ -110,16 +118,23 @@ Screens:
   after learner navigation.
 
 Strict reader (superset of `progress-widget.html:165-189`): all totals are
-non-negative integers; per domain `0 <= correct <= attempted <= total`,
-`unseen = total - attempted`, string `domainTitle`, slug `domainId`; domain sums
-equal `totalBankQuestions`, `totalAttempted`, `totalCorrect`; the sum of
+non-negative integers; `totalUnseen == totalBankQuestions - totalAttempted`; per
+domain `0 <= correctQuestions <= attemptedQuestions <= totalQuestions`,
+`unseenQuestions == totalQuestions - attemptedQuestions`, string `domainTitle`,
+slug `domainId`; domain sums equal `totalBankQuestions`, `totalAttempted`, `totalCorrect`; the sum of
 `attempted - correct` equals `totalMistakes`; `scope` equals
 `server_recorded_attempts`; a `_meta` course id, when present, equals the one
 requested. The recommendation is shown only if it names a domain in the result.
 
-Refresh drops the course's cached value before calling. State lives in iframe
+Refresh drops the course's cached value before calling. A `not_found` marks that
+course only; any other failure (typed error, rejected or timed-out call,
+unreadable result, course mismatch) drops every read row. State lives in iframe
 memory only. After a remount the card renders the originating result and
 nothing else.
+
+`structuredContent` carries no course id. If the host strips `_meta` and sends
+no tool input, the originating card shows numbers without course name, Refresh,
+recommendation or links.
 
 Links (only with `openLinks`, ids matching the slug pattern, fixed origin
 `https://academy.mctl.ai`): `/dashboard?course=<id>`,
@@ -129,56 +144,71 @@ Links (only with `openLinks`, ids matching the slug pattern, fixed origin
 
 Requests per card, per access token (limit 60/min):
 
-| Action | Calls | If the host opens a legacy session per call (x3) |
+| Click | Tool calls | If the host opens a legacy session per call (x3) |
 | --- | --- | --- |
-| Mount / remount | 0 tool calls (1 `resources/read`) | up to 3 |
-| Open one course | 1 | 3 |
-| All courses + Load progress, 7 courses, one already read | 7 | 21 |
-| Worst case per activation (10 courses + catalogue) | 11 | 33 |
+| Mount / remount | 0 (1 `resources/read`) | up to 3 |
+| Open one course, or Refresh | 1 | 3 |
+| All courses | 1 catalogue (0 if held) | 3 |
+| Load progress, 7 courses | 7 | 21 |
+| Load progress, cap | 10 | 30 |
 
-Per IP (600/min, shared by a vendor's egress): about 28 such 7-call loads a
+Per IP (600/min, shared by a vendor's egress): about 28 seven-course loads a
 minute in the x3 case, about 85 otherwise. Database: each call is one verify
 statement on the auth pool and one bounded read on the app pool (the index guard
-is cached 30 s); with one call in flight per card, 7 courses never hold more
-than one connection of either pool. No limit, pool or role value changes.
+is cached 30 s), and the card waits for one call at a time. After its 30 s
+timeout the server may still be working on the abandoned request, so a manual
+retry can overlap it; the pools queue it (5 s connect timeout). No limit, pool
+or role value changes.
 
 ## Compatibility, rollout, rollback
 
 - Existing grants: same scope, resource and tools; no re-consent. This is the
   A3 re-consent strategy: none for a read-only view (A1 conformance notes agree).
 - Hosts may cache tool metadata: after flag-on an old host keeps drawing the old
-  view (still served). After flag-off, a host holding the new URI gets
-  resource-not-found and shows the text answer; a connector refresh fixes it.
-- Rollout: merge, release, deploy with flag unset, smoke `/mcp` and `/mcp/me`;
-  gitops PR `ACADEMY_MCP_DASHBOARD: "on"` (quoted); read-only check in Claude
-  and ChatGPT: render, open another course, load all, compare with the web
-  Progress page of the same account after a sync.
+  view (still served). After flag-off, a host holding the new URI is expected to
+  get resource-not-found and fall back to the text answer until a connector
+  refresh; that behaviour is NOT_RUN in every host.
+- Rollout (A2 evidence recorded first): merge, release, deploy with flag unset,
+  smoke `/mcp` and `/mcp/me`; gitops PR `ACADEMY_MCP_DASHBOARD: "on"` (quoted);
+  confirm the boot line; read-only check in Claude and ChatGPT: render, open
+  another course, load all, compare with the web Progress page of the same
+  account in a fresh browser profile after its sync.
 - Roll back (gitops PR to `"off"`) on: card error for a successful tool call,
   a parity mismatch, broken text answers, new 429 or `progress_unavailable`.
   An isolation violation: flag and AUTH rollback and HOLD of the owner's goal.
 - No migration, so image rollback is free; older images ignore the variable.
 
+## Parity exceptions
+
+The card shows server rows. A device's web numbers may differ because
+`syncFromServer` only adds rows (`client/src/services/progressStore.ts:426-542`):
+
+- history cleared elsewhere: a second device keeps its rows;
+- unsent local rows: failed POSTs, and guest answers not yet backfilled;
+- rows the server refused (`serverRejected`) or recorded before #208 (no
+  `optionId`), which never leave the device (`:47-64`, `:516`);
+- clock skew: a server row is added only if strictly newer than the device's
+  own latest row for that question (`:493-496`);
+- a stale cached SPA may hold another eligible bundle.
+
+So the live comparison uses a fresh browser profile.
+
 ## Risks and limits
 
 - In-card `tools/call` on the personal endpoint is NOT_RUN in every host; the
   progress view has never called a tool. The design degrades without it.
-- Hosts may strip result `_meta` from app-initiated calls: then no
-  recommendation, by design.
-- Parity is with the web after sync. Device-only rows (pre-#208, refused by the
-  server) show on that device only (`progressStore.ts:55-64`,
-  `progressParity.test.ts`). A stale cached SPA may hold another bundle.
-- Cached rows can age while the learner practises on the web; each shows when it
-  was read.
+- Hosts may strip result `_meta`: then no recommendation, by design.
+- Rows read in a card can age while the learner practises on the web; each shows
+  when it was read.
 - If the learner reconnects the connector as another account while a card is
-  mounted, already loaded rows may sit beside newly read ones until Refresh or
-  remount. No call can reach an account other than the token's.
+  mounted and no call fails, a single course opened afterwards may sit beside
+  rows read earlier, until "Load progress" or a remount clears them. No call can
+  reach an account other than the token's.
 - The web link opens whatever account the browser is signed in to.
-- PR #731 changes `GET /api/attempts`; rebase and keep T14 green.
+- PR #731 (in the pinned revision) changed the web's `GET /api/attempts` read,
+  not the tool's; T14 must stay green.
 
-## Open questions (owner)
+## Open questions
 
-1. Waive or keep `a3 dependsOn a2` for implementation and flag-on?
-2. #706 asks for a "separate personal pilot activation GO". Does the 2026-12-05
-   GO cover turning `ACADEMY_MCP_DASHBOARD` on, or is a new one needed?
-3. Confirm that an opt-in all-courses list, read one course per call, is within
-   the consent sentence "for one course at a time". This design changes no copy.
+None. Owner decisions are covered by the GO of 2026-12-05; the A2 dependency
+stays as the manifest declares it.
