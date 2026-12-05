@@ -11,9 +11,18 @@ consume. Practice ships first; mock policy belongs to A7 (#710). The owner GO of
 independent review. It authorizes no implementer, no new or write OAuth scope,
 no deploy and no flag change. The epic manifest makes A4 depend on A2 (#705).
 
-This revision narrows A4 to the domain, the web adapter and MCP **read** tools.
-MCP start, submit and finish are specified but not built in A4, because the
-learner-confirmation gate carried from #634 is not met (`design.md`).
+This revision follows the owner-approved EpicDefinition split
+(mctlhq/.github#459 and the #707 handoff). The A4 milestone is the shared
+server-authoritative learning-session domain and the Web adapter, practice
+first, including the scope design and the conflict-contract design. Its
+execution slices are PR1 and PR2 (`tasks.md`). The MCP session tools, the wiring
+of scope step-up and re-consent and the authorization checks on that surface
+belong to the later **required** milestone `a4-mcp`, which has no issue bound to
+it. That work is pending an issue binding and a separate authorization; its
+design and acceptance stay in this proposal so that nothing is lost, and none of
+it is an A4 implementation gate. MCP start, submit and finish also stay deferred
+there, because the learner-confirmation gate carried from #634 is not met
+(`design.md`).
 
 Evidence is pinned to mctl-academy main
 `5e4d7af2024d97c91d97ed1c3d5eb1e60928aa3d` (release 0.1.125; since
@@ -49,6 +58,11 @@ cited lines are the same) and mctl-gitops main
 | Pools 6 (app) + 4 (auth), role limit 30 | `server/db-pool.mjs:16`; `cluster.yaml:368-372` (mctl-gitops) |
 | `/mcp/me` limits: 600/min per client address, 60/min per token; body 8 KiB | `server/academy/mcp-auth.mjs:47-51`; `server/academy/mcp-guards.mjs:7` |
 | Question content is all rights reserved; redistribution needs written permission | `content/LICENSE:14-22` |
+| On reconnect the client backfills only the latest local attempt per question | `client/src/services/progressStore.ts:490-533` at `ea93e325845f56cf299542dce9e2b0b33bdce7a3` |
+| The server inserts an attempt without an idempotency key, so a second POST of one answer is a second insert | `server/db.mjs:126-154` at `ea93e325845f56cf299542dce9e2b0b33bdce7a3` |
+
+The last two rows come from a source review at the later SHA named in them. No
+runtime issue was reproduced, and nothing is fixed by this proposal.
 
 ## User stories
 
@@ -61,6 +75,8 @@ cited lines are the same) and mctl-gitops main
 - AS the maintainer I WANT one domain layer, with mock added later as a policy.
 
 ## Acceptance criteria (EARS)
+
+These are the A4 criteria, except the last group, which is `a4-mcp`.
 
 Runtime
 - THE SYSTEM SHALL implement one session domain module with a `mode` policy;
@@ -102,12 +118,50 @@ Content change
 - WHEN a session finishes THE SYSTEM SHALL store its score, denominator and
   withdrawn count once.
 
+Web adapter
+- WHEN the learner submits a session-backed answer on the web THE submit to
+  `/api/practice-sessions` SHALL be the only write of that answer: neither the
+  local progress log nor the reconnect backfill SHALL also produce a legacy
+  `POST /api/attempts` for it. This holds for an accepted, replayed, failed or
+  unknown outcome, and after retry, reload, reconnect and sync.
+- THE client SHALL NOT put a session-backed answer into the local progress log
+  as unsynced at any time. If it records the answer there, it SHALL do so only
+  from server feedback, with the server `attemptedAt`, as already synced, one
+  row per (questionId, `attemptedAt`).
+- THE SYSTEM SHALL keep the legacy flow for guests and the old SPA unchanged:
+  `/api/attempts`, the local progress log and the backfill after sign-in.
+
 Authority, authorization, deletion
-- THE SYSTEM SHALL take the learner id only from the token row or web session.
+- THE SYSTEM SHALL take the learner id only from the authenticated identity of
+  the adapter, which in A4 is the web session.
 - IF a session id is unknown or foreign THEN THE SYSTEM SHALL answer `not_found`
   identically.
-- IN A4 THE SYSTEM SHALL register no MCP tool that creates, answers or finishes
-  a session.
+- IN A4 THE SYSTEM SHALL register no MCP session tool, read or write, and SHALL
+  add no OAuth scope and change no provider configuration, metadata, challenge
+  or consent page.
+- WHEN the learner clears history on the new release THE SYSTEM SHALL delete
+  their sessions in the same transaction; account deletion SHALL cascade. The
+  old-image limits stated in `design.md` apply during rollout and rollback.
+
+Performance and compatibility
+- Server time for a web answer submit SHALL be p95 <= 200 ms from request to
+  response, network excluded, on 200,000 synthetic attempts with 15 concurrent
+  learners. Host end-to-end p95 <= 1 s is A5's separate measure.
+- THE SYSTEM SHALL add no service, pool, worker, cron or model call.
+- WHILE all session flags are off THE SYSTEM SHALL behave as at the pinned SHA
+  (tools, metadata, challenge, consent page); only the clear-history transaction
+  differs, with the same visible result.
+- Migrations SHALL be additive and reversible; `down` leaves `attempts` rows.
+
+Pending in `a4-mcp` (required, unbound; needs an issue binding and a separate
+authorization; not A4 acceptance)
+- THE SYSTEM SHALL take the learner id on the MCP surface only from the token
+  row.
+- THE SYSTEM SHALL NOT accept a scored write over MCP; the learner submits on
+  Academy's signed-in same-origin web page (D2).
+- THE SYSTEM SHALL NOT send the Academy question-bank payload to a host without
+  written authorization. A separately approved pilot MAY use a small, explicitly
+  licensed set, subject to the existing eligibility and evidence checks (D3).
 - IF a token lacks the practice scope THEN THE SYSTEM SHALL answer 403
   `insufficient_scope` with a challenge listing baseline, already consented and
   required scopes.
@@ -118,30 +172,21 @@ Authority, authorization, deletion
   `scope` SHALL yield only the baseline.
 - BEFORE any rollback below the scope floor THE operator SHALL revoke grants
   that carry a practice scope.
-- WHEN the learner clears history on the new release THE SYSTEM SHALL delete
-  their sessions in the same transaction; account deletion SHALL cascade. The
-  old-image limits stated in `design.md` apply during rollout and rollback.
-
-Performance and compatibility
-- Server time for a web answer submit SHALL be p95 <= 200 ms from request to
-  response, network excluded, on 200,000 synthetic attempts with 15 concurrent
-  learners; MCP read tools are measured with the bearer check included. Host
-  end-to-end p95 <= 1 s is A5's separate measure.
-- THE SYSTEM SHALL add no service, pool, worker, cron or model call.
-- WHILE all session flags are off THE SYSTEM SHALL behave as at the pinned SHA
-  (tools, metadata, challenge, consent page); only the clear-history transaction
-  differs, with the same visible result.
-- Migrations SHALL be additive and reversible; `down` leaves `attempts` rows.
+- MCP read tools SHALL be measured for p95 with the bearer check included.
 
 ## Out of scope
 
-MCP session writes (deferred, needs D2 change and A5 evidence); mock timing,
-weighting, navigation and revision (A7); the practice MCP App (A5); cross-host
-proof and moving the web practice screen to sessions (A6); guest sessions;
-offline queueing; any production, account, client-registration or scope action.
+For A4: every MCP session tool, scope wiring, step-up and re-consent, and MCP
+authorization checks (all `a4-mcp`; MCP session writes there stay deferred under
+D2 and need A5 evidence); mock timing, weighting, navigation and revision (A7);
+the practice MCP App (A5); cross-host proof and moving the web practice screen
+to sessions (A6); guest sessions; offline queueing; any production, account,
+client-registration or scope action.
 
 ## Open decisions
 
-Owner decisions D1-D13, with recommendations, are in `design.md`. One rule per
-PR: PR1 and PR2 need A2 done and D6-D10, D12 and D13; PR3 and PR4 need in
-addition D1-D5 and D11. D3 also blocks activation of MCP read.
+Owner decisions D1-D13 are in `design.md`: D2 and D3 as recorded decisions, the
+others with recommendations. A4's PR1 and PR2 need A2 done, D6-D10, D12 and D13,
+an independent review of this proposal and a fresh owner approval bound to its
+content digest; no later PR review replaces either. D1, D4, D5 and D11, with D2
+and D3 as constraints, govern `a4-mcp` and are not A4 gates.
