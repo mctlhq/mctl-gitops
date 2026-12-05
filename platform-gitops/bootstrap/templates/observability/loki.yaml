@@ -150,16 +150,6 @@ spec:
               # log volume grew with mctl-agents proposals and agent sessions.
               # 256Mi gives 2x cushion; cluster-wide cost is +384Mi (3 nodes).
               memory: 256Mi
-          # Kubernetes API audit log (#871, SOC F20). k3s writes it on the
-          # control-plane node only (kube.tf: audit-log-path), so it never
-          # left that disk. The chart's default tolerations already let
-          # promtail run on the control-plane node. The DaemonSet mounts the
-          # same hostPath everywhere: DirectoryOrCreate makes the kubelet
-          # create an empty directory on the workers, so the glob below
-          # matches nothing there and promtail stays quiet.
-          # Read-only. What the log holds is set by audit-policy.yaml:
-          # Metadata for everything including Secrets, bodies only for
-          # authorization reviews, so no Secret value or token is shipped.
           # Positions (#1664). SELinux is enforcing on the nodes and a
           # container may not use the chart's default hostPath /run/promtail
           # (container_var_run_t), so Promtail could neither read nor write its
@@ -188,6 +178,16 @@ spec:
           podSecurityContext:
             seLinuxOptions:
               level: s0
+          # Kubernetes API audit log (#871, SOC F20). k3s writes it on the
+          # control-plane node only (kube.tf: audit-log-path), so it never
+          # left that disk. The chart's default tolerations already let
+          # promtail run on the control-plane node. The DaemonSet mounts the
+          # same hostPath everywhere: DirectoryOrCreate makes the kubelet
+          # create an empty directory on the workers, so the glob below
+          # matches nothing there and promtail stays quiet.
+          # Read-only. What the log holds is set by audit-policy.yaml:
+          # Metadata for everything including Secrets, bodies only for
+          # authorization reviews, so no Secret value or token is shipped.
           extraVolumes:
             - name: k3s-audit
               hostPath:
