@@ -1,5 +1,15 @@
 # Academy A1: native MCP App for the public catalog and course viewer
 
+> Amendment 2026-12-05: refreshed against mctl-academy main
+> `b52500b` (release 0.1.124). Since the original pin (`0711204`, 0.1.119)
+> main gained an MCP App on `/mcp/me` (academy#721,
+> `server/academy/progress-widget.{mjs,html}`) and protocol revision
+> 2026-07-28 served by a second SDK (academy#728,
+> `server/academy/mcp-protocol.mjs`). Owner GO recorded in
+> mctlhq/mctl-academy#634 (2026-12-05) authorizes implementing A1 in a
+> working session, deploying it and enabling the flag after tests, review and
+> smoke pass.
+
 ## Context
 
 Issue mctlhq/mctl-academy#704 (parent epic #634, roadmap v1.2 / A1) asks for a
@@ -10,9 +20,8 @@ gain a native MCP App (the `io.modelcontextprotocol/ui` extension, Apps spec
 viewer inside a host such as ChatGPT or Claude. The learner should be able to
 open a course from the catalog inside the same card, with no extra model turn.
 Today `/mcp` serves exactly two tools and no resources, `_meta` or UI
-(`server/academy/mcp.mjs:9-13`, pinned main
-`0711204ca78809bb725fab169532a2b267bd83e1`). Its test suite asserts that
-explicitly (`tests/academy-mcp.test.mjs:45-77,124`).
+(`server/academy/mcp.mjs` header, pinned main `b52500b`). Its test suite
+asserts that explicitly (`tests/academy-mcp.test.mjs`).
 
 This matters for two reasons. MCP Apps is the presentation layer the MCP-first
 epic targets: the #634 design, line 92, calls for immutable versioned
@@ -20,8 +29,8 @@ epic targets: the #634 design, line 92, calls for immutable versioned
 UI. A1 also establishes the conformance and budget contract that A2 (live host
 pilots) depends on. The proposal covers the shape of one bounded
 implementation PR behind a default-off flag, the contract tests, a
-local/synthetic conformance PoC and the A2 host and OAuth test plan. It
-starts no implementer, deploy, scope change, client registration or live probe.
+local/synthetic conformance check and the A2 host and OAuth test plan. No
+DevLoop implementer, scope change or client registration is part of it.
 
 ## User stories
 
@@ -56,11 +65,12 @@ Flag and backward compatibility
   transport `/mcp/me` unchanged: no UI resource, no `_meta`.
 
 Server contract
-- WHEN a client sends `initialize` to `/mcp` with the flag on THE SYSTEM SHALL
-  advertise `capabilities.resources` and the extension
-  `io.modelcontextprotocol/ui`, unless SDK 1.32.2 cannot express an extension
-  capability. In that case the implementer records the gap and the
-  `resources` capability plus tool `_meta` stands alone (see Open questions).
+- WHEN a client connects to `/mcp` with the flag on, in either protocol era
+  (`initialize` up to 2025-11-25, or `server/discover` for 2026-07-28), THE
+  SYSTEM SHALL advertise `capabilities.resources` without `listChanged` in the
+  modern era. No extension capability is declared: the `/mcp/me` progress view
+  is rendered by Claude and ChatGPT from the `resources` capability and tool
+  `_meta` alone (observed live 2026-12-05).
 - WHEN a client sends `tools/list` THE SYSTEM SHALL return, on both tools,
   `_meta.ui.resourceUri` equal to `ui://academy/v1/app.html`.
 - WHEN a client sends `resources/list` THE SYSTEM SHALL list exactly one
@@ -69,8 +79,9 @@ Server contract
 - WHEN a client sends `resources/read` for `ui://academy/v1/app.html` THE
   SYSTEM SHALL return one `contents` entry. That entry carries mimeType
   `text/html;profile=mcp-app`, the HTML as `text`, and `_meta.ui.csp` with
-  empty `connectDomains`, `resourceDomains`, `frameDomains` and
-  `baseUriDomains`.
+  empty `connectDomains` and `resourceDomains` (the shape already verified for
+  the progress view; `frameDomains` and `baseUriDomains` are omitted, which the
+  Apps spec treats as none).
 - IF `resources/read` names any other URI THEN THE SYSTEM SHALL return a
   JSON-RPC error and no content.
 - WHEN either tool is called THE SYSTEM SHALL return the same `content[0].text`
@@ -90,16 +101,21 @@ View (the HTML App)
   THE SYSTEM SHALL route on the shape of `structuredContent`. `courses[]`
   renders the catalog view, a course object renders the course view, and
   `error.code` renders an error view.
-- WHEN the learner activates a course in the catalog view THE SYSTEM SHALL call
-  `app.callServerTool({ name: "academy_course", arguments: { courseId } })` and
-  render the course view in the same card. This needs no model turn.
+- WHEN the learner activates a course in the catalog view AND the host
+  declared `hostCapabilities.serverTools` THE SYSTEM SHALL send `tools/call`
+  `academy_course` with that `courseId` over the host bridge and render the
+  course view in the same card. This needs no model turn.
+- IF the host did not declare `serverTools` THEN THE SYSTEM SHALL render the
+  list without navigation controls and say that a course can be opened by
+  asking the assistant.
 - WHEN the learner activates "Back to catalog" THE SYSTEM SHALL return to the
   catalog view. It renders from in-memory state, or calls `academy_catalog`
-  through `app.callServerTool` when no catalog is held.
+  through the bridge when no catalog is held. IF the host did not declare
+  `serverTools` AND no catalog is held THEN no back control is shown.
 - IF the host remounts the iframe THEN THE SYSTEM SHALL rebuild the view from
   the first tool-result the host delivers after the new `ui/initialize`. It
   never assumes that an unchanged resource URI preserves iframe state.
-- IF a `callServerTool` call fails or returns `isError` THEN THE SYSTEM SHALL
+- IF a bridge `tools/call` fails or returns `isError` THEN THE SYSTEM SHALL
   show a readable error with a retry control and keep the previous view
   reachable.
 - IF the host does not complete `ui/initialize` THEN THE SYSTEM SHALL show a
@@ -109,59 +125,37 @@ View (the HTML App)
   WCAG 2.2 AA contrast in light and dark host themes.
 - WHILE the App is rendered THE SYSTEM SHALL show no certification naming
   beyond what the `structuredContent` contract already carries (LEGAL.md).
-- WHEN the App artefact is built THE SYSTEM SHALL record its raw and gzip byte
-  sizes. CI SHALL fail if raw exceeds 200 KiB or gzip exceeds 64 KiB. These
-  proposed budgets are re-confirmed by the first measurement (task 2).
+- THE SYSTEM SHALL keep the App at or below 32 KiB raw and 10 KiB gzip,
+  enforced by a server test that reads the shipped file.
 
 Planning deliverables (A2 inputs, no live action)
-- WHEN the implementation PR lands THE SYSTEM SHALL include a local synthetic
-  conformance PoC. The PoC drives `initialize`, `tools/list`,
-  `resources/list`, `resources/read` and direct tool calls over the SDK
-  client, and drives the View's `ui/initialize` and `tools/call` bridge in a
-  local reference host page.
+- WHEN the implementation PR lands THE SYSTEM SHALL include a synthetic
+  conformance check: server tests drive both protocol eras
+  (`tools/list`, `resources/list`, `resources/read`, direct tool calls) and
+  client tests drive the View's `ui/initialize` and `tools/call` bridge from a
+  simulated host. `scripts/mcp-public-smoke.mjs` gains an `--apps on|off`
+  expectation so that the deployed endpoint is checked either way.
 - WHEN the host matrix is written THE SYSTEM SHALL mark every live host result
   `unverified` unless a live check was separately authorized.
 
 ## Out of scope
 
-- Any deploy, flag flip in `mctl-gitops`, image tag bump, or production probe.
-- `/mcp/me` UI, personal progress UI, practice or mock-exam UI, and any
-  dashboard tool.
+- `/mcp/me` changes of any kind, personal progress UI beyond what exists,
+  practice or mock-exam UI, and any dashboard tool.
 - Cloudflare MCP Portal passthrough of UI resources.
-- Any OAuth, scope or client-registration change. A2 OAuth re-consent tests
-  are planned only.
-- Live host checks (ChatGPT, Claude, Cursor, Grok, CLI, Workspace). They are
-  planned as A2 and marked unverified.
+- Any OAuth, scope or client-registration change.
+- Any change of rate limits, body caps or request guards.
 - `ui.domain`, app entry points, directory or Verified listings, and A2UI.
-- M0 #683 and #672. They stay independent of this work.
 - Changes to the site CSP (`server/middleware/security-headers.mjs`). The App
   is delivered via `resources/read` into the host sandbox, never framed from
   academy.mctl.ai.
+- The full live host matrix (A2, #705).
 
 ## Open questions
 
-- SDK fit. `@modelcontextprotocol/ext-apps` on npm is `2.0.4` (`latest`
-  dist-tag, fetched 2026-12-04). Its peer dependencies are
-  `@modelcontextprotocol/server ^2.0.0` and `@modelcontextprotocol/core ^2.0.0`.
-  Academy pins `@modelcontextprotocol/sdk 1.32.2` (`package.json:45`). The
-  `./server` helpers (`registerAppTool`/`registerAppResource`) may not work
-  with the v1 `McpServer`. Proposed: register the tool `_meta` and resource
-  by hand with SDK v1 APIs, and vendor only the browser `App` (`app-with-deps`)
-  or a hand-rolled bridge (decision in task 2 by measured size). Whether SDK
-  1.32.2 can advertise `capabilities.extensions["io.modelcontextprotocol/ui"]`
-  is unverified.
-- GitHub release vs npm. #376 recorded ext-apps GitHub release `v2.1.0`. npm
-  `latest` reads `2.0.4`. Which tag to pin is left to the implementer, and it
-  must be recorded with a SHA-256.
-- Vue or vanilla view. The epic (#634, E21) prefers Vue + `@mctlhq/ui`, but
-  `@mctlhq/ui` styling loads from the `ui.mctl.ai` CDN (`client/index.html:49-51`,
-  `Dockerfile:12-13`), which the App may not use. Proposed: Vue runtime with
-  locally inlined CSS tokens, no CDN stylesheet, no web fonts. Fall back to
-  vanilla TS if Vue breaks the gzip budget.
-- Exact host behaviour on remount, theme variables, and whether ChatGPT also
-  needs `openai/outputTemplate`. These are deferred to the A2 live matrix
-  (unverified).
-- Budget numbers (200 KiB raw / 64 KiB gzip) are a proposal. No
-  `node_modules` was available in this run, so nothing was measured.
-- Independent review of this proposal has not happened yet. It is a
-  precondition of GO.
+- Anonymous `/mcp` is limited to 60 requests per minute per client IP, and
+  hosts such as ChatGPT and Claude proxy calls from shared egress addresses.
+  In-card navigation adds `tools/call` and `resources/read` traffic to that
+  bucket. A1 does not change the limit; A2 records whether it is observed.
+- Exact host behaviour on remount and whether each host declares
+  `serverTools`: observed in A2.
