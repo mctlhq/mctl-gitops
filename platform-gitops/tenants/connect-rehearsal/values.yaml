@@ -9,6 +9,12 @@ tenant:
     - userId: mashkovd
       principalId: prn_01M39HRB7JRXZ2PHW5VVB695YZ
       role: owner
+    # Stands in for a pilot colleague who shares context from Codex
+    # (mctlhq/.github#455). Temporary: delete this tenant after the
+    # rehearsal; the no-tenant path is mctlhq/mctl-api#1289.
+    - userId: moonqua
+      principalId: prn_01M8YX3GVWPB6S4GKJH87Q4FBV
+      role: owner
   quotas:
     requests.cpu: "100m"
     requests.memory: "256Mi"
