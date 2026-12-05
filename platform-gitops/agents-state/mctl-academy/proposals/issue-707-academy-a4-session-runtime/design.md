@@ -10,14 +10,40 @@ implemented or tested.
 
 One module in the Hono monolith, `server/academy/session/`: `question-bank.mjs` (loads
 `server/generated/eligible-bundle.json` with the manifest check of `catalog.mjs`, fail closed),
-`policy.mjs`, `store.mjs`, `service.mjs` (the only writer). Adapters hold no rules:
-`/api/practice-sessions` (web, cookie session, `requireSameOrigin` on writes) and, on
-`/mcp/me`, two **read** tools. `/api/attempts`, guest practice and `/mcp` are unchanged.
+`policy.mjs`, `store.mjs`, `service.mjs` (the only writer). Adapters hold no rules. The A4
+adapter is the web one: `/api/practice-sessions` (cookie session, `requireSameOrigin` on
+writes) and the client recording boundary below. `/api/attempts`, guest practice, `/mcp` and
+`/mcp/me` are unchanged.
 
-A4 ends at domain, web and MCP read. MCP start, submit and finish are specified below but not
-built in A4: they need an owner change to D2 and evidence from A5. With D2 as recommended, A5
-cannot offer scored in-card answering. Rejected: a separate service, client-synced session
-blobs, event sourcing on `attempts`.
+A4 ends at the domain and the web adapter, practice first, plus the design of scopes and of the
+conflict contract (owner-approved split, mctlhq/.github#459 and the #707 handoff). The later
+**required** milestone `a4-mcp` has no issue bound and needs a binding and a separate
+authorization. It holds the MCP session tools on `/mcp/me` (two **read** tools; start, submit
+and finish stay deferred), the wiring of scope step-up and re-consent, and the authorization
+checks on that surface. Their design is kept below and marked `a4-mcp`; it is not built or
+accepted in A4. Under D2, A5 cannot offer scored in-card answering. Rejected: a separate
+service, client-synced session blobs, event sourcing on `attempts`.
+
+## Web adapter and the local progress log
+
+Today a first answer is recorded through the local progress log, which posts to `/api/attempts`,
+and on reconnect the client backfills the latest local attempt per question
+(`client/src/services/progressStore.ts:490-533`). The server inserts an attempt without an
+idempotency key (`server/db.mjs:126-154`). Both references are a source review at mctl-academy
+`ea93e325845f56cf299542dce9e2b0b33bdce7a3`. From it follows a design risk: a session answer that
+also entered that path could be inserted twice. Nothing was reproduced at run time or fixed.
+
+- For a session-backed answer, submit on `/api/practice-sessions` is the only write. The client
+  does not route it through the legacy recording call and never holds it as an unsynced log row,
+  neither before the request, nor while it is in flight, nor after a timeout or unknown outcome
+  (the retry reuses the same idempotency key).
+- If the client records it locally, it does so only from server feedback: the server
+  `attemptedAt`, marked already synced, no POST, deduplicated on (`questionId`, `attemptedAt`).
+  So backfill never picks it up, and a lost response is recovered by retry or server sync.
+- Guests and the old SPA keep the legacy flow unchanged, including backfill after sign-in.
+
+PR2 delivers the routes and this recording boundary, tested together (T22). It does not move the
+practice screen to sessions; that stays in A6 (D6), which uses the boundary.
 
 ## State machine
 
@@ -125,8 +151,8 @@ lock_timeout='1s';`
 8. Insert the attempt (`attempted_at=clock_timestamp()`, domain and correctness from the
    bank), update item and session, `COMMIT`.
 
-The deferred MCP write replaces step 4 with `academy_oauth_lock_consent(user, client, scopes)`,
-which takes, in the order of migration 1755400000000 (`:43,79-111`): user, client, shared pair
+The deferred MCP write (`a4-mcp`) replaces step 4 with
+`academy_oauth_lock_consent(user, client, scopes)`, which takes, in the order of migration 1755400000000 (`:43,79-111`): user, client, shared pair
 advisory lock, consent. So the full order is learner advisory, user, client, pair advisory,
 consent, session. `P0001` maps to `invalid_token`; `55P03` and `57014` map to
 `temporarily_unavailable`; 40P01/40001 retry once. No path holds one pool connection while
@@ -154,7 +180,8 @@ A7's), and quota rows older than 2 days. No cron; so there is
 no guaranteed deletion deadline when nobody starts sessions, and PRIVACY.md must say so.
 
 Latency and capacity are **unmeasured**: roughly ten statements per submit on one app
-connection (pool 6; bearer check on the auth pool 4; role limit 30 unchanged). T17 measures.
+connection (pool 6; bearer check on the auth pool 4; role limit 30 unchanged). T14 measures the
+web path; T21 the MCP read tools in `a4-mcp`.
 For A5: the 600/min `/mcp/me` limit is shared by all users behind one vendor egress address.
 
 ## Required before PR1 merges (for A7 rollback)
@@ -178,7 +205,11 @@ This applies to replay feedback and to results of active, finished and expired s
 A changed current item yields `question_unavailable`; reads offer the next one and persist
 nothing.
 
-## Tools
+## Tools (`a4-mcp` surface) and the shared contract
+
+The tool schemas and annotations are `a4-mcp` design; A4 registers none of them. The snapshot,
+submit result, results shape, error codes and conflict contract are the shared domain contract
+that A4 implements and the web adapter serves.
 
 Common: `additionalProperties:false`, no user field, no top-level `oneOf`; cross-field rules
 are checked by the server and answer `invalid_input`.
@@ -217,7 +248,7 @@ by course.
 
 | Tool | readOnly | destructive | idempotent | openWorld | scope |
 | --- | --- | --- | --- | --- | --- |
-| get, results (A4) | true | false | true | false | practice.read |
+| get, results (`a4-mcp`) | true | false | true | false | practice.read |
 | start (deferred, no replace) | false | false | true | false | read + write |
 | submit (deferred, app only) | false | false | true | false | read + write |
 | finish (deferred) | false | true | true | false | read + write |
@@ -245,14 +276,18 @@ scored agent writes disabled. **No MCP mechanism proposed here meets it.** A *vi
 over user, client, session, position, version, revision, expiry) shows only that the caller saw
 that result's `_meta`. It is not bound to the chosen option and proves no gesture.
 
-So D2 recommends no scored MCP writes. A later alternative (D2 b) confirms outside the model
-channel: MCP records an unscored proposed choice, and only a web action under the cookie session
-creates the attempt, before any feedback. It needs its own amendment. Withholding keys is
+So the owner decided D2: no scored writes over MCP; the learner submits on Academy's signed-in
+same-origin web page. A later alternative (D2 b) in which MCP records an unscored proposed
+choice, and only a web action under the cookie session creates the attempt, before any
+feedback, is not part of that decision and needs its own amendment. Withholding keys is
 spoiler protection only: they are public in the repository and web bundle.
 
 ## Scopes, step-up, CIMD and rollback
 
-Proposed, created and granted by nobody yet: `academy:practice.read` now;
+This is A4's scope design. Its wiring (provider options, hooks, consent and step-up, per-tool
+checks, operator commands, the scope floor and its rollback) is `a4-mcp`.
+
+Proposed, created and granted by nobody yet: `academy:practice.read` first;
 `academy:practice.write` only if D2 later allows MCP writes. `academy:progress.read` stays the
 `/mcp/me` baseline and is never widened.
 
@@ -305,7 +340,11 @@ is false for a practice grant. Sessions survive disconnect; `client_id` is plain
 
 New `deleteUserAttempts`: take the learner advisory lock (waiting, 5 s), delete sessions
 (receipts and items cascade) and attempts in one transaction. Account deletion cascades.
-Revocation refuses the next read in `bearer.mjs`.
+On the MCP surface (`a4-mcp`), revocation refuses the next read in `bearer.mjs`.
+
+The retention statement of D9, including that there is no guaranteed deletion deadline, is part
+of A4: PRIVACY.md says it before `ACADEMY_SESSIONS` is turned on. The practice-grant consent
+copy is `a4-mcp`.
 
 The trigger is a partial backstop for old images only. An old image's clear removes sessions
 only if it deleted at least one attempt: sessions with an answer are always covered, but sessions
@@ -328,48 +367,73 @@ with the new clear; on rollback turn it off, wait for all pods, then roll the im
 | Extraction, flooding | daily caps, page limit, rate limits, try-lock | whole bank over days |
 | Log leakage | method, path, status, code only | none known |
 | CSRF | same-origin check, SameSite | as today |
-| Content redistribution | D3 gate before any MCP text | host retention uncontrolled |
+| Content redistribution | D3: no question-bank payload to hosts without written authorization | host retention uncontrolled |
 
 ## Rollout and GO/NO-GO
 
-Flags, exactly `on` or off: `ACADEMY_SESSIONS` (domain, web routes),
-`ACADEMY_PRACTICE_SCOPES` (latch), `ACADEMY_MCP_SESSION_READ` (requires both and
-`ACADEMY_MCP_AUTH`). Order: R1 migration, domain and new clear, all off; R2 web routes; F scope
-latch; then MCP read. Tables stay on rollback; `down` only by owner decision. Prove the old image
-boots with the newer migration recorded.
+Flags, exactly `on` or off. A4: `ACADEMY_SESSIONS` (domain, web routes). Order: R1 migration,
+domain and new clear, off; R2 web routes. `a4-mcp`: `ACADEMY_PRACTICE_SCOPES` (latch) and
+`ACADEMY_MCP_SESSION_READ` (requires both other flags and `ACADEMY_MCP_AUTH`), in the order F
+scope latch, then MCP read. Tables stay on rollback; `down` only by owner decision. Prove the old
+image boots with the newer migration recorded.
 
 - GO now: independent re-review of this proposal.
-- NO-GO implementation. PR1-2: until A2 is done, D6-D10, D12 and D13 are decided and a fresh
-  digest is approved. PR3-4: additionally until D1-D5 and D11 are decided.
-- NO-GO MCP read activation: without D3 written permission, consent copy and PRIVACY.md, the
-  step-up and CIMD/rollback tests, floor on all pods, #672 observability.
-- NO-GO MCP write: not in A4.
+- NO-GO A4 implementation (PR1-2): until A2 is done, the independent proposal review is
+  complete, the proposal is verified to match the recorded D1-D13 and the owner gives a fresh
+  approval bound to the content digest. The recorded decisions are not that approval. Review of
+  a later implementation PR is separate and satisfies neither.
+- NO-GO `a4-mcp`: pending an issue binding and a separate authorization, which the recorded
+  decisions do not give; wiring follows D1, D4, D5 and D11, within D2 and D3.
+- NO-GO MCP read activation (`a4-mcp`): without D3 written authorization (or, for a separately
+  approved pilot, its small explicitly licensed set with the eligibility and evidence checks),
+  consent copy and PRIVACY.md, the step-up and CIMD/rollback tests, floor on all pods, #672
+  observability.
+- NO-GO MCP scored write: excluded by D2.
 - Stop and roll back on any isolation violation, pre-answer key leak, unconsented access or an
   unplanned revocation of existing grants.
 
-## Open owner decisions
+## Owner decisions
 
-1. D1 Scopes: create only `practice.read` now, or read and write, or one combined scope.
-   Recommend read only. Reusing `progress.read` breaks consent.
-2. D2 MCP answers: (b) confirm on the web, (c) no scored MCP writes, (a) view receipt on
-   allowlisted hosts, which requires waiving the #634 gate. Recommend (c) now, (b) as the path.
-3. D3 Question text in third-party hosts: recommend **no** until the copyright holder gives
-   explicit written permission or adds a `content/LICENSE` clause covering authenticated display
-   in hosts, with the daily caps. Until then MCP read stays off.
-4. D4 Advertise practice scopes only in the per-tool 403. Recommend yes.
-5. D5 Clients: CIMD is all rows or none (recommend all, read scope only, after the floor);
-   operator rows by explicit per-client update with a new `specDigest`, never bulk.
-6. D6 Web routes in A4, practice screen switched in A6. Recommend yes.
-7. D7 Size default 10, max 50, `remaining`, caps 20 sessions and 200 items a day. Recommend yes.
-8. D8 All four explanations after the first answer. Recommend yes.
-9. D9 Expiry after 30 idle days; purge 90 days after finish or expiry, opportunistically at any
-   start, disclosed as having no guaranteed deadline. Recommend yes.
-10. D10 Disconnect keeps sessions. Recommend yes.
-11. D11 Rollback floor and revoke-before-downgrade procedure. Recommend adopting it.
-12. D12 Web quota (asked by A6 as A6-D3): the public web bundle already holds every question and
-    key, so the extraction caps buy nothing against a cookie session, and web practice is unlimited
-    today. Shared D7 caps, a separate web ceiling, or none. Recommend a separate ceiling of 40
-    sessions and 1,000 items a day, counted in `academy_session_quota.channel`.
-13. D13 Optional practice domain (A6-D4): `domain_id` and `domainId` on start and snapshot, one
-    active session per (user, course, mode) unchanged. Recommend add in PR1. If A6-D8 chooses
-    parallel queues instead, the unique index changes before PR1 too.
+D1-D13 are recorded owner decisions. D2 and D3 are stated below as decided. For the others,
+owner `mashkovd` recorded on #707 on 2026-12-05
+([comment](https://github.com/mctlhq/mctl-academy/issues/707#issuecomment-7434844193)):
+"A4: D1, D4-D13 as recommended." D6-D10, D12 and D13 shape A4; D1, D4, D5 and D11 belong to
+`a4-mcp`. These decisions settle design choices only. They authorize no implementation, no
+`a4-mcp` work, no scope or client change and no live action, and they replace neither the
+independent proposal review nor the fresh digest-bound owner approval.
+
+1. D1 Scopes, **decided**: only `practice.read`, not read and write and not one combined scope;
+   nothing is created under this decision. Reusing `progress.read` breaks consent.
+2. D2 MCP answers, **decided**: no scored writes over MCP; the learner submits on Academy's
+   signed-in same-origin web page. A view receipt on allowlisted hosts (a) would require waiving
+   the #634 gate, and a web-confirmed proposed choice (b) would require its own amendment;
+   neither is adopted.
+3. D3 Question text in third-party hosts, **decided**: the Academy question-bank payload is not
+   sent to hosts without written authorization (explicit written permission from the copyright
+   holder, or a `content/LICENSE` clause covering authenticated display in hosts, with the daily
+   caps). A separately approved pilot may use a small explicitly licensed set with the existing
+   eligibility and evidence checks; this proposal approves no pilot and picks no set. Without
+   either, MCP read stays off.
+4. D4 **Decided**: practice scopes are advertised only in the per-tool 403.
+5. D5 Clients, **decided**: CIMD is all rows or none, and the choice is all, read scope only,
+   after the floor; operator rows by explicit per-client update with a new `specDigest`, never
+   bulk.
+6. D6 **Decided**: web routes in A4, practice screen switched in A6.
+7. D7 **Decided**: size default 10, max 50, `remaining`, caps 20 sessions and 200 items a day.
+8. D8 **Decided**: all four explanations after the first answer.
+9. D9 **Decided**: expiry after 30 idle days; purge 90 days after finish or expiry,
+   opportunistically at any start, disclosed as having no guaranteed deadline.
+10. D10 **Decided**: disconnect keeps sessions.
+11. D11 **Decided**: the rollback floor and revoke-before-downgrade procedure are adopted.
+12. D12 Web quota (asked by A6 as A6-D3), **decided**: a separate web ceiling of 40 sessions and
+    1,000 items a day, counted in `academy_session_quota.channel`, not shared D7 caps and not
+    none. The public web bundle already holds every question and key, so the extraction caps buy
+    nothing against a cookie session.
+13. D13 Optional practice domain (A6-D4), **decided**: `domain_id` and `domainId` on start and
+    snapshot are added in PR1, one active session per (user, course, mode) unchanged.
+    Separately from the A4 decisions, the same owner comment records "A6: D2, D5-D8 as
+    recommended." The A6 design (`issue-709-academy-a6-cross-host-resume/design.md`) recommends
+    for A6-D8: accept the loss of parallel per-filter and per-domain queues for the first
+    version (replace to switch) and say so in the replace notice. So one active session per
+    (user, course, mode) is retained. Any later choice of parallel queues needs a separate
+    amendment before the unique index changes.
