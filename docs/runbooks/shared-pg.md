@@ -80,7 +80,7 @@ Safety rules:
 
 ## SharedPgRoleConnectionsHigh
 
-**Meaning.** One of mctl-api, temporal, backstage, labs-mctl-alice or labs-mctl-telegram holds over 80% of its role `connectionLimit` in `infra-components/data/cnpg/shared/cluster.yaml`. At the limit that role's new connections fail with "too many connections for role" while shared-pg still has free slots.
+**Meaning.** One of mctl-api, temporal, backstage, labs-mctl-alice, labs-kuptsi-app or labs-mctl-telegram holds over 80% of its role `connectionLimit` in `infra-components/data/cnpg/shared/cluster.yaml`. At the limit that role's new connections fail with "too many connections for role" while shared-pg still has free slots.
 
 **First checks.** `sum by (usename) (cnpg_backends_total{namespace="platform-db"})`; `pg_stat_activity` grouped by `usename, application_name, client_addr` to find the pod. Is a rolling update running (three mctl-api pods)?
 

@@ -426,7 +426,8 @@ spec:
       # container, each with a SQLAlchemy pool of 2 plus 3 overflow = 15. Two
       # pods during a rolling update = 30, plus 5 for migrations and operator
       # jobs = 35. At 10 the app was refused (#3242). Raising a pool, a worker
-      # count or a replica changes this sum.
+      # count or a replica changes this sum. SharedPgRoleConnectionsHigh mirrors
+      # this limit at 80% (28).
       - name: labs-kuptsi-app
         login: true
         connectionLimit: 35

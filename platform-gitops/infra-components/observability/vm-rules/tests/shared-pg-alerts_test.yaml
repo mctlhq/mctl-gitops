@@ -444,6 +444,25 @@ tests:
     alert_rule_test:
       - {eval_time: 15m, alertname: SharedPgRoleConnectionsHigh, exp_alerts: []}
 
+  - interval: 1m
+    name: labs-kuptsi-app above 80% of its limit fires
+    input_series:
+      - series: 'cnpg_backends_total{namespace="platform-db",pod="shared-pg-1",datname="labs-kuptsi-app",usename="labs-kuptsi-app",state="active"}'
+        values: '29x30'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: SharedPgRoleConnectionsHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: shared-pg
+              usename: labs-kuptsi-app
+            exp_annotations:
+              summary: "shared-pg role labs-kuptsi-app is above 80% of its connectionLimit"
+              description: >-
+                Role labs-kuptsi-app holds 29 connections, over 80% of its connectionLimit. New connections for this role start failing at the limit even though shared-pg has free slots.
+                Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/shared-pg.md#sharedpgroleconnectionshigh
+
   # The counter is absent until a refusal, appears at 1, and Promtail drops it
   # after 5 idle minutes: a lone refusal must fire, then clear 30m later.
   - interval: 1m
