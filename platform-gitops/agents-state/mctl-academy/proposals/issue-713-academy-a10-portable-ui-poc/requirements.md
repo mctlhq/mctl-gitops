@@ -17,7 +17,8 @@ Owner decisions of 2026-12-05, recorded on #713: A10-D1..D5 (listed in
 `design.md`). Under A10-D1 the PoC runs only when a second consumer is named.
 None is named, so **the current verdict is DEFER**, on this analysis and without
 a PoC. The criteria below describe a PoC that would run only after that
-condition changes, A8 is complete and the owner gives a separate GO.
+condition changes, A8 is complete (or a later owner manifest change is merged),
+the digest is fresh and the owner gives a separate GO.
 
 Evidence: mctl-academy `56bcf97607274d3a1e93f1bd09fcb019afd5c7e8`;
 mctl-getmatch `eaf8618f6c5b160db6daf1393517186bce67f966`; external pages read

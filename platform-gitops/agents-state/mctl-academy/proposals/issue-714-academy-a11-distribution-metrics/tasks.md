@@ -21,7 +21,8 @@ Owner decisions A11-D1..D9 and X1, 2026-12-05, recorded on #714
   with an injected clock and tested on both sides of the boundary in noscript
   and client; every published "verified" statement, anonymous host rows
   included, either has its stage criteria recorded as met or is shown as
-  unverified when this ships (A11-D9); noscript and route tests green.
+  unverified when this ships (verified rule in requirements; A11-D9 for
+  personal statuses); noscript and route tests green.
 - [ ] 1a. Separate owner GO, because it acts on production with a synthetic
   learner; the GO names the test OAuth client registration to be used (new or
   existing) and its cleanup: run and record the verified criteria of the

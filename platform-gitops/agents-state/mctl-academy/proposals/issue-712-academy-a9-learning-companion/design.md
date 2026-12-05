@@ -201,6 +201,16 @@ applies and requires A8 (#711), A3 and A6; A8 depends on A7, A5 and a4-mcp
 (#746), whose acceptance cannot be met while D2 and D3 of #707 stand without an
 owner change. `a9-explanations` stays behind A8 and has no issue.
 
+Overwrite risk for these hand-written files. In mctl-agents main `f565f69`,
+`orchestrator/run_issue_investigator.py`: `resolve_slug` reuses the existing
+`issue-712-*` directory, and a proposal at status `proposed` is overwritable
+(`_OVERWRITABLE_STATUSES`). The run publishes its own `requirements.md`,
+`design.md`, `tasks.md` and `.status.yaml` in place of the existing ones. So a
+normal DevLoop investigation of #712, or an epic wave with
+`required_only: false` that selects it, would regenerate and overwrite this
+proposal. Read in source, not run. Start neither unless replacing these files is
+intended.
+
 - GO now: independent review.
 - GO later, A9a: merged manifest change, a fresh digest and a separate owner GO.
 - NO-GO: any new tool, per-objective or per-question host data, host

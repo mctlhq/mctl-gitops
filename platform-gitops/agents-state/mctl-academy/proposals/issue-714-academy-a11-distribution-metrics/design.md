@@ -137,19 +137,24 @@ Sources:
   https://developers.openai.com/apps-sdk/app-submission-guidelines now redirects
   there), https://developers.openai.com/plugins/deploy/submission .
 - Claude: https://claude.com/docs/connectors/building/submission ,
-  .../building/review-criteria , .../building/authentication ,
+  https://claude.com/docs/connectors/building/review-criteria ,
+  https://claude.com/docs/connectors/building/authentication ,
   https://claude.com/docs/directory/publish ,
   https://support.claude.com/en/articles/13145358-anthropic-software-directory-policy
   (dated 2026-10-27),
   https://support.claude.com/en/articles/13145338-anthropic-software-directory-terms
   (dated 2026-03-16).
-- Registry: https://modelcontextprotocol.io/registry/about , .../authentication ,
-  .../remote-servers , .../terms-of-service (effective 2025-09-02), .../faq ;
+- Registry: https://modelcontextprotocol.io/registry/about ,
+  https://modelcontextprotocol.io/registry/authentication ,
+  https://modelcontextprotocol.io/registry/remote-servers ,
+  https://modelcontextprotocol.io/registry/terms-of-service
+  (effective 2025-09-02),
+  https://modelcontextprotocol.io/registry/faq ;
   modelcontextprotocol/registry `internal/api/handlers/v0/auth/` at `0a04a16`.
 
 | Requirement | ChatGPT plugin directory | Claude connectors directory | Official MCP Registry (preview) | Academy evidence or owner action |
 | --- | --- | --- | --- | --- |
-| Submitter identity | verified individual or business: n/v for the owner | paid plan (Pro, Max, Ultra, Team or Enterprise), on Team and Enterprise an Owner or a granted permission: n/v for the owner's account | namespace authentication for the server `name`: gap (options below) | owner action; any DNS change goes through mctl-gitops |
+| Submitter identity | verified individual or business: n/v for the owner | paid plan (Pro, Max, Ultra, Team or Enterprise); on Team and Enterprise an Owner submits, and only on Enterprise can an Owner grant the Directory permission to others: n/v for the owner's account | namespace authentication for the server `name`: gap (options below) | owner action; any DNS change goes through mctl-gitops |
 | Published privacy policy URL | gap (required for MCP review) | gap | - | only `PRIVACY.md` in the repository; no site route |
 | Terms of service URL | gap (required for MCP review) | - | - | no terms found in the tree |
 | Website URL | n/v: required for MCP review; the Academy site not assessed against it | - | - | |
@@ -196,17 +201,19 @@ Claude directory:
 - Software Directory Terms: representations and warranties on rights and
   compliance; indemnity; a royalty-free worldwide licence to reproduce the
   descriptions and documentation and to display name, trademarks and logos;
-  removal or refusal at any time for any reason; modification without prior
-  notice.
+  removal or refusal at any time for any reason. Anthropic may also change the
+  terms themselves at any time without prior notice.
 
 Cursor directory (unread in the earlier revision):
 https://cursor.com/docs/plugins redirects to docs.grok.com pages that call it the
 Grok Build Marketplace. It lists plugins, not bare MCP URLs: the plugin is pushed
 to a public Git repository, every plugin and update is reviewed manually, and all
 marketplace plugins must be open source
-(https://docs.grok.com/build/agents-window/reference/plugins ,
-.../help/security-and-privacy/marketplace-security , .../plugins , read
-2026-12-05). Other requirements not assessed. Academy content is all rights
+(read 2026-12-05:
+https://docs.grok.com/build/agents-window/reference/plugins ,
+https://docs.grok.com/build/agents-window/help/security-and-privacy/marketplace-security ,
+https://docs.grok.com/build/agents-window/plugins ).
+Other requirements not assessed. Academy content is all rights
 reserved, so a plugin repository could carry none of it.
 
 Still not verified: OpenAI attestation wording; listing costs and review times;
@@ -271,6 +278,16 @@ graph. Readiness is not authorization. A2's observation gaps stay gaps: closing
 #705 does not fill `NOT_RUN` cells, and A8-dependent rows stay `not_run`. Until
 the merge, the earlier manifest applies and holds all of A11 behind A8, which
 cannot currently be accepted while D2/D3 of #707 stand.
+
+Overwrite risk for these hand-written files. In mctl-agents main `f565f69`,
+`orchestrator/run_issue_investigator.py`: `resolve_slug` reuses the existing
+`issue-714-*` directory, and a proposal at status `proposed` is overwritable
+(`_OVERWRITABLE_STATUSES`). The run publishes its own `requirements.md`,
+`design.md`, `tasks.md` and `.status.yaml` in place of the existing ones. So a
+normal DevLoop investigation of #714, or an epic wave with
+`required_only: false` that selects it, would regenerate and overwrite this
+proposal. Read in source, not run. Start neither unless replacing these files is
+intended.
 
 - GO now: independent review.
 - GO later, first slice: merged manifest change, a fresh digest and a separate

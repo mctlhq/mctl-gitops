@@ -11,8 +11,9 @@ budgets. A2UI pays off when layouts are composed at run time or one description
 must feed several renderers; Academy has neither requirement today.
 
 Reopen condition: a second consumer with an owner who will use the same
-document is named. Naming one does not start the PoC: A8 must also be complete,
-the digest fresh and a separate owner GO given.
+document is named. Naming one does not start the PoC: A8 must also be complete
+(or a later owner manifest change merged), the digest fresh and a separate owner
+GO given.
 
 ## What exists
 
@@ -175,8 +176,9 @@ A10). A8 cannot currently be accepted while D2/D3 of #707 stand. Nothing is lost
 by waiting.
 
 - GO now: independent review.
-- GO later, only if all hold: a second consumer is named, A8 is complete, a
-  fresh digest and a separate owner GO.
+- GO later, only if all hold: a second consumer is named, A8 is complete (or a
+  later owner manifest change is merged), a fresh digest and a separate owner
+  GO.
 - NO-GO: running the PoC without a named consumer, shipping any A2UI path, new
   runtime dependency, platform contract change, Mini App.
 - Stop: a variant needs a CSP or sandbox relaxation, network access or
