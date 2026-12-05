@@ -109,7 +109,7 @@ spec:
             # (mctlhq/mctl-api#963, #973) that zitadel-iac writes into
             # MCTL_OIDC_PROVIDERS (mctl-gitops#2517); envFrom is read only at
             # container start.
-            ROLLOUT_MARKER: "2026-12-05-collab-stage8"
+            ROLLOUT_MARKER: "2026-12-05-collab-stage9"
             ARGOCD_URL: https://ops.mctl.ai
             # Repositories the orchestrator DevLoop principal may start or
             # read a DevLoop for (mctlhq/mctl-api#963), exact and
@@ -488,11 +488,13 @@ spec:
             # unshared anything published; stage 8 says what happens to stored
             # content.
             COLLAB_SNAPSHOTS_ENABLED: "true"
-            # Question inbox (mctl-api#1232), off. Exactly "true" turns it on,
-            # with snapshots already on, in its own PR with its own owner GO
-            # and a ROLLOUT_MARKER bump: stage 9 of the same runbook, with the
-            # rules for stored requests on rollback.
-            COLLAB_INBOX_ENABLED: "false"
+            # Question inbox (mctl-api#1232), on since 2026-12-05 with 4.186.2
+            # (owner GO; stage 9 of the same runbook, snapshots already on).
+            # collab_requests holds the question, the draft and the reply in
+            # mctl_collab until they are deleted. Rollback: "false" and a
+            # ROLLOUT_MARKER bump, after the owner has unshared anything
+            # published; stage 9 has the rules for stored requests.
+            COLLAB_INBOX_ENABLED: "true"
             # The collaboration store's OWN database `mctl_collab` and login
             # (cnpg/shared, mctlhq/mctl-gitops: Database mctl-collab-db). Not
             # the AUDIT_DB_URL fallback: that would create the five collab_*
