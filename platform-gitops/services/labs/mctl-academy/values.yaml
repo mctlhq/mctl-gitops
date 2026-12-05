@@ -108,7 +108,7 @@ extraContainers: []
 # ConfigMap data and the image line: Helm evaluates them (see the observability loki.yaml note).
 oauthOps:
   list: "false"
-  createDryRun: "false"
+  createDryRun: "true"
   create: "false"
   disable: "false"
 # Argo CD runs a PostSync hook only inside a sync, and a change that touches only
@@ -214,8 +214,8 @@ extraObjects:
             - <<: *oauthOpsContainer
               args:
                 - create
-                - --client-id=academy-pilot-synthetic
-                - --name=Academy synthetic pilot
+                - --client-id=academy-verify-2026-12
+                - --name=Academy verification run
                 - --redirect-uri=http://127.0.0.1:8765/callback
                 - --redirect-uri=http://localhost:8765/callback
                 - --actor=gitops-oauth-ops
@@ -240,8 +240,8 @@ extraObjects:
             - <<: *oauthOpsContainer
               args:
                 - create
-                - --client-id=academy-pilot-synthetic
-                - --name=Academy synthetic pilot
+                - --client-id=academy-verify-2026-12
+                - --name=Academy verification run
                 - --redirect-uri=http://127.0.0.1:8765/callback
                 - --redirect-uri=http://localhost:8765/callback
                 - --actor=gitops-oauth-ops
@@ -280,9 +280,9 @@ extraObjects:
             - <<: *oauthOpsContainer
               args:
                 - disable
-                - --client-id=academy-pilot-synthetic
+                - --client-id=academy-verify-2026-12
                 - --actor=gitops-oauth-ops
-                - --reason=synthetic pilot finished
+                - --reason=verification run finished
               env:
                 - name: DATABASE_URL
                   valueFrom:
