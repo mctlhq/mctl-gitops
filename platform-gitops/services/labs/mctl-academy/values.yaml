@@ -36,6 +36,7 @@ env:
   ACADEMY_MCP: "on"
   ACADEMY_MCP_AUTH: "on"
   ACADEMY_MCP_CIMD: "on"
+  ACADEMY_MCP_APPS: "on"
 ingress:
   enabled: true
   hosts:
