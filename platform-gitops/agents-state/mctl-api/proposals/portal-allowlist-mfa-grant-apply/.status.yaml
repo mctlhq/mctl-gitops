@@ -1,0 +1,15 @@
+status: draft
+updated_at: '2026-12-03T11:30:00Z'
+source:
+  type: manual
+  repo: mctlhq/mctl-gitops
+control:
+  requires_human_approval: true
+notes: >-
+  Draft DevLoop proposal for the mctl-api portal allowlist change flow.
+  No spec.md is in this directory. Searched proposals, open pull requests
+  and branches for a draft whose slug contains portal, allowlist or readonly:
+  the only directory match is issue-300-portal-allowlist-apply-sh-has-no-check-m,
+  which is status merged and covers the old apply-script --check, so it was
+  left unchanged. cwft-mctl-agents-approve flips proposed to accepted only;
+  this record stays draft until a person moves it to proposed.
