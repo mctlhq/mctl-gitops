@@ -26,6 +26,7 @@ Evidence is pinned to mctl-academy main
 | --- | --- |
 | One personal tool, read-only, counts overall and per domain for one course; identity only from the token row; a failed read is a typed error | `server/academy/progress-tool.mjs:94-141` |
 | Counts and the "recommended next" rule are shared by web and MCP | `shared/progress.mjs:69-139,151-162` |
+| The web Progress page computes from the device log (`getStoredAttempts()` is the default), which holds guest, unsent and server-refused rows | `client/src/dashboard/DashboardScreen.vue:28-35`; `client/src/services/progressStore.ts:55-63,646-648`; `docs/mcp-personal-dashboard.md` ("Parity with the web") |
 | The dashboard view already receives the recommended domain in view-only `_meta` and links to web mistakes and domain practice | `server/academy/progress-tool.mjs:134-139`; `docs/mcp-personal-dashboard.md` ("The view") |
 | The consent text promises counts only, overall and per domain, and no answers or questions | `client/src/content/consentCopy.ts`; `PRIVACY.md:61-63` |
 | One resource scope, `academy:progress.read`, plus `offline_access` | `server/academy/mcp-auth.mjs:38-40` |
@@ -51,14 +52,24 @@ Gap analysis and plan
 - THE SYSTEM SHALL compute the plan with a pure, deterministic function over the
   eligible bundle, the learner's server-recorded latest attempts and the mock
   domain weights; no model call, no randomness, no stored plan.
-- THE first domain of the plan SHALL equal the existing `recommendDomain`
-  result for the same input.
+- ON the web THE plan SHALL be computed only for a signed-in learner, only from
+  the response of a successful server read of their attempts
+  (`GET /api/attempts`), never from the device log.
+- IF the learner is a guest, or the read fails, or its body is malformed THEN
+  THE SYSTEM SHALL show no plan; a guest keeps the existing device-local
+  Progress numbers, which are not called a plan.
+- WHEN the device log holds guest, unsent or server-refused rows THE plan SHALL
+  not change because of them.
+- WHEN `recommendDomain` returns a domain THE first step of the plan SHALL be
+  that domain; WHEN it returns `null` THE plan SHALL contain no step in state
+  `work`.
 - THE SYSTEM SHALL list a course domain with no eligible question as having no
   published questions, never as solved or as a gap of zero.
 - IF progress cannot be read THEN THE SYSTEM SHALL show an error and no plan,
   zero or "all solved".
-- THE plan SHALL state that it covers server-recorded attempts only and SHALL
-  claim no readiness, pass likelihood or official status.
+- THE plan SHALL state that it covers attempts saved to the account only, that
+  it can differ from this device's numbers, and SHALL claim no readiness, pass
+  likelihood or official status.
 
 Tools and data
 - IN the first slice THE SYSTEM SHALL add no MCP tool, scope, input argument,
@@ -67,14 +78,20 @@ Tools and data
 - THE SYSTEM SHALL send a host no data class beyond what the current consent
   text covers (counts overall and per domain, and values derived only from them
   and public course data).
-- UNTIL written permission (or an approved licensed pilot set) exists THE SYSTEM
-  SHALL send no question, option, explanation, excerpt, per-question outcome,
-  question id or per-question source to any AI host.
-- WHERE a learner wants an explanation or sources THE SYSTEM SHALL offer a link
-  to the signed-in web page.
-- IF a later slice discloses anything finer than the current consent text THEN
-  it SHALL require new disclosure text, an explicit new consent and PRIVACY.md
-  parity before the first such response.
+- THE SYSTEM SHALL send an AI host no question-bank payload (question, option,
+  explanation, excerpt, or a source tied to a question) for any item that is not
+  covered by written permission or by the separately approved, licensed pilot
+  set. Permission for some items SHALL open nothing for the others.
+- BEFORE any per-question outcome, question id or other learner data beyond the
+  current consent text reaches a host, even for a permitted item, THE SYSTEM
+  SHALL require new disclosure text, a fresh explicit consent and PRIVACY.md
+  parity.
+- IF a request would return payload for an uncovered item THEN THE SYSTEM SHALL
+  omit it; a test with a permitted and an unpermitted item SHALL prove that.
+- WHERE a learner wants an explanation or sources THE web Progress page, and a
+  card in a host that declares `openLinks`, SHALL offer a link to the signed-in
+  web page. Text-only hosts get no new link in this slice, because `content` is
+  unchanged.
 
 Authority and cost
 - THE SYSTEM SHALL provide no tool or view action that answers, grades, edits or
@@ -89,9 +106,14 @@ Authority and cost
 ## Non-functional
 
 - No new service, database, dependency, worker or limit change.
-- Server p95 of `academy_get_progress` with the plan stays within the A4 target
-  of 200 ms, measured on synthetic data; the added payload is at most 2 KiB for
-  a seven-domain course.
+- No accepted proposal sets a latency target for the progress read (the A4
+  200 ms figure is for a web answer submit). This proposal sets one: server p95
+  of `academy_get_progress` with the plan flag on is at most 200 ms and at most
+  10 ms above the flag-off p95 on the same synthetic data and machine.
+- The added `_meta` payload is at most 2 KiB for every course (four domains each
+  at the pinned SHA) and for a synthetic eight-domain course.
+- A privacy review of the plan payload and the web read is recorded before any
+  flag is turned on.
 - The changed view stays within its size budget, with empty CSP allowlists.
 
 ## Out of scope

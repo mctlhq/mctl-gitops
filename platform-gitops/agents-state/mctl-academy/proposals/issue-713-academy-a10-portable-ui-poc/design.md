@@ -31,9 +31,11 @@ consumer is named (A10-D1).
 | Official renderers listed: React, Lit, Angular, Flutter, SwiftUI, Jetpack Compose; Vue only as community | https://a2ui.org/ , https://github.com/a2ui-project/a2ui |
 | A guide describes rendering A2UI inside an MCP App sandboxed iframe; its sample is a community sample | https://a2ui.org/guides/a2ui-in-mcp-apps/ |
 | MCP Apps spec 2026-01-26 is stable; the official host list does not establish A2UI support in any host | https://github.com/modelcontextprotocol/ext-apps , https://modelcontextprotocol.io/extensions/apps/overview |
-| npm: `@a2ui/lit` and `@a2ui/web_core` 0.17.0; `web_core` depends on `lit`, `zod`, signals; unpacked 11.4 MB and 1.3 MB (package size, not bundle size) | `npm view`, 2026-12-05 |
+| npm 0.17.0: `@a2ui/web_core` unpacked 11,403,782 B and depends on `lit`, `zod` and signals; `@a2ui/lit` unpacked 1,284,479 B and depends on `web_core`. Package sizes, not bundle sizes | `npm view`, 2026-12-05 |
+| The community sample linked by the MCP Apps guide emits A2UI v0.8 messages with `@a2ui/angular` 0.10.x (as the guide states); the guide's own walkthrough shows v1.0 and v0.9.1. The PoC needs v1.0, so the sample is not a v1.0 proof | https://a2ui.org/guides/a2ui-in-mcp-apps/ , sample `server.py` partly consistent |
 
-Not verified: bundled size of an official renderer, whether it runs without
+Not verified: that the 0.17.0 packages render v1.0 documents, bundled size of an
+official renderer, whether it runs without
 `eval` and external assets, its accessibility, maturity labels.
 
 ## Alternatives
@@ -48,10 +50,20 @@ Not verified: bundled size of an official renderer, whether it runs without
 
 ## PoC shape
 
-- Location: `spikes/a2ui/` in mctl-academy, outside the build, Dockerfile copy
-  list and `package.json` dependencies. V2's packages are pinned in the spike's
-  own lockfile and need the owner's yes (A10-D2). If keeping a new framework out
-  of the repository is preferred, the spike stays on an unmerged branch.
+- Location: `spikes/a2ui/` in mctl-academy, outside `package.json`
+  dependencies. V2's packages are pinned in the spike's own lockfile and need the
+  owner's yes (A10-D2). The default is an unmerged branch. If it is merged, the
+  repository tooling sees it and the PR must handle that:
+  - `eslint .` lints it unless `spikes/**` is added to `eslint.config.mjs`
+    ignores; `prettier --check .` likewise unless added to `.prettierignore`;
+  - `tsconfig.check.json` and the test scripts do not include it, so its checks
+    need their own command and are not CI gates;
+  - there is no `.dockerignore`: the builder stage's `COPY . .` copies it into
+    the build context and builder layer. The runner stage copies only listed
+    paths, so it is not in the image; add a `.dockerignore` entry or accept this,
+    and assert its absence in the image smoke;
+  - the Trivy filesystem scan of `security.yml` scans the whole tree, so a spike
+    lockfile can turn it red (expected from its configuration, not run).
 - Screen: the personal dashboard for one course (counts, domain rows,
   recommendation, three actions). It is already released, read-only and free of
   bank content. A mock results screen is added only with synthetic fixtures if
@@ -59,6 +71,7 @@ Not verified: bundled size of an official renderer, whether it runs without
 - Data flow: synthetic `academy_get_progress` result -> pure
   `toA2ui(result)` -> `createSurface` / `updateComponents` / `updateDataModel`
   -> renderer -> existing bridge. Same input, same bytes.
+- The same whole-document validator and negative fixtures apply to V1 and V2.
 - Profile: at most Column, Row, Card, Text, a progress row, Button. No
   `callRendererFunction`, `callAgentFunction`, remote catalog, image or URL
   outside the view's existing link allowlist.
@@ -87,9 +100,17 @@ Not verified: bundled size of an official renderer, whether it runs without
    with the official `AppBridge`; both protocol eras.
 5. No CSP relaxation, no network request, all negative fixtures red when the
    validator is disabled.
-6. Maintained code for Academy not larger than the markup it replaces, across
-   the screens it would actually replace.
+6. `L(variant) <= L(V0)`. `L` counts non-blank lines that are not comment-only,
+   in hand-maintained source needed to render the listed screens, counted by one
+   script committed with the thresholds. `L(V0)`: `dashboard-widget.html` and
+   `dashboard-widget.mjs` at the pinned SHA. `L(variant)`: everything written
+   for the variant to produce the same screens, including its bridge copy,
+   projection, validator, renderer or renderer glue, styles and bundling config.
+   Excluded on both sides: tests, fixtures, third-party packages, generated
+   output. Screens: the personal dashboard; the mock results screen is added to
+   both sides only under A10-D3 (b).
 
+Thresholds apply per variant, with the `NOT_RUN` rule in `requirements.md`.
 Otherwise DEFER, with the reopen condition written down.
 
 ## Telegram Mini App
@@ -121,7 +142,8 @@ dependency: nothing is lost by waiting.
 1. A10-D1 Run the PoC: (a) only when a second consumer is named, else record
    DEFER on this analysis; (b) run it anyway after A8. Recommend (a).
 2. A10-D2 V2 official renderer: (a) dev-only in an isolated spike, measured;
-   (b) skip V2 and mark `NOT_RUN` (then ADOPT of V2 is impossible). Recommend
+   (b) skip V2 and mark `NOT_RUN` (V2 cannot then be ADOPT; V1 is still judged
+   on its own measurements). Recommend
    (a) if the PoC runs.
 3. A10-D3 Screen: (a) dashboard only; (b) also synthetic mock results.
    Recommend (a).

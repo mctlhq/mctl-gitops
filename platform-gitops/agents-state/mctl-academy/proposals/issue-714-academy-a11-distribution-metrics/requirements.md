@@ -52,13 +52,25 @@ Metrics
 - ANY new counter SHALL be separately approved, listed in PRIVACY.md where
   required, and carry only fixed low-cardinality values; no user, session,
   token, client id, argument, answer, IP or user agent.
+- ANY new counter SHALL be a periodic in-process aggregate, not one line per
+  request: successful requests stay unlogged individually
+  (`server/middleware/request-log.mjs`). A per-request event log is a different
+  collection and SHALL need its own decision naming retention and correlation
+  risk.
+- WHILE no MCP answer write exists in a release THE cross-channel resume metric
+  SHALL be shown as unavailable, never as zero.
 - IF a metric cannot be observed or its source read THEN it SHALL be shown as
   unknown, never zero.
 - Server latency and host end-to-end latency SHALL be reported separately;
   render success SHALL come only from observed runs.
 - THE SYSTEM SHALL export no personal data and add no third-party analytics or
   paid service.
-- CI SHALL check that Academy's request paths need no model call.
+- CI SHALL check that Academy's server request paths and the web client and MCP
+  views need no model call.
+- A client capability row older than the staleness age (A11-D8) SHALL be shown
+  with its date as not rechecked, not as verified.
+- A guide SHALL state a connection as verified only when the gate criteria of
+  that stage in `design.md` are recorded as met.
 
 Distribution
 - THE SYSTEM SHALL submit, register or publish to no directory, registry or

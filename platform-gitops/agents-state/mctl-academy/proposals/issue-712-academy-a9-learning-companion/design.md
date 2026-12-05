@@ -15,6 +15,7 @@ neither requires nor pays for that.
 | Asked | Under current decisions | Needs more |
 | --- | --- | --- |
 | Gap analysis per domain | already in `academy_get_progress`; ordered by the plan | nothing |
+| Link to explanations | web page and cards with `openLinks`; text-only hosts get none (recorded gap, since `content` is unchanged) | a later change to the text result |
 | Learning plan | A9a: pure function, web page and dashboard card | nothing beyond dependencies |
 | Gap analysis per objective | web only | host disclosure needs new consent text (A9-D2) |
 | Explanations after a mistake | web link | host display needs D3 permission; then reuse `academy_session_results` |
@@ -46,19 +47,35 @@ need storage (A9-D6).
 
 ## Surfaces
 
-1. Web Progress page: the ordered list with "Review mistakes" and "Practise this
-   domain" links. No new API: computed in the client from the synced log, as the
-   page does today.
+1. Web Progress page, signed-in learners only: the ordered list with "Review
+   mistakes" and "Practise this domain" links, headed "From attempts saved to
+   your account". It does not reuse the page's own numbers: those come from the
+   device log, which holds guest, unsent and refused rows. The plan makes a
+   fresh `GET /api/attempts` read (latest attempt per question, existing route)
+   and passes that response, and nothing from local storage, to
+   `calculateProgressStats` and `studyPlan`. A non-OK answer, a network error or
+   a body without an attempts array shows "plan unavailable" and no steps. A
+   failed backfill does not hide a plan whose read succeeded. On a used device
+   the existing "Recommended next" (device log) can name another domain; the
+   heading says why, and the existing block is not changed. Guests see no plan.
 2. Personal dashboard card: a new immutable resource version of the dashboard
    view. The plan travels in view-only
    `_meta["ai.mctl.academy/plan"]` of `academy_get_progress`, like the
    recommendation. `content` and `structuredContent` stay byte-identical, proven
    against a pinned flag-off fixture.
-3. Text-only hosts: no change. The model already gets per-domain counts.
+3. Text-only hosts: no change. The model already gets per-domain counts, but no
+   plan order and no new web link; closing that gap would change `content` and
+   needs its own decision.
 
-Flag `ACADEMY_MCP_STUDY_PLAN`, default off, requiring
-`ACADEMY_MCP_DASHBOARD`. The web list ships without a flag only if its PR is
-approved as such; otherwise behind the same release.
+Two independent default-off flags, each requiring the exact string `on`:
+
+- `ACADEMY_STUDY_PLAN_WEB`: registers a small public read
+  `GET /api/features` returning `{studyPlan: true}` and nothing about a learner.
+  With the flag off the route is not registered, so the route table is as today.
+  The client shows the plan only on a well-formed `true`; a 404, error or any
+  other body hides it. Rollback: flag off, no new build. Shipping without a flag
+  is the alternative (A9-D7).
+- `ACADEMY_MCP_STUDY_PLAN`: the card plan, requiring `ACADEMY_MCP_DASHBOARD`.
 
 `_meta` is not a confidentiality boundary: the host receives it. It is
 acceptable here only because every value derives from counts the learner already
@@ -83,9 +100,12 @@ from the existing result (A9-D1).
   proposal neither creates nor requests).
 - Objective titles live in `content/courses/` under the content licence; whether
   they count as bank payload is undecided, so they are not sent.
-- Under D3 permission, explanations come only after the learner's committed
-  answer, through the A4 results projection, for permitted items only, with the
-  A4 changed-content rule. No A9 tool.
+- Permission is per item: no bank payload for any item outside the written
+  permission or the approved licensed pilot set, whatever else is permitted.
+  Explanations then come only after the learner's committed answer, through the
+  A4 results projection, with the A4 changed-content rule, and only after fresh
+  consent for the further learner data. A negative test mixes permitted and
+  unpermitted items. No A9 tool.
 
 ## Limits of control
 
@@ -101,7 +121,9 @@ the plan's basis and link to the cited explanations. No claim beyond that.
 | Host inference | paid by the learner's host plan when the learner chats; card navigation needs no model turn where the host supports in-card calls (dashboard calls ran inside the card in claude.ai, recorded as without a model turn, and in ChatGPT: `docs/mcp-personal-dashboard.md`) |
 | Database | no additional statement |
 | Compute | one sort over at most a handful of domains |
-| Payload | `_meta` only, budget 2 KiB |
+| Web read | one extra `GET /api/attempts` per plan view |
+| Payload | `_meta` only, budget 2 KiB per course |
+| Latency | no existing target for this read; A9 sets p95 <= 200 ms and <= 10 ms added (requirements) |
 
 ## Optional Agent Skills over MCP
 
@@ -129,19 +151,25 @@ A3 (released, 0.1.127). Changing that is a manifest decision (X1 in
 
 ## Verification (proposed, not run)
 
-Unit tests of ordering, ties, empty domain, all solved; first step equals
-`recommendDomain` on the parity fixture; web and MCP equal on
-`tests/fixtures/progress-parity.json`; flag-off wire fixture; two synthetic
-users isolated; failed and malformed reads show no plan; payload key allowlist;
-view tests with a simulated and the reference host; a mutation (dropping the
-empty domain, or adding a question id) turns a test red. Commercial hosts are
+Unit tests of ordering, ties, empty domain, all solved (`recommendDomain` null,
+no `work` step), first step equal to `recommendDomain` when it is not null; web
+plan and MCP plan equal on `tests/fixtures/progress-parity.json` fed as the
+server response; web cases: guest (no plan), unsent local row, server-refused
+local row, failed sync with a good read (plan from server rows), failed or
+malformed read (no plan); both flags off against pinned route and wire fixtures;
+two synthetic users isolated; payload key allowlist and 2 KiB assertion; p95 on
+synthetic data, flag off and on; view tests with a simulated and the reference
+host; a mutation (reading the device log, dropping the empty domain, or adding a
+question id) turns a test red. Privacy review of the `_meta` keys, the web read
+and `/api/features` is recorded on the PR before any flag. Commercial hosts are
 `NOT_RUN` until separately approved.
 
 ## Rollout, rollback
 
-Release flag off, smoke `/mcp` and `/mcp/me`, then a separate flag change.
-Rollback: flag off, the dashboard link returns to the previous view version,
-which stays readable. No migration.
+Release with both flags off, smoke `/mcp` and `/mcp/me`, record the privacy
+review, then a separate change per flag. Rollback: the flag off; the web list
+disappears, or the dashboard link returns to the previous view version, which
+stays readable. No migration.
 
 ## Open owner decisions
 
@@ -151,10 +179,15 @@ which stays readable. No migration.
    consent. Recommend (a); per objective may appear on the web.
 3. A9-D3 Source links in hosts without bank permission: (a) none, web link only;
    (b) a course-level reading list of public documentation titles and URLs,
-   declared by the owner not to be bank payload. Recommend (a).
+   which is possible only with an explicit recorded owner change of D3 (it
+   narrows what D3 treats as bank payload; this decision alone does not do
+   that). Recommend (a).
 4. A9-D4 Academy-paid inference: (a) none; (b) a separate cost and privacy
    proposal. Recommend (a).
 5. A9-D5 Study skill over MCP: (a) defer; (b) separate research item. Recommend
    (a).
 6. A9-D6 Learner inputs (exam date, time budget): (a) none, nothing stored;
    (b) stored goals with PRIVACY and migration work. Recommend (a).
+7. A9-D7 Web list rollout: (a) behind `ACADEMY_STUDY_PLAN_WEB`, default off,
+   with the `/api/features` read; (b) ship unflagged and roll back by reverting
+   and releasing. Recommend (a).

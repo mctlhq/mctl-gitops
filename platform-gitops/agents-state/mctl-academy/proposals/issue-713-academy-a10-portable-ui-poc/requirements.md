@@ -41,9 +41,11 @@ Scope
 Safety
 - THE A2UI document SHALL be produced only by a deterministic code projection of
   the tool result; no model-authored document, markup or code.
-- THE RENDERER SHALL accept only a fixed catalog id and allowlisted components,
-  props and actions, and SHALL reject the whole document on anything unknown,
-  showing the text fallback.
+- EVERY A2UI variant, V1 and V2, SHALL accept only a fixed catalog id and
+  allowlisted components, props and actions, and SHALL reject the whole document
+  on anything unknown before any of it is drawn, showing the text fallback. If
+  the official renderer cannot enforce this itself, the same validator runs in
+  front of it; if it still draws a rejected document, V2 is FAIL.
 - THE PROFILE SHALL use no A2UI functions, remote catalogs or remote assets.
 - Actions SHALL map only to the existing read tools and to links already allowed
   for that view; text SHALL be set as text, never as markup.
@@ -54,8 +56,10 @@ Verdict
 - THE REPORT SHALL apply thresholds fixed before measurement and state ADOPT or
   DEFER, with raw and gzip sizes, parity, accessibility, security results, code
   size and the named second consumer or its absence.
-- WHEN a measurement was not run THE REPORT SHALL say `NOT_RUN`, and ADOPT SHALL
-  not be given.
+- THE verdict SHALL be per A2UI variant. WHEN a measurement needed by a
+  threshold for that variant or for the V0 baseline was not run THE REPORT SHALL
+  say `NOT_RUN` and that variant SHALL not be ADOPT. A skipped variant is
+  `NOT_RUN` and does not by itself block a verdict on the other.
 - THE REPORT SHALL treat host support for A2UI as unverified unless a run shows
   it.
 

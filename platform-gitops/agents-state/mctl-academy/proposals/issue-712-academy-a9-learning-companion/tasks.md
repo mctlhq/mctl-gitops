@@ -5,34 +5,49 @@ scope or account action.
 
 ## Gate
 
-- [ ] 0. Owner: decide A9-D1..D6; approve a fresh digest; confirm readiness.
+- [ ] 0. Owner: decide A9-D1..D7; approve a fresh digest; confirm readiness.
   X1: the manifest requires A8, A3, A6. Either wait, or merge a
   `mctlhq/.github` manifest PR that lets the counts-only slice A9a depend on A3
   alone and leaves the rest of A9 behind A8.
 
-## A9a (one mctl-academy PR, default off)
+## A9a (one mctl-academy PR, both surfaces default off)
 
 - [ ] 1. `studyPlan` in `shared/progress.mjs` and `.d.mts`. DoD: unit tests for
-  order, ties, domain without published questions, all solved; first step equals
-  `recommendDomain`.
-- [ ] 2. Commit a flag-off wire fixture from the base revision before changing
-  server code. DoD: byte comparison green on base.
-- [ ] 3. Web Progress page list and links (depends on 1). DoD: existing tests
+  order, ties, domain without published questions, all solved with no `work`
+  step; first step equals `recommendDomain` when it is not null.
+- [ ] 2. Commit flag-off wire and route fixtures from the base revision before
+  changing server code. DoD: byte comparison green on base.
+- [ ] 3. Web Progress page list from a fresh server read, `GET /api/features`
+  and flag `ACADEMY_STUDY_PLAN_WEB` per A9-D7 (depends on 1, 2). DoD: tests for
+  guest, unsent row, refused row, failed sync with good read, failed and
+  malformed read; flag off or unreadable features shows nothing; existing tests
   unmodified and green; keyboard and 320 px covered.
 - [ ] 4. Flag `ACADEMY_MCP_STUDY_PLAN`, plan in view-only `_meta`, new immutable
   dashboard view version within budget (depends on 1, 2). DoD: `content` and
   `structuredContent` unchanged; key allowlist test; no question or objective id;
+  `_meta` at most 2 KiB for every course and a synthetic eight-domain course;
   earlier view URIs readable with unchanged bytes.
 - [ ] 5. Parity, isolation, failed-read and mutation tests (depends on 3, 4).
-  DoD: green in CI; reverting the empty-domain handling fails a test.
-- [ ] 6. Docs: dashboard document and MCP guide facts. DoD: no readiness or
-  certification claim; PRIVACY and consent files unchanged.
+  DoD: green in CI; reading the device log or reverting the empty-domain
+  handling fails a test.
+- [ ] 6. Latency measurement on synthetic data (depends on 4). DoD: recorded
+  p95 flag off and on, at most 200 ms and at most 10 ms added; otherwise no flag.
+- [ ] 7. Docs: dashboard document and MCP guide facts, including the text-only
+  link gap. DoD: no readiness or certification claim; PRIVACY and consent files
+  unchanged.
+- [ ] 8. Privacy review of the `_meta` keys, the web read and `/api/features`
+  (depends on 3, 4). DoD: recorded on the PR with its head SHA; a gate for
+  task 9.
 
 ## Later, each separately approved
 
-- [ ] 7. Release, deploy flag off, smoke; flag change; read-only host check.
-- [ ] 8. Only with written permission or an approved licensed pilot set: amend
-  A4/A8 for explanations through `academy_session_results`.
+- [ ] 9. Release with flags off, smoke; after tasks 6 and 8, one change per
+  flag; read-only host check.
+- [ ] 10. Only for items covered by written permission or an approved licensed
+  pilot set, with fresh consent for further learner data: amend A4/A8 for
+  explanations through `academy_session_results`. DoD: a test mixing permitted
+  and unpermitted items shows no payload for the latter and none without the new
+  consent.
 
 ## Rollback
 
