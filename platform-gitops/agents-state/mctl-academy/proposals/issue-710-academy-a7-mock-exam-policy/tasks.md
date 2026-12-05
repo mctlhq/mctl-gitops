@@ -7,14 +7,15 @@ content action is authorized by this file.
 ## Gate 0
 
 - [ ] 0.1 Independent review; P1/P2 resolved.
-- [ ] 0.2 Owner records A7-D1..D7; manifest PR if A7-D1 as recommended.
-- [ ] 0.3 A4 PR1-2 merged, including refusal of mock rows on every route.
+- [ ] 0.2 Owner records A5-D6 and A7-D2..D8.
+- [ ] 0.3 A5-D6 (b) merged and the A6 web slice done (else A6 as an issue); A4
+  PR1-2 merged, including mock-row refusal and the purge skip.
 
 ## PR1: policy and domain (flag off)
 
 - [ ] 1. Additive migration with `down`; availability function; selection.
 - [ ] 2. Mock policy: actions, receipts, expiry, finalization, projections,
-  purge exclusion.
+  90-day deletion of unfinished mocks, PRIVACY.md.
 - Tests (proposed, none run; local PostgreSQL 16 and 17):
   - T1 all seven courses on a fixture shaped like the table: five start with
     exact per-domain quotas and unique ids, two return `mock_unavailable` with
@@ -29,7 +30,9 @@ content action is authorized by this file.
     logs through any sequence of answer, revise, clear and flag. Must fail if
     `counts.correct` is returned.
   - T5 revision and receipts: old key replays its record with no write; changed
-    payload conflicts.
+    payload conflicts; a replay on an expired mock finalizes first and returns
+    the final snapshot. Start refuses `filter`, `size`, `domainId` and stores
+    `filter='all'`.
   - T6 expiry race with held locks: answer, finish, get and start around
     `expires_at`; late answer never applied; one finalization, one attempt per
     recorded item; fault mid-finalization leaves nothing.
@@ -37,7 +40,8 @@ content action is authorized by this file.
   - T8 unanswered per A7-D2; zero-answer abandonment; withdrawn pending and
     answered items; denominator and domains stored once.
   - T9 erasure and account deletion against finalization; purge keeps
-    unfinalized mocks.
+    unfinished mocks up to 90 days after `expires_at` and deletes older ones
+    with no attempt written; a locked one is skipped.
   - T10 migration up, down, up; old image refuses mock rows.
   - T11 finalization and submit latency, reported against the A4 fixture.
 
@@ -45,6 +49,9 @@ content action is authorized by this file.
 
 - [ ] 3. Routes, availability endpoint, server-backed mock screens for signed-in
   learners, disclosure copy for bank size and non-proctored use.
+- [ ] 3a. `mockAvailability` on `academy_course` behind
+  `ACADEMY_MCP_MOCK_AVAILABILITY` (A7-D6); no D3 or A4 PR4 dependency. Test:
+  flag off byte-identical; flag on adds counts only.
 - Tests: T12 IDOR, CSRF; T13 progress parity with the old client mock for equal
   answers; T14 no double attempt through `recordAttempt` or backfill; T15 e2e
   reload, second device, expiry with the tab closed; T16 guest unchanged, flag
@@ -52,7 +59,7 @@ content action is authorized by this file.
 
 ## PR3: MCP read shape (needs A4 PR4, D3; flag off)
 
-- [ ] 4. `position`, mock projections, `mockAvailability` (A7-D6).
+- [ ] 4. `position` and mock projections.
 - Tests: T4 and IDOR over MCP; MCP read of an expired mock writes nothing and
   discloses no score; no mutation tool listed; flag off byte-identical.
 
@@ -64,5 +71,5 @@ MCP mock mutations (A4 D2), content replenishment, activation.
 
 ## Rollback
 
-Turn `ACADEMY_MOCK_SESSIONS` off; wait for all pods; keep tables. Never roll
-below a release that refuses mock rows while mock rows exist.
+Turn `ACADEMY_MCP_MOCK_AVAILABILITY` and `ACADEMY_MOCK_SESSIONS` off; wait for
+all pods; keep tables. Never roll below the A4 PR1 release while mock rows exist.

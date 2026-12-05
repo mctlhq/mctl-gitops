@@ -16,7 +16,7 @@ depend on A4 D2 or D3; MCP mock writes (D2) and MCP question text (D3) stay
 closed. Under the manifest, A7 still waits for A6, which waits for A5.
 
 Evidence is pinned to mctl-academy main
-`5dc6c7807bdae8be9054507ffdf09810a4816e06`. Today the web mock is entirely
+`5e4d7af2024d97c91d97ed1c3d5eb1e60928aa3d`. Today the web mock is entirely
 client side: `client/src/exam/session.ts` (client clock, free revision),
 `persistence.ts` (`sessionStorage`), `selectMockQuestions.ts` (uniform per-domain
 quota, typed shortfall), `components/MockFlow.vue:53-69` (attempts posted at
@@ -31,6 +31,11 @@ submit, unanswered ones too).
   unavailable while practice keeps working.
 
 ## Acceptance criteria (EARS)
+
+Retention
+- IF a mock is still unfinished 90 days after `expires_at` THEN THE SYSTEM SHALL
+  delete it without writing attempts, opportunistically at a start (A7-D8), and
+  PRIVACY.md SHALL say so and that no deletion deadline is guaranteed.
 
 Availability and selection
 - THE SYSTEM SHALL offer a mock only if, in the eligible server bundle, every
@@ -65,7 +70,8 @@ Authority and compatibility
 - THE SYSTEM SHALL add no tool, scope, service or model call, and SHALL register
   no MCP mutation while A4 D2 is (c).
 - A pod that does not implement the mock policy SHALL refuse every route on a
-  mock row.
+  mock row and SHALL NOT purge an unfinished one (A4 "Required before PR1
+  merges"); the A4 PR1 release is the rollback floor.
 - Migrations SHALL be additive and reversible without deleting `attempts`.
 - THE SYSTEM SHALL NOT present a mock as proctored, official or predictive
   (`LEGAL.md`, "What this project does not claim").

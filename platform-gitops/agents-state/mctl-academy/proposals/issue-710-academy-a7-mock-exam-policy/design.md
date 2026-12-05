@@ -1,6 +1,6 @@
 # Design: issue-710-academy-a7-mock-exam-policy
 
-Pinned: mctl-academy `5dc6c7807bdae8be9054507ffdf09810a4816e06`. "A4" means the
+Pinned: mctl-academy `5e4d7af2024d97c91d97ed1c3d5eb1e60928aa3d`. "A4" means the
 `issue-707` proposal; its module, tables, locks, revisions, projections and
 errors apply unless listed here. Nothing here is built or tested.
 
@@ -29,7 +29,7 @@ process and is not part of A7.
 
 | | practice (A4) | mock_exam |
 | --- | --- | --- |
-| items | filter, size | course quotas; `filter` and `size` refused |
+| items | filter, size, domain | course quotas; `filter`, `size`, `domainId` refused; the row stores `filter='all'`, `domain_id` NULL |
 | `expires_at` | last write + 30 days | start + `time_limit_minutes`, fixed |
 | target of submit | current item | any item |
 | actions | answer, skip | answer, clear, flag, unflag |
@@ -57,6 +57,10 @@ configuration order (web parity); option order random and stored.
 One function, inside the caller's transaction, after A4's lock order and the
 session `FOR UPDATE`:
 
+For a mock this runs right after the ownership check and session lock and **before** the replay
+check of A4 step 6: otherwise a replayed key on an expired mock would return an active snapshot and
+finalize nothing. A replay then returns its recorded action (no feedback) with the final snapshot.
+
 1. If already finished, return the stored result.
 2. `instant = least(clock_timestamp(), expires_at)`; reason `expired` if the
    clock reached `expires_at`, else `ended_by_learner` or `replaced`.
@@ -79,8 +83,12 @@ Who finalizes: web get, results, submit, finish, and start for that course. MCP
 reads do not (A7-D3): A4 annotates them read-only under a read scope. They report
 `expired:true, finalizationPending:true` with no score or feedback. Progress
 reads never finalize, so an abandoned mock reaches progress only after a session
-access; the web mock and dashboard screens make that read. A4's 90-day purge
-must skip unfinalized mocks, or it would discard answers.
+access; the web mock and dashboard screens make that read.
+
+Retention: A4's purge skips unfinished mock rows, so a floor pod never discards them. A7 adds:
+a start also deletes (same `SKIP LOCKED` batch) mocks still unfinished 90 days after `expires_at`,
+without finalizing, so their answers are discarded and no attempt is written (A7-D8). PRIVACY.md
+states it, and that there is no guaranteed deadline.
 
 ## Contract extensions (no new tool)
 
@@ -95,10 +103,17 @@ All additive to A4 schemas, before A4's deferred writes exist anywhere:
   withdrawn}]`; `currentItem.selectedOptionId`. For an active mock `counts` has
   no `correct` or `skipped`: with free revision a correct count is a key oracle.
 - results: active mock returns no outcome and no summary score; finished adds
-  `summary.domains:[{domainId, title, correct, unanswered, total, withdrawn}]`.
+  `summary.domains:[{domainId, title, correct, incorrect, unanswered, total,
+  withdrawn}]`. `total = correct + incorrect + unanswered` is the scored
+  denominator: it includes eligible unanswered items whether or not A7-D2
+  recorded an attempt for them, and excludes withdrawn ones, counted apart. The
+  summary totals are the sums.
 - availability: one pure function; web
   `GET /api/practice-sessions/mock-availability`; for MCP an additive
-  `mockAvailability` on `academy_course` behind the flag (A7-D6).
+  `mockAvailability` on `academy_course` behind its own flag
+  `ACADEMY_MCP_MOCK_AVAILABILITY` (exactly `on`, requires `ACADEMY_MCP`; A7-D6).
+  It is domain counts only, no question text or id, so it does not depend on D3,
+  a practice scope or A4 PR4.
 
 Annotations and scopes stay A4's. Finish stays destructive and idempotent in
 effect: a second finish writes nothing.
@@ -119,16 +134,18 @@ availability comes from the server; submission must not call `recordAttempt`
 (use A6's `recordServerAttempt` after finalization, or sync). Guests keep the
 client mock. An in-progress client mock at switch time finishes on the old path.
 
-Rollback floor: A4 code that predates this policy must answer
-`mode_not_available` for a mock row on get, submit, finish and results, never
-apply practice projections (which disclose feedback). That is a required test in
-A4 PR1 or A7 cannot be rolled back safely. Flag off hides mocks; rows stay.
+Rollback floor: the A4 amendment "Required before PR1 merges": every route on a
+mock row answers `mode_not_available` (practice projections would disclose
+feedback) and the purge skips unfinished mock rows. Never roll below the A4 PR1
+release while mock rows exist. Flag off hides mocks; rows stay, and retention
+pauses on a pod without A7.
 
 ## GO/NO-GO
 
 - GO now: independent review.
-- GO later, domain and web: owner GO on a fresh digest, A6 done (or the
-  manifest changed, A7-D1), A4 PR1-2 merged with the refusal test.
+- GO later, domain and web: owner GO on a fresh digest, A4 PR1-2 merged with the
+  refusal and purge tests, and A6 done as an issue or A5-D6 (b) merged with the
+  A6 web slice done.
 - NO-GO MCP mock start, answer, finish: A4 D2.
 - NO-GO MCP mock read: A4 D1 and D3.
 - Content deficits block only the mock of those two courses.
@@ -137,8 +154,7 @@ A4 PR1 or A7 cannot be rolled back safely. Flag off hides mocks; rows stay.
 
 ## Open owner decisions
 
-1. A7-D1 Manifest order: A7 waits on A6 and so on A5, blocked by D2. Recommend
-   a manifest PR letting A7 domain and web depend on A4 and the A6 web slice.
+1. A7-D1 Folded into A5-D6 (slice-level dependencies); not a separate decision.
 2. A7-D2 Unanswered items: record as incorrect (web parity), or leave
    unrecorded. Recommend record them whenever the mock has at least one answer,
    record nothing for a mock abandoned with none.
@@ -152,3 +168,7 @@ A4 PR1 or A7 cannot be rolled back safely. Flag off hides mocks; rows stay.
 7. A7-D7 Repeat variability: allow mocks with high overlap, with the bank size
    and "most questions repeat" disclosed, or require a ratio. Recommend allow
    and disclose; no new eligibility threshold.
+8. A7-D8 Retention of unfinished mocks: delete 90 days after `expires_at`
+   without finalizing; finalize them (writes attempts for an absent learner); or
+   keep until account deletion or clear history. Recommend delete, disclosed in
+   PRIVACY.md.
