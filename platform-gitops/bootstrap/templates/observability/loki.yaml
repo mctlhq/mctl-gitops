@@ -150,6 +150,34 @@ spec:
               # log volume grew with mctl-agents proposals and agent sessions.
               # 256Mi gives 2x cushion; cluster-wide cost is +384Mi (3 nodes).
               memory: 256Mi
+          # Positions (#1664). SELinux is enforcing on the nodes and a
+          # container may not use the chart's default hostPath /run/promtail
+          # (container_var_run_t), so Promtail could neither read nor write its
+          # positions and every restart replayed all node logs. The directory
+          # below is labelled container_file_t on each node:
+          #   semanage fcontext -a -t container_file_t '/var/lib/promtail(/.*)?'
+          #   mkdir -p /var/lib/promtail && restorecon -R /var/lib/promtail
+          # A new node needs the same two lines (docs/runbooks/promtail.md).
+          # DirectoryOrCreate keeps logs shipping on a node that lacks them;
+          # only positions fail there. Helm replaces lists, so containers and
+          # pods restate the chart's defaults.
+          defaultVolumes:
+            - name: run
+              hostPath:
+                path: /var/lib/promtail
+                type: DirectoryOrCreate
+            - name: containers
+              hostPath:
+                path: /var/lib/docker/containers
+            - name: pods
+              hostPath:
+                path: /var/log/pods
+          # Files the container creates take its SELinux level. With the
+          # per-pod categories a replacement pod could not read its
+          # predecessor's positions, so the level is fixed.
+          podSecurityContext:
+            seLinuxOptions:
+              level: s0
           # Kubernetes API audit log (#871, SOC F20). k3s writes it on the
           # control-plane node only (kube.tf: audit-log-path), so it never
           # left that disk. The chart's default tolerations already let
@@ -474,10 +502,10 @@ spec:
                 - match:
                     selector: '{namespace="platform-db", container="postgres"} |= "too many connections for role"'
                     stages:
-                      # Promtail cannot persist its positions (#1664), so every
-                      # restart replays whole log files. Without this the replay
+                      # A Promtail without its positions (a new node, a lost
+                      # file) replays whole log files. Without this a replay
                       # recounted weeks-old refusals and fired the alert for
-                      # four roles. The window matches the alert's.
+                      # four roles (#1664). The window matches the alert's.
                       - drop:
                           older_than: 30m
                           drop_counter_reason: shared_pg_refusal_replayed

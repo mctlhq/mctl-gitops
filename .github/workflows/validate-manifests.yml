@@ -1567,6 +1567,11 @@ jobs:
           python3 -m pip install --quiet pyyaml
           python3 tests/test_promtail_shared_pg_refusals.py
 
+      - name: Promtail positions persist across restarts
+        run: |
+          python3 -m pip install --quiet pyyaml
+          python3 tests/test_promtail_positions.py
+
       - name: Ledger of references to the gitops write credentials
         # Shrink-only: a new reference, or a ledger row whose reference is
         # gone, fails (tracker: mctlhq/mctl-gitops#1033). Renders the tenant
