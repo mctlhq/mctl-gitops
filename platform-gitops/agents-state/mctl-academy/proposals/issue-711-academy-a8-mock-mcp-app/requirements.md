@@ -16,8 +16,8 @@ by A4 D2 (no scored MCP writes); showing any question is blocked by D3; every
 practice scope by D1.
 
 Evidence is pinned to mctl-academy main
-`5dc6c7807bdae8be9054507ffdf09810a4816e06`; view pattern PR #730 head
-`525ddcdb41a77ef33ae4f532bf98bee7e1116ef3`.
+`5e4d7af2024d97c91d97ed1c3d5eb1e60928aa3d`; view pattern PR #730 head
+`b8fd235366f24d165547e42bb89255b630bf5236`.
 
 ## User stories
 
@@ -57,8 +57,12 @@ Availability and results
   and per-domain need and eligible count, offer practice, and offer no mock.
 - IF availability cannot be read THEN THE CARD SHALL say unknown.
 - WHEN finalized THE CARD SHALL show correct, incorrect, unanswered, withdrawn
-  and totals per domain equal to the web results of the same session, with no
-  pass or fail and no claim of an official exam.
+  and totals per domain equal to the web results of the same session, where a
+  total is correct plus incorrect plus unanswered (unrecorded unanswered
+  included, withdrawn excluded), with no pass or fail and no claim of an
+  official exam.
+- WHEN a snapshot marks an item withdrawn THE CARD SHALL drop any text it
+  cached for that position.
 
 Accessibility and calls
 - THE CARD SHALL work by keyboard and at 320 px, with the timer not a live

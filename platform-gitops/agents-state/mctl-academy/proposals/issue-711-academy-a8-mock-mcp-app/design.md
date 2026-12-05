@@ -1,7 +1,7 @@
 # Design: issue-711-academy-a8-mock-mcp-app
 
-Pinned: mctl-academy `5dc6c7807bdae8be9054507ffdf09810a4816e06`; PR #730 head
-`525ddcdb41a77ef33ae4f532bf98bee7e1116ef3`. "A4", "A5", "A7" are those
+Pinned: mctl-academy `5e4d7af2024d97c91d97ed1c3d5eb1e60928aa3d`; PR #730 head
+`b8fd235366f24d165547e42bb89255b630bf5236`. "A4", "A5", "A7" are those
 proposals. Nothing here is built or tested.
 
 ## What blocks, and what remains
@@ -35,7 +35,9 @@ Screens:
   `client/src/exam/components/MockExamScreen.vue:39-53`), timer.
 - Finish: counts of unanswered and flagged, "go to first unanswered", inline
   confirm.
-- Results: A7 `summary` with totals and domains; weakest domain by the web rule
+- Results: A7 `summary` with totals and domains (`total` = correct + incorrect +
+  unanswered, including unanswered items with no recorded attempt, excluding
+  `withdrawn`, shown apart); weakest domain by the web rule
   (`client/src/exam/components/MockResultsScreen.vue:49-60`), moved to a shared
   function both use; question review through paged results (10 a page, one call
   per click) with the A4 changed-content projection.
@@ -51,7 +53,8 @@ a radio group never writes. Moving to an unvisited position is one get with
 always come from the latest server snapshot. A7 returns the selected option only
 for the current item, so A8 asks for `selectedOptionId` in each `items[]` entry
 (A8-D3): with it a revisit costs no call, without it every visit is a get. Any
-conflict drops the cache.
+conflict drops the cache, and a snapshot that marks an item withdrawn drops that
+position's cached text at once.
 
 A 30-question mock is about 30 gets and 30 submits plus revisions, results pages
 3: under 100 calls an hour, tripled for a legacy session-per-call host. Quick
@@ -90,9 +93,9 @@ Flag off by default; rollback flips it off and the link returns to 1.0.0; no
 migration.
 
 - GO now: independent review.
-- GO later, A8a: owner GO on a fresh digest, A5a view and A7 PR1-2 merged (A7 is
-  the manifest dependency). A7 PR3 is needed only to register the new URI in the
-  server; without it the screens stay in the harness.
+- GO later, A8a: owner GO on a fresh digest, A5a view and A7 PR1-2 merged, and
+  either A7 done as an issue or A5-D6 (b) merged. A7 PR3 is needed only to
+  register the new URI in the server; without it the screens stay in the harness.
 - NO-GO A8b mock writes: until D2 changes and A4 is amended.
 - NO-GO any deployed mock card, read included: until D1 and D3.
 - Stop: correctness visible before finalization, the card presenting its own
