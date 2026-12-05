@@ -278,6 +278,7 @@ func TestConnectLoginRefusesBadTokenAnswers(t *testing.T) {
 		"missing expires_in": func(f *fakeConnectAS) { f.expiresIn = "omit" },
 		"zero expires_in":    func(f *fakeConnectAS) { f.expiresIn = 0 },
 		"lifetime over 24h":  func(f *fakeConnectAS) { f.expiresIn = 90000 },
+		"lifetime overflow":  func(f *fakeConnectAS) { f.expiresIn = 1e300 },
 		"token_type mac":     func(f *fakeConnectAS) { f.tokenType = "MAC" },
 		"other scope":        func(f *fakeConnectAS) { f.scope = "mctl admin" },
 		"default audience":   func(f *fakeConnectAS) { f.aud = "https://api.mctl.ai" },

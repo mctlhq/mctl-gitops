@@ -197,7 +197,11 @@ func revokeConnectRefresh(ctx context.Context, prompt io.Writer, meta *apiOAuthM
 	if refresh == "" {
 		return
 	}
-	if err := revokeRefreshToken(ctx, meta, base, clientID, refresh); err != nil {
+	// A fresh bounded context: the flow context may be spent on the browser
+	// wait, and the token is already written or refused by now.
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if err := revokeRefreshToken(rctx, meta, base, clientID, refresh); err != nil {
 		fmt.Fprintf(prompt, "Warning: the refresh token was not stored, but the API did not confirm its revocation: %v\n", err)
 	}
 }
@@ -390,10 +394,12 @@ func checkConnectToken(tr *connectTokenResponse, resource string, now time.Time)
 	if len(tr.ExpiresIn) == 0 || json.Unmarshal(tr.ExpiresIn, &secs) != nil || secs < 1 {
 		return fail("expires_in is missing or not positive")
 	}
-	life := time.Duration(secs * float64(time.Second))
-	if life > connectMaxLifetime {
+	// Compared as seconds first: a huge value would overflow the Duration
+	// conversion and come out negative.
+	if secs > connectMaxLifetime.Seconds() {
 		return fail("the lifetime is longer than 24h")
 	}
+	life := time.Duration(secs * float64(time.Second))
 	expiry := now.Add(life)
 
 	aud, exp, err := jwtClaims(tok)

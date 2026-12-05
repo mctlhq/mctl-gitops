@@ -154,8 +154,12 @@ func TestConnectLoginCommandFailureNeverPrintsToken(t *testing.T) {
 }
 
 func TestConnectLoginCommandRequiresTokenFileAndTakesNoToken(t *testing.T) {
-	if _, _, err := runConnect(t); err == nil {
-		t.Error("--token-file must be required")
+	if f := authConnectLoginCmd.Flags().Lookup("token-file"); f != nil {
+		f.Changed = false
+	}
+	_, _, err := runConnect(t)
+	if err == nil || !strings.Contains(err.Error(), "token-file") {
+		t.Errorf("--token-file must be required, got %v", err)
 	}
 	for _, flag := range []string{"--token", "--access-token", "--refresh-token"} {
 		if f := authConnectLoginCmd.Flags().Lookup(strings.TrimPrefix(flag, "--")); f != nil {
