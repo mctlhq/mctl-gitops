@@ -5,10 +5,12 @@ scope or account action.
 
 ## Gate
 
-- [ ] 0. Owner: decide A9-D1..D7; approve a fresh digest; confirm readiness.
-  X1: the manifest requires A8, A3, A6. Either wait, or merge a
-  `mctlhq/.github` manifest PR that lets the counts-only slice A9a depend on A3
-  alone and leaves the rest of A9 behind A8.
+Owner decisions A9-D1..D7 and X1, 2026-12-05, recorded on #712
+(`design.md`). They authorize no task below.
+
+- [ ] 0. Merged manifest change for X1 (mctlhq/.github#461): A9a, the item bound
+  to #712, depends on A3 only. Then owner approval of a fresh digest and a
+  separate owner GO. Until the merge the earlier manifest (A8, A3, A6) applies.
 
 ## A9a (one mctl-academy PR, both surfaces default off)
 
@@ -19,11 +21,12 @@ scope or account action.
   changing server code. DoD: byte comparison green on base.
 - [ ] 3. Web Progress page list from a guarded server read in
   `progressStore`, the `studyPlan` field of `/api/sign-in-options` and flag
-  `ACADEMY_STUDY_PLAN_WEB` per A9-D7 (depends on 1, 2). DoD: tests for guest,
-  unsent row, refused row, failed sync with good read, failed and malformed
+  `ACADEMY_STUDY_PLAN_WEB`, default off (A9-D7) (depends on 1, 2). DoD: tests
+  for guest, unsent row, refused row, failed sync with good read, failed and malformed
   read including `{attempts:[{}]}`; account switch, sign-out during read and
   clear during read, each red without its guard; read after clear waits for
-  `DELETE`; failed `DELETE` marked; flag off: body bytes unchanged, no plan
+  `DELETE`; failed `DELETE` marked until a clear succeeds, within the same page
+  session; flag off: body bytes unchanged, no plan
   read, no `api_response` line; unreadable options show nothing; existing tests
   unmodified and green; keyboard and 320 px covered.
 - [ ] 4. Flag `ACADEMY_MCP_STUDY_PLAN`, plan in view-only `_meta`, new immutable
@@ -45,6 +48,10 @@ scope or account action.
   head SHA; a gate for task 9.
 
 ## Later, each separately approved
+
+Task 9 belongs to A9a (`a9`). Task 10 is the remainder of #712, tracked by the
+unbound manifest item `a9-explanations` behind `a9`, A8 and A6; completing A9a
+or closing #712 on it does not satisfy task 10.
 
 - [ ] 9. Release with flags off, smoke; after tasks 6 and 8, one change per
   flag; read-only host check.

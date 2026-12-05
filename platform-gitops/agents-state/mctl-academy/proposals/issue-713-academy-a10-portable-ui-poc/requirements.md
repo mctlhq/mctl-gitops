@@ -10,8 +10,14 @@ comparison of native shell, declarative renderer and no A2UI, and an ADOPT or
 DEFER report. No arbitrary executable user code, new framework or service, or
 platform change without separate approval; a Telegram Mini App only if
 separately justified. The manifest makes A10 optional and dependent on A8
-(#711). A2UI is not an MVP dependency. The owner GO of 2026-12-05 allows
-research, a `proposed` proposal and independent review only.
+(#711), and X1 keeps it there. A2UI is not an MVP dependency. The owner GO of
+2026-12-05 allows research, a `proposed` proposal and independent review only.
+
+Owner decisions of 2026-12-05, recorded on #713: A10-D1..D5 (listed in
+`design.md`). Under A10-D1 the PoC runs only when a second consumer is named.
+None is named, so **the current verdict is DEFER**, on this analysis and without
+a PoC. The criteria below describe a PoC that would run only after that
+condition changes, A8 is complete and the owner gives a separate GO.
 
 Evidence: mctl-academy `56bcf97607274d3a1e93f1bd09fcb019afd5c7e8`;
 mctl-getmatch `eaf8618f6c5b160db6daf1393517186bce67f966`; external pages read
@@ -29,6 +35,10 @@ mctl-getmatch `eaf8618f6c5b160db6daf1393517186bce67f966`; external pages read
 ## Acceptance criteria (EARS)
 
 Scope
+- WHILE no second consumer with an owner who will use the same document is named
+  THE SYSTEM SHALL keep the verdict DEFER and SHALL NOT run the PoC.
+- IF the PoC runs THEN it SHALL compare the personal dashboard screen only
+  (A10-D3).
 - THE POC SHALL run locally or in CI on synthetic data only, with no production
   route, resource, flag, account, host registration or outbound model call.
 - THE POC SHALL NOT be part of the shipped image or add a runtime dependency.
