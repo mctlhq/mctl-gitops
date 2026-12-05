@@ -109,7 +109,7 @@ spec:
             # (mctlhq/mctl-api#963, #973) that zitadel-iac writes into
             # MCTL_OIDC_PROVIDERS (mctl-gitops#2517); envFrom is read only at
             # container start.
-            ROLLOUT_MARKER: "2026-12-03-collab-stage6"
+            ROLLOUT_MARKER: "2026-12-05-collab-stage8"
             ARGOCD_URL: https://ops.mctl.ai
             # Repositories the orchestrator DevLoop principal may start or
             # read a DevLoop for (mctlhq/mctl-api#963), exact and
@@ -480,12 +480,14 @@ spec:
             # Connect host then answers 503 connect_unavailable).
             COLLAB_ENABLED: "true"
             COLLAB_UI_ENABLED: "true"
-            # Published snapshots (mctl-api#1231), off. Stated explicitly so
-            # git shows the state. Exactly "true" turns it on, in its own PR
-            # with its own owner GO and a ROLLOUT_MARKER bump: stage 8 of
-            # docs/runbooks/agent-connect-dark-release.md, which also says what
-            # happens to stored content on rollback.
-            COLLAB_SNAPSHOTS_ENABLED: "false"
+            # Published snapshots (mctl-api#1231), on since 2026-12-05 with
+            # 4.186.2 (owner GO; stage 8 of
+            # docs/runbooks/agent-connect-dark-release.md). The two snapshot
+            # tables hold document text in mctl_collab until it is deleted.
+            # Rollback: "false" and a ROLLOUT_MARKER bump, after the owner has
+            # unshared anything published; stage 8 says what happens to stored
+            # content.
+            COLLAB_SNAPSHOTS_ENABLED: "true"
             # Question inbox (mctl-api#1232), off. Exactly "true" turns it on,
             # with snapshots already on, in its own PR with its own owner GO
             # and a ROLLOUT_MARKER bump: stage 9 of the same runbook, with the
