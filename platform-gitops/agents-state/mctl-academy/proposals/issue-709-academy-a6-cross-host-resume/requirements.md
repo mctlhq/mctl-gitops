@@ -20,7 +20,7 @@ show a question without D3, and A5 cannot complete while D2 stays so. The web
 half and the recovery behaviour can be built and proven locally.
 
 Evidence is pinned to mctl-academy main
-`5dc6c7807bdae8be9054507ffdf09810a4816e06`.
+`5e4d7af2024d97c91d97ed1c3d5eb1e60928aa3d`.
 
 ## User stories
 
@@ -38,8 +38,12 @@ Identity and progress
 - WHEN a session is read by any adapter THE SYSTEM SHALL return the same
   `sessionId`, `sessionVersion`, counts, current item and option order.
 - WHEN a session answer is confirmed on the web THE SYSTEM SHALL add it to the
-  device progress log as already synced and SHALL NOT send it to
-  `/api/attempts`; one accepted answer is exactly one `attempts` row.
+  device progress log with the server `attemptedAt`, as already synced, and
+  SHALL NOT send it to `/api/attempts`; one accepted answer is exactly one
+  `attempts` row and one log row per (questionId, attemptedAt).
+- WHEN a session is resumed THE CLIENT SHALL sync progress, and a device clock
+  ahead of or behind the server SHALL NOT make an older synced row hide the
+  server's newer answer.
 
 Stale and concurrent
 - IF a mutation meets a typed conflict THEN THE CLIENT SHALL replace its state
