@@ -334,7 +334,7 @@ tests:
               description: >-
                 At least half of the codex authorization_code
                 grants in the last 6h were followed by no successful MCP call
-                within 5 minutes. The connector is authenticating and then
+                within an hour. The connector is authenticating and then
                 failing on its first request: check the connector URL (it must
                 end in /mcp), mctl_root_mcp_requests_total, and the
                 connect_first_call table.
@@ -373,7 +373,7 @@ tests:
               description: >-
                 At least half of the chatgpt authorization_code
                 grants in the last 6h were followed by no successful MCP call
-                within 5 minutes. The connector is authenticating and then
+                within an hour. The connector is authenticating and then
                 failing on its first request: check the connector URL (it must
                 end in /mcp), mctl_root_mcp_requests_total, and the
                 connect_first_call table.
@@ -404,7 +404,7 @@ tests:
               description: >-
                 At least half of the other authorization_code
                 grants in the last 6h were followed by no successful MCP call
-                within 5 minutes. The connector is authenticating and then
+                within an hour. The connector is authenticating and then
                 failing on its first request: check the connector URL (it must
                 end in /mcp), mctl_root_mcp_requests_total, and the
                 connect_first_call table.

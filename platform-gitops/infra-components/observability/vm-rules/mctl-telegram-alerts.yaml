@@ -352,8 +352,10 @@ spec:
           # they are the funnel being blind, covered by
           # MctlTelegramConnectFunnelStoreErrors below. portal and local_agent
           # are left out too: the portal grants on a user's behalf and a local
-          # agent connects on a schedule, so neither has to call within five
-          # minutes (mctl-telegram#1165).
+          # agent connects on a schedule, so neither has to call within the
+          # funnel window (mctl-telegram#1165). The window is an hour since
+          # mctl-telegram#1659: ChatGPT lists no tools when a connector is
+          # added, and a five-minute window paged on working connectors.
           expr: |
             (
               sum by (job, client) (increase(mctl_connect_first_call_total{outcome="none_within_window",client!~"portal|local_agent"}[6h]))
@@ -370,7 +372,7 @@ spec:
             description: >-
               At least half of the {{ $labels.client }} authorization_code
               grants in the last 6h were followed by no successful MCP call
-              within 5 minutes. The connector is authenticating and then
+              within an hour. The connector is authenticating and then
               failing on its first request: check the connector URL (it must
               end in /mcp), mctl_root_mcp_requests_total, and the
               connect_first_call table.
