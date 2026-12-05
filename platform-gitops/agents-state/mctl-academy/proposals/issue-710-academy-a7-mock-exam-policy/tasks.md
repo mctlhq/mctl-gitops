@@ -2,20 +2,23 @@
 
 HOLD. Research proposal in `status: proposed`. Nothing below may start without an
 owner GO bound to a fresh content digest. No DevLoop, deploy, flag, scope or
-content action is authorized by this file.
+content action is authorized by this file. Only #710 work is listed: mock policy
+in the domain and web, and the public availability counts.
 
 ## Gate 0
 
-- [ ] 0.1 Independent review; P1/P2 resolved.
-- [ ] 0.2 Owner records A5-D6 and A7-D2..D8.
-- [ ] 0.3 A5-D6 (b) merged and the A6 web slice done (else A6 as an issue); A4
-  PR1-2 merged, including mock-row refusal and the purge skip.
+- [ ] 0.1 Independent review of the amended proposal; P1/P2 resolved.
+- [ ] 0.2 Owner approval bound to a fresh content digest. (A7-D2..D8 are
+  recorded in `design.md`.)
+- [ ] 0.3 Manifest dependency done: A6 (#709); A4 PR1-2 merged, including
+  mock-row refusal and the purge skip.
 
 ## PR1: policy and domain (flag off)
 
 - [ ] 1. Additive migration with `down`; availability function; selection.
-- [ ] 2. Mock policy: actions, receipts, expiry, finalization, projections,
-  90-day deletion of unfinished mocks, PRIVACY.md.
+- [ ] 2. Mock policy: actions, receipts, expiry, finalization (unanswered per
+  A7-D2), projections including `items[].selectedOptionId` (A8-D3), 90-day
+  deletion of unfinished mocks, PRIVACY.md.
 - Tests (proposed, none run; local PostgreSQL 16 and 17):
   - T1 all seven courses on a fixture shaped like the table: five start with
     exact per-domain quotas and unique ids, two return `mock_unavailable` with
@@ -49,25 +52,21 @@ content action is authorized by this file.
 
 - [ ] 3. Routes, availability endpoint, server-backed mock screens for signed-in
   learners, disclosure copy for bank size and non-proctored use.
-- [ ] 3a. `mockAvailability` on `academy_course` behind
-  `ACADEMY_MCP_MOCK_AVAILABILITY` (A7-D6); no D3 or A4 PR4 dependency. Test:
-  flag off byte-identical; flag on adds counts only.
+- [ ] 4. `mockAvailability` on `academy_course` behind
+  `ACADEMY_MCP_MOCK_AVAILABILITY` (A7-D6); no D3 or #746 dependency. Test: flag
+  off byte-identical; flag on adds counts only and the shipped catalogue view
+  still reads the course.
 - Tests: T12 IDOR, CSRF; T13 progress parity with the old client mock for equal
   answers; T14 no double attempt through `recordAttempt` or backfill; T15 e2e
   reload, second device, expiry with the tab closed; T16 guest unchanged, flag
   off equals base.
 
-## PR3: MCP read shape (needs A4 PR4, D3; flag off)
-
-- [ ] 4. `position` and mock projections.
-- Tests: T4 and IDOR over MCP; MCP read of an expired mock writes nothing and
-  discloses no score; no mutation tool listed; flag off byte-identical.
-
 T4, T6, T8 and T14 are shown to fail with their control reverted.
 
 ## Not authorized
 
-MCP mock mutations (A4 D2), content replenishment, activation.
+The MCP mock read shape (A8, needs #746), MCP mock mutations (A4 D2), content
+replenishment, activation.
 
 ## Rollback
 

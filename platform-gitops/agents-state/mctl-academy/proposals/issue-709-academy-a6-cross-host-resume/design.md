@@ -1,31 +1,24 @@
 # Design: issue-709-academy-a6-cross-host-resume
 
-Pinned: mctl-academy `5e4d7af2024d97c91d97ed1c3d5eb1e60928aa3d`. "A4", "A5" as in
+Pinned: mctl-academy `56bcf97607274d3a1e93f1bd09fcb019afd5c7e8`. "A4", "A5" as in
 `requirements.md`. Nothing here is built or tested.
 
-## What is provable under the open decisions
+## What this issue proves
 
 | Leg | Needs | Status |
 | --- | --- | --- |
-| L1 web to web (two tabs, two devices, reload) | A4 PR1-2, this proposal | buildable |
-| L2a web, synthetic read, web | A4 PR1-2 and a test-only harness serving the A4 read tools over the PR1 service with synthetic questions | local evidence only |
-| L2b web, synthetic client on the real `/mcp/me`, web | A4 PR4, so D3 and D1-D5, D11 | blocked |
-| L3 web, synthetic MCP answer, web | the A5a harness, so every A5a gate (A5 GO/NO-GO) | local evidence only |
-| L4 web, ChatGPT/Claude **read**, web | D1, D3, activation, separate account approval | NO-GO today |
-| L5 web, ChatGPT/Claude **answer**, web | D2 change, A5b | NO-GO |
+| L1 web to web (two tabs, two devices, reload) | A4 PR1-PR2, this proposal | buildable after its gates |
 
-The issue's acceptance is L5. With D2 (c) the most a real host can ever show is
-L4: it reads the same session and version, and the web continues. That is a
-partial proof and must be labelled so; #709 stays open.
+Every leg with an MCP client or a host is under "Tracked by #747".
 
 ## No new server concept
 
 The conflict contract, replay order (replay is checked before version), item
 projections, expiry and erasure are A4's. A6 adds a client reducer and tests.
-Two additive amendments to A4 are asked for below (A6-D3, A6-D4); without them
-the web switch loses behaviour.
+The two additive A4 changes the web switch needs (A6-D3, A6-D4) are decided and
+part of the A4 proposal.
 
-## Client recovery table (web, and the A5 card)
+## Client recovery table (web; reused by the A5 card)
 
 | Server answer | Writes | Client |
 | --- | --- | --- |
@@ -40,17 +33,18 @@ the web switch loses behaviour.
 | 401/403 | none | clear content; sign in or reconnect |
 | `session_busy`, `temporarily_unavailable`, timeout | unknown | keep the screen, manual retry with the same key |
 
-Cases that must hold: two surfaces answer the same item (one attempt, the other
-conflicts); an old card answers after the web advanced (conflict, nothing moved
-to the new question); answer races finish (one wins under the session lock, the
-other gets the terminal snapshot); second finish changes nothing and the stored
-score is identical; delayed retry after clear history creates no attempt;
-read after `expires_at` reports `expired`, never resumes.
+Cases that must hold: two tabs or devices answer the same item (one attempt, the
+other conflicts); a stale screen answers after another advanced (conflict,
+nothing moved to the new question); answer races finish (one wins under the
+session lock, the other gets the terminal snapshot); second finish changes
+nothing and the stored score is identical; delayed retry after clear history
+creates no attempt; read after `expires_at` reports `expired`, never resumes.
 
 "Exact progress" means equal `sessionId`, `sessionVersion`, `counts`, current
-`position`, `questionId`, `questionRevision` and option order, plus equal
-`academy_get_progress` and web progress numbers after the A3 "Parity
-exceptions" are respected (fresh browser profile).
+`position`, `questionId`, `questionRevision` and option order, plus web progress
+numbers equal to the server's on a fresh browser profile after one sync. The
+comparison with `academy_get_progress` follows "Parity with the web" in
+mctl-academy `docs/mcp-personal-dashboard.md`.
 
 ## Web practice switch
 
@@ -91,22 +85,25 @@ Guest practice keeps the current implementation and never merges into sessions;
 guest attempts still backfill through `/api/attempts` after sign-in, and a
 backfill does not alter a session's items.
 
-Behaviour differences to accept explicitly: sessions are bounded (A4: default
-10, max 50) where today the queue is every eligible question; answers need the
-server; A4's daily caps (20 sessions, 200 new items, counted at creation) would
-newly limit web practice, which is unlimited today; and A4's start has no
-domain, while `/practice?domain=` is used by the course page and by A3 links.
-Today each (course, mode, domain) has its own saved queue, so a learner can keep
-"remaining", "all" and several domain queues in parallel
-(`PracticeView.vue:40-42`). With one active practice session per course they
-are lost: switching filter or domain means replacing, which ends the other
-(A6-D8).
+Behaviour differences, accepted by the decisions below: sessions are bounded (A4:
+default 10, maximum 50; the web starts 50 for "remaining" with "start next",
+A6-D2) where today the queue is every eligible question; answers need the
+server, and a failed session API shows an error with retry, never a silent local
+fallback (A6-D5); web practice, unlimited today, gets the ceiling of 40 sessions
+and 1,000 new items a day, counted at creation (A4 D12); `/practice?domain=`,
+used by the course page and the shipped A3 dashboard links, is kept through the
+optional session domain (A4 D13). Today each (course, mode, domain) has its own
+saved queue, so a learner can keep "remaining", "all" and several domain queues
+in parallel (`PracticeView.vue:40-42`). With one active practice session per
+course they are lost: switching filter or domain means replacing, which ends the
+other (A6-D8: accepted for the first version, and the replace notice says so).
 
-## A4 amendments this depends on (now in the A4 proposal)
+## A4 changes this depends on (decided, in the A4 proposal)
 
 - A4 D13: nullable `academy_session.domain_id`, optional `domainId` on start,
   `snapshot.domainId`; still one active session per (user, course, mode).
-- A4 D12: quota counted per channel with a web ceiling; MCP caps stay as D7.
+- A4 D12: quota counted per channel with a web ceiling of 40 sessions and 1,000
+  items a day; MCP caps stay as D7.
 - Feedback and results carry the server `attemptedAt`.
 
 ## Rollout and rollback
@@ -121,38 +118,66 @@ gone. No migration of its own (the A4 columns are in A4 PR1).
 ## Observability and evidence
 
 No new logs (A4: method, path, status, code). Evidence is the test run and a
-manual matrix file in the PR. L4 evidence, if ever approved, records session
-version and counts, never tokens or account data.
+matrix file in the PR recording L1.
 
 ## GO/NO-GO
 
-- GO now: independent review.
-- GO later, web slice (L1, L2a, client reducer, web switch): owner GO on a fresh
-  digest, A4 PR1-2 merged, and A5-D6 (b) merged (else A4 and A5 done as issues).
-- NO-GO until A5-D6 (b) is merged: any implementation while A5 or A4 is not done
-  as a whole issue.
-- L2b: only after A4 PR4, so after D3.
-- L3: only after every A5a gate.
-- NO-GO L4: without D1, D3, activation gates and account approval.
-- NO-GO L5: without a D2 change.
+- GO now: independent review of this amended proposal.
+- GO later (client reducer, web switch, L1): review resolved, owner GO on a fresh
+  digest, and `a4` (#707, PR1-PR2) done.
+- NO-GO any MCP adapter leg or host leg in this issue: #746 and #747.
 - Stop: duplicate attempt, replay onto another item, foreign data, pre-answer
   key in any recovery response.
 
-## Open owner decisions
+## Tracked by #747, not part of this proposal's implementation
 
-1. A6-D1 Folded into A5-D6 (slice-level dependencies); not a separate decision.
-2. A6-D2 Web session size: 10, or 50 with "start next". Recommend 50 for
-   "remaining", so the web feels continuous.
-3. A6-D3 Web quota: same decision as A4 D12. Recommend the separate ceiling of
-   40 sessions and 1,000 items a day.
-4. A6-D4 Domain practice: same decision as A4 D13. Recommend add before PR1.
-5. A6-D5 Session API failure with the flag on: error and retry, or silent local
-   fallback. Recommend error and retry; the flag is the rollback.
-6. A6-D6 Accept L4 as an interim, labelled partial proof while D2 (c) holds.
-   Recommend yes, and keep #709 open.
-7. A6-D7 Real host and account access for L4 (who, which hosts, what is
-   recorded). Recommend the owner's own account, ChatGPT and Claude, separate GO.
-8. A6-D8 Loss of parallel per-filter and per-domain queues: accept (replace to
-   switch), or allow one active session per (course, filter, domain), which
-   changes A4's unique index before PR1. Recommend accept for the first version
-   and say so in the replace notice.
+This section keeps the cross-adapter and cross-host design written before the
+2026-12-05 split. It is input for #747, not A6 work. #747 needs its own proposal
+or amendment, depends on `a6`, `a4-mcp` (#746) and `a5` (#708), and gates D2 and
+D3 apply. Actual host or account access keeps its separate approval.
+
+| Leg | Needs | Status |
+| --- | --- | --- |
+| L2a web, synthetic read, web | #746 read tools, or a test-only harness serving them over the A4 service with synthetic questions | local evidence only, not a host |
+| L2b web, synthetic client on the real `/mcp/me`, web | #746 MCP read (D3) | blocked, not a host |
+| L3 web, synthetic MCP answer, web | the A5a harness | local evidence only, not a host |
+| L4 web, ChatGPT/Claude **read**, web | #746 activation, a permitted question set (D3), separate account approval | NO-GO today |
+| L5 web, ChatGPT/Claude **answer**, web | a D2 change or an accepted web handoff, and A5 external acceptance | NO-GO |
+
+Under D2 the most a real host can show is L4: it reads the same session and
+version, and the web continues. That is a partial proof and must be labelled so
+(A6-D6); #747 stays open.
+
+Proposed work (earlier PR2 of this proposal): L2a harness comparing the
+exact-progress fields, another user gets `not_found`, no OAuth behaviour proven;
+L2b with a synthetic OAuth client on `/mcp/me`, revoke between two reads
+refuses; L3 in the A5a harness; matrix L2a-L5 with PASS, FAIL or NOT_RUN. L4
+evidence, if ever approved, records session version and counts, never tokens or
+account data.
+
+## Owner decisions
+
+Decided 2026-12-05 by the repository owner, recorded on mctl-academy#707
+(https://github.com/mctlhq/mctl-academy/issues/707#issuecomment-7434844193).
+Every row below was accepted as recommended, except D2 and D3 of A4, which Codex
+reviewed at the owner's request (D3 with a change). None of this approves
+implementation.
+
+| Id | Decision (decided) | Applies in |
+| --- | --- | --- |
+| A6-D1 | Folded into A5-D6; not a separate decision | - |
+| A6-D2 | Web session size 50 for "remaining", with "start next" | #709 |
+| A6-D3 | Same as A4 D12: separate web ceiling of 40 sessions and 1,000 items a day | A4 PR1 |
+| A6-D4 | Same as A4 D13: add domain practice in PR1 | A4 PR1 |
+| A6-D5 | Session API failure with the flag on: error and retry, no silent local fallback; the flag is the rollback | #709 |
+| A6-D6 | Accept L4 as an interim, labelled partial proof while D2 holds | #747 (the earlier "keep #709 open" now applies to #747, per mctlhq/.github#459) |
+| A6-D7 | Real host and account access for L4: the owner's own account, ChatGPT and Claude, separate GO | #747 |
+| A6-D8 | Accept the loss of parallel per-filter and per-domain queues in the first version and say so in the replace notice | #709 |
+
+A6-D1, D3 and D4 are covered by the A5 and A4 rows of the same record; the
+comment lists A6-D2 and A6-D5 to D8.
+
+## Still open
+
+1. The actual GO for L4 host access (A6-D7 fixes its shape). Recommend asking
+   only when #746 read is active and a permitted question set exists.

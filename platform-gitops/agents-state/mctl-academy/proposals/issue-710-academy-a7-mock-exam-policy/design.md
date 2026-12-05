@@ -1,13 +1,14 @@
 # Design: issue-710-academy-a7-mock-exam-policy
 
-Pinned: mctl-academy `5e4d7af2024d97c91d97ed1c3d5eb1e60928aa3d`. "A4" means the
+Pinned: mctl-academy `56bcf97607274d3a1e93f1bd09fcb019afd5c7e8`. "A4" means the
 `issue-707` proposal; its module, tables, locks, revisions, projections and
 errors apply unless listed here. Nothing here is built or tested.
 
 ## Availability today
 
-Eligible bank from a local run of `scripts/build-content-bundle.mjs` at the
-pinned SHA (315 questions). Overlap is the expected number of questions two
+Eligible bank from a local run of `scripts/build-content-bundle.mjs` on an export
+of the pinned SHA (315 questions; the figures equal those of the earlier pin
+`5e4d7af`). Overlap is the expected number of questions two
 independent mocks share (sum of quota squared over domain bank).
 
 | Course | Bank / mock | Mock | Expected overlap |
@@ -22,8 +23,8 @@ independent mocks share (sum of quota squared over domain bank).
 
 The two unavailable courses need at least 4 and 8 more questions in those
 domains. These are numbers of one SHA; availability is computed at run time and
-open content PRs (#660) move them. Replenishment follows the existing evidence
-process and is not part of A7.
+open content PRs (#660, open when this was amended) would move them.
+Replenishment follows the existing evidence process and is not part of A7.
 
 ## Policy differences from practice
 
@@ -48,7 +49,7 @@ configuration order (web parity); option order random and stored.
 - `academy_session_action(session_id, action_key, action_hash, position,
   resulting_version)`, cascade. A4 keeps one key per item, which a revision
   would overwrite; receipts keep "same key, same payload, recorded result".
-- A4 requires `selected_option_id` for a linked attempt. If A7-D2 records
+- A4 requires `selected_option_id` for a linked attempt. Where A7-D2 records
   unanswered items, their attempts are inserted unlinked (A4's trigger and
   account cascade still cover them) and the constraint stays.
 
@@ -57,17 +58,19 @@ configuration order (web parity); option order random and stored.
 One function, inside the caller's transaction, after A4's lock order and the
 session `FOR UPDATE`:
 
-For a mock this runs right after the ownership check and session lock and **before** the replay
-check of A4 step 6: otherwise a replayed key on an expired mock would return an active snapshot and
-finalize nothing. A replay then returns its recorded action (no feedback) with the final snapshot.
+For a mock this runs right after the ownership check and session lock and
+**before** the replay check of A4 step 6: otherwise a replayed key on an expired
+mock would return an active snapshot and finalize nothing. A replay then returns
+its recorded action (no feedback) with the final snapshot.
 
 1. If already finished, return the stored result.
 2. `instant = least(clock_timestamp(), expires_at)`; reason `expired` if the
    clock reached `expires_at`, else `ended_by_learner` or `replaced`.
 3. Answered items: one attempt each with the stored correctness and domain,
    `attempted_at = instant`, so a practice answer given later stays latest.
-4. Unanswered items still eligible: per A7-D2. Unanswered and changed or gone:
-   withdrawn, no attempt, out of the denominator. No replacement question.
+4. Unanswered items still eligible: recorded as incorrect if the mock has at
+   least one answer, otherwise not recorded (A7-D2). Unanswered and changed or
+   gone: withdrawn, no attempt, out of the denominator. No replacement question.
 5. Store score, denominator, withdrawn count once; `version+1`; finished.
 
 Changed content (A4 rule kept): an item answered while unchanged counts even if
@@ -80,28 +83,30 @@ This amends one A4 sentence for mock: a late mutation returns
 action**, but does commit the finalization. There is no grace period.
 
 Who finalizes: web get, results, submit, finish, and start for that course. MCP
-reads do not (A7-D3): A4 annotates them read-only under a read scope. They report
-`expired:true, finalizationPending:true` with no score or feedback. Progress
+reads do not (A7-D3; shape under "Delivered in A8"). Progress
 reads never finalize, so an abandoned mock reaches progress only after a session
 access; the web mock and dashboard screens make that read.
 
-Retention: A4's purge skips unfinished mock rows, so a floor pod never discards them. A7 adds:
-a start also deletes (same `SKIP LOCKED` batch) mocks still unfinished 90 days after `expires_at`,
-without finalizing, so their answers are discarded and no attempt is written (A7-D8). PRIVACY.md
-states it, and that there is no guaranteed deadline.
+Retention: A4's purge skips unfinished mock rows, so a floor pod never discards
+them. A7 adds: a start also deletes (same `SKIP LOCKED` batch) mocks still
+unfinished 90 days after `expires_at`, without finalizing, so their answers are
+discarded and no attempt is written (A7-D8). PRIVACY.md states it, and that
+there is no guaranteed deadline.
 
-## Contract extensions (no new tool)
+## Contract extensions (no new operation)
 
-All additive to A4 schemas, before A4's deferred writes exist anywhere:
+All additive to the A4 session operations, in the domain and the web adapter:
 
 - start: `mode:"mock_exam"`; new error `mock_unavailable` with `deficits`.
 - submit: `action` gains `clear`, `flag`, `unflag`; `optionId` only with
   `answer`; `skip` refused for mock.
 - get: optional `position` (mock only) selects the returned item; without it the
-  first unanswered, else the first. No server cursor.
-- snapshot: adds `serverNow`; `items:[{position, answered, flagged,
-  withdrawn}]`; `currentItem.selectedOptionId`. For an active mock `counts` has
-  no `correct` or `skipped`: with free revision a correct count is a key oracle.
+  first unanswered, else the first. No server cursor (A7-D5).
+- snapshot: adds `serverNow`; `items:[{position, answered, flagged, withdrawn,
+  selectedOptionId}]` (`selectedOptionId` per A8-D3: the learner's own choice,
+  not a function of the key); `currentItem.selectedOptionId`. For an active mock
+  `counts` has no `correct` or `skipped`: with free revision a correct count is
+  a key oracle.
 - results: active mock returns no outcome and no summary score; finished adds
   `summary.domains:[{domainId, title, correct, incorrect, unanswered, total,
   withdrawn}]`. `total = correct + incorrect + unanswered` is the scored
@@ -109,21 +114,26 @@ All additive to A4 schemas, before A4's deferred writes exist anywhere:
   recorded an attempt for them, and excludes withdrawn ones, counted apart. The
   summary totals are the sums.
 - availability: one pure function; web
-  `GET /api/practice-sessions/mock-availability`; for MCP an additive
-  `mockAvailability` on `academy_course` behind its own flag
-  `ACADEMY_MCP_MOCK_AVAILABILITY` (exactly `on`, requires `ACADEMY_MCP`; A7-D6).
-  It is domain counts only, no question text or id, so it does not depend on D3,
-  a practice scope or A4 PR4.
+  `GET /api/practice-sessions/mock-availability`; and an additive
+  `mockAvailability` on the existing public `academy_course` tool behind its own
+  flag `ACADEMY_MCP_MOCK_AVAILABILITY` (exactly `on`, requires `ACADEMY_MCP`;
+  A7-D6). It is domain counts only, no question text or id, so it is not a D3
+  payload and needs no practice scope or #746. It is not the mock read shape.
+  `catalog.mjs` assembles an allowlist, so the field is added there; by reading,
+  the shipped catalogue view validates required fields only
+  (`server/academy/catalog-widget.html:149-181`) and tolerates it, which a test
+  must confirm.
 
-Annotations and scopes stay A4's. Finish stays destructive and idempotent in
-effect: a second finish writes nothing.
+Finish stays destructive and idempotent in effect: a second finish writes
+nothing.
 
 ## Cross-mode and abuse limits
 
 A mock and a practice session of one course may be active together; practice or
 the public bundle can reveal a key used in the mock. That is accepted: a mock is
-self-study, not proctored. A4 daily caps count 30 items per mock (6 a day under
-200 items; see A6-D3). Latency target and fixture are A4's; additionally measure
+self-study, not proctored. A4 daily caps count 30 items per mock: on the web,
+under the ceiling of 40 sessions and 1,000 items (D12), 33 such mocks a day.
+Latency target and fixture are A4's; additionally measure
 finalizing 30 items under the 2 s statement timeout.
 
 ## Web switch, rollout, rollback
@@ -142,33 +152,56 @@ pauses on a pod without A7.
 
 ## GO/NO-GO
 
-- GO now: independent review.
-- GO later, domain and web: owner GO on a fresh digest, A4 PR1-2 merged with the
-  refusal and purge tests, and A6 done as an issue or A5-D6 (b) merged with the
-  A6 web slice done.
+- GO now: independent review of this amended proposal.
+- GO later, domain and web: review resolved, owner GO on a fresh digest, A4 PR1-2
+  merged with the refusal and purge tests, and `a6` (#709) done.
 - NO-GO MCP mock start, answer, finish: A4 D2.
-- NO-GO MCP mock read: A4 D1 and D3.
+- NO-GO MCP mock read in this proposal: delivered in A8, needs #746.
 - Content deficits block only the mock of those two courses.
 - Stop: any pre-finalization correctness signal, a late answer applied, double
   attempts.
 
-## Open owner decisions
+## Delivered in A8, not part of this proposal's implementation
 
-1. A7-D1 Folded into A5-D6 (slice-level dependencies); not a separate decision.
-2. A7-D2 Unanswered items: record as incorrect (web parity), or leave
-   unrecorded. Recommend record them whenever the mock has at least one answer,
-   record nothing for a mock abandoned with none.
-3. A7-D3 May an MCP read finalize an expired mock? Recommend no.
-4. A7-D4 Answered items whose question is quarantined before finalization:
-   count (A4 rule) or void. Recommend count and mark `contentChanged`.
-5. A7-D5 Persist the cursor server side. Recommend no: navigation would bump the
-   version and create false conflicts.
-6. A7-D6 `mockAvailability` on public `academy_course`. Recommend yes; counts
-   only.
-7. A7-D7 Repeat variability: allow mocks with high overlap, with the bank size
-   and "most questions repeat" disclosed, or require a ratio. Recommend allow
-   and disclose; no new eligibility threshold.
-8. A7-D8 Retention of unfinished mocks: delete 90 days after `expires_at`
-   without finalizing; finalize them (writes attempts for an absent learner); or
-   keep until account deletion or clear history. Recommend delete, disclosed in
-   PRIVACY.md.
+The MCP mock read shape designed here (the earlier PR3 of this proposal) needs
+#746 (`a4-mcp`) and is delivered for the card in A8 (#711):
+
+- the additive `position` argument and the mock snapshot and results projections
+  on `academy_get_session` and `academy_session_results`; the additions to the
+  deferred MCP write schemas (`mode:"mock_exam"`, `clear`, `flag`, `unflag`)
+  are kept as design input only while D2 holds;
+- MCP reads never finalize (A7-D3): A4 designs them read-only under a read
+  scope. They report `expired:true, finalizationPending:true` with no score or
+  feedback;
+- annotations and scopes stay those of the #746 design;
+- gates: #746, D1 (read scope) and D3 (no bank payload without written
+  permission or a separately approved licensed pilot set);
+- tests: T4 key recovery and IDOR over MCP; an MCP read of an expired mock
+  writes nothing and discloses no score; no mutation tool listed; flag off byte
+  for byte identical.
+
+## Owner decisions
+
+Decided 2026-12-05 by the repository owner, recorded on mctl-academy#707
+(https://github.com/mctlhq/mctl-academy/issues/707#issuecomment-7434844193).
+Every row below was accepted as recommended, except D2 and D3 of A4, which Codex
+reviewed at the owner's request (D3 with a change). None of this approves
+implementation.
+
+| Id | Decision (decided) | Applies in |
+| --- | --- | --- |
+| A7-D1 | Folded into A5-D6; not a separate decision | - |
+| A7-D2 | Record unanswered items as incorrect whenever the mock has at least one answer; record nothing for a mock abandoned with none | #710 |
+| A7-D3 | An MCP read does not finalize an expired mock | A8 |
+| A7-D4 | Answered items whose question is quarantined before finalization count (A4 rule) and are marked `contentChanged` | #710 |
+| A7-D5 | No server-side cursor | #710 |
+| A7-D6 | `mockAvailability` on public `academy_course`, counts only | #710 |
+| A7-D7 | Allow mocks with high overlap and disclose the bank size and that most questions repeat; no new eligibility threshold | #710 |
+| A7-D8 | Delete unfinished mocks 90 days after `expires_at` without finalizing, disclosed in PRIVACY.md | #710 |
+
+## Still open
+
+1. No owner decision of A7 is open. One reading to confirm in review: A7-D6
+   (counts on the anonymous catalogue tool) is treated as part of #710 and
+   independent of `a4-mcp`, because the manifest moves only the MCP mock read
+   shape. Recommend keeping it here.
