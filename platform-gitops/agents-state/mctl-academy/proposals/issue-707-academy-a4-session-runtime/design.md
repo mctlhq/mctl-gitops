@@ -1,6 +1,7 @@
 # Design: issue-707-academy-a4-session-runtime
 
-Pinned: mctl-academy `5dc6c7807bdae8be9054507ffdf09810a4816e06`. Evidence rows are in
+Pinned: mctl-academy `5e4d7af2024d97c91d97ed1c3d5eb1e60928aa3d` (cited lines unchanged since
+`5dc6c78`). Evidence rows are in
 `requirements.md`. Provider lines are from the installed `@better-auth/oauth-provider` and
 `@better-auth/cimd` 1.7.29 dist files (`A` = `authorize-BNRNu0Vn.mjs`). Nothing here is
 implemented or tested.
@@ -57,6 +58,7 @@ CREATE TABLE academy_session (
   user_id text NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
   mode text NOT NULL CHECK (mode IN ('practice','mock_exam')),
   course_id varchar(64) NOT NULL,
+  domain_id varchar(32),                    -- optional practice domain (D13)
   filter text NOT NULL CHECK (filter IN ('remaining','mistakes','all')),
   status text NOT NULL CHECK (status IN ('active','finished')),
   finished_reason text CHECK (finished_reason IN
@@ -95,8 +97,9 @@ CREATE TABLE academy_session_start (        -- one row per accepted start, resum
   resumed boolean NOT NULL, PRIMARY KEY (user_id, start_key));
 CREATE TABLE academy_session_quota (
   user_id text NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
-  day date NOT NULL, sessions integer NOT NULL, items integer NOT NULL,
-  PRIMARY KEY (user_id, day));
+  day date NOT NULL, channel text NOT NULL CHECK (channel IN ('web','mcp')),
+  sessions integer NOT NULL, items integer NOT NULL,
+  PRIMARY KEY (user_id, day, channel));
 ```
 
 Plus a statement-level `AFTER DELETE ON attempts ... REFERENCING OLD TABLE` trigger deleting
@@ -132,28 +135,41 @@ asking for another.
 Start runs steps 2-4 (waiting, not trying, is acceptable for clear history only). A repeated
 `start_key` with equal hash returns its recorded session (current snapshot, same `resumed`);
 unequal hash is `idempotency_conflict`; this holds for resumed starts too (`start_hash` = SHA-256 of
-canonical `{courseId, mode, filter, size, replace|null}`, defaults filled in). If the session was
+canonical `{courseId, mode, filter, size, domainId|null, replace|null}`, defaults filled in). If the session was
 erased or purged the receipt is gone and the start is new. Otherwise: return the active session,
 or check quota, read latest attempts on the same client (`db.mjs:322-330`), order unseen first,
 shuffled. Replace is web only and requires `replace:{sessionId, expectedSessionVersion}`.
 
-Caps per learner per UTC day: 20 new sessions, 200 new items; beyond them `daily_limit_reached`.
+Caps per learner per UTC day, per channel: MCP 20 new sessions and 200 new items (D7), web per
+D12; beyond them `daily_limit_reached`.
 Clearing history does not reset them. They slow extraction and do not prevent it: over days an
 account can be shown the whole bank, which is already public in the web bundle.
 
+Resumed starts keep at most 20 receipts per session: recording another deletes the oldest resumed
+one, so an older resumed key is treated as new. The creating receipt is never dropped.
+
 Each start also purges, with `FOR UPDATE SKIP LOCKED`, up to 20 sessions of **any** learner that
-finished or expired more than 90 days ago, and quota rows older than 2 days. No cron; so there is
+finished or expired more than 90 days ago, except unfinished `mock_exam` rows (their retention is
+A7's), and quota rows older than 2 days. No cron; so there is
 no guaranteed deletion deadline when nobody starts sessions, and PRIVACY.md must say so.
 
 Latency and capacity are **unmeasured**: roughly ten statements per submit on one app
 connection (pool 6; bearer check on the auth pool 4; role limit 30 unchanged). T17 measures.
 For A5: the 600/min `/mcp/me` limit is shared by all users behind one vendor egress address.
 
+## Required before PR1 merges (for A7 rollback)
+
+No A4 release creates a mock row, but a rollback from A7 can meet one. `service.mjs` checks the
+stored mode after the ownership check: get (by id or course), submit, finish and results answer
+`mode_not_available` with no snapshot, no item and no write, and never apply practice projections.
+The purge skips unfinished `mock_exam` rows. Clear history and account deletion still delete them.
+Both are tested (T1) and the PR1 release is the floor for any later mock rows.
+
 ## Content change: what replay and results may show
 
 | Item state | Unchanged | Changed or gone |
 | --- | --- | --- |
-| answered | stem, options, selection, outcome, key, explanations, sources | `{position, questionId, selectedOptionId, correct, contentChanged:true}` |
+| answered | stem, options, selection, outcome, key, explanations, sources, `attemptedAt` | `{position, questionId, selectedOptionId, correct, attemptedAt, contentChanged:true}` |
 | skipped | `{position, questionId, status:"skipped"}` | same plus `contentChanged:true` |
 | pending, any session state | `{position, questionId, status:"unanswered"}` | `{position, questionId, status:"withdrawn", contentChanged:true}` |
 
@@ -175,6 +191,7 @@ are checked by the server and answer `invalid_input`.
    "cursor":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":10}}},
  "DEFERRED academy_start_session": {"required":["courseId","idempotencyKey"], "properties":{
    "courseId":{"type":"string"},"mode":{"enum":["practice","mock_exam"]},
+   "domainId":{"type":"string","pattern":"^domain-[1-9][0-9]*$"},
    "filter":{"enum":["remaining","mistakes","all"]},
    "size":{"type":"integer","minimum":1,"maximum":50},"idempotencyKey":{"format":"uuid"}}},
  "DEFERRED academy_submit_answer": {"required":["sessionId","expectedSessionVersion",
@@ -190,10 +207,11 @@ are checked by the server and answer `invalid_input`.
 ```
 
 `get` takes exactly one of `sessionId` or `courseId`. `snapshot` = `{sessionId, mode,
-courseId, filter, status, finishedReason?, blocked?, sessionVersion, expiresAt,
+courseId, domainId, filter, status, finishedReason?, blocked?, sessionVersion, expiresAt,
 counts:{total,answered,correct,skipped,withdrawn,remaining}, currentItem: null | {position,
 questionId, questionRevision, domainTitle, stem, options:[{id,text}]}}`. Submit returns
-`{feedback, snapshot, replayed}` (feedback per the table; null for a skip). Results returns
+`{feedback, snapshot, replayed}` (feedback per the table, with the server `attemptedAt` serialized
+as `server/routes/attempts.mjs` serializes it; null for a skip). Results returns
 `{summary, items[], nextCursor}`. No resume tool: start returns the active session, get finds it
 by course.
 
@@ -253,8 +271,10 @@ Configuration, behind its own latch `ACADEMY_PRACTICE_SCOPES=on`: provider `scop
 plus practice; `advertisedMetadata.scopes_supported` = baseline;
 `clientRegistrationDefaultScopes` = baseline; `clientRegistrationAllowedScopes` = practice (so
 **every** CIMD row, both trusted origins, may request it; consent is still required); an
-authorize before-hook fills a missing `scope` with the baseline and refuses practice scopes
-while the MCP tools flag is off. PRM and the 401 challenge keep the invariants. Operator rows
+authorize before-hook fills a missing `scope` with the baseline and, while the MCP tools flag is
+off, refuses only widening: a practice scope not already in the signed-in learner's consent for
+this client is refused, one already consented stays allowed. Without a signed-in session the
+request goes on to login and is checked on return. PRM and the 401 challenge keep the invariants. Operator rows
 are frozen and a changed spec is `conflict` (`oauth-client-store.mjs:126-133`), so they need a
 new reviewed operation updating `scopes` and `specDigest` together (D5).
 
@@ -319,7 +339,8 @@ latch; then MCP read. Tables stay on rollback; `down` only by owner decision. Pr
 boots with the newer migration recorded.
 
 - GO now: independent re-review of this proposal.
-- NO-GO implementation: until D1-D5 and D11 are decided, a fresh digest approved and A2 done.
+- NO-GO implementation. PR1-2: until A2 is done, D6-D10, D12 and D13 are decided and a fresh
+  digest is approved. PR3-4: additionally until D1-D5 and D11 are decided.
 - NO-GO MCP read activation: without D3 written permission, consent copy and PRIVACY.md, the
   step-up and CIMD/rollback tests, floor on all pods, #672 observability.
 - NO-GO MCP write: not in A4.
@@ -345,3 +366,10 @@ boots with the newer migration recorded.
    start, disclosed as having no guaranteed deadline. Recommend yes.
 10. D10 Disconnect keeps sessions. Recommend yes.
 11. D11 Rollback floor and revoke-before-downgrade procedure. Recommend adopting it.
+12. D12 Web quota (asked by A6 as A6-D3): the public web bundle already holds every question and
+    key, so the extraction caps buy nothing against a cookie session, and web practice is unlimited
+    today. Shared D7 caps, a separate web ceiling, or none. Recommend a separate ceiling of 40
+    sessions and 1,000 items a day, counted in `academy_session_quota.channel`.
+13. D13 Optional practice domain (A6-D4): `domain_id` and `domainId` on start and snapshot, one
+    active session per (user, course, mode) unchanged. Recommend add in PR1. If A6-D8 chooses
+    parallel queues instead, the unique index changes before PR1 too.

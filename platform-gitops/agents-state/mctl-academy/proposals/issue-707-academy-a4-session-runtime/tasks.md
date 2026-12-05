@@ -1,22 +1,25 @@
 # Tasks: issue-707-academy-a4-session-runtime
 
 HOLD. This is a research proposal in `status: proposed`. No task below may start
-without an owner GO bound to a fresh content digest, A2 (#705) done, and the
-decisions `design.md` marks as blocking. No DevLoop, deploy, flag, scope, client
+without an owner GO bound to a fresh content digest and A2 (#705) done. PR1 and
+PR2 also need D6-D10, D12 and D13; PR3 and PR4 also need D1-D5 and D11. No
+DevLoop, deploy, flag, scope, client
 or account action is authorized by this file. Each PR is separate, default off,
 in mctlhq/mctl-academy, against main at or after
-`5dc6c7807bdae8be9054507ffdf09810a4816e06`. Each PR merges only with the tests
+`5e4d7af2024d97c91d97ed1c3d5eb1e60928aa3d`. Each PR merges only with the tests
 listed under it. All tests are proposed, none run; synthetic users and local
 PostgreSQL 16 and 17.
 
 ## Gate 0
 
 - [ ] 0.1 Independent re-review; P1/P2 resolved.
-- [ ] 0.2 Owner records D1-D11; amend the proposal by PR.
-- [ ] 0.3 Local spike on provider and cimd 1.7.29: consent replace and narrowing;
-  authorize before-hook filling and refusing scopes; CIMD row contents before and
-  after refetch; old image on CIMD rows and refresh; old image booting with a
-  newer migration. A failed item returns the design to review.
+- [ ] 0.2 Owner records D6-D10, D12, D13 (before PR1) and D1-D5, D11 (before
+  PR3); amend the proposal by PR.
+- [ ] 0.3 Local spikes; a failed item returns the design to review. Before PR1:
+  old image booting with a newer migration. Before PR3, on provider and cimd
+  1.7.29: consent replace and narrowing; authorize before-hook reading the
+  session and consent, filling and refusing scopes; CIMD row contents before and
+  after refetch; old image on CIMD rows and refresh.
 
 ## PR1: schema, domain, erasure (release R1, all off)
 
@@ -29,10 +32,14 @@ PostgreSQL 16 and 17.
 - Tests (service level):
   - T1 state machine: transitions, terminal finished, `mock_exam` refused,
     expiry derived then persisted, blocked all-withdrawn state and both exits,
-    replace needs id and version.
+    replace needs id and version. With a seeded mock row: get by id and course,
+    submit, finish and results answer `mode_not_available` with no content and
+    no write, and the purge keeps it while unfinished.
   - T2 first answer writes one attempt; skip none; no UPDATE of attempts.
   - T3 replay: submit and start (new and resumed) return the recorded result
     with zero writes, also after advance or finish; changed payload conflicts.
+    Resumed receipts never exceed 20 per session; the creating one survives.
+    Feedback `attemptedAt` equals the string `GET /api/attempts` returns.
   - T4 stale version or card: conflict with snapshot, no write.
   - T5 held locks: two answers, double start, finish against submit, 50 parallel
     calls with pools 6+4; `55P03`, `57014` give `temporarily_unavailable`.
@@ -40,8 +47,8 @@ PostgreSQL 16 and 17.
   - T7 content change: answered, pending and skipped items, revised, key-only
     changed and removed, in active, finished and expired sessions; stored score
     unchanged; two bundles alternating; content restored.
-  - T8 eligibility: no non-published question selected; caps and purge,
-    including another learner's expired session.
+  - T8 eligibility: no non-published question selected, domain filter honoured;
+    caps per channel and purge, including another learner's expired session.
   - T9 erasure: clear removes sessions and receipts, delayed retry creates no
     attempt, account deletion cascades against a concurrent submit.
   - T10 migration up, down, up; attempts unchanged; bounded lock wait; old image
@@ -77,8 +84,10 @@ PostgreSQL 16 and 17.
     `prompt=consent` keeps practice consent; with `prompt=consent` or unticked
     scope the pair is revoked (asserted, documented); union challenge then
     widens without revoking.
-  - T17 CIMD: row scopes after register and refetch; practice refused while the
-    tools flag is off; simulated downgrade without revoke fails refresh, with the
+  - T17 CIMD: row scopes after register and refetch; with the tools flag off a
+    new practice scope is refused, an authorize covered by an existing practice
+    consent still succeeds without narrowing, and the signed-out path is checked
+    after login; simulated downgrade without revoke fails refresh, with the
     revoke step the learner can reconnect for progress; operator row update, and
     a stale create reports `conflict`.
 

@@ -16,7 +16,10 @@ MCP start, submit and finish are specified but not built in A4, because the
 learner-confirmation gate carried from #634 is not met (`design.md`).
 
 Evidence is pinned to mctl-academy main
-`5dc6c7807bdae8be9054507ffdf09810a4816e06` (includes #731) and mctl-gitops main
+`5e4d7af2024d97c91d97ed1c3d5eb1e60928aa3d` (release 0.1.125; since
+`5dc6c78`, which included #731, only a `PUBLIC_BASE_URL` message in
+`mcp-auth.mjs` after line 170, auth fingerprint tests and docs changed, so the
+cited lines are the same) and mctl-gitops main
 `ff89911ad`, where labs runs `ACADEMY_MCP`, `ACADEMY_MCP_AUTH` and
 `ACADEMY_MCP_CIMD` all `on`
 (`platform-gitops/services/labs/mctl-academy/values.yaml`).
@@ -69,16 +72,21 @@ Runtime
 - IF no pending item is available THEN THE SYSTEM SHALL report the session
   active and blocked, and SHALL end it only on an explicit finish or replace.
 - THE SYSTEM SHALL limit each learner to 20 new sessions and 200 new items per
-  UTC day (subject to D7).
+  UTC day for MCP (D7) and count web starts separately (D12).
+- IF a stored session has a mode this release does not implement THEN get,
+  submit, finish and results SHALL answer `mode_not_available`, disclose nothing
+  of it and write nothing; the purge SHALL skip unfinished `mock_exam` rows.
 
 Answers
 - WHEN the first answer to an item is accepted THE SYSTEM SHALL insert exactly
   one `attempts` row, update the item and increment `sessionVersion` atomically;
   no existing `attempts` row SHALL be updated. A skip writes no attempt.
-- IF the same idempotency key arrives with the same canonical payload, for start
-  (including a resumed start) or submit, THEN THE SYSTEM SHALL return the
-  recorded result without a write; with a different payload,
-  `idempotency_conflict`.
+- IF the same idempotency key arrives with the same canonical payload, for
+  submit, for a creating start or for one of the 20 most recent resumed starts
+  of a session, THEN THE SYSTEM SHALL return the recorded result without a
+  write; with a different payload, `idempotency_conflict`.
+- WHEN an answer is recorded THE feedback SHALL carry the server `attemptedAt`
+  of its attempt, serialized as `GET /api/attempts` serializes it.
 - IF `expectedSessionVersion` is stale THEN THE SYSTEM SHALL return
   `version_conflict` with the caller's snapshot and write nothing; no layer SHALL
   replay the answer onto another question.
@@ -134,5 +142,6 @@ offline queueing; any production, account, client-registration or scope action.
 
 ## Open decisions
 
-Owner decisions D1-D11, with recommendations, are in `design.md`. D1-D5 and D11
-block implementation of any MCP-facing part; D3 also blocks activation.
+Owner decisions D1-D13, with recommendations, are in `design.md`. One rule per
+PR: PR1 and PR2 need A2 done and D6-D10, D12 and D13; PR3 and PR4 need in
+addition D1-D5 and D11. D3 also blocks activation of MCP read.
