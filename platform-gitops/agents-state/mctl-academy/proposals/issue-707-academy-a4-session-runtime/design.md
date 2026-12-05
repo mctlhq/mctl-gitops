@@ -430,6 +430,10 @@ independent proposal review nor the fresh digest-bound owner approval.
     none. The public web bundle already holds every question and key, so the extraction caps buy
     nothing against a cookie session.
 13. D13 Optional practice domain (A6-D4), **decided**: `domain_id` and `domainId` on start and
-    snapshot are added in PR1, one active session per (user, course, mode) unchanged. A6-D8 is
-    not decided by this record; if it chooses parallel queues instead, this needs an amendment
-    and the unique index changes before PR1 too.
+    snapshot are added in PR1, one active session per (user, course, mode) unchanged.
+    Separately from the A4 decisions, the same owner comment records "A6: D2, D5-D8 as
+    recommended." The A6 design (`issue-709-academy-a6-cross-host-resume/design.md`) recommends
+    for A6-D8: accept the loss of parallel per-filter and per-domain queues for the first
+    version (replace to switch) and say so in the replace notice. So one active session per
+    (user, course, mode) is retained. Any later choice of parallel queues needs a separate
+    amendment before the unique index changes.
