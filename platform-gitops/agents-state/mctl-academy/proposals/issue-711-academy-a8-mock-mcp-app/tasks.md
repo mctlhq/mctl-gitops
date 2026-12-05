@@ -16,25 +16,32 @@ account action is authorized by this file.
 
 ## PR1: MCP mock read shape (moved from A7; needs #746; flag off)
 
-- [ ] 1. Optional `position` and the mock projections on the #746 read tools;
-  no finalization on read; no mutation tool.
+- [ ] 1. Optional `position` and the mock projections on the #746 read tools,
+  behind `ACADEMY_MCP_MOCK_READ`; no finalization on read; no mutation tool;
+  the D3 allowlist filter of exact pilot question ids, fail closed.
 - Tests (proposed, none run):
   - R1 key recovery and IDOR over MCP, text, `structuredContent`, `_meta`.
   - R2 an MCP read of an expired mock writes nothing and discloses no score.
   - R3 flag off byte-identical; no mutation tool listed.
+  - R4 D3 filter: an unlisted item, a mock holding one unlisted item, a listed
+    item no longer eligible, and an absent, empty or unreadable allowlist return
+    no stem, option, explanation or excerpt; a fully listed eligible fixture is
+    served. Must go red with the filter removed.
 
-R1 and R2 are shown to fail with their control reverted.
+R1, R2 and R4 are shown to fail with their control reverted.
 
-## PR2: A8a mock screens and local harness (flag off)
+## PR2: A8a mock screens and local harness (test-only)
 
-- [ ] 2. `ui://academy/session/2.0.0`, pinned digest, budget; 1.0.0 unchanged;
-  flag `ACADEMY_MCP_MOCK_APP`; server registration only on the #746 read mount
-  with PR1.
+- [ ] 2. `ui://academy/session/2.0.0` view under `tests/`, pinned digest,
+  budget; 1.0.0 unchanged.
 - [ ] 3. Shared weakest-domain function used by web and view tests.
-- [ ] 4. Harness: A7 domain with synthetic fixtures, test-only write tools, a
-  controllable clock.
+- [ ] 4. Harness: A7 domain with synthetic fixtures, test-only write tools
+  including the mock additions to the deferred MCP write schemas
+  (`mode:"mock_exam"`, `clear`, `flag`, `unflag`; design input under D2, see
+  `design.md`), a controllable clock.
 - Tests (proposed, none run):
-  - T1 flag off byte-identical to the A5 state; no write tool in production.
+  - T1 production endpoints byte-identical to the base; no view registered and
+    no write tool in production.
   - T2 key recovery over card DOM and every message before finalization.
   - T3 timer: skewed device clock, throttled timers, zero while a save is in
     flight, late answer returns terminal state; no automatic call.
@@ -51,11 +58,15 @@ R1 and R2 are shown to fail with their control reverted.
 
 T2, T3, T5 and T7 are shown to fail with their control reverted.
 
-## Not authorized
+## Later and not authorized
 
-A8b: deployed card, MCP mock writes, activation of the mock read shape, scopes,
-host pilot (A8-D6).
+- Server registration of view 2.0.0 behind `ACADEMY_MCP_MOCK_APP`: only after
+  the A5 view 1.0.0 is itself registered on the #746 read mount (A5's later,
+  gated step) and PR1 is merged, with a new task list and approval.
+- A8b: deployed card, MCP mock writes, activation of the mock read shape,
+  scopes, host pilot (A8-D6).
 
 ## Rollback
 
-Turn `ACADEMY_MCP_MOCK_APP` and the mock read shape flag off. No data change.
+Turn `ACADEMY_MCP_MOCK_READ` off; PR2 ships nothing to production. No data
+change.

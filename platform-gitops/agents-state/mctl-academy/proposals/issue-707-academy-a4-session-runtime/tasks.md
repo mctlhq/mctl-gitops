@@ -58,6 +58,10 @@ PostgreSQL 16 and 17.
 
 - [ ] 5. `/api/practice-sessions`: start (with replace), get, submit, finish,
   results; same-origin writes; rate limit; 409 conflict body.
+- [ ] 6. PRIVACY.md (D9): practice sessions stored on the server, expiry after
+  30 idle days, purge 90 days after finish or expiry, opportunistically at a
+  start, with no guaranteed deletion deadline. Verify the published text before
+  `ACADEMY_SESSIONS` is enabled anywhere; no enablement without it.
 - Tests:
   - T11 IDOR: byte-identical `not_found`; no input names a user; CSRF.
   - T12 key recovery: build two bundles differing only in which option is

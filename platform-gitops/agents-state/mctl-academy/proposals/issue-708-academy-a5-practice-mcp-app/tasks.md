@@ -52,8 +52,8 @@ T0, T2, T3, T4 and T6 are shown to fail with their control reverted.
   #746 delivers an MCP read mount, with a new task list and approval.
 - External single-card acceptance (A5b): needs a permitted question set (D3) and
   trusted learner confirmation (D2), or an explicit owner decision accepting web
-  handoff; consent copy and PRIVACY.md follow the #746 scope work. The host
-  pilot is a further approval (A5-D5).
+  handoff, which replaces neither D3 nor D2; consent copy and PRIVACY.md follow
+  the #746 scope work. The host pilot is a further approval (A5-D5).
 
 ## Rollback
 

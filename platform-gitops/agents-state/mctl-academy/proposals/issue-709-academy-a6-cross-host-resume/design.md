@@ -142,7 +142,7 @@ D3 apply. Actual host or account access keeps its separate approval.
 | L2b web, synthetic client on the real `/mcp/me`, web | #746 MCP read (D3) | blocked, not a host |
 | L3 web, synthetic MCP answer, web | the A5a harness | local evidence only, not a host |
 | L4 web, ChatGPT/Claude **read**, web | #746 activation, a permitted question set (D3), separate account approval | NO-GO today |
-| L5 web, ChatGPT/Claude **answer**, web | a D2 change or an accepted web handoff, and A5 external acceptance | NO-GO |
+| L5 web, ChatGPT/Claude **answer**, web | the owner changing D2, and A5 external acceptance; an accepted web handoff does not open this leg | NO-GO until D2 changes |
 
 Under D2 the most a real host can show is L4: it reads the same session and
 version, and the web continues. That is a partial proof and must be labelled so

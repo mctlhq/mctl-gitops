@@ -10,10 +10,10 @@ inference and parity with the web, with no second engine or tool family.
 
 The epic manifest as changed by mctlhq/.github#459 (owner approved 2026-12-05)
 makes `a8` depend on `a7` (#710), `a5` (#708) and `a4-mcp` (#746, binding:
-mctlhq/.github#460, open when this was amended). `a5` stays open until its
+mctlhq/.github#460, merged 2026-12-05T17:02Z). `a5` stays open until its
 external single-card acceptance, and #746 cannot be completed in full under the
-D2 and D3 gates, so `a8` is not ready in the dependency graph today. The MCP mock
-read shape, designed in the A7 proposal, is delivered here and needs #746.
+D2 and D3 gates, so `a8` is not ready in the dependency graph today. The MCP
+mock read shape, designed in the A7 proposal, is delivered here and needs #746.
 
 It builds on the `issue-707` ("A4"), `issue-708` ("A5") and `issue-710` ("A7")
 proposals. A deployed mock card that starts, answers or finishes is **blocked**
@@ -47,11 +47,20 @@ Engine
 
 MCP mock read shape (delivered here, needs #746)
 - THE SYSTEM SHALL add to the #746 read tools only the optional `position`
-  argument and the A7 mock projections, behind a default-off flag.
+  argument and the A7 mock projections, behind the default-off flag
+  `ACADEMY_MCP_MOCK_READ` (exactly `on`, requires `ACADEMY_MCP_SESSION_READ`).
 - AN MCP read SHALL NOT finalize an expired mock; it SHALL report it expired and
   pending with no score or feedback (A7-D3).
 - WHILE D3 holds THE SYSTEM SHALL send no Academy question-bank payload over
-  this shape without written permission or the approved licensed pilot set.
+  this shape without written permission. The only exception is a separately
+  approved pilot on a small, explicitly licensed set whose questions pass the
+  same eligibility and evidence checks, with fresh consent for any further
+  learner data.
+- THE SYSTEM SHALL enforce that exception server side with an allowlist of the
+  exact pilot question ids, and SHALL fail closed: IF the allowlist is absent,
+  empty or unreadable, an item is not on it, an item fails the eligibility or
+  evidence checks, or a mock session holds any item outside it, THEN the
+  response SHALL carry no bank payload for that item or session.
 
 Timer and recovery
 - THE CARD SHALL derive remaining time from `expiresAt` minus `serverNow` of the

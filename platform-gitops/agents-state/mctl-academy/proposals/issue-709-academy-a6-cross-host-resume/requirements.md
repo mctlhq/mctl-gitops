@@ -8,11 +8,11 @@ resume and stale UI recovery. The epic manifest as changed by mctlhq/.github#459
 proposal, cover web resume and stale-state recovery, synthetic and local** -
 stale `sessionVersion` snapshot without mutation or answer leak, resync notice,
 no replay onto another question, idempotent concurrent answer and finish,
-retries, remount, expiry, revoke and delete, retired questions. The
-Web -> ChatGPT or Claude -> Web proof is work item `a6-hosts`, issue
-mctlhq/mctl-academy#747 (binding: mctlhq/.github#460, open when this was
-amended), and closing #709 does not satisfy it. That design is kept, labelled,
-in `design.md`, "Tracked by #747".
+retries, remount, expiry, revoke and delete, retired questions. The Web ->
+ChatGPT or Claude -> Web proof is work item `a6-hosts`, issue
+mctlhq/mctl-academy#747 (binding: mctlhq/.github#460, merged 2026-12-05T17:02Z),
+and closing #709 does not satisfy it. That design is kept, labelled, in
+`design.md`, "Tracked by #747".
 
 The manifest makes `a6` depend on `a4` (#707) only; it no longer waits for A5.
 `a6-hosts` depends on `a6`, `a4-mcp` (#746) and `a5` (#708).

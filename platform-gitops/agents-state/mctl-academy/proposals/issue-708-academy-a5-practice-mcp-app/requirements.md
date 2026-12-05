@@ -11,8 +11,10 @@ defines `a5` as the practice card with **external single-card acceptance**,
 depending on `a3` (#706, closed 2026-12-05) and `a4` (#707, now the shared
 session domain and web adapter). That acceptance is unchanged and stays open
 until a permitted question set (D3) and trusted learner confirmation (D2) exist,
-or the owner explicitly accepts web handoff as the product flow. **A synthetic,
-local prototype is evidence under #708 only and does not close it.**
+or the owner explicitly accepts web handoff as the product flow. Accepting web
+handoff replaces neither D3 nor D2: showing bank questions still needs D3, and
+no scored write over MCP follows from it. **A synthetic, local prototype is
+evidence under #708 only and does not close it.**
 
 This proposal builds on `issue-707-academy-a4-session-runtime` ("A4") and does
 not restate it. The MCP session tools it needs are issue #746 (work item
@@ -95,7 +97,8 @@ Acceptance and evidence
 - A synthetic or local result SHALL be recorded as evidence under #708 and SHALL
   NOT close it; the external single-card acceptance stays open until a permitted
   question set and trusted learner confirmation exist, or the owner explicitly
-  accepts web handoff as the product flow.
+  accepts web handoff as the product flow. Such an acceptance SHALL NOT replace
+  D3 or D2.
 
 Measurement
 - THE SYSTEM SHALL report two separate figures: server p95 of MCP submit

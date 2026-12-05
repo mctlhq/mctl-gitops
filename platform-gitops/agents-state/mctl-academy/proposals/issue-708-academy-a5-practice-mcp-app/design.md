@@ -21,13 +21,15 @@ writes. So A5 splits in two:
 - **A5a, local evidence (decided, A5-D1 b):** the view plus a harness, under `tests/`.
 - **A5b, external single-card acceptance (NO-GO):** needs a permitted question set (D3) and
   trusted learner confirmation (D2), or an explicit owner decision accepting web handoff as the
-  product flow. Until then #708 stays open.
+  product flow. Accepting web handoff does not replace D3 (bank questions still need it) or D2 (no
+  scored MCP writes). Until then #708 stays open.
 
 ## Alternatives rejected
 
 - Confirming on the web as if it met this issue: each score needs a trip out of the card, so the
   single-card flow and the 1 s target are not met. It is the path forward recorded for scoring
-  (D2), and closes #708 only if the owner explicitly accepts web handoff as the product flow.
+  (D2), and can close #708 only if the owner explicitly accepts web handoff as the product flow,
+  which replaces neither D2 nor D3.
 - Unscored in-card practice: needs feedback before a recorded first answer,
   which breaks first-answer scoring and A4's key rule.
 - Answering through `ui/message` or a model tool call: a model turn per answer.
@@ -105,8 +107,9 @@ any --401/403--> cleared      any --not_found--> "session no longer exists"
 - Spec obliges hosts to hide app-only tools from the model. A host without Apps
   support ignores that metadata and lists submit to the model. The server cannot
   tell the callers apart. This is why activation hangs on D2.
-- Hosts cache tool metadata and UI by URI (observed for the dashboard flag on 2026-12-05): the
-  view is immutable per URI.
+- Hosts may cache tool metadata and UI by URI: after the dashboard flag was turned on, ChatGPT web
+  still drew the old view, likely because it held tool metadata from before the flag
+  (`docs/mcp-personal-dashboard.md`; not verified). The view is immutable per URI.
 - The model sees the stem in the originating result and may hint. Practice makes
   no integrity claim; keys are public in the repository anyway.
 
@@ -163,7 +166,8 @@ migration.
   manifest orders them: #706 is closed; #707 (domain and web adapter) is open.
 - NO-GO server registration of the view: until #746 delivers an MCP read mount.
 - NO-GO A5b (external single-card acceptance): until D3 permits a question set and trusted learner
-  confirmation exists, or the owner accepts web handoff as the product flow.
+  confirmation exists, or the owner accepts web handoff as the product flow. The handoff does not
+  replace D3 or D2: a card showing bank questions needs D3 either way.
 - NO-GO any deployed card with Academy bank questions: without D3 written permission. The licensed
   pilot exception needs its own approval and does not lift D2.
 - Stop: a pre-answer key leak, a submit without a learner activation in tests,
@@ -195,8 +199,9 @@ the A5-D6 text, the manifest applies.
 
 1. Slice items for A5a and A8a. Recommend no further manifest change now: A8-D1 (a) already holds
    A8a back. Revisit when A5a has produced useful host evidence.
-2. Accepting web handoff as the product flow for #708 (the manifest's alternative to D2). Recommend
-   not yet; decide after A5a evidence, and then amend #708's criterion explicitly.
+2. Accepting web handoff as the product flow for #708 (the manifest's alternative to D2 evidence in
+   the card). It would replace neither D3 nor D2. Recommend not yet; decide after A5a evidence, and
+   then amend #708's criterion explicitly.
 3. The licensed pilot set under D3 (A4 "Still open", item 1). Recommend defining nothing before #746
    is selected. With D2 unchanged such a pilot could show questions but not score answers in the
    card.

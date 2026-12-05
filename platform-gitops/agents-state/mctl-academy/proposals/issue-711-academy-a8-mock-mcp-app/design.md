@@ -26,15 +26,37 @@ snapshot `serverNow`, `items:[{position, answered, flagged, withdrawn, selectedO
 with no outcome or score while active and the A7 `summary` with domains once finalized. An MCP read
 never finalizes (A7-D3): `expired:true, finalizationPending:true`. A mock row on a pod without the
 A7 policy answers `mode_not_available`. Annotations and scopes are those of the #746 design; no
-mutation tool. Flag off leaves #746 results byte for byte.
+mutation tool. Flag `ACADEMY_MCP_MOCK_READ`, exactly `on`, requires `ACADEMY_MCP_SESSION_READ`;
+off leaves #746 results byte for byte.
+
+D3 filter: without written permission covering the bank, bank payload leaves over this shape only
+through the server-side allowlist of exact pilot question ids (A4 `design.md`, "Tracked by #746",
+T22), applied after the same eligibility and evidence checks as the web bundle. It fails closed: an
+absent, empty or unreadable allowlist, an unlisted or ineligible item, or a mock holding any
+unlisted item yields no stem, option, explanation or excerpt. A mock draws from course quotas, so a
+small pilot set will normally not cover one, and such a mock returns no bank payload. The pilot is
+separately approved, uses a small explicitly licensed set, and needs fresh consent for any further
+learner data.
+
+## Mock additions to the deferred MCP write schemas
+
+Design input only while D2 holds; nothing here is registered in production. Moved with the read
+shape from A7, on top of the deferred schemas in A4 `design.md`, "Tracked by #746":
+
+- `academy_start_session`: `mode:"mock_exam"`; `filter`, `size` and `domainId` refused for mock;
+  error `mock_unavailable` with per-domain `deficits`.
+- `academy_submit_answer`: `action` gains `clear`, `flag`, `unflag`; `optionId` only with
+  `answer`; `skip` refused for mock; any item of the mock may be the target.
+- `academy_finish_session`: schema unchanged.
 
 ## View
 
-`ui://academy/session/2.0.0`: the A5 session view plus mock screens. It has to be
-the same resource family because `academy_get_session` links one view for both
-modes. Flag `ACADEMY_MCP_MOCK_APP`, requiring A5's flag, switches the link to
-2.0.0; off links 1.0.0. Bridge, state reducer, conflict table (A6), idempotency,
-remount "Continue" and authorization clearing are A5's.
+`ui://academy/session/2.0.0`: the A5 session view plus mock screens. It has to be the same resource
+family because `academy_get_session` links one view for both modes. Flag `ACADEMY_MCP_MOCK_APP`,
+requiring A5's flag, switches the link to 2.0.0; off links 1.0.0. That is server registration, a
+later gated step: A5 keeps the 1.0.0 view under `tests/` until it is registered on the #746 read
+mount, and 2.0.0 stays under `tests/` too until then. Bridge, state reducer, conflict table (A6),
+idempotency, remount "Continue" and authorization clearing are A5's.
 
 Screens:
 
@@ -99,15 +121,16 @@ only if a host declares it and is never required.
 
 ## Rollout, rollback, GO/NO-GO
 
-Flags off by default; rollback flips `ACADEMY_MCP_MOCK_APP` off and the link returns to 1.0.0, then
-the mock read shape flag; no migration.
+Flags off by default; rollback flips `ACADEMY_MCP_MOCK_APP` (once the view is registered) off and
+the link returns to 1.0.0, then `ACADEMY_MCP_MOCK_READ`; no migration.
 
 - GO now: independent review of this amended proposal.
 - NO-GO any implementation today: manifest dependencies `a7`, `a5` and `a4-mcp` are not done.
 - GO later, A8a: those dependencies done (or the owner changes them in the manifest), A8-D1
   satisfied, and owner GO on a fresh digest.
 - GO later, mock read shape: #746 read tools merged and A7 PR1-2 merged, under the same gates;
-  activation additionally needs D3 permission or the approved licensed pilot.
+  activation additionally needs D3 permission, or the approved licensed pilot with its allowlist
+  filter and fresh consent.
 - NO-GO A8b mock writes: until D2 changes and A4 and #746 are amended.
 - NO-GO any deployed mock card with bank questions, read included: until D1 scope exists and D3
   permits the questions.

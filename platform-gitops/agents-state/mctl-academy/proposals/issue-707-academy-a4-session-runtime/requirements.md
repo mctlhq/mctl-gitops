@@ -12,8 +12,8 @@ On 2026-12-05 the epic manifest was split (mctlhq/.github#459, owner approved;
 recorded on #707). **This issue, and this proposal, cover the shared session
 domain, the web adapter, and the scope and conflict-contract design.** The MCP
 session tools, scope step-up and re-consent, and their validation are work item
-`a4-mcp`, issue mctlhq/mctl-academy#746 (binding: mctlhq/.github#460, open when
-this was amended). Closing #707 does not satisfy them. Their design is kept,
+`a4-mcp`, issue mctlhq/mctl-academy#746 (binding: mctlhq/.github#460, merged
+2026-12-05T17:02Z). Closing #707 does not satisfy them. Their design is kept,
 labelled, in `design.md`, "Tracked by #746".
 
 The owner decisions of 2026-12-05 are recorded in `design.md`, "Owner
@@ -130,6 +130,13 @@ Scope and conflict-contract design
 - THE A4 design SHALL define one typed conflict contract with an authorized
   snapshot, used by the web adapter and reusable by A6 (#709) and #746.
 
+Privacy disclosure (D9)
+- BEFORE `ACADEMY_SESSIONS` is enabled PRIVACY.md SHALL say that practice
+  sessions are stored on the server, expire after 30 idle days and are purged 90
+  days after finish or expiry, opportunistically at a start, with no guaranteed
+  deletion deadline; the published text SHALL be verified before the flag is
+  turned on.
+
 Performance and compatibility
 - Server time for a web answer submit SHALL be p95 <= 200 ms from request to
   response, network excluded, on 200,000 synthetic attempts with 15 concurrent
@@ -163,7 +170,16 @@ satisfy them. Gates D2 and D3 apply.
   finishes a session.
 - WHILE D3 holds THE SYSTEM SHALL send no Academy question-bank payload
   (questions, options, explanations, excerpts) to an AI host without written
-  permission, except under a separately approved licensed pilot set.
+  permission. The only exception is a separately approved pilot on a small,
+  explicitly licensed set whose questions pass the same eligibility and
+  evidence checks, with fresh consent for any further learner data.
+- THE SYSTEM SHALL enforce that exception server side with an allowlist of the
+  exact pilot question ids, and SHALL fail closed: IF the allowlist is absent,
+  empty or unreadable, an item is not on it, an item fails the eligibility or
+  evidence checks, or a session holds any item outside it, THEN the response
+  SHALL carry no bank payload for that item or session.
+- IF the pilot would use further learner data THEN THE SYSTEM SHALL obtain fresh
+  consent first.
 
 ## Out of scope
 

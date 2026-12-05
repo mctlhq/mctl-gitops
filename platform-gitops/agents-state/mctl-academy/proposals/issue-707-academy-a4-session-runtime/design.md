@@ -242,9 +242,11 @@ MCP-only rows are under "Tracked by #746".
 
 ## Rollout and GO/NO-GO
 
-One flag, exactly `on` or off: `ACADEMY_SESSIONS` (domain, web routes). Order: R1 migration, domain
-and new clear, off; R2 web routes. Tables stay on rollback; `down` only by owner decision. Prove
-the old image boots with the newer migration recorded.
+One flag, exactly `on` or off: `ACADEMY_SESSIONS` (domain, web routes). It is not enabled until
+PRIVACY.md discloses server sessions, the 30 idle day expiry and the purge 90 days after finish or
+expiry with no guaranteed deadline (D9), and the published text has been verified. Order: R1
+migration, domain and new clear, off; R2 web routes. Tables stay on rollback; `down` only by owner
+decision. Prove the old image boots with the newer migration recorded.
 
 - GO now: independent re-review of this amended proposal.
 - NO-GO implementation (PR1, PR2) until that review is resolved and the owner approves a fresh
@@ -326,9 +328,10 @@ over user, client, session, position, version, revision, expiry) shows only that
 that result's `_meta`. It is not bound to the chosen option and proves no gesture.
 
 So D2 is decided: no scored MCP writes. The path forward, when wanted, is that the learner submits
-the choice on a signed-in, same-origin Academy page: MCP records at most an unscored proposed
-choice, and only a web action under the cookie session creates the attempt, before any feedback.
-That flow is not designed in detail and needs its own amendment. Withholding keys is spoiler
+the choice on a signed-in, same-origin Academy page; only that web action under the cookie session
+creates the attempt, before any feedback. A design suggestion that has **not** been accepted by
+any decision: MCP could record an unscored proposed choice for the web page to confirm. The flow
+is not designed in detail and needs its own amendment. Withholding keys is spoiler
 protection only: they are public in the repository and web bundle. The Codex review that agreed
 with D2 states it tested no confirmation flow, no host mechanism for verifiable learner intent, no
 OAuth step-up race and no live scored write.
@@ -424,15 +427,26 @@ check, effective scopes, union 403 challenge; LEGAL.md and licence text per D3. 
 - T19 key recovery (T12) and IDOR over MCP, text, `structuredContent`, `_meta`.
 - T20 revoke before a call, disabled client, expired token, deleted user.
 - T21 p95 of both tools with bearer check.
+- T22 D3 filter: with a pilot allowlist, a listed eligible item is served; an unlisted item, a
+  session holding one unlisted item, a listed item that is no longer eligible, and an absent, empty
+  or unreadable allowlist return no stem, option, explanation or excerpt in text,
+  `structuredContent` or `_meta`. Must go red with the filter removed.
+
+D3 filter: without written permission covering the bank, both read tools send bank payload only
+through a server-side allowlist of the exact pilot question ids, applied after the same eligibility
+and evidence checks as the web bundle, and fail closed as in T22. The pilot additionally needs its
+own approval, an explicit licence for that set, and fresh consent for any further learner data.
 
 MCP writes (deferred; need a D2 change): preconditions are the owner changing D2, A5 evidence from
 a local or synthetic App, a proposal amendment (web confirmation, or an explicit waiver of the
 #634 gate) and `practice.write` created by the owner. Tests include missing, forged or foreign view
 receipt or confirmation, direct non-Apps call, consent lock against a held revocation.
 
-NO-GO MCP read activation: without D3 written permission (or the approved licensed pilot), consent
-copy and PRIVACY.md, the step-up and CIMD/rollback tests and the floor on all pods. The #672
-observability condition of the earlier revision is met (#672 closed 2026-12-02).
+NO-GO MCP read activation: without D3 written permission, or the separately approved licensed pilot
+(small explicit set, same eligibility and evidence checks, fresh consent for further learner data)
+with the T22 allowlist filter in place; without consent copy and PRIVACY.md, the step-up and
+CIMD/rollback tests and the floor on all pods. The #672 observability condition of the earlier
+revision is met (#672 closed 2026-12-02).
 
 ## Owner decisions
 
