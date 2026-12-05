@@ -50,14 +50,41 @@ need storage (A9-D6).
 1. Web Progress page, signed-in learners only: the ordered list with "Review
    mistakes" and "Practise this domain" links, headed "From attempts saved to
    your account". It does not reuse the page's own numbers: those come from the
-   device log, which holds guest, unsent and refused rows. The plan makes a
-   fresh `GET /api/attempts` read (latest attempt per question, existing route)
-   and passes that response, and nothing from local storage, to
-   `calculateProgressStats` and `studyPlan`. A non-OK answer, a network error or
-   a body without an attempts array shows "plan unavailable" and no steps. A
-   failed backfill does not hide a plan whose read succeeded. On a used device
+   device log, which holds guest, unsent and refused rows. The plan reads
+   `GET /api/attempts` (latest attempt per question, existing route) and passes
+   that response, and nothing from local storage, to `calculateProgressStats`
+   and `studyPlan`. The read goes through a new function in
+   `client/src/services/progressStore.ts`, not a bare fetch, so it keeps the
+   protections `syncFromServer` has (guards below). A non-OK answer, a network
+   error, a body without an attempts array or any row that fails the rule of
+   `validLog` (`server/academy/progress-tool.mjs:26-39`: object with string
+   `questionId`, boolean `correct`, finite `attemptedAt`) shows "plan
+   unavailable" and no steps; rows are not skipped one by one. A failed
+   backfill does not hide a plan whose read succeeded. On a used device
    the existing "Recommended next" (device log) can name another domain; the
    heading says why, and the existing block is not changed. Guests see no plan.
+
+   Guards of the web read. It writes nothing to local storage.
+
+   - It starts only with sync enabled, and first waits until no clear is in
+     flight (a loop, because clears can overlap).
+   - It snapshots the sync epoch, the clear generation, the progress owner and
+     the stored clear epoch (`academy.progress.epoch`), and discards the
+     response if any of them has changed once the body is parsed.
+   - A displayed plan carries the same snapshot and is dropped as soon as the
+     owner changes, the learner signs out or a clear starts. The module exposes
+     a reactive signal for this; the route remount keyed on the user id
+     (`client/src/App.vue`) is not relied on.
+   - After a clear, a new read starts only after the `DELETE` has completed.
+   - If the `DELETE` failed, the module remembers it per owner until a clear
+     succeeds, and the new plan says that clearing did not reach the server and
+     that it is computed from attempts still saved to the account. The mark is
+     in memory and is lost on reload; the heading still names the account.
+   - Known limit: an account switch or clear made in another tab or device is
+     not fully observable here. The stored clear epoch catches a clear started
+     in another tab during the read, not its unfinished `DELETE`, and the
+     response carries no owner. The existing sync has the same limit.
+
 2. Personal dashboard card: a new immutable resource version of the dashboard
    view. The plan travels in view-only
    `_meta["ai.mctl.academy/plan"]` of `academy_get_progress`, like the
@@ -69,12 +96,16 @@ need storage (A9-D6).
 
 Two independent default-off flags, each requiring the exact string `on`:
 
-- `ACADEMY_STUDY_PLAN_WEB`: registers a small public read
-  `GET /api/features` returning `{studyPlan: true}` and nothing about a learner.
-  With the flag off the route is not registered, so the route table is as today.
-  The client shows the plan only on a well-formed `true`; a 404, error or any
-  other body hides it. Rollback: flag off, no new build. Shipping without a flag
-  is the alternative (A9-D7).
+- `ACADEMY_STUDY_PLAN_WEB`: adds `studyPlan: true` to the existing
+  `GET /api/sign-in-options`, and `Cache-Control: no-store` on that answer. With
+  the flag off the field and the header are not added, so the body is byte for
+  byte as today (the same pattern as `connectedApps`; pinned by
+  `tests/account-connections-flag-off.test.mjs`). No new route: an unregistered
+  `/api` path would hit the `app.all("/api/*")` 404 (`server/app.mjs:382`) and
+  `apiErrorLog` would write a warning on every view. The client shows the plan,
+  and reads attempts for it, only on a well-formed `true`; an error or any other
+  body hides it. Rollback: flag off, no new build. Shipping without a flag is
+  the alternative (A9-D7).
 - `ACADEMY_MCP_STUDY_PLAN`: the card plan, requiring `ACADEMY_MCP_DASHBOARD`.
 
 `_meta` is not a confidentiality boundary: the host receives it. It is
@@ -121,7 +152,7 @@ the plan's basis and link to the cited explanations. No claim beyond that.
 | Host inference | paid by the learner's host plan when the learner chats; card navigation needs no model turn where the host supports in-card calls (dashboard calls ran inside the card in claude.ai, recorded as without a model turn, and in ChatGPT: `docs/mcp-personal-dashboard.md`) |
 | Database | no additional statement |
 | Compute | one sort over at most a handful of domains |
-| Web read | one extra `GET /api/attempts` per plan view |
+| Web read | one `GET /api/sign-in-options` and, with the flag on, one `GET /api/attempts` per plan view |
 | Payload | `_meta` only, budget 2 KiB per course |
 | Latency | no existing target for this read; A9 sets p95 <= 200 ms and <= 10 ms added (requirements) |
 
@@ -156,13 +187,17 @@ no `work` step), first step equal to `recommendDomain` when it is not null; web
 plan and MCP plan equal on `tests/fixtures/progress-parity.json` fed as the
 server response; web cases: guest (no plan), unsent local row, server-refused
 local row, failed sync with a good read (plan from server rows), failed or
-malformed read (no plan); both flags off against pinned route and wire fixtures;
-two synthetic users isolated; payload key allowlist and 2 KiB assertion; p95 on
-synthetic data, flag off and on; view tests with a simulated and the reference
-host; a mutation (reading the device log, dropping the empty domain, or adding a
-question id) turns a test red. Privacy review of the `_meta` keys, the web read
-and `/api/features` is recorded on the PR before any flag. Commercial hosts are
-`NOT_RUN` until separately approved.
+malformed read, including `{attempts:[{}]}` (no plan); account switch, sign-out
+and clear while the read is in flight (response discarded), and a failed
+`DELETE` (plan marked), each red when its guard is removed; flag off: the
+client flow of a signed-in view produces no `api_response` log line; both flags
+off against pinned route and wire fixtures; two synthetic users isolated;
+payload key allowlist and 2 KiB assertion; p95 by the method in requirements,
+flag off and on; view tests with a simulated and the reference host; a mutation
+(reading the device log, dropping the empty domain, or adding a question id)
+turns a test red. Privacy review of the `_meta` keys, the web read and the new
+`sign-in-options` field is recorded on the PR before any flag. Commercial hosts
+are `NOT_RUN` until separately approved.
 
 ## Rollout, rollback
 
@@ -189,5 +224,5 @@ stays readable. No migration.
 6. A9-D6 Learner inputs (exam date, time budget): (a) none, nothing stored;
    (b) stored goals with PRIVACY and migration work. Recommend (a).
 7. A9-D7 Web list rollout: (a) behind `ACADEMY_STUDY_PLAN_WEB`, default off,
-   with the `/api/features` read; (b) ship unflagged and roll back by reverting
-   and releasing. Recommend (a).
+   announced through `sign-in-options`; (b) ship unflagged and roll back by
+   reverting and releasing. Recommend (a).

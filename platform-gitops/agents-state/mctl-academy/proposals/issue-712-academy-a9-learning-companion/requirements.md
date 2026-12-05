@@ -58,6 +58,18 @@ Gap analysis and plan
 - IF the learner is a guest, or the read fails, or its body is malformed THEN
   THE SYSTEM SHALL show no plan; a guest keeps the existing device-local
   Progress numbers, which are not called a plan.
+- IF any attempt row of that response is not an object with a string question
+  id, a boolean correctness and a finite attempt time THEN the body SHALL count
+  as malformed.
+- IF the progress owner changes, the learner signs out or a clear starts while
+  the read is in flight THEN its response SHALL be discarded, and a plan already
+  shown SHALL be removed.
+- AFTER a clear THE next read SHALL start only once the `DELETE` has completed;
+  IF the `DELETE` failed THEN the plan SHALL say that clearing did not reach the
+  server.
+- WHILE the web plan flag is off THE `sign-in-options` body SHALL be unchanged,
+  the client SHALL make no plan read, and the flow SHALL cause no new
+  `api_response` log line.
 - WHEN the device log holds guest, unsent or server-refused rows THE plan SHALL
   not change because of them.
 - WHEN `recommendDomain` returns a domain THE first step of the plan SHALL be
@@ -109,7 +121,16 @@ Authority and cost
 - No accepted proposal sets a latency target for the progress read (the A4
   200 ms figure is for a web answer submit). This proposal sets one: server p95
   of `academy_get_progress` with the plan flag on is at most 200 ms and at most
-  10 ms above the flag-off p95 on the same synthetic data and machine.
+  10 ms above the flag-off p95. Method, fixed before measuring: the in-process
+  personal MCP app against a local Postgres, with rate limits raised only
+  through the harness's injected `limits` (no production limit changes);
+  synthetic data of 100 learners, each with three attempts on every published
+  question of every course, then `ANALYZE`; one measured learner and course
+  (the course with most published questions); concurrency 1; per run 200
+  discarded warm-up calls and 2000 measured calls; five runs per flag state,
+  alternating off and on; p95 by nearest rank per run; the compared value is the
+  median of the five. IF the five flag-off p95 values differ among themselves by
+  more than 10 ms THEN the result is inconclusive and counts as not met.
 - The added `_meta` payload is at most 2 KiB for every course (four domains each
   at the pinned SHA) and for a synthetic eight-domain course.
 - A privacy review of the plan payload and the web read is recorded before any

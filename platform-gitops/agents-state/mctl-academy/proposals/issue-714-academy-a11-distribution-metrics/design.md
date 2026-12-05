@@ -22,10 +22,13 @@ pass|fail|partial|not_run, clientVersion|null, observedAt, serverRelease,
 evidenceRef}`. `/mcp-guide` and its no-JavaScript text render from it; a test
 compares it with the matrix in the docs. Today's page says "verified" per host
 without date or version and does not separate card from text. Staleness age: 90
-days after `observedAt` (A11-D8); an older row renders as "observed on <date>,
-not rechecked" and never as verified, and nothing refreshes it without a new
-run. The age is evaluated against the build date, with a test on both sides of
-the boundary.
+days after `observedAt` (A11-D8); a row older than that (exactly 90 days is
+still current) renders as "observed on <date>, not rechecked" and never as
+verified, and nothing refreshes it without a new run. One pure function of row
+and current time decides this. The age is evaluated at render time with an
+injected clock, in the server's noscript HTML (rendered per request,
+`server/spa.mjs`) and in the client view, not at build time; tests cover both
+sides of the boundary in both renderers.
 
 Discovery: keep existing canonical, sitemap and noscript rules. Optionally add
 `/llms.txt` listing the home, course and guide pages and both endpoint URLs,
@@ -60,12 +63,27 @@ Tier B, if approved, is a periodic in-process aggregate: each pod counts calls
 in memory by enumerated endpoint, tool, outcome and duration bucket and writes
 one `{msg:"academy_mcp_totals", ...fixed numeric keys}` line every 300 s, also
 when all are zero, through the allowlisted writer; a mctl-gitops Promtail stage
-adds them to counters. No line per request, so the `request-log.mjs` policy
-against an access log of successful requests holds. A pod that stops loses its
-last partial interval, so counts are a lower bound, and a pod writing no line is
-unknown. It is still new telemetry: owner approval, privacy review and a
-PRIVACY.md sentence. In a quiet interval a count of one still places one call
-within five minutes, so it stays on the private dashboard.
+adds them to counters. Promtail drops an idle metric series after
+`max_idle_duration` (the heartbeat block notes this,
+`bootstrap/templates/observability/loki.yaml:296`); 5 minutes, the value set at
+line 521 and taken here as the default (not rechecked), would equal the
+interval, so every totals metric sets `max_idle_duration: 15m`. The stage also
+counts the lines (`academy_mcp_totals_lines_total`), the heartbeat carries the
+Tier B flag, and a rule gated on that flag compares running pods
+(`kube_pod_status_phase`, as `AcademyRuntimeReportMissing` does) with pods
+whose line counter increased in the last 15 minutes; a series that merely still
+exists does not count. Rule tests: two running pods both reporting is quiet;
+one without a line, and one with a stale series, fire. While it fires, totals
+for that window are unknown, not low. Duration buckets have a boundary at
+exactly 200 ms, inclusive (`ms <= 200` on the unrounded value), tested at 200
+and just above; p95 <= 200 ms holds when at least 95 percent of calls are in
+buckets up to it. The counter behaviour and the rule expression are not tested
+yet. No line per request, so the `request-log.mjs` policy against an access log
+of successful requests holds. A pod that stops loses its last partial interval,
+so counts are a lower bound, and a pod writing no line is unknown. It is still
+new telemetry: owner approval, privacy review and a PRIVACY.md sentence. In a
+quiet interval a count of one still places one call within five minutes, so it
+stays on the private dashboard.
 
 The rejected alternative is a per-request event log
 (`{endpoint, tool, outcome, ms_bucket}` per call). It is an access log in
@@ -101,14 +119,16 @@ Read 2026-12-05 through a page-fetch agent; several pages were only partly
 readable. Nothing was registered or submitted. The existing path, adding the
 server by URL, needs no listing and stays primary (observed in ChatGPT, Claude
 and Cursor). State: met, gap, n/v (not verified), - (not read as a requirement
-of that channel).
+of that channel; it counts as n/v until recorded as n/a with a reason).
 
 Sources: ChatGPT: https://developers.openai.com/apps-sdk/app-submission-guidelines ,
 https://developers.openai.com/plugins/deploy/submission . Claude:
 https://claude.com/docs/connectors/building/submission , .../review-criteria ,
 .../authentication ,
 https://support.claude.com/en/articles/13145358-anthropic-software-directory-policy
-(dated 2026-10-27). Registry: https://modelcontextprotocol.io/registry/about ,
+(dated 2026-10-27). Linked Terms, not read:
+https://support.claude.com/en/articles/13145338-anthropic-software-directory-terms .
+Registry: https://modelcontextprotocol.io/registry/about ,
 .../authentication .
 
 | Requirement | ChatGPT plugin directory | Claude connectors directory | Official MCP Registry (preview) | Academy evidence or owner action |
@@ -121,6 +141,9 @@ https://support.claude.com/en/articles/13145358-anthropic-software-directory-pol
 | Test account with sample data (authenticated server) | gap (no MFA allowed) | gap | - | sign-in is third-party only; n/a for an anonymous listing, n/v whether still asked |
 | Review test cases or example prompts | gap (cases and video) | gap (three prompts; guide has one per host) | - | write them |
 | Screenshots | n/v | gap (MCP App screenshots) | - | capture on synthetic data |
+| Directory terms and policy acknowledgments | n/v | gap: Anthropic Software Directory Terms and seven required policy acknowledgments plus a confirmation of having run every tool; wording not read | - | owner reads and accepts, or not; nothing accepted |
+| No trial or demo submission | n/v, risk: "Plugins should be stable, responsive, and complete. Trial or demo plugins will not be accepted." (guidelines 1.2(b)) | - | - | owner assessment of what is listed |
+| Authentication of an authenticated listing | n/v: OAuth with a supported client registration method; Academy not checked against it | n/v as a whole: OAuth 2.0; with CIMD, `client_id_metadata_document_supported: true` and `none` among token endpoint auth methods; callback `https://claude.ai/api/mcp/auth_callback`; S256 PKCE; 401 with `resource_metadata`; discovery, token and refresh time limits | - | in code and tests: CIMD metadata (`tests/oauth-cimd.test.mjs:157`), methods and S256 (`server/academy/mcp-auth.mjs`), challenge (`server/academy/mcp-me.mjs:55-57`); time limits and egress reachability not checked; n/a for an anonymous listing |
 | Tool annotations and titles | met: `server/academy/mcp-result.mjs` sets read-only, destructive, open-world explicitly | met: titles and read-only hint | - | recheck on `tools/list` |
 | Own domains and APIs | domain verification file: gap | met for `academy.mctl.ai` as far as read | covered by namespace proof | |
 | IP, trademark, no implied endorsement | n/v, risk | n/v, risk | n/v | course titles close to certification names; permission request unsent (`LEGAL.md:87-93`) |
@@ -143,13 +166,25 @@ approved, start with anonymous `/mcp`: no account, no learner data.
 A stage is "met" only when each item has a recorded result with date and release;
 unrecorded is not met.
 
-| Stage | Testable criteria |
+| Stage | Verified criteria (what a guide needs to say "verified") |
 | --- | --- |
 | Anonymous `/mcp` guide | `node scripts/mcp-public-smoke.mjs https://academy.mctl.ai --apps <as deployed> --personal <as deployed>` exits 0; `GET /api/mcp-status` reports `catalog: true`; every running pod writes `academy_runtime` with `mcp_on:1` (rollout check, `docs/mcp-release-runbook.md`); `AcademyMcpUnavailable` (#672 design, section C) not firing |
-| Personal `/mcp/me` guide | preflight of `docs/mcp-personal-pilot.md` items 1, 3, 4, 5 (item 2 is the pre-activation baseline); `mcp-personal-smoke.mjs --expect on` exits 0; with a synthetic learner `--authed` passes and the 40-minute soak meets its criteria (no failed call or refresh, at least one refresh, p95 <= 1500 ms); revoke gives 401 and account deletion leaves zero rows; #672 alerts `AcademyMcpMeChallengeBroken` and `AcademyRuntimeReportMissing` not firing; rollback per `docs/mcp-release-runbook.md`; disclosure text equals `PRIVACY.md` (existing test). Which of these were run on production is not established here |
-| Host named as verified | a capability row per host, surface and endpoint, within the staleness age |
+| Personal `/mcp/me` guide | every pod runs the registry digest; database read-only: `attempts_user_question_latest_idx` valid, migration `1755600000000` applied, no waiting locks; `academy_runtime_*` series for every running pod; `mcp-personal-smoke.mjs --expect on` exits 0; with a synthetic learner `--authed` passes and the 40-minute soak meets its criteria (no failed call or refresh, at least one refresh, p95 <= 1500 ms); revoke gives 401 and deleting the synthetic account leaves zero rows of that account; #672 alerts `AcademyMcpMeChallengeBroken` and `AcademyRuntimeReportMissing` not firing; disclosure text equals `PRIVACY.md` (existing test) |
+| Host named as verified | the endpoint's stage met, and a capability row per host, surface and endpoint within the staleness age |
 | Practice or mock in hosts | not offered; D1-D3 and a4-mcp, A5, A8 gates |
-| Any listing | separate owner approval per channel; no gap left in its column |
+| Any listing | separate owner approval per channel; every row of its column met, or n/a with a recorded reason; gap, n/v and an unexplained "-" are not met |
+
+Activation gates are different and belong to turning a surface on: the
+preflight of `docs/mcp-personal-pilot.md` as written, including the `--expect
+off` baseline and zero rows in the OAuth tables, a clean review and green CI,
+and a rollback path. Production already has the personal surface on, so the two
+baseline items cannot be met again and are not verified criteria.
+
+`/mcp-guide` already publishes Claude and ChatGPT personal connections as
+"verified" (`client/src/seo/mcpGuide.mjs`, `MCP_PERSONAL_HOSTS`). Which
+verified criteria above were run on production is not established here. Running
+the synthetic ones acts on production and needs its own owner GO and task
+(task 1a); what happens to the published status is A11-D9.
 
 ## Dependencies and GO/NO-GO
 
@@ -192,3 +227,8 @@ reverted independently.
    listing; (b) list under the existing accepted risk. Recommend (a).
 8. A11-D8 Capability row staleness age: (a) 90 days; (b) another age; (c) no
    expiry, date shown only. Recommend (a).
+9. A11-D9 Already published personal "verified" statuses: (a) keep them as they
+   are until task 1a records the verified criteria, and ship the rule (task 1)
+   only with each status either recorded met or shown as unverified; (b) show
+   them as unverified now, by its own PR, until recorded; (c) exempt them,
+   keeping the observed host run as their only basis. Recommend (a).

@@ -17,10 +17,14 @@ scope or account action.
   step; first step equals `recommendDomain` when it is not null.
 - [ ] 2. Commit flag-off wire and route fixtures from the base revision before
   changing server code. DoD: byte comparison green on base.
-- [ ] 3. Web Progress page list from a fresh server read, `GET /api/features`
-  and flag `ACADEMY_STUDY_PLAN_WEB` per A9-D7 (depends on 1, 2). DoD: tests for
-  guest, unsent row, refused row, failed sync with good read, failed and
-  malformed read; flag off or unreadable features shows nothing; existing tests
+- [ ] 3. Web Progress page list from a guarded server read in
+  `progressStore`, the `studyPlan` field of `/api/sign-in-options` and flag
+  `ACADEMY_STUDY_PLAN_WEB` per A9-D7 (depends on 1, 2). DoD: tests for guest,
+  unsent row, refused row, failed sync with good read, failed and malformed
+  read including `{attempts:[{}]}`; account switch, sign-out during read and
+  clear during read, each red without its guard; read after clear waits for
+  `DELETE`; failed `DELETE` marked; flag off: body bytes unchanged, no plan
+  read, no `api_response` line; unreadable options show nothing; existing tests
   unmodified and green; keyboard and 320 px covered.
 - [ ] 4. Flag `ACADEMY_MCP_STUDY_PLAN`, plan in view-only `_meta`, new immutable
   dashboard view version within budget (depends on 1, 2). DoD: `content` and
@@ -31,13 +35,14 @@ scope or account action.
   DoD: green in CI; reading the device log or reverting the empty-domain
   handling fails a test.
 - [ ] 6. Latency measurement on synthetic data (depends on 4). DoD: recorded
-  p95 flag off and on, at most 200 ms and at most 10 ms added; otherwise no flag.
+  p95 flag off and on by the method fixed in `requirements.md`, at most 200 ms
+  and at most 10 ms added; inconclusive or missed means no flag.
 - [ ] 7. Docs: dashboard document and MCP guide facts, including the text-only
   link gap. DoD: no readiness or certification claim; PRIVACY and consent files
   unchanged.
-- [ ] 8. Privacy review of the `_meta` keys, the web read and `/api/features`
-  (depends on 3, 4). DoD: recorded on the PR with its head SHA; a gate for
-  task 9.
+- [ ] 8. Privacy review of the `_meta` keys, the web read and the
+  `sign-in-options` field (depends on 3, 4). DoD: recorded on the PR with its
+  head SHA; a gate for task 9.
 
 ## Later, each separately approved
 

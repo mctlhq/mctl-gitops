@@ -101,14 +101,19 @@ official renderer, whether it runs without
 5. No CSP relaxation, no network request, all negative fixtures red when the
    validator is disabled.
 6. `L(variant) <= L(V0)`. `L` counts non-blank lines that are not comment-only,
-   in hand-maintained source needed to render the listed screens, counted by one
-   script committed with the thresholds. `L(V0)`: `dashboard-widget.html` and
-   `dashboard-widget.mjs` at the pinned SHA. `L(variant)`: everything written
-   for the variant to produce the same screens, including its bridge copy,
-   projection, validator, renderer or renderer glue, styles and bundling config.
-   Excluded on both sides: tests, fixtures, third-party packages, generated
-   output. Screens: the personal dashboard; the mock results screen is added to
-   both sides only under A10-D3 (b).
+   by one script committed with the thresholds, after copies of every counted
+   file have been formatted by one pinned prettier version with the repository's
+   `.prettierrc.json`. Both sides count the same categories of hand-maintained
+   source: view document with its inline markup, styles, script and bridge code;
+   projection of the tool result into the screen model; validator; renderer or
+   renderer glue; bundling configuration. A category a side does not have counts
+   zero. For `L(V0)` this is `dashboard-widget.html` at the pinned SHA. Excluded
+   on both sides: server resource registration, flags and metadata (V0's
+   `dashboard-widget.mjs`; a variant registers nothing), shared server
+   projections, tests, fixtures, third-party packages and generated output. The
+   committed script lists the counted files per side. Screens: the personal
+   dashboard; the mock results screen is added to both sides only under A10-D3
+   (b).
 
 Thresholds apply per variant, with the `NOT_RUN` rule in `requirements.md`.
 Otherwise DEFER, with the reopen condition written down.

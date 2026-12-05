@@ -68,15 +68,20 @@ Metrics
 - CI SHALL check that Academy's server request paths and the web client and MCP
   views need no model call.
 - A client capability row older than the staleness age (A11-D8) SHALL be shown
-  with its date as not rechecked, not as verified.
-- A guide SHALL state a connection as verified only when the gate criteria of
-  that stage in `design.md` are recorded as met.
+  with its date as not rechecked, not as verified. The age SHALL be evaluated
+  when the guide is rendered, by the server and by the client, never only at
+  build time.
+- A guide SHALL state a connection as verified only when the verified criteria
+  of that stage in `design.md` are recorded as met. Activation gates are a
+  separate list and SHALL NOT be required of an already activated surface.
 
 Distribution
 - THE SYSTEM SHALL submit, register or publish to no directory, registry or
   marketplace under this proposal.
 - A readiness record SHALL list each requirement with source URL, date read,
-  state (met, gap, not verified) and owner action.
+  state (met, gap, not verified, or not applicable with a recorded reason) and
+  owner action. A listing SHALL NOT be proposed unless every row of its column
+  is met or justified not applicable.
 
 ## Out of scope
 
