@@ -1,7 +1,7 @@
 # Design: issue-708-academy-a5-practice-mcp-app
 
-Pinned: mctl-academy `5dc6c7807bdae8be9054507ffdf09810a4816e06`; A1 view PR #730
-head `525ddcdb41a77ef33ae4f532bf98bee7e1116ef3`. A4 means the
+Pinned: mctl-academy `5e4d7af2024d97c91d97ed1c3d5eb1e60928aa3d`; A1 view PR #730
+head `b8fd235366f24d165547e42bb89255b630bf5236`. A4 means the
 `issue-707-academy-a4-session-runtime` proposal. Nothing here is built or tested.
 
 ## What blocks the issue goal
@@ -56,6 +56,14 @@ Stems and options use only backtick code spans
 (`client/src/exam/markdown.ts`); the view implements that subset with text
 nodes.
 
+## Answerable flag
+
+`_meta["ai.mctl.academy/answerable"]` is set by the server on get, start and submit results, true
+only in a mount that registered the write tools (today only the harness). Absent, false or any other
+value means a read-only card: question as text, no radios, no Start, Skip or End, "continue on the
+web". A view cannot list tools and `serverTools` says nothing about which exist, so neither enables
+controls. A host that strips result `_meta` gets the read-only card.
+
 ## Card state machine
 
 ```
@@ -69,7 +77,7 @@ any --401/403--> cleared      any --not_found--> "session no longer exists"
 ```
 
 - No session in the delivered result: "Start practice" only with `serverTools`
-  and a listed start tool (harness only today).
+  and `answerable` true (harness only today).
 - Idempotency key: one UUID per confirmed choice, from
   `crypto.getRandomValues`, memory only. It dies with the iframe; after a
   remount the card reads, it never replays.
@@ -120,7 +128,8 @@ sessions and 200 items a day also apply. No limit changes. A 429 is shown as
 
 | Host | Behaviour |
 | --- | --- |
-| Apps with `serverTools` | full card (harness today) |
+| Apps with `serverTools`, `answerable` true | full card (harness today) |
+| Apps with `serverTools`, not answerable | question read-only, no radios or Start |
 | Apps without `serverTools` | question shown read-only, "continue on the web" |
 | No Apps | text and `structuredContent` as A4 returns them |
 
@@ -142,9 +151,10 @@ A4 flags first, then `ACADEMY_MCP_PRACTICE_APP`; rollback turns it off, hosts
 holding the URI fall back to text; no migration.
 
 - GO now: independent review of this proposal.
-- GO later for A5a: after owner GO on a fresh digest, A3 merged, A4 D1-D5 and
-  D11 recorded (A4 blocks MCP-facing work until then), A4 gate 0.3 passed and
-  PR1 merged. PR4 is needed only to register the view in the server.
+- GO later for A5a: owner GO on a fresh digest, A5-D1 (b), A5-D6 (b) with its
+  manifest PR merged (else A3 and A4 done as issues), A3 merged and A4 PR1 merged (which carries A2 and A4's
+  PR1 decisions). Registering the view in the server additionally needs A4 PR4
+  and therefore PR3-4's D1-D5 and D11.
 - NO-GO A5b (deployed in-card answering): until the owner changes D2, grants D3,
   creates `practice.write` and amends A4.
 - NO-GO any deployed question card: until D3, whatever D2 says.
@@ -166,3 +176,12 @@ holding the URI fall back to text; no migration.
 5. A5-D5 Real host pilot (hosts, account, samples, recording). Recommend ChatGPT
    and Claude with the owner's own account, separately approved, only after A5b
    gates.
+6. A5-D6 Slice-level dependencies, one decision for A5-A8. The manifest links
+   whole issues, and A4, A5a and the A6 web slice can each be only partly
+   complete. (a) strict: nothing starts until every upstream issue is done;
+   (b) a `mctlhq/.github` manifest PR splits slices into work items with these
+   dependencies: A5a on A3 and A4 PR1; A6 web slice on A4 PR1-2; A7 domain and
+   web on A4 PR1-2 and the A6 web slice; A8a on A5a and A7 PR1-2. Recommend (b).
+   Until it is decided and merged, (a) applies: no A5-A8 task starts on a
+   partially complete dependency. This replaces separate A6 and A7 ordering
+   decisions.

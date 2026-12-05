@@ -15,8 +15,8 @@ A4 registers no MCP write tool (its D2), keeps MCP question text off without
 written permission (D3) and creates no practice scope (D1).
 
 Evidence is pinned to mctl-academy main
-`5dc6c7807bdae8be9054507ffdf09810a4816e06`; the A1 view pattern is mctl-academy
-PR #730 at head `525ddcdb41a77ef33ae4f532bf98bee7e1116ef3` (open).
+`5e4d7af2024d97c91d97ed1c3d5eb1e60928aa3d`; the A1 view pattern is mctl-academy
+PR #730 at head `b8fd235366f24d165547e42bb89255b630bf5236` (open).
 
 ## User stories
 
@@ -32,6 +32,10 @@ PR #730 at head `525ddcdb41a77ef33ae4f532bf98bee7e1116ef3` (open).
 ## Acceptance criteria (EARS)
 
 Tools and view
+- THE CARD SHALL show answer controls or "Start practice" only if the result
+  `_meta["ai.mctl.academy/answerable"]` is exactly `true`; the server default is
+  absent, and only a mount that registers the write tools may set it. The flag
+  is a display capability, not authorization.
 - THE SYSTEM SHALL use only the A4 tools (`academy_get_session`,
   `academy_session_results`, and the deferred start, submit and finish with the
   A4 schemas); it SHALL add no other practice tool.

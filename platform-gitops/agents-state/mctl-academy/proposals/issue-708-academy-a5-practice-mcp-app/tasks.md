@@ -7,9 +7,10 @@ client or account action is authorized by this file.
 ## Gate 0
 
 - [ ] 0.1 Independent review; P1/P2 resolved.
-- [ ] 0.2 Owner records A5-D1..D5 (and the A4 decisions they depend on).
-- [ ] 0.3 A3 (#706) merged; A4 (#707) spike 0.3 passed and PR1 merged. Server
-  registration of the view (task 1 flag) also needs A4 PR4.
+- [ ] 0.2 Owner records A5-D1..D6 (and the A4 decisions they depend on).
+- [ ] 0.3 A5-D6 (b) manifest PR merged (otherwise wait for A3 and A4 as whole
+  issues); A3 (#706) and A4 (#707) PR1 merged. Server registration of the view
+  (task 1 flag) also needs A4 PR4.
 
 ## A5a: view and local harness (one PR, flag off)
 
@@ -21,6 +22,8 @@ client or account action is authorized by this file.
 - [ ] 4. Conformance note: host matrix rows `NOT_RUN`.
 
 Tests (proposed, none run):
+- T0 `answerable`: absent, false, string or stripped `_meta` gives no radios,
+  Start, Skip or End; production results never carry it in any flag combination.
 - T1 flag off: `tools/list`, `resources/list`, results byte-identical in both
   eras; production code registers no write tool in any flag combination, and a
   static check fails if it imports the harness.
@@ -38,7 +41,7 @@ Tests (proposed, none run):
   eras; no network request or CSP violation from the iframe.
 - T10 size and no external reference.
 
-T2, T3, T4 and T6 are shown to fail with their control reverted.
+T0, T2, T3, T4 and T6 are shown to fail with their control reverted.
 
 ## A5b: not authorized
 
