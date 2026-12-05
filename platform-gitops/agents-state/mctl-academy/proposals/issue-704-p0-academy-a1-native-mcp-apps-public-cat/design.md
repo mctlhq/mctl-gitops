@@ -89,9 +89,9 @@ follow-up once a third view exists (A3/A5).
    and passes `appUri` when `apps` is true. `createMcpRouter(catalog, { apps })`
    threads it through both eras. `mountAcademyMcp` sets
    `apps = env.ACADEMY_MCP_APPS === "on"`.
-3. `ACADEMY_MCP_APPS=on` without `ACADEMY_MCP=on` is a fatal boot error. The
-   check lives where `server/app.mjs` already decides whether to load the
-   catalog, because `mountAcademyMcp` returns early when `ACADEMY_MCP` is off.
+3. `ACADEMY_MCP_APPS=on` without `ACADEMY_MCP=on` is a fatal boot error:
+   `mountAcademyMcp` throws on its early-return path, into the existing fatal
+   `catch` of `server/app.mjs`.
 4. `/mcp/me` keeps calling `registerCatalogTools` without options.
 5. No Dockerfile change: `server/` is copied whole. No manifest or hash: the
    file is source, covered by review and by the image digest, like the progress
@@ -108,8 +108,14 @@ follow-up once a third view exists (A3/A5).
 - Navigation: course buttons and "Back to catalog"; while a call is in flight
   the controls are disabled; one view at a time, `aria-live` status, focus moves
   to the new heading after a user-initiated change.
-- A result delivered by the host while a call is in flight wins; a late bridge
-  response for a superseded request is ignored.
+- Until the learner navigates, a newer host-delivered result replaces the view.
+  After that, host `tool-result` and `tool-cancelled` notifications are ignored:
+  the spec allows a host to echo an app-initiated call, and a late echo must not
+  move or unfocus the card. A late bridge response for a superseded request is
+  ignored.
+- One call per activation, no automatic retry, courses already read are reused.
+- `ui/initialize` unanswered for 10 s shows a readable notice; a connected card
+  with no result for 10 s offers "Show courses" when `serverTools` exists.
 - "Open in Academy" only when `openLinks` is declared, to
   `https://academy.mctl.ai/` followed by the validated course id route.
 
@@ -135,17 +141,50 @@ Client (`client/src/__tests__/catalogWidget.test.ts`, same harness as
 unreadable payload, remount, foreign message source ignored, titles rendered as
 text.
 
-Smoke: `scripts/mcp-public-smoke.mjs <url> --apps on|off` (default off).
+Client tests also cover `openLinks` gating and the exact URLs, the live status
+region, heading focus, native buttons, handshake silence, cancellation and
+teardown with a call in flight. Colours come from host theme variables with
+`light-dark()` defaults shared with the progress view.
+
+Smoke: `scripts/mcp-public-smoke.mjs <url> --apps on|off --personal on|off`
+(both default off). The current script expects the personal side off and cannot
+pass against production, so `--personal on` (PRM, AS metadata and consent page
+200, `/mcp/me` 405/401) is part of A1. Both protocol eras are checked.
 
 A Playwright reference host with a cross-origin sandbox is dropped from A1: the
 client harness exercises the bridge, and the real sandbox is exercised in A2
 against live hosts.
 
+## Rate limit
+
+Anonymous `/mcp` allows 60 requests per minute per `cf-connecting-ip` and is
+not changed. Hosts call from shared addresses, and the view adds
+`resources/read` and in-card calls. The rule above (one call per activation,
+reuse) bounds the view's share; `[rate-limit] rejected POST /mcp` appearing
+after enablement is a rollback trigger.
+
+## Capability negotiation
+
+The endpoint is stateless, so client capabilities from `initialize` are not
+available on later requests; tool `_meta` is always sent when the flag is on and
+hosts without Apps ignore it (observed with the progress view).
+
+## GO / NO-GO
+
+GO for the one implementation PR under the owner GO of 2026-12-05, default off.
+GO to enable the flag only after: this review is addressed, tests and Claude
+review pass, release and deploy smoke pass with the flag off. NO-GO to keep it
+on if a rollback trigger fires. The deviation from the epic's Vue preference is
+listed for the owner in the final report.
+
 ## A2 inputs
 
-`docs/mcp-apps-conformance.md`: pinned spec revision, sizes, host matrix with
-every live cell `NOT_RUN` until observed, and the OAuth re-consent test-case
-table (planning only).
+`docs/mcp-apps-conformance.md`: pinned spec revision, sizes, host matrix
+(ChatGPT, Claude, Claude Code CLI, Codex CLI, Cursor, Grok Chat Web, Grok Bot,
+MCTL Workspace) with every live cell `NOT_RUN` until observed, and the OAuth
+re-consent test-case table (planning only). The mctl-telegram and mctl-stats
+prototypes recorded in the previous revision of this design (via .github#376)
+are superseded as references by the in-repo progress view.
 
 ## Alternatives
 
@@ -165,4 +204,5 @@ No migration, no database, no outbound call, no auth change. Rollback of the
 feature: remove `ACADEMY_MCP_APPS` (or set it to `"off"`) in mctl-gitops
 values; `/mcp` returns to the current contract. Rollback of the image: previous
 tag and digest. Hosts may cache tool metadata or the resource by URI; after a
-rollback a cached card fails closed to its error state.
+rollback a cached card keeps working against the unchanged tools, and a host
+that re-reads the resource gets an error instead of the card.

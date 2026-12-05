@@ -39,8 +39,8 @@ DevLoop implementer, scope change or client registration is part of it.
   without asking the model again.
 - AS a learner whose host has no MCP Apps support I WANT the same tools to keep
   returning readable text and structured content SO THAT nothing regresses.
-- AS the maintainer I WANT the UI to be a single self-contained, hash-pinned
-  artefact with no external origin SO THAT it is reviewable, budgeted and
+- AS the maintainer I WANT the UI to be a single self-contained, reviewed
+  source file with no external origin SO THAT it is reviewable, budgeted and
   cannot leak requests to third parties.
 - AS the A2 pilot operator I WANT a written host matrix, a conformance PoC and
   an OAuth re-consent test plan SO THAT live checks can be authorized
@@ -57,10 +57,9 @@ Flag and backward compatibility
   prompt and no write tool.
 - IF `ACADEMY_MCP_APPS` is `on` AND `ACADEMY_MCP` is not `on` THEN THE SYSTEM
   SHALL refuse to boot with a clear error.
-- IF `ACADEMY_MCP_APPS` is `on` AND the generated App artefact is missing, or
-  its SHA-256 or byte size disagrees with its manifest, THEN THE SYSTEM SHALL
-  refuse to boot. This is the same fail-closed rule as
-  `server/academy/catalog.mjs:62-79`.
+- THE SYSTEM SHALL read the App file once at module load, as
+  `server/academy/progress-widget.mjs` does, so an image without it fails to
+  boot whatever the flags say. The file is source: no manifest or hash.
 - WHILE `ACADEMY_MCP_APPS` is `on` THE SYSTEM SHALL leave the personal
   transport `/mcp/me` unchanged: no UI resource, no `_meta`.
 
@@ -80,8 +79,8 @@ Server contract
   SYSTEM SHALL return one `contents` entry. That entry carries mimeType
   `text/html;profile=mcp-app`, the HTML as `text`, and `_meta.ui.csp` with
   empty `connectDomains` and `resourceDomains` (the shape already verified for
-  the progress view; `frameDomains` and `baseUriDomains` are omitted, which the
-  Apps spec treats as none).
+  the progress view). `frameDomains` and `baseUriDomains` are omitted, leaving
+  the spec defaults (no frames; `base-uri 'self'`).
 - IF `resources/read` names any other URI THEN THE SYSTEM SHALL return a
   JSON-RPC error and no content.
 - WHEN either tool is called THE SYSTEM SHALL return the same `content[0].text`
@@ -112,6 +111,20 @@ View (the HTML App)
   catalog view. It renders from in-memory state, or calls `academy_catalog`
   through the bridge when no catalog is held. IF the host did not declare
   `serverTools` AND no catalog is held THEN no back control is shown.
+- WHEN the learner activates a control THE SYSTEM SHALL send at most one
+  `tools/call`, SHALL NOT retry by itself, and SHALL render a course already
+  read in the card without a new call.
+- WHILE the learner has not navigated in the card THE SYSTEM SHALL render any
+  newer host-delivered tool result; afterwards it SHALL ignore host
+  `tool-result` and `tool-cancelled` notifications, which can only echo its own
+  call.
+- IF `ui/initialize` succeeded, no result arrived within 10 seconds AND the
+  host declared `serverTools` THEN THE SYSTEM SHALL offer a "Show courses"
+  control.
+- WHEN the host declared `openLinks` THE SYSTEM SHALL offer "Open in Academy",
+  whose only targets are `https://academy.mctl.ai/` and
+  `https://academy.mctl.ai/courses/<id>` with `<id>` matching the course slug
+  pattern; otherwise it offers no such control.
 - IF the host remounts the iframe THEN THE SYSTEM SHALL rebuild the view from
   the first tool-result the host delivers after the new `ui/initialize`. It
   never assumes that an unchanged resource URI preserves iframe state.
