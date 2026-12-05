@@ -1,313 +1,309 @@
 # Design: issue-704-p0-academy-a1-native-mcp-apps-public-cat
 
 Pinned evidence revision: mctl-academy main
-`0711204ca78809bb725fab169532a2b267bd83e1` (2026-12-04). All `file:line`
-references below are at that SHA.
+`b52500b15219a04affd188068d96b7eefc46e7fb` (2026-12-04, release 0.1.124). All
+`file:line` references are at that SHA.
 
 ## Current state
 
-### Public MCP route and tools
-- `server/academy/mcp.mjs:9-13`: the header says "Exactly two tools ... No
-  resources, no prompts, no UI metadata". The two tools are registered by
-  `registerCatalogTools` (`:48-73`): `academy_catalog` (strict empty input)
-  and `academy_course` (`courseId` slug, `COURSE_ID_PATTERN`). Both use the
-  `READ_ONLY` annotations and have no `_meta`.
-- `createAcademyMcpServer` (`:78-82`) builds `new McpServer({ name: "mctl-academy", version: "0.1.0" })`
-  per request. The transport is stateless Streamable HTTP with
-  `enableJsonResponse` (`:146-156`).
-- Guards, in order (`:103-138`): exact path only, POST only, any
-  `Authorization`/`Cookie` refused, an Origin that is absent or the site's own,
-  a rate limit of 60/min, and an 8 KiB body cap (`mcp-guards.mjs:4`).
-- `mountAcademyMcp` (`:170-174`) mounts only when `ACADEMY_MCP === "on"`.
-  `server/app.mjs:121` loads the catalog once, and `:149` mounts `/mcp` after
-  `/mcp/me` (`:125-148`).
-- `registerCatalogTools` is shared with the personal transport
-  (`server/academy/mcp-me.mjs:28,210-213`), so any change to it also reaches
-  `/mcp/me` unless it is parameterized.
-- Results: `server/academy/mcp-result.mjs:12-17` `ok()` returns
-  `content[0].text = JSON.stringify(payload)` plus
-  `structuredContent = payload`. `typedError` returns `{error:{code}}` with
-  `isError`. Both transports emit identical bytes.
-- Data: `server/academy/catalog.mjs:62-188` gives a frozen projection with
-  hash-checked inputs from `server/generated/` (manifest sha256 + bytes,
-  `:70-79`), fail closed at boot. `listCourses()` returns
-  `{courses:[{id,title,summary?,available,publishedQuestionCount}]}`.
-  `getCourse()` adds `domains[{id,title,weight,publishedQuestionCount}]` and
-  `mock{questionCount,timeLimitMinutes}`.
-- SDK: `@modelcontextprotocol/sdk` `1.32.2`, zod `4.6.7` (`package.json:45,57`).
-  There is no `@modelcontextprotocol/ext-apps` dependency.
+### Public route and tools
+- `server/academy/mcp.mjs:10-13` (header): exactly two tools, "No resources,
+  no prompts, no UI metadata". `registerCatalogTools(server, catalog)`
+  (`:50-75`) registers `academy_catalog` (strict empty input, `:39`) and
+  `academy_course` (`courseId` slug, `:40`). Both use `READ_ONLY` and have no
+  `_meta`.
+- `createAcademyMcpServer(catalog, Server = McpServer)` (`:81-85`) builds one
+  server per request, for either SDK era.
+- Guards in order (`:107-148`): exact path `/mcp` or `/mcp/`, POST only, any
+  `Authorization` or `Cookie` refused, Origin absent or the site's own
+  (loopback Host required when no base URL is configured), rate limit 60/min
+  per IP (`:36-37`), body cap 8 KiB (`server/academy/mcp-guards.mjs:7`).
+- Era routing (`:150-162`): a request claiming 2026-07-28 goes to
+  `createModernMcp` (`server/academy/mcp-protocol.mjs:99-105`, SDK
+  `@modelcontextprotocol/server` 2.4.0), everything else to the v1 SDK
+  (`@modelcontextprotocol/sdk` 1.32.2) with a stateless JSON-response
+  transport. `withoutListChanged` (`mcp-protocol.mjs:78-86`) already rewrites
+  `resources` to `listChanged: false` when a resource is registered.
+- `mountAcademyMcp` (`mcp.mjs:176-180`) mounts only on `ACADEMY_MCP === "on"`.
+  `server/app.mjs:121` loads the catalog once at boot; `:149` mounts `/mcp`
+  after `/mcp/me` (`:126`).
+- Results: `server/academy/mcp-result.mjs:13-18` `ok()` sets
+  `content[0].text = JSON.stringify(payload)` and `structuredContent = payload`;
+  `typedError` (`:20-27`) returns `{ error: { code } }` with `isError`.
+- Data: `server/academy/catalog.mjs:62-188`, a frozen allowlist projection,
+  hash-checked at boot (`:69-79`). `listCourses()` (`:167-175`) returns
+  `{ courses: [{ id, title, summary?, available, publishedQuestionCount }] }`;
+  `getCourse()` (`:147-158`) adds `domains[{ id, title, weight,
+  publishedQuestionCount }]` and `mock{ questionCount, timeLimitMinutes }`.
+  `scripts/mcp-public-smoke.mjs:25-28` pins the same key sets.
 
-### Tests and guards that encode "no UI"
-- `tests/academy-mcp.test.mjs:45-56` `FORBIDDEN` includes `"ui://"` and
-  `"_meta"`. `:65-68` asserts `caps.resources === undefined`. `:76` asserts
-  `t._meta === undefined`. `:124` asserts `listResources()` rejects. These
-  remain the flag-off contract.
-- `scripts/mcp-public-smoke.mjs:23-29` holds the exact key allowlists of the
-  public projection (keys of `structuredContent`). They must stay valid.
+### Existing MCP App in this repo (prior art; postdates the earlier proposal)
+- `server/academy/progress-widget.mjs:10-36`: `PROGRESS_WIDGET_URI =
+  "ui://mctl-academy/progress"`, `PROGRESS_WIDGET_MIME =
+  "text/html;profile=mcp-app"`, `UI_META = { ui: { prefersBorder: true, csp:
+  { connectDomains: [], resourceDomains: [] } } }` on both the registration and
+  the `contents` entry. The HTML is read once at module load
+  (`readFileSync`, `:19`).
+- `server/academy/progress-tool.mjs:89` links it with
+  `_meta: { ui: { resourceUri: PROGRESS_WIDGET_URI } }`.
+- `server/academy/mcp-me.mjs:233-236` registers catalog tools, the widget and
+  the progress tool on `/mcp/me` only.
+- `server/academy/progress-widget.html` (328 lines): vanilla JS, no build step.
+  Hand-rolled JSON-RPC over `postMessage` (`:157-163`), `ui/initialize` with
+  `protocolVersion "2026-01-26"` (`:146,300-303`), host theme and CSS variables
+  (`:245-256`), `ui/notifications/size-changed` via ResizeObserver
+  (`:258-267`), source check `event.source !== window.parent` (`:270`),
+  `ping` and `ui/resource-teardown` handling (`:281-289`), tool-input,
+  tool-result and tool-cancelled (`:291-296`), `ui/open-link` only when
+  `hostCapabilities.openLinks` (`:307-315`). It never calls a tool.
+- Size, measured on the pinned file: 11,385 bytes raw, 3,535 bytes gzip -9.
+- Tests: `tests/academy-mcp-widget.test.mjs:57-69` (MIME, empty CSP lists,
+  static scan forbidding `<script src=`, `<link`, `@import`, `url(`, `fetch(`,
+  `XMLHttpRequest`, `innerHTML`), `client/src/__tests__/progressWidget.test.ts`
+  (vitest + jsdom: boots the HTML, drives the handshake and messages from a
+  fake host, `:27-39`).
+- Live evidence: `docs/mcp-public-launch.md`, row `personal-chatgpt`
+  (2026-12-04): ChatGPT drew the progress card. This is the only observed
+  MCP Apps rendering for Academy.
+
+### Tests that encode "no UI on /mcp"
+- `tests/academy-mcp.test.mjs:45-55` (`FORBIDDEN` includes `"ui://"` and
+  `"_meta"`), `:67-68` (no `resources`/`prompts` capability), `:76`
+  (`t._meta === undefined`), `:124` (`listResources()` rejects).
+- `tests/academy-mcp-widget.test.mjs:88-92`: the anonymous server registers no
+  resource.
+- `tests/academy-mcp-protocol.test.mjs:163-166`: on `/mcp`, no tool has
+  `_meta` (both eras).
+These stay the flag-off contract and are not edited.
 
 ### Vue client and build
-- `client/package.json`: Vue 3.5, vue-router 4, `@mctlhq/ui` 0.21.0, Vite 6.
-  `client/vite.config.ts` has a single entry and no multi-page or single-file
-  build.
-- Theme: `client/index.html:43-51` loads Google Fonts and
-  `https://ui.mctl.ai/0.21.0/{mctl,global,site}.css`. The `Dockerfile:12-13`
-  comment says "theme CSS comes from the ui.mctl.ai CDN". The site CSP
-  allow-lists those hosts (`server/middleware/security-headers.mjs:21-32`).
-  None of this can be reused inside an MCP App without violating "no external
-  CDN/fonts/styles".
-- Reusable presentation ideas: `client/src/components/CourseCard.vue` (162
-  lines, imports `MButton/MCard/MPill` from `@mctlhq/ui` and `RouterLink`) and
-  `DomainBar.vue` (90 lines). The markup and semantics can be ported. The
-  components cannot be imported as-is, because of the router and CDN-styled
-  `@mctlhq/ui` dependencies.
-- `Dockerfile:15-17,46` runs the content bundle build, then the client build,
-  and the runner copies `server/generated` and `client/dist`.
+- `client/vite.config.ts`: one SPA entry, no single-file build.
+- `client/index.html:43-51` loads Google Fonts and
+  `https://ui.mctl.ai/0.21.0/*.css`; the site CSP allows those hosts
+  (`server/middleware/security-headers.mjs:21-32`). `CourseView.vue` (812
+  lines) imports `vue-router` and `@mctlhq/ui` (`:2-12`). None of it can run in
+  an MCP App without external origins, so the Vue components are a visual
+  reference only.
 
-### Existing MCTL MCP Apps (from gitops proposals; source repos not cloned in this run)
-- mctl-telegram prototype (as recorded in
-  `agents-state/.github/proposals/issue-376-.../design.md:65-90`):
-  `ExtensionID "io.modelcontextprotocol/ui"`, `ResourceURI "ui://mctl-telegram/triage"`,
-  `MIMEType "text/html;profile=mcp-app"`, one embedded HTML constant with a
-  recorded SHA-256, and `WithExtensions(...)` + `AddResource(...)`.
-- mctl-stats: the mctl MCP tool `mctl_stats_dashboard` describes its view as
-  `ui://mctl-stats/view-3.html`, with `structuredContent` matching the view and
-  a text summary for non-UI clients. This is the same "structured + text
-  fallback + single html view" pattern proposed here.
-- #376 option C (`design.md:321`): product-local code against a shared
-  contract. It vendors the pinned official `App` browser build (`app-with-deps`)
-  and allows a hand-rolled bridge only with written justification.
+### Other MCTL MCP Apps (read via the GitHub API, not cloned)
+- mctl-api `internal/mcp/stats.go:59-136` (main at read time): one embedded
+  HTML, `ui://mctl-stats/view-4.html`, `text/html;profile=mcp-app`, resource
+  `_meta.ui = { prefersBorder: true, csp: { connectDomains: [],
+  resourceDomains: [], frameDomains: [] } }`, tool `_meta.ui.resourceUri` plus
+  the legacy `openai/outputTemplate`. Its `statsview/view.html` hand-rolls the
+  bridge too and refreshes through the host with `tools/call` (`:832-850`).
+  Size: 65,867 bytes raw, 17,562 gzip -9. It bumps the URI file name per view
+  change (`view-2` .. `view-4`).
+- mctl-telegram `internal/mcpui/app.go`: `MIMEType =
+  "text/html;profile=mcp-app"`; its `docs/plans/telegram-workspace.md` records
+  zero allowed CSP domains and static `resources/read` bytes.
+- So every MCTL MCP App is hand-written, self-contained and reaches no origin.
+  None vendors `@modelcontextprotocol/ext-apps`.
 
-### Upstream spec / SDK
-- Apps spec `2026-01-26` (via #376 rev. 3, `design.md:112-140`): `ui.csp`
-  omitted means a restrictive default; `ui.domain` is host-specific (Claude:
-  SHA-256 of the server URL plus `.claudemcpcontent.com`; a wrong value makes
-  Claude show an error); Host and Sandbox MUST have different origins;
-  `app.callServerTool` needs no prompt in Claude.
-- npm `@modelcontextprotocol/ext-apps` `latest` = `2.0.4` (fetched
-  2026-12-04), exports `.`, `./app-with-deps`, `./server`, `./app-bridge`,
-  `./schema.json`. Peer dependencies are `@modelcontextprotocol/server|core|client ^2.0.0`
-  and zod `^4.2.0`. #376 recorded GitHub release `v2.1.0`. The SDK v2 peer
-  dependency makes the `./server` helpers a poor fit for Academy's SDK
-  1.32.2 (unverified at runtime).
+### Upstream spec and SDK
+- MCP Apps view protocol `2026-01-26` (the value the live card sends). The
+  SDK's `App.callServerTool` sends JSON-RPC `tools/call` to the host, which
+  proxies it to the server; a hand-rolled bridge sends the same message.
+- `@modelcontextprotocol/ext-apps` is not a dependency (`package.json:30-44`).
+  The earlier proposal recorded npm `latest` 2.0.4 with peer dependencies on
+  the v2 SDK packages. Academy now has `@modelcontextprotocol/server` 2.4.0
+  (`package.json:35`) for the modern era, but the v1 path still registers on
+  SDK 1.32.2, so the `./server` helpers would serve only one era. This run did
+  not re-fetch npm.
 
 ### Deployed state checked
-- `mctl_get_service_status(team=labs, service=academy)`: "ArgoCD application
-  not found: labs-academy". The service name is wrong, so this is not evidence
-  of absence.
 - `mctl_get_service_status(team=labs, service=mctl-academy)`: ArgoCD
-  `labs-mctl-academy` Healthy/Synced at 2026-12-04T16:42:09Z, imageTag
-  `0.1.119`, host `academy.mctl.ai`, port 8080, base-service, hasDatabase true.
-- `$MCTL_GITOPS_ROOT/services/labs/mctl-academy/values.yaml:6-9,35-38`: tag
-  `0.1.119` with a pinned digest, and `env` sets `ACADEMY_MCP: "on"`,
-  `ACADEMY_MCP_AUTH: "on"`, `ACADEMY_MCP_CIMD: "on"`. There is no
-  `ACADEMY_MCP_APPS`. Ingress hosts are `academy.mctl.ai` and
-  `labs-mctl-academy.mctl.ai`. Resources are 200m/256Mi requests and
-  500m/512Mi limits.
-- Not done, by mandate: no call to the live `/mcp` and no host check.
+  `labs-mctl-academy` Healthy, Synced, updated 2026-12-05T01:00:08Z, imageTag
+  `0.1.124`, host `academy.mctl.ai`, port 8080, base-service, database true.
+  The deployed tag equals the pinned SHA's release.
+- `$MCTL_GITOPS_ROOT/services/labs/mctl-academy/values.yaml`: tag `0.1.124`
+  with digest `sha256:ff0609cc...`; `env` sets `ACADEMY_MCP: "on"`,
+  `ACADEMY_MCP_AUTH: "on"`, `ACADEMY_MCP_CIMD: "on"`, and no
+  `ACADEMY_MCP_APPS`. Hosts `academy.mctl.ai`, `labs-mctl-academy.mctl.ai`.
+  Requests 200m/256Mi, limits 500m/512Mi.
+- Not done, by mandate: no request to the live `/mcp`, no host check.
 
 ## Proposed solution
 
-### Shape decision: one shared resource `ui://academy/v1/app.html`
-One self-contained HTML App serves both tools. Both tools carry
-`_meta.ui.resourceUri = "ui://academy/v1/app.html"`. The View routes on the
-shape of the initial tool result:
+### Shape: one shared resource `ui://academy/v1/app.html`
+Both tools link the same resource. The App routes on the payload shape:
 
-| `structuredContent` shape | View |
+| `structuredContent` | View |
 |---|---|
-| `{ courses: [...] }` | catalog list |
-| `{ id, title, domains, mock, ... }` | course detail |
-| `{ error: { code } }` | error with retry/back |
+| `{ courses: [...] }` (each entry readable) | catalog |
+| `{ id, title, domains: [...], mock: {...} }` | course |
+| `{ error: { code } }` or anything unreadable | error |
 
-Navigation happens inside one active card. Catalog to course is
-`app.callServerTool({name:"academy_course", arguments:{courseId}})`. Back is
-in-memory, or `callServerTool("academy_catalog")` when the card started on a
-course. There are zero mandatory model turns. The `v1` path segment is the
-View-contract major. A breaking change to the View-tool contract gets `v2`.
-Byte changes within v1 are tracked by the manifest digest, not by the URI.
-This follows the immutable/versioned rule of #634 (`design.md:92`) without
-one URI per release, which would invalidate host caches on every content-free
-release. That choice is recorded as an open question for review.
+Navigation stays in one card. Catalog to course sends `tools/call`
+`academy_course { courseId }` to the host; "All courses" renders the cached
+catalog or sends `tools/call` `academy_catalog {}`. Results are cached in
+memory per instance (catalog once, each visited course once), which keeps
+in-card navigation off the shared per-IP rate limit where possible. No model
+turn is needed for either direction.
 
-Remount: the View keeps no state that it relies on across mounts. On every
-`ui/initialize` it renders from the first `tool-result` the host delivers. Its
-in-memory history (catalog cache, current course) is an optimisation only. A
-test simulates teardown and remount in the reference host and asserts that
-the view is rebuilt from the delivered result.
+The `v1` segment is the view-tool contract major. The bytes are pinned by a
+SHA-256 test fixture, so any change to them is a reviewed diff.
 
-### Server changes (small, flag-gated)
-1. `server/academy/mcp-app.mjs` (new):
-   - `MCP_APP_URI = "ui://academy/v1/app.html"` and
-     `MCP_APP_MIME = "text/html;profile=mcp-app"`.
-   - `loadMcpApp(dir)` reads `server/generated/mcp-app.html` and
-     `mcp-app.manifest.json` (`{schema_version:1, sha256, bytes, gzipBytes}`),
-     verifies them like `catalog.mjs:70-79`, and returns a frozen
-     `{ html, sha256 }`. Any mismatch throws at boot.
-   - `registerMcpAppResource(server, app)` uses
-     `server.registerResource("academy-app", MCP_APP_URI, { mimeType, title }, read)`.
-     `read` returns
-     `{contents:[{uri, mimeType, text: html, _meta:{ui:{csp:{connectDomains:[],resourceDomains:[],frameDomains:[],baseUriDomains:[]}, prefersBorder:true}}}]}`.
-     There is no `ui.domain` (host-specific; A2).
-   - The extension capability is declared with the SDK v1 mechanism if one
-     exists (`capabilities.extensions`, or the `experimental` fallback only if
-     the spec allows it). This is verified in task 3.
+Remount: the App keeps nothing across instances. On each mount it handshakes
+and renders whatever tool result the host delivers, which is the originating
+tool's result. In-card navigation is therefore not restored after a remount.
+This is the tested behaviour; it is not left to URI identity.
+
+Fallback and capability negotiation: the server is stateless (a fresh server
+per request, `mcp.mjs:152-162`), so it cannot condition `tools/list` on the
+client's `io.modelcontextprotocol/ui` capability from an earlier `initialize`.
+Like the live progress card, `_meta` is sent to every client when the flag is
+on. Hosts without MCP Apps ignore it and read `content[0].text`, which is
+unchanged. The tool result itself never changes, so fallback is exact.
+
+### Server changes (flag-gated, default off)
+1. New `server/academy/mcp-app.mjs`, modelled on `progress-widget.mjs`:
+   - `ACADEMY_APP_URI = "ui://academy/v1/app.html"`; reuse
+     `PROGRESS_WIDGET_MIME` as `MCP_APP_MIME` (export it from one place).
+   - `ACADEMY_APP_META = { ui: { prefersBorder: true, csp: { connectDomains:
+     [], resourceDomains: [], frameDomains: [], baseUriDomains: [] } } }`.
+   - HTML read once with `readFileSync` from `./academy-app.html`.
+   - `registerAcademyApp(server)`: `registerResource("academy-app",
+     ACADEMY_APP_URI, { title, description, mimeType, _meta }, read)`;
+     `read` returns one `contents` entry with `uri`, `mimeType`, `text`,
+     `_meta`. The SDK answers unknown URIs with a JSON-RPC error.
 2. `server/academy/mcp.mjs`:
    - `registerCatalogTools(server, catalog, { appUri } = {})` adds
      `_meta: { ui: { resourceUri: appUri } }` to both tool configs only when
-     `appUri` is given. Handlers, inputs, annotations and results are
-     untouched. `/mcp/me` calls it without `appUri`, so it is unchanged.
-   - `createAcademyMcpServer(catalog, app?)` registers the resource and passes
-     `appUri` only when `app` is set.
-   - `mountAcademyMcp(app, loadCatalog, env, loadApp = loadMcpApp)` loads the
-     App only when `env.ACADEMY_MCP_APPS === "on"`, and throws when
-     `ACADEMY_MCP_APPS` is on but `ACADEMY_MCP` is off. The header comment
-     `:9-13` is updated to describe the flag.
-   - The guards are not touched. The resource read goes through the same
-     POST/credentials/Origin/rate/body-cap path.
-3. `server/app.mjs:149`: no logic change beyond the boot-time error message
-   path. `mountAcademyMcp` already throws into the fatal `catch` at `:150-153`.
-4. `GET /api/mcp-status` (`app.mjs:181-184`) stays unchanged. Exposing an
-   `apps` flag is optional and not needed for A1.
+     `appUri` is given. Handlers, inputs and annotations are untouched.
+     `mcp-me.mjs:235` keeps calling it without options.
+   - `createAcademyMcpServer(catalog, Server, { apps = false } = {})`
+     registers the resource and passes `appUri` when `apps` is true.
+   - `createMcpRouter(catalog, { apps })` passes it to both eras (the modern
+     builder at `:97` and the legacy one at `:152`).
+   - `mountAcademyMcp(app, loadCatalog, env)` reads
+     `env.ACADEMY_MCP_APPS === "on"` and throws when it is `on` while
+     `ACADEMY_MCP` is not. Header comment `:10-13` is updated.
+3. `server/academy/academy-app.html`: new, hand-written like
+   `progress-widget.html`, no build step and no dependency. Contents:
+   - The same bridge as the progress card (request/response map, source check,
+     `ping`, `ui/resource-teardown`, theme and host CSS variables,
+     size-changed), plus a 10-second `ui/initialize` timeout and a
+     `callTool(name, args)` helper sending `tools/call`.
+   - Strict readers for both payload shapes (every count an integer >= 0,
+     every title a string), mirroring the progress card's `readable()`.
+   - Catalog view: `<h1>`, a list of native `<button>` rows with title,
+     summary, published question count, and "Not available yet" for
+     `available: false` (still openable).
+   - Course view: title, summary, published count, mock exam size and time,
+     domain list with weight and published count, "All courses" button.
+   - Error view: fixed text per code (`not_found` -> "That course was not
+     found."), a Retry button that repeats the last call, and a way back.
+   - "Open in Academy" via `ui/open-link` to
+     `https://academy.mctl.ai/courses/<id>` only when the host declares
+     `openLinks`, as in the progress card.
+   - Accessibility: `role="status"` live region for loading and view changes,
+     focus moved to the view `<h1>` after navigation, visible focus outline,
+     `prefers-reduced-motion` respected, system fonts only, colours taken from
+     host variables with local light/dark defaults.
+   - Static text carries no certification naming.
+4. Wiring in `server/app.mjs:149`: pass `process.env` as today; the flag is
+   read inside `mountAcademyMcp`. `GET /api/mcp-status` is unchanged.
 
-### View build (self-contained shell)
-- Source: `client/mcp-app/` with `index.html`, `main.ts`, `App.vue`,
-  `CatalogView.vue`, `CourseView.vue`, `ErrorView.vue` and `app.css`. It uses
-  no vue-router (a two-state in-memory router), no `@mctlhq/ui` import, no CDN
-  CSS, no web fonts (system font stack), and inline SVG only for icons. The
-  markup ports the semantics of `CourseCard.vue`/`DomainBar.vue`. The bridge
-  comes from the vendored `@modelcontextprotocol/ext-apps/app-with-deps` at a
-  pinned version with its SHA-256 recorded (option C of #376). A hand-rolled
-  bridge is allowed only if task 2 shows the vendored build breaks the budget,
-  and it must pass the same reference-host fixture.
-- Build: `client/vite.mcp-app.config.ts` produces one HTML file. All JS and
-  CSS are inlined by a small local post-build step, `scripts/build-mcp-app.mjs`.
-  That step inlines the emitted asset files into the HTML, writes
-  `server/generated/mcp-app.html` and its manifest (sha256, bytes, gzipBytes),
-  and fails if any external URL remains or the budget is exceeded. It adds no
-  new runtime dependency. A Vite single-file plugin is the alternative if
-  review prefers it.
-- `client/package.json` gains `build:mcp-app`. `Dockerfile:17` runs it after
-  the client build. `server/generated` is already copied (`Dockerfile:46`).
-  The output lives outside `client/dist`, so the site never serves it
-  statically.
-- Theme: the View reads host CSS variables when provided (`ui/initialize`
-  `hostContext.styles`/`theme`), with local light/dark defaults. Display
-  mode is inline only.
+### Size budget
+Measured on the pinned SHA (gzip -9): Academy progress card 11,385 raw /
+3,535 gzip; mctl-api stats view 65,867 / 17,562. The catalog and course App
+has two views and one more message type than the progress card, so roughly
+twice its size is expected (about 20-25 KB raw, 6-8 KB gzip; an estimate, the
+real number is recorded in the PR). Proposed hard budget, enforced by a test:
+**raw <= 40,960 bytes, gzip -9 <= 12,288 bytes**. The PR records the measured
+values in the conformance doc.
 
-### Budget (proposed, to be confirmed by measurement)
-Nothing could be measured in this run (no `node_modules`). Rough expectation:
-Vue runtime-only about 25 KiB gzip, ext-apps `app-with-deps` (bundles zod
-schemas) estimated 30-50 KiB gzip, app code and CSS under 10 KiB gzip.
-Proposed CI gate: **raw <= 200 KiB, gzip <= 64 KiB**. Task 2 measures
-`app-with-deps` alone and the full Vue build. If gzip exceeds 64 KiB, the
-order of fallback is: (a) a vanilla TS View with the vendored bridge, then
-(b) a hand-rolled bridge with written justification. Raising the budget needs
-owner sign-off in the PR.
+### Conformance PoC (local and synthetic only)
+- Server side: a node test drives `/mcp` with flag on through the v1 SDK
+  `Client` and the v2 client (`@modelcontextprotocol/client` 2.4.0, already a
+  dev dependency): `initialize` / `server/discover`, `tools/list`,
+  `resources/list`, `resources/read`, direct `tools/call`, unknown URI.
+- View side: vitest + jsdom, booting `academy-app.html` exactly as
+  `progressWidget.test.ts:27-39` does, with a fake host that answers
+  `ui/initialize`, delivers tool-input and tool-result, and answers
+  `tools/call` by invoking the real `createAcademyMcpServer` through the SDK.
+  This proves catalog -> course -> catalog with zero model turns, error and
+  retry, initialize timeout, teardown and remount.
+- Optional, same PR only if cheap: a Playwright page under `e2e/` that frames
+  the HTML in a `sandbox="allow-scripts"` `srcdoc` iframe (opaque origin) and
+  repeats the navigation and remount checks in a real browser.
+- `scripts/mcp-public-smoke.mjs` gains an opt-in `--apps` check (resource
+  read, MIME, CSP lists). It keeps its loopback default; it is not run
+  against production in A1.
 
-### Contract tests (new `tests/academy-mcp-apps.test.mjs`, added to `test:server`)
-- Metadata: with the flag on, both tools have
-  `_meta.ui.resourceUri === MCP_APP_URI`. Tool names are exactly the two.
-  Annotations and `inputSchema` are unchanged.
-- Resource: `resources/list` has exactly one entry, with the expected URI and
-  MIME. `resources/read` returns that MIME and the HTML with the manifest
-  sha256. An unknown URI is an error.
-- CSP and external dependencies: `_meta.ui.csp` domain lists are empty. A
-  static scan of the HTML finds no `https?://` or `//` in
-  `src|href|url(|@import`, no `<link rel=stylesheet|preconnect>`, no `<script src>`,
-  and no `fetch(`/`XMLHttpRequest`/`WebSocket` outside the vendored bridge
-  (allowlisted by hash).
-- Fallback: tool results are byte-identical between flag off and on. The
-  `content[0].text` parse equals `structuredContent`. `not_found` is unchanged.
-- Flag-off: the existing `tests/academy-mcp.test.mjs` keeps passing untouched,
-  and a new assertion confirms `/mcp/me` tools still have no `_meta`.
-- Boot: flag on with a missing or tampered artefact throws. `ACADEMY_MCP_APPS=on`
-  with `ACADEMY_MCP` off throws.
-- Guards: credentials, Origin, method, rate and body-cap tests are re-run
-  against a flag-on router (parameterize the existing guard tests).
-- View (vitest + jsdom, client): routing by payload shape, navigation via a
-  mocked `callServerTool`, the error and retry view, the remount rebuild,
-  keyboard focus order, `aria-live` announcements, and no certification
-  strings.
-- Reference host (Playwright, `playwright.client.config.ts`): a local page
-  that frames the generated HTML in a sandboxed iframe with a different
-  origin. The page implements `ui/initialize`, `tool-result` delivery and
-  `tools/call` proxying to an in-process `/mcp`. It asserts navigation with
-  zero model turns, teardown/remount restore, and an axe-core scan if it is
-  already available; otherwise a manual checklist.
+### A2 host matrix (all cells unverified)
+| Host | Expected | A1 status |
+|---|---|---|
+| ChatGPT web (custom connector, no auth) | card renders, in-card navigation | unverified |
+| Claude (claude.ai web and desktop) | card renders, in-card navigation | unverified |
+| Cursor | MCP Apps support unknown; text fallback at least | unverified |
+| Grok Chat Web | unknown; text fallback at least | unverified |
+| Grok Bot (X) | unknown; probably text only | unverified |
+| Claude Code CLI, Codex CLI | text fallback, identical to today | unverified for the flag-on build |
+| ChatGPT and Claude team/enterprise workspaces | admin-gated connectors; same as personal plans if allowed | unverified |
 
-### Conformance PoC and A2 plan (documentation, `docs/mcp-apps-conformance.md`)
-- Synthetic script `scripts/mcp-apps-conformance.mjs` (local only, default
-  `http://localhost:8080`, never production without a separate GO). It runs
-  `initialize` (with and without the client UI extension capability), then
-  `tools/list`, `resources/list`, `resources/read`, a direct `tools/call` for
-  both tools, the MIME/CSP/digest checks and the fallback check (a client
-  without the UI capability still gets text and structured content).
-- Host matrix (all live cells `unverified`): ChatGPT and Claude (priority),
-  Cursor, Grok Chat Web vs Grok Bot connectors, CLI clients (Claude Code,
-  Codex), and Workspace targets. Columns: renders App, `callServerTool`
-  without prompt, remount behaviour, theme variables, `ui.domain` need,
-  fallback rendering, and negotiated protocol version. Direct `/mcp` only.
-  The Cloudflare MCP Portal is out of scope.
-- OAuth re-consent plan (A2, no auth change in A1): whether adding a UI
-  resource to `/mcp/me` later changes consent text or scope. Test cases are
-  an existing grant before and after a resource is added, revoke and
-  re-consent via ConnectedApps, and refresh after a tool `_meta` change. Each
-  is written as a test-case table only.
+For each host A2 records: handshake seen, `prefersBorder` honoured, theme
+applied, `tools/call` proxied with no `Origin` or with an allowed one,
+remount behaviour, whether bytes are cached by URI across a release, and
+egress IP sharing against the rate limit.
 
-### GO/NO-GO
-**GO (conditional)** for one bounded implementation PR. It is default-off,
-read-only, has no deploy and no gitops change. The conditions are:
-(1) independent review of this proposal; (2) the task 2 measurement fits the
-budget or the owner signs off a revised one; (3) task 3 confirms how SDK
-1.32.2 declares the extension capability (or documents the gap); (4) fresh,
-digest-bound owner approval. Live host verification is **NO-GO** until A2 is
-separately authorized. Turning the flag on in production is a separate owner
-decision.
+### A2 OAuth re-consent plan (no auth change in A1)
+`/mcp` is anonymous and refuses credentials, so A1 cannot change any grant.
+A2 tests, on `/mcp/me`, that a server release adding resources or tool `_meta`
+on `/mcp`: (a) does not prompt re-consent on an existing ChatGPT or Claude
+grant; (b) leaves the existing token working (progress returns the same
+counts); (c) after revoke in Connected apps, reconnect requires consent again;
+(d) a host that holds both connectors keeps them separate (the anonymous one
+never sends a bearer). Each case is unverified until separately authorized.
+
+### GO / NO-GO
+- GO for one bounded, default-off implementation PR as specified in tasks.md,
+  after independent review and fresh owner approval of this proposal.
+- NO-GO for flipping `ACADEMY_MCP_APPS` in gitops, any deploy, or any live
+  host check until A2 is separately authorized.
+- Independent review: pending. This run is the author, not the reviewer.
 
 ## Alternatives
 
-1. **Two resources, `ui://academy/v1/catalog.html` and `.../course.html`.**
-   Each view gets a smaller bundle, but catalog-to-course navigation inside
-   one card would need the host to swap the resource (not in the spec) or the
-   model to call `academy_course` (a mandatory model turn). That doubles the
-   bundle, budget and CSP review surface. Dropped.
-2. **ext-apps `./server` helpers (`registerAppTool`/`registerAppResource`).**
-   They generate per-host metadata, but their peer dependency is
-   `@modelcontextprotocol/server ^2`, while Academy uses SDK v1 `1.32.2`. An
-   SDK major upgrade is out of A1's bounded scope and touches `/mcp/me`
-   OAuth. Dropped for A1. It can be revisited after an SDK v2 migration.
-3. **Serve the full SPA (or a route of it) in the App via an iframe of
-   academy.mctl.ai.** This needs `frameDomains`/`connectDomains`, conflicts
-   with `frame-ancestors 'none'`/`X-Frame-Options: DENY`
-   (`security-headers.mjs:31,43`), and pulls the CDN theme and fonts. It
-   violates the self-contained requirement. Dropped.
-4. **Vanilla TS View instead of Vue.** It is smaller, but diverges from the
-   epic's Vue preference (#634 E21). It is kept as the measured fallback, not
-   the default.
+1. **Separate resources per tool** (`ui://academy/v1/catalog.html` and
+   `ui://academy/v1/course.html`). Each tool would get a smaller, single-purpose
+   view, but in-card navigation would need the catalog view to render the
+   course anyway (a resource is fixed per tool call, not per navigation), so
+   the course renderer would exist twice. Dropped: duplicated code and bytes,
+   two resources to review and budget, no gain in isolation.
+2. **Vue build plus the vendored ext-apps `App`** (the earlier proposal).
+   Dropped: Vue runtime plus bridge is several times the budget above, the
+   Academy Vue components depend on `vue-router` and CDN-hosted `@mctlhq/ui`
+   styles that are forbidden inside the App, it adds a second Vite build and
+   an artefact pipeline, and every MCTL App in production, including Academy's
+   own live-verified card, already uses the hand-rolled bridge.
+3. **No UI; improve text only.** Zero risk, but it does not meet A1 (in-card
+   navigation, zero model turns) and gives A2 nothing to test.
+4. **Enable the App on `/mcp/me` too.** The catalog tools there are the same
+   code, but `/mcp/me` has its own approved contract
+   (`tests/academy-mcp-widget.test.mjs:47-55`) and is outside A1. Deferred.
 
 ## Platform impact
 
-- Migrations: none. Database: untouched. Network: no outbound calls.
-- Backward compatibility: flag default off means a byte-identical `/mcp`.
-  `/mcp/me` is unchanged regardless of the flag. Text and structured content
-  are unchanged when the flag is on.
-- Resources: about 200 KiB of extra image bytes. One string is held in memory.
-  `resources/read` returns at most the budgeted HTML per call, under the
-  existing 60/min rate limit (worst case about 12 MiB/min of egress per
-  client IP bucket), which is acceptable. No change to the CPU/memory
-  requests in `values.yaml`.
-- Build: one extra Vite build step, which adds tens of seconds to the image
-  build.
+- Migrations: none. No database access, no new env var in gitops.
+- Backward compatibility: flag off is byte-identical; flag on changes only
+  `tools/list` (`_meta`), `initialize` capabilities and the new resource. Tool
+  results are unchanged, so text-only clients see the same answers.
+- Resources: one ~20-40 KB string held in memory, read once at boot; each
+  `resources/read` costs one rate-limit slot like any other `/mcp` request.
+  In-card navigation adds at most one `tools/call` per uncached view.
 - Risks and mitigations:
-  - Host caching by URI serves a stale View after a release. Mitigation: the
-    View is tolerant of additive payload fields, and `v1` bumps on breaking
-    changes.
-  - SDK v1 cannot declare the extension capability. Mitigation: hosts discover
-    Apps via tool `_meta` + `resources/list`. Record it and test it in A2.
-  - The bundle exceeds the budget. Mitigation: the measured fallback order
-    above.
-  - Information leakage through the View. Mitigation: the View renders only
-    the existing allowlisted projection, and `assertNoLeak` style checks are
-    applied to the HTML (no question text or answers; static only).
-  - LEGAL naming. Mitigation: the View shows only fields from the
-    `structuredContent` contract, and a test forbids certification strings in
-    the HTML.
+  - A host rejects or mis-renders the App: text fallback is unchanged and the
+    flag can be turned off by `update-config`; A2 verifies before any flip.
+  - Rate-limit exhaustion on shared host egress: in-memory caching; A2
+    measures before any flip.
+  - Hand-rolled bridge drift from the spec: pinned `protocolVersion`, tests
+    against the message set used by both the progress card and mctl-api, and
+    A2 live checks.
+  - Content leak: the App renders only `structuredContent`, which is already
+    the allowlisted projection; `FORBIDDEN` style checks run on the HTML too.
+  - Release pipeline: `.html` under `server/academy/` is already shipped (the
+    progress card is read the same way and `Dockerfile:31` copies `server/`
+    whole), so no Dockerfile change is expected;
+    the PR confirms it with the image smoke `scripts/ci-image-smoke.sh`.

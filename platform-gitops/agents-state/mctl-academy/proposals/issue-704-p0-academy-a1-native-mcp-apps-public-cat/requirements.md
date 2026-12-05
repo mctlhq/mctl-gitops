@@ -3,165 +3,180 @@
 ## Context
 
 Issue mctlhq/mctl-academy#704 (parent epic #634, roadmap v1.2 / A1) asks for a
-research-grade proposal: how the anonymous public MCP endpoint `/mcp` should
-gain a native MCP App (the `io.modelcontextprotocol/ui` extension, Apps spec
-`2026-01-26`). The App renders the two existing read-only tools,
-`academy_catalog` and `academy_course`, as an interactive catalog and course
-viewer inside a host such as ChatGPT or Claude. The learner should be able to
-open a course from the catalog inside the same card, with no extra model turn.
-Today `/mcp` serves exactly two tools and no resources, `_meta` or UI
-(`server/academy/mcp.mjs:9-13`, pinned main
-`0711204ca78809bb725fab169532a2b267bd83e1`). Its test suite asserts that
-explicitly (`tests/academy-mcp.test.mjs:45-77,124`).
+read-only, research-grade proposal for a native MCP App (the MCP Apps
+extension, `io.modelcontextprotocol/ui`, view protocol `2026-01-26`) on the
+anonymous public endpoint `/mcp`. The App renders the two existing tools,
+`academy_catalog` and `academy_course`, as one interactive card. A learner can
+open a course from the catalog, and go back, inside the same card with zero
+mandatory model turns. The issue also asks for a local/synthetic conformance
+PoC, a host matrix and an OAuth re-consent test plan as inputs to A2, a
+numeric size budget, an explicit GO/NO-GO, and one bounded implementation PR
+plan. It authorizes no implementer, deploy, flag flip, scope change, client
+registration or live probe.
 
-This matters for two reasons. MCP Apps is the presentation layer the MCP-first
-epic targets: the #634 design, line 92, calls for immutable versioned
-`ui://academy/...` resources and headless tools that always complete without
-UI. A1 also establishes the conformance and budget contract that A2 (live host
-pilots) depends on. The proposal covers the shape of one bounded
-implementation PR behind a default-off flag, the contract tests, a
-local/synthetic conformance PoC and the A2 host and OAuth test plan. It
-starts no implementer, deploy, scope change, client registration or live probe.
+Evidence is pinned to mctl-academy main
+`b52500b15219a04affd188068d96b7eefc46e7fb` (2026-12-04, release 0.1.124, the
+version deployed in `labs`). Two facts at this SHA postdate the earlier
+proposal for this issue (pinned at `0711204`) and change its conclusions.
+First, Academy already ships one MCP App: the progress card
+`ui://mctl-academy/progress` on `/mcp/me` (0.1.121). It is a hand-written,
+self-contained HTML document with a hand-rolled postMessage bridge
+(`server/academy/progress-widget.html`, `server/academy/progress-widget.mjs`),
+and ChatGPT was observed drawing it live on 2026-12-04
+(`docs/mcp-public-launch.md`, row `personal-chatgpt`). Second, both endpoints
+now also serve protocol revision 2026-07-28 through the v2 server SDK
+(`server/academy/mcp-protocol.mjs`, 0.1.124). Today `/mcp` serves exactly two
+tools, no resources and no `_meta` (`server/academy/mcp.mjs:10-13`), and its
+tests assert that (`tests/academy-mcp.test.mjs:67-76,124`,
+`tests/academy-mcp-widget.test.mjs:88-92`,
+`tests/academy-mcp-protocol.test.mjs:163-166`).
 
 ## User stories
 
-- AS a learner using an MCP host (ChatGPT, Claude) I WANT the course catalog
-  shown as an interactive card SO THAT I can browse courses and open one
-  without asking the model again.
-- AS a learner whose host has no MCP Apps support I WANT the same tools to keep
-  returning readable text and structured content SO THAT nothing regresses.
-- AS the maintainer I WANT the UI to be a single self-contained, hash-pinned
-  artefact with no external origin SO THAT it is reviewable, budgeted and
-  cannot leak requests to third parties.
-- AS the A2 pilot operator I WANT a written host matrix, a conformance PoC and
-  an OAuth re-consent test plan SO THAT live checks can be authorized
-  separately, with every result labelled unverified until then.
+- AS a learner in an MCP Apps host (ChatGPT, Claude) I WANT the catalog shown
+  as an interactive card SO THAT I can open a course and come back without
+  another model turn.
+- AS a learner in a host without MCP Apps (Claude Code CLI, Codex CLI, any
+  text-only client) I WANT the same tools to keep returning the same text and
+  `structuredContent` SO THAT nothing regresses.
+- AS the maintainer I WANT the App to be one self-contained, budgeted,
+  reviewable HTML file that reaches no origin SO THAT it cannot leak requests
+  to third parties and cannot grow without notice.
+- AS the A2 pilot operator I WANT a conformance PoC, a host matrix and an
+  OAuth re-consent test plan, with every live cell marked unverified SO THAT
+  live checks can be authorized separately.
 
 ## Acceptance criteria (EARS)
 
 Flag and backward compatibility
 - WHILE `ACADEMY_MCP_APPS` is not exactly `on` THE SYSTEM SHALL serve `/mcp`
-  byte-for-byte as today: no `resources` capability, no `_meta` on any tool,
-  `resources/list` rejected, existing tests unchanged and passing.
-- WHILE `ACADEMY_MCP_APPS` is `on` THE SYSTEM SHALL still expose exactly two
-  tools, `academy_catalog` and `academy_course`, with no dashboard tool, no
+  exactly as at the pinned SHA: no `resources` capability, no `_meta` on any
+  tool, `resources/list` refused, and the existing tests pass unmodified.
+- WHILE `ACADEMY_MCP_APPS` is `on` THE SYSTEM SHALL expose exactly two tools on
+  `/mcp`, `academy_catalog` and `academy_course`, with no dashboard tool, no
   prompt and no write tool.
 - IF `ACADEMY_MCP_APPS` is `on` AND `ACADEMY_MCP` is not `on` THEN THE SYSTEM
-  SHALL refuse to boot with a clear error.
-- IF `ACADEMY_MCP_APPS` is `on` AND the generated App artefact is missing, or
-  its SHA-256 or byte size disagrees with its manifest, THEN THE SYSTEM SHALL
-  refuse to boot. This is the same fail-closed rule as
-  `server/academy/catalog.mjs:62-79`.
-- WHILE `ACADEMY_MCP_APPS` is `on` THE SYSTEM SHALL leave the personal
-  transport `/mcp/me` unchanged: no UI resource, no `_meta`.
+  SHALL refuse to boot with an error naming both flags.
+- WHILE `ACADEMY_MCP_APPS` has any value THE SYSTEM SHALL leave `/mcp/me`
+  unchanged: its catalog tools carry no `_meta`, and its only resource is
+  `ui://mctl-academy/progress`.
 
-Server contract
-- WHEN a client sends `initialize` to `/mcp` with the flag on THE SYSTEM SHALL
-  advertise `capabilities.resources` and the extension
-  `io.modelcontextprotocol/ui`, unless SDK 1.32.2 cannot express an extension
-  capability. In that case the implementer records the gap and the
-  `resources` capability plus tool `_meta` stands alone (see Open questions).
-- WHEN a client sends `tools/list` THE SYSTEM SHALL return, on both tools,
-  `_meta.ui.resourceUri` equal to `ui://academy/v1/app.html`.
+Server contract (both protocol eras: 2025-11-25 via SDK v1, 2026-07-28 via SDK v2)
+- WHEN a client lists tools on `/mcp` with the flag on THE SYSTEM SHALL return
+  `_meta: { ui: { resourceUri: "ui://academy/v1/app.html" } }` on both tools,
+  with names, titles, descriptions, `inputSchema` and annotations unchanged.
+- WHEN a client initializes `/mcp` with the flag on THE SYSTEM SHALL advertise
+  the `resources` capability (on 2026-07-28 with `listChanged: false`, via
+  `withoutListChanged` in `server/academy/mcp-protocol.mjs`).
 - WHEN a client sends `resources/list` THE SYSTEM SHALL list exactly one
-  resource: `ui://academy/v1/app.html` with mimeType
+  resource, `ui://academy/v1/app.html`, with mimeType
   `text/html;profile=mcp-app`.
-- WHEN a client sends `resources/read` for `ui://academy/v1/app.html` THE
-  SYSTEM SHALL return one `contents` entry. That entry carries mimeType
-  `text/html;profile=mcp-app`, the HTML as `text`, and `_meta.ui.csp` with
-  empty `connectDomains`, `resourceDomains`, `frameDomains` and
-  `baseUriDomains`.
+- WHEN a client reads `ui://academy/v1/app.html` THE SYSTEM SHALL return one
+  `contents` entry with that URI, mimeType `text/html;profile=mcp-app`, the
+  HTML as `text`, and `_meta.ui` equal to
+  `{ prefersBorder: true, csp: { connectDomains: [], resourceDomains: [], frameDomains: [], baseUriDomains: [] } }`.
+  The same `_meta` SHALL be on the `resources/list` entry.
 - IF `resources/read` names any other URI THEN THE SYSTEM SHALL return a
-  JSON-RPC error and no content.
-- WHEN either tool is called THE SYSTEM SHALL return the same `content[0].text`
-  (JSON text fallback) and `structuredContent` bytes as today
-  (`server/academy/mcp-result.mjs:12-17`). The typed `not_found` error is
-  unchanged.
-- WHILE the flag is on THE SYSTEM SHALL keep every existing `/mcp` guard
-  unchanged: POST only, credentials refused, Origin check, rate limit and
-  8 KiB body cap (`server/academy/mcp.mjs:103-138`).
+  JSON-RPC error and no contents.
+- WHEN either tool is called THE SYSTEM SHALL return the same bytes as with the
+  flag off: `content[0].text` is `JSON.stringify(structuredContent)` and the
+  typed `not_found` error is unchanged (`server/academy/mcp-result.mjs:13-27`).
+  The result carries no new `_meta`.
+- WHILE the flag is on THE SYSTEM SHALL apply every existing `/mcp` guard
+  unchanged, including to `resources/list` and `resources/read`: exact path,
+  POST only, credentials refused, Origin check, 60 requests/min rate limit,
+  8 KiB body cap (`server/academy/mcp.mjs:107-148`).
 
 View (the HTML App)
 - WHILE the App is rendered THE SYSTEM SHALL load no external script, style,
-  font, image, icon or CDN. The HTML has no `http:`/`https:`/`//` URL in a
-  `src`, `href`, `url()` or `@import`, and makes no `fetch`/XHR/WebSocket
-  outside the host bridge.
-- WHEN the host delivers the initial tool result (`ui/notifications/tool-result`)
-  THE SYSTEM SHALL route on the shape of `structuredContent`. `courses[]`
-  renders the catalog view, a course object renders the course view, and
-  `error.code` renders an error view.
-- WHEN the learner activates a course in the catalog view THE SYSTEM SHALL call
-  `app.callServerTool({ name: "academy_course", arguments: { courseId } })` and
-  render the course view in the same card. This needs no model turn.
-- WHEN the learner activates "Back to catalog" THE SYSTEM SHALL return to the
-  catalog view. It renders from in-memory state, or calls `academy_catalog`
-  through `app.callServerTool` when no catalog is held.
-- IF the host remounts the iframe THEN THE SYSTEM SHALL rebuild the view from
-  the first tool-result the host delivers after the new `ui/initialize`. It
-  never assumes that an unchanged resource URI preserves iframe state.
-- IF a `callServerTool` call fails or returns `isError` THEN THE SYSTEM SHALL
-  show a readable error with a retry control and keep the previous view
+  font, image or icon, open no network connection (no `fetch`, XHR, WebSocket,
+  EventSource, `<link>`, `src=`, `url(`, `@import`), and use no `innerHTML`.
+  Its only channel is `postMessage` with `window.parent`.
+- WHEN the App starts THE SYSTEM SHALL send `ui/initialize` with
+  `protocolVersion` `2026-01-26`, apply the host context, and send
+  `ui/notifications/initialized`.
+- WHEN the host delivers `ui/notifications/tool-result` THE SYSTEM SHALL route
+  on the shape of `structuredContent`: `courses[]` renders the catalog view,
+  an object with `id`, `domains` and `mock` renders the course view, and
+  `error.code` or any unreadable shape renders an error view. An unreadable
+  value is never shown as zero.
+- WHEN the learner activates a course in the catalog view THE SYSTEM SHALL
+  send `tools/call` for `academy_course` with `{ courseId }` to the host (the
+  wire request behind the SDK's `app.callServerTool`) and render the result in
+  the same card. No model turn is required.
+- WHEN the learner activates "All courses" in the course view THE SYSTEM SHALL
+  render the catalog from memory, or call `academy_catalog` through the host
+  when no catalog is held.
+- IF a `tools/call` is refused, fails, or returns `isError` THEN THE SYSTEM
+  SHALL show a readable error with a retry control and keep the previous view
   reachable.
-- IF the host does not complete `ui/initialize` THEN THE SYSTEM SHALL show a
-  static, readable notice and make no network call.
-- WHILE the App is rendered THE SYSTEM SHALL be keyboard operable, use semantic
-  headings, lists and buttons, expose `aria-live` for view changes, and meet
-  WCAG 2.2 AA contrast in light and dark host themes.
-- WHILE the App is rendered THE SYSTEM SHALL show no certification naming
-  beyond what the `structuredContent` contract already carries (LEGAL.md).
-- WHEN the App artefact is built THE SYSTEM SHALL record its raw and gzip byte
-  sizes. CI SHALL fail if raw exceeds 200 KiB or gzip exceeds 64 KiB. These
-  proposed budgets are re-confirmed by the first measurement (task 2).
+- IF the host tears the App down and mounts it again THEN THE SYSTEM SHALL
+  rebuild the view from the tool result the host delivers to the new instance.
+  It SHALL NOT assume that an unchanged resource URI preserves iframe state or
+  in-card navigation.
+- IF the host does not answer `ui/initialize` within 10 seconds, or refuses it,
+  THEN THE SYSTEM SHALL show a static readable notice and send nothing else.
+- WHILE the App is rendered THE SYSTEM SHALL be keyboard operable, use
+  headings, lists and native buttons, announce view changes through a
+  `role="status"` region, move focus to the new view heading after in-card
+  navigation, and follow host light and dark themes.
+- WHILE the App is rendered THE SYSTEM SHALL show no certification naming in
+  its own static text (LEGAL.md); it shows only course text from the payload.
+- WHEN the test suite runs THE SYSTEM SHALL fail if the App HTML exceeds
+  40,960 bytes raw or 12,288 bytes gzip (level 9).
 
-Planning deliverables (A2 inputs, no live action)
+Planning deliverables for A2 (no live action)
 - WHEN the implementation PR lands THE SYSTEM SHALL include a local synthetic
-  conformance PoC. The PoC drives `initialize`, `tools/list`,
-  `resources/list`, `resources/read` and direct tool calls over the SDK
-  client, and drives the View's `ui/initialize` and `tools/call` bridge in a
-  local reference host page.
-- WHEN the host matrix is written THE SYSTEM SHALL mark every live host result
-  `unverified` unless a live check was separately authorized.
+  conformance check that drives `initialize`, `tools/list`, `resources/list`,
+  `resources/read` and direct `tools/call` over the official SDK clients in
+  both protocol eras, and drives the App's `ui/initialize`, `tools/call`
+  proxying, teardown and remount in a local reference host.
+- WHEN the host matrix is written THE SYSTEM SHALL mark every live host cell
+  `unverified` unless a live check was separately authorized and observed.
 
 ## Out of scope
 
-- Any deploy, flag flip in `mctl-gitops`, image tag bump, or production probe.
-- `/mcp/me` UI, personal progress UI, practice or mock-exam UI, and any
-  dashboard tool.
+- Any deploy, change to `mctl-gitops` (including setting `ACADEMY_MCP_APPS`),
+  image tag bump, production probe, or credentialed request.
+- UI on `/mcp/me`, any change to the progress card, practice or mock-exam UI,
+  and any dashboard tool.
 - Cloudflare MCP Portal passthrough of UI resources.
-- Any OAuth, scope or client-registration change. A2 OAuth re-consent tests
+- Any OAuth, scope, consent or client-registration change. A2 re-consent tests
   are planned only.
-- Live host checks (ChatGPT, Claude, Cursor, Grok, CLI, Workspace). They are
-  planned as A2 and marked unverified.
-- `ui.domain`, app entry points, directory or Verified listings, and A2UI.
-- M0 #683 and #672. They stay independent of this work.
-- Changes to the site CSP (`server/middleware/security-headers.mjs`). The App
-  is delivered via `resources/read` into the host sandbox, never framed from
-  academy.mctl.ai.
+- Live host checks (ChatGPT, Claude, Cursor, Grok, CLIs, workspace plans).
+- `ui.domain`, `openai/outputTemplate` and other host-specific descriptors,
+  directory listings, and display modes other than `inline`.
+- Changes to the site CSP (`server/middleware/security-headers.mjs`): the App
+  is delivered through `resources/read` into the host sandbox and is never
+  framed from academy.mctl.ai.
+- M0 #683 and #672, which stay independent.
 
 ## Open questions
 
-- SDK fit. `@modelcontextprotocol/ext-apps` on npm is `2.0.4` (`latest`
-  dist-tag, fetched 2026-12-04). Its peer dependencies are
-  `@modelcontextprotocol/server ^2.0.0` and `@modelcontextprotocol/core ^2.0.0`.
-  Academy pins `@modelcontextprotocol/sdk 1.32.2` (`package.json:45`). The
-  `./server` helpers (`registerAppTool`/`registerAppResource`) may not work
-  with the v1 `McpServer`. Proposed: register the tool `_meta` and resource
-  by hand with SDK v1 APIs, and vendor only the browser `App` (`app-with-deps`)
-  or a hand-rolled bridge (decision in task 2 by measured size). Whether SDK
-  1.32.2 can advertise `capabilities.extensions["io.modelcontextprotocol/ui"]`
-  is unverified.
-- GitHub release vs npm. #376 recorded ext-apps GitHub release `v2.1.0`. npm
-  `latest` reads `2.0.4`. Which tag to pin is left to the implementer, and it
-  must be recorded with a SHA-256.
-- Vue or vanilla view. The epic (#634, E21) prefers Vue + `@mctlhq/ui`, but
-  `@mctlhq/ui` styling loads from the `ui.mctl.ai` CDN (`client/index.html:49-51`,
-  `Dockerfile:12-13`), which the App may not use. Proposed: Vue runtime with
-  locally inlined CSS tokens, no CDN stylesheet, no web fonts. Fall back to
-  vanilla TS if Vue breaks the gzip budget.
-- Exact host behaviour on remount, theme variables, and whether ChatGPT also
-  needs `openai/outputTemplate`. These are deferred to the A2 live matrix
-  (unverified).
-- Budget numbers (200 KiB raw / 64 KiB gzip) are a proposal. No
-  `node_modules` was available in this run, so nothing was measured.
-- Independent review of this proposal has not happened yet. It is a
-  precondition of GO.
+- URI naming. The issue names `ui://academy/v1/app.html`; the existing card is
+  `ui://mctl-academy/progress`. This proposal follows the issue. The reviewer
+  may prefer `ui://mctl-academy/v1/app.html` for one namespace; it is a
+  one-constant change before merge, never after a host has cached it.
+- URI versioning rule. Proposed: bump the `v1` segment only on a breaking
+  change to the view-tool contract, and identify bytes by a SHA-256 test
+  fixture. mctl-api instead bumps the file name on each view change
+  (`ui://mctl-stats/view-4.html`). If hosts are found to cache resource bytes
+  by URI across releases (an A2 check), switch to per-change bumps.
+- State after remount. The spec gives the view no guaranteed storage, so after
+  a remount the card shows the originating tool's result, not the course the
+  learner navigated to. Whether to persist navigation (for example through
+  `ui/update-model-context`) is deferred to A2 evidence.
+- Shared host egress and the rate limit. Hosts proxy `tools/call` from their
+  own servers, so many learners may share one per-IP bucket (60/min). In-card
+  navigation adds calls. The App caches the catalog and visited courses in
+  memory; whether the limit needs a separate budget is an A2 measurement.
+- Hosts that call from the browser. A host whose proxy sends an `Origin`
+  header other than academy.mctl.ai would be refused 403 by the existing
+  guard. No such host is known; A2 checks it. The guard is not relaxed here.
+- "Workspace targets" in the issue is not defined. This proposal reads it as
+  team/enterprise workspace plans of ChatGPT and Claude, where admins gate
+  custom connectors. The owner should confirm.
+- `openai/outputTemplate`. mctl-api emits it as a legacy ChatGPT alias; the
+  Academy progress card does not and was still drawn by ChatGPT. Not added.
+- Independent review of this proposal has not happened yet; it is a gate, not
+  a result of this run.
