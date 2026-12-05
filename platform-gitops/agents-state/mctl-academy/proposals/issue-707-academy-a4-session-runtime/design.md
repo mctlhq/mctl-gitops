@@ -1,38 +1,53 @@
 # Design: issue-707-academy-a4-session-runtime
 
-Pinned: mctl-academy `b52500b15219a04affd188068d96b7eefc46e7fb`. Evidence rows are in
-`requirements.md`. Nothing here is implemented or tested; SQL and schemas are proposals.
+Pinned: mctl-academy `5dc6c7807bdae8be9054507ffdf09810a4816e06`. Evidence rows are in
+`requirements.md`. Provider lines are from the installed `@better-auth/oauth-provider` and
+`@better-auth/cimd` 1.7.29 dist files (`A` = `authorize-BNRNu0Vn.mjs`). Nothing here is
+implemented or tested.
 
-## Shape
+## Shape and A4 boundary
 
-One module in the existing Hono monolith, `server/academy/session/`: `question-bank.mjs` (loads
-`server/generated/eligible-bundle.json` with the manifest hash check of `catalog.mjs`, fail
-closed), `policy.mjs` (per mode), `store.mjs` (SQL, app pool), `service.mjs` (the only writer).
-Two thin adapters: MCP tools on `/mcp/me`, and `/api/practice-sessions` for the web (cookie
-session, `requireSameOrigin` on writes). Neither adapter holds rules. `/api/attempts`, guest
-practice and `/mcp` are unchanged.
+One module in the Hono monolith, `server/academy/session/`: `question-bank.mjs` (loads
+`server/generated/eligible-bundle.json` with the manifest check of `catalog.mjs`, fail closed),
+`policy.mjs`, `store.mjs`, `service.mjs` (the only writer). Adapters hold no rules:
+`/api/practice-sessions` (web, cookie session, `requireSameOrigin` on writes) and, on
+`/mcp/me`, two **read** tools. `/api/attempts`, guest practice and `/mcp` are unchanged.
 
-Rejected: a separate service (no evidence), client-synced session blobs (no authority), event
-sourcing on `attempts` (alters an immutable log).
+A4 ends at domain, web and MCP read. MCP start, submit and finish are specified below but not
+built in A4: they need an owner change to D2 and evidence from A5. With D2 as recommended, A5
+cannot offer scored in-card answering. Rejected: a separate service, client-synced session
+blobs, event sourcing on `attempts`.
 
 ## State machine
 
 ```
 (none) --start--> active --submit/skip (version+1)--> active
-active --last item resolved--> finished(completed)
-active --finish--> finished(ended_by_learner)
-active --start with replaceActive--> finished(replaced)
-active --expires_at passed--> finished(expired)     finished is terminal
-item: pending --answer--> answered | pending --skip--> skipped
-      pending --(derived, not stored)--> withdrawn
+active --no pending item left--> finished(completed)
+active --finish--> finished(ended_by_learner | content_unavailable)
+active --replace (web)--> finished(replaced)
+active --expires_at passed--> finished(expired)          finished is terminal
+item: pending -> answered | skipped;   pending --(derived, not stored)--> withdrawn
 ```
 
-The current item is derived: the lowest position that is pending and eligible in this pod's
-bundle. Practice policy: immediate feedback, one answer per item, `expires_at` = last write + 30
-days, evaluated lazily (a read reports `expired`; the next write or start persists it).
-`mock_exam` is reserved: the same tables allow a selected option without an attempt (answers
-revised until finish) and require `expires_at`; A7 adds feedback-at-finish and finalization on
-access.
+The current item is the lowest pending position that is available in this pod's bundle. If
+items are pending but none is available, the session stays `active` with `currentItem:null`,
+`blocked:"all_remaining_withdrawn"`. Exits are explicit: finish (reason `content_unavailable`)
+or replace on the web. Nothing finishes it automatically, so a bundle skew or rollback cannot
+destroy it. Practice: immediate feedback, one answer per item, `expires_at` = last write + 30
+days; a read reports `expired`, the next write persists it. `mock_exam` is reserved: the tables
+allow a selected option without an attempt and require `expires_at`.
+
+## Two revisions: the client never gets a function of the key
+
+- `questionRevision` (sent to clients) = SHA-256 of canonical `{id, course_id, domain, stem,
+  options:[{id,text}]}`, options sorted by id. It excludes `correct`.
+- `content_mac` (stored, never sent) = HMAC over the same fields plus `correct`, key derived by
+  HKDF from `BETTER_AUTH_SECRET`. Rotating that secret makes open items unavailable.
+
+An item is **unchanged** only if it is eligible and both match. The bundle manifest hash covers
+the keys, so `bank_version` is stored but no longer sent. Option order is random per session.
+Separate content finding: option `a` is correct in 159 of 315 published questions at the pinned
+SHA (b 59, c 48, d 49), and clients see option ids; file it against content.
 
 ## Data model (one additive migration)
 
@@ -45,23 +60,23 @@ CREATE TABLE academy_session (
   filter text NOT NULL CHECK (filter IN ('remaining','mistakes','all')),
   status text NOT NULL CHECK (status IN ('active','finished')),
   finished_reason text CHECK (finished_reason IN
-    ('completed','ended_by_learner','replaced','expired')),
+    ('completed','ended_by_learner','content_unavailable','replaced','expired')),
   version integer NOT NULL DEFAULT 1,
-  bank_version char(64) NOT NULL,           -- manifest sha256 of the bundle
-  start_key uuid NOT NULL, start_hash char(64) NOT NULL,
+  bank_version char(64) NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   expires_at timestamptz NOT NULL, finished_at timestamptz,
+  score_correct smallint, score_denominator smallint, withdrawn_count smallint,
   CHECK ((status='finished') = (finished_reason IS NOT NULL)),
-  UNIQUE (user_id, start_key));
+  CHECK ((status='finished') = (score_denominator IS NOT NULL)));
 CREATE UNIQUE INDEX academy_session_one_active
   ON academy_session (user_id, course_id, mode) WHERE status='active';
+CREATE INDEX academy_session_expiry ON academy_session (expires_at);
 
 CREATE TABLE academy_session_item (
   session_id uuid NOT NULL REFERENCES academy_session(id) ON DELETE CASCADE,
-  position smallint NOT NULL,
-  question_id varchar(255) NOT NULL,
-  question_revision char(64) NOT NULL,
+  position smallint NOT NULL, question_id varchar(255) NOT NULL,
+  question_revision char(64) NOT NULL, content_mac char(64) NOT NULL,
   option_order text[] NOT NULL,
   selected_option_id varchar(8), correct boolean,
   attempt_id uuid UNIQUE REFERENCES attempts(id) ON DELETE CASCADE,
@@ -72,238 +87,261 @@ CREATE TABLE academy_session_item (
   UNIQUE (session_id, question_id), UNIQUE (session_id, action_key),
   CHECK (attempt_id IS NULL OR selected_option_id IS NOT NULL),
   CHECK (skipped_at IS NULL OR selected_option_id IS NULL));
+
+CREATE TABLE academy_session_start (        -- one row per accepted start, resumed ones too
+  user_id text NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+  start_key uuid NOT NULL, start_hash char(64) NOT NULL,
+  session_id uuid NOT NULL REFERENCES academy_session(id) ON DELETE CASCADE,
+  resumed boolean NOT NULL, PRIMARY KEY (user_id, start_key));
+CREATE TABLE academy_session_quota (
+  user_id text NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+  day date NOT NULL, sessions integer NOT NULL, items integer NOT NULL,
+  PRIMARY KEY (user_id, day));
 ```
 
-Plus a statement-level `AFTER DELETE ON attempts ... REFERENCING OLD TABLE` trigger that deletes
-the sessions of the affected learners. It is a backstop: the new `deleteUserAttempts` deletes
-sessions explicitly (a session with only skips has no attempt row), and the trigger keeps
-erasure complete if the image is rolled back. No column of `attempts` changes. `SET LOCAL
-lock_timeout='5s'` (the FK and trigger lock `attempts` briefly). No grant to `academy_readonly`.
-`down` drops trigger, function and both tables.
+Plus a statement-level `AFTER DELETE ON attempts ... REFERENCING OLD TABLE` trigger deleting
+the sessions of the affected learners. No column of `attempts` changes. `SET LOCAL
+lock_timeout='5s'` in the migration. No grant to `academy_readonly`. `down` drops the trigger,
+function and tables only.
 
-`question_revision` = SHA-256 of canonical JSON of `{id, course_id, domain, stem,
-options:[{id,text,correct}]}` sorted by option id. Explanation or source edits do not change it;
-a change of meaning or key does.
+Score at finish is stored once: denominator = items not withdrawn at that moment; answered
+items always count. Results never recompute it.
 
-## Write transaction (submit)
+## Web write transaction (submit)
 
-1. Before the transaction: schema, scope, proof MAC.
-2. `BEGIN; SET LOCAL statement_timeout='2s'; lock_timeout='1s'`.
-3. `pg_try_advisory_xact_lock(<academy_learning>, hashtext(user_id))`; if not taken,
-   `session_busy` (retryable). Trying, not waiting, so one learner's burst cannot park the six
-   app connections.
-4. MCP only: `academy_oauth_lock_consent(user, client, needed_scopes)`; P0001 becomes 401
-   `invalid_token`. Web: `SELECT 1 FROM "user" ... FOR KEY SHARE`.
-5. `SELECT ... FROM academy_session WHERE id=$1 AND user_id=$2 FOR UPDATE`.
-6. Items. Replay check: `action_key` found with equal hash returns that item's feedback and the
-   current snapshot, `replayed:true`; unequal hash is `idempotency_conflict`.
-7. Then: finished or expired; version; `questionId` equals the current item; revision and
-   eligibility; option id; proof expiry.
-8. `INSERT INTO attempts (..., attempted_at) VALUES (..., clock_timestamp())` with domain and
-   correctness from the bank; update item and session; `COMMIT`.
+1. Before it: input validation. 2. `BEGIN; SET LOCAL statement_timeout='2s'; SET LOCAL
+lock_timeout='1s';`
+3. `pg_try_advisory_xact_lock(<learning class>, hashtext(user_id))`; not taken: `session_busy`.
+4. `SELECT 1 FROM "user" WHERE id=$1 FOR KEY SHARE`.
+5. Session `FOR UPDATE` with `user_id` predicate, then items.
+6. Replay: equal `action_key` and `action_hash` returns that item's projection and the current
+   snapshot, `replayed:true`; a different hash is `idempotency_conflict`. `action_hash` =
+   SHA-256 of canonical JSON `{sessionId, expectedSessionVersion, questionId, questionRevision,
+   action, optionId|null}` (key and receipt excluded).
+7. Finished or expired; version; `questionId` is current; item unchanged; option id.
+8. Insert the attempt (`attempted_at=clock_timestamp()`, domain and correctness from the
+   bank), update item and session, `COMMIT`.
 
-Lock order is learner advisory, user, client, consent, session, rows, matching the OAuth order
-of migration 1755300000000. Account deletion takes `"user"` first and cascades; clear history
-takes the advisory lock (blocking, 5 s) and then deletes. On 40P01/40001 the whole transaction
-is retried once with `withConflictRetry`; the idempotency check makes that safe. No code path
-takes a second pool connection while holding one. Start runs the same steps 2-4, reads latest
-attempts for the course scope on the same client (the statement of `db.mjs:259`), and orders
-unseen first, shuffled, as `usePracticeSession.ts:65-82`. It also deletes the learner's finished
-sessions older than 90 days (max 20).
+The deferred MCP write replaces step 4 with `academy_oauth_lock_consent(user, client, scopes)`,
+which takes, in the order of migration 1755400000000 (`:43,79-111`): user, client, shared pair
+advisory lock, consent. So the full order is learner advisory, user, client, pair advisory,
+consent, session. `P0001` maps to `invalid_token`; `55P03` and `57014` map to
+`temporarily_unavailable`; 40P01/40001 retry once. No path holds one pool connection while
+asking for another.
 
-Concurrency outcomes: two different answers to one version give one write and one
-`version_conflict` (or `session_busy`); an identical retry replays; two starts give one session
-(partial unique index); finish racing submit serializes on the row. A web `/api/attempts` write
-outside the session does not touch the session; progress stays latest-attempt-wins.
+Start runs steps 2-4 (waiting, not trying, is acceptable for clear history only). A repeated
+`start_key` with equal hash returns its recorded session (current snapshot, same `resumed`);
+unequal hash is `idempotency_conflict`; this holds for resumed starts too (`start_hash` = SHA-256 of
+canonical `{courseId, mode, filter, size, replace|null}`, defaults filled in). If the session was
+erased or purged the receipt is gone and the start is new. Otherwise: return the active session,
+or check quota, read latest attempts on the same client (`db.mjs:322-330`), order unseen first,
+shuffled. Replace is web only and requires `replace:{sessionId, expectedSessionVersion}`.
 
-## Pool and latency budget
+Caps per learner per UTC day: 20 new sessions, 200 new items; beyond them `daily_limit_reached`.
+Clearing history does not reset them. They slow extraction and do not prevent it: over days an
+account can be shown the whole bank, which is already public in the web bundle.
 
-Bearer check: one statement on the auth pool (4), released before the tool runs. Submit: about 9
-round trips on one app connection (6); at 20 ms per transaction one pod sustains far above the
-15-learner fixture. The role limit 30 stays: 2 pods x 10 plus migration and Jobs. Pool wait
-timeout (5 s) maps to `temporarily_unavailable`. Separate constraint for A5: 600/min per client
-address is shared by all users behind one vendor's egress; measure before raising, and raising
-it is its own reviewed change.
+Each start also purges, with `FOR UPDATE SKIP LOCKED`, up to 20 sessions of **any** learner that
+finished or expired more than 90 days ago, and quota rows older than 2 days. No cron; so there is
+no guaranteed deletion deadline when nobody starts sessions, and PRIVACY.md must say so.
 
-## Tools (`/mcp/me` only, registered only with the flag)
+Latency and capacity are **unmeasured**: roughly ten statements per submit on one app
+connection (pool 6; bearer check on the auth pool 4; role limit 30 unchanged). T17 measures.
+For A5: the 600/min `/mcp/me` limit is shared by all users behind one vendor egress address.
 
-Common: `additionalProperties:false`; `uuid` = string format uuid; no user field.
+## Content change: what replay and results may show
+
+| Item state | Unchanged | Changed or gone |
+| --- | --- | --- |
+| answered | stem, options, selection, outcome, key, explanations, sources | `{position, questionId, selectedOptionId, correct, contentChanged:true}` |
+| skipped | `{position, questionId, status:"skipped"}` | same plus `contentChanged:true` |
+| pending, any session state | `{position, questionId, status:"unanswered"}` | `{position, questionId, status:"withdrawn", contentChanged:true}` |
+
+This applies to replay feedback and to results of active, finished and expired sessions. Only
+`currentItem` of an active session carries text of an unanswered item. Past attempts stay.
+A changed current item yields `question_unavailable`; reads offer the next one and persist
+nothing.
+
+## Tools
+
+Common: `additionalProperties:false`, no user field, no top-level `oneOf`; cross-field rules
+are checked by the server and answer `invalid_input`.
 
 ```json
-{"academy_start_session": {"required":["courseId","idempotencyKey"], "properties":{
+{"academy_get_session": {"properties": {"sessionId":{"type":"string","format":"uuid"},
    "courseId":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,62}$"},
-   "mode":{"enum":["practice","mock_exam"],"default":"practice"},
-   "filter":{"enum":["remaining","mistakes","all"],"default":"remaining"},
-   "size":{"type":"integer","minimum":1,"maximum":50,"default":10},
-   "replaceActive":{"type":"boolean","default":false},
-   "idempotencyKey":{"type":"string","format":"uuid"}}},
- "academy_get_session": {"oneOf":[{"required":["sessionId"]},{"required":["courseId"]}],
-   "properties":{"sessionId":{"format":"uuid"},"courseId":{"type":"string"},
    "mode":{"enum":["practice","mock_exam"]}}},
- "academy_submit_answer": {"required":["sessionId","expectedSessionVersion","questionId",
-   "questionRevision","idempotencyKey"], "oneOf":[{"required":["optionId"]},{"required":["skip"]}],
-   "properties":{"sessionId":{"format":"uuid"},"expectedSessionVersion":{"type":"integer","minimum":1},
-   "questionId":{"type":"string","pattern":"^q-[a-z0-9]{12}$"},"questionRevision":{"type":"string","pattern":"^[0-9a-f]{64}$"},
-   "optionId":{"enum":["a","b","c","d"]},"skip":{"const":true},"idempotencyKey":{"format":"uuid"}}},
- "academy_finish_session": {"required":["sessionId","expectedSessionVersion"],
-   "properties":{"sessionId":{"format":"uuid"},"expectedSessionVersion":{"type":"integer","minimum":1}}},
  "academy_session_results": {"required":["sessionId"], "properties":{"sessionId":{"format":"uuid"},
-   "cursor":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":10,"default":5}}}}
+   "cursor":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":10}}},
+ "DEFERRED academy_start_session": {"required":["courseId","idempotencyKey"], "properties":{
+   "courseId":{"type":"string"},"mode":{"enum":["practice","mock_exam"]},
+   "filter":{"enum":["remaining","mistakes","all"]},
+   "size":{"type":"integer","minimum":1,"maximum":50},"idempotencyKey":{"format":"uuid"}}},
+ "DEFERRED academy_submit_answer": {"required":["sessionId","expectedSessionVersion",
+   "questionId","questionRevision","action","idempotencyKey"], "properties":{
+   "sessionId":{"format":"uuid"},"expectedSessionVersion":{"type":"integer","minimum":1},
+   "questionId":{"type":"string","pattern":"^q-[a-z0-9]{12}$"},
+   "questionRevision":{"type":"string","pattern":"^[0-9a-f]{64}$"},
+   "action":{"enum":["answer","skip"]},"optionId":{"enum":["a","b","c","d"]},
+   "idempotencyKey":{"format":"uuid"},
+   "viewReceipt":{"type":"string","maxLength":256}}},
+ "DEFERRED academy_finish_session": {"required":["sessionId","expectedSessionVersion"],
+   "properties":{"sessionId":{"format":"uuid"},"expectedSessionVersion":{"type":"integer"}}}}
 ```
 
-Outputs. `snapshot`: `{sessionId, mode, courseId, filter, status, finishedReason?,
-sessionVersion, bankVersion, expiresAt, counts:{total,answered,correct,skipped,
-withdrawn,remaining}, currentItem: null | {position, questionId, questionRevision, domainTitle,
-stem, options:[{id,text}]}}`. start returns `{snapshot, resumed}`; get returns `{snapshot}` (by
-`courseId`: the active session, else `not_found`); submit returns `{feedback, snapshot,
-replayed}` with `feedback` = null for a skip, else `{questionId, selectedOptionId, correct,
-correctOptionId, options:[{id,correct,explanation}], sources:[{title,url, excerpt}]}`; finish
-returns `{snapshot, summary:{byDomain[]}}` and repeats harmlessly on a finished session; results
-returns `{summary, items[], nextCursor}` where only answered items carry feedback and withdrawn
-items carry id and the learner's outcome but no text.
+`get` takes exactly one of `sessionId` or `courseId`. `snapshot` = `{sessionId, mode,
+courseId, filter, status, finishedReason?, blocked?, sessionVersion, expiresAt,
+counts:{total,answered,correct,skipped,withdrawn,remaining}, currentItem: null | {position,
+questionId, questionRevision, domainTitle, stem, options:[{id,text}]}}`. Submit returns
+`{feedback, snapshot, replayed}` (feedback per the table; null for a skip). Results returns
+`{summary, items[], nextCursor}`. No resume tool: start returns the active session, get finds it
+by course.
 
-No `academy_resume_session`: start returns the active session and get finds it by course. Tool
-total becomes 8 with catalog, course, progress and these five, leaving room within ~12-14 for
-A3.
+| Tool | readOnly | destructive | idempotent | openWorld | scope |
+| --- | --- | --- | --- | --- | --- |
+| get, results (A4) | true | false | true | false | practice.read |
+| start (deferred, no replace) | false | false | true | false | read + write |
+| submit (deferred, app only) | false | false | true | false | read + write |
+| finish (deferred) | false | true | true | false | read + write |
 
-| Tool | readOnly | destructive | idempotent | openWorld | visibility | scope |
-| --- | --- | --- | --- | --- | --- | --- |
-| start | false | false | true | false | model, app | practice.read + write |
-| get | true | false | true | false | model, app | practice.read |
-| submit | false | false | true | false | app only | practice.read + write |
-| finish | false | true | true | false | model, app | practice.read + write |
-| results | true | false | true | false | model, app | practice.read |
+Errors keep `typedError`. With a snapshot: `version_conflict`, `stale_item`,
+`question_unavailable`, `session_finished`, `item_already_answered`. Without: `not_found`,
+`invalid_input`, `unknown_option`, `mode_not_available`, `no_eligible_questions`,
+`daily_limit_reached`, `idempotency_conflict`, `session_busy`, `temporarily_unavailable`.
 
-`finish` is marked destructive because it ends the pass irreversibly.
+**A6 contract:** a snapshot is built only after the ownership check by the serializer of `get`.
+A conflict writes nothing; the client replaces its state, says the session moved and waits for a
+new choice; it never resends. Web answers 409 with the same body. An unreadable store is
+`temporarily_unavailable`, never empty or finished.
 
-## Errors and the A6 conflict contract
+## Learner authority: the #634 gate is not met
 
-Tool errors keep `typedError` (`isError`, `structuredContent.error.code`) and may add
-`snapshot`. With snapshot: `version_conflict`, `stale_item`, `question_unavailable`,
-`session_finished`, `item_already_answered`, `answer_not_confirmed` (missing, wrong or expired
-proof). Without: `not_found`, `invalid_input`, `unknown_option`, `mode_not_available`,
-`no_eligible_questions`, `idempotency_conflict`, `session_busy`, `temporarily_unavailable`. HTTP
-level: 401 `invalid_token`, 403 `insufficient_scope`, 429.
+MCP Apps 2026-01-26 requires a host to hide `visibility:["app"]` tools from the model. The
+server sees the same bearer and `tools/call` whether a view, a model or a script sent it, and
+client capabilities are self-declared. Visibility and annotations are not authorization.
 
-Contract for A6: a snapshot is built only after the ownership check, by the same serializer as
-`get`, so it can leak nothing `get` would not. A conflict writes nothing. The client replaces
-its state, tells the learner the session moved, and waits for a new selection; it must not
-resend. Web routes return 409 with the same body. An unreadable store is
-`temporarily_unavailable`, never an empty or finished session.
+The gate carried from #634 (comment 7232253009) requires server-verifiable learner confirmation
+bound to user, session, question, option and version with expiry and replay protection, or
+scored agent writes disabled. **No MCP mechanism proposed here meets it.** A *view receipt*
+(result `_meta["ai.mctl.academy/viewReceipt"]`, returned as the `viewReceipt` argument; HMAC
+over user, client, session, position, version, revision, expiry) shows only that the caller saw
+that result's `_meta`. It is not bound to the chosen option and proves no gesture.
 
-Quarantine mid-session: a withdrawn or changed current item yields `question_unavailable` for a
-submit on it, and `get` already offers the next eligible one; nothing is persisted, so a second
-pod with the older bundle during a rolling update, or a content rollback, loses nothing. Past
-attempts stay.
+So D2 recommends no scored MCP writes. A later alternative (D2 b) confirms outside the model
+channel: MCP records an unscored proposed choice, and only a web action under the cookie session
+creates the attempt, before any feedback. It needs its own amendment. Withholding keys is
+spoiler protection only: they are public in the repository and web bundle.
 
-## What app-only visibility can and cannot guarantee
+## Scopes, step-up, CIMD and rollback
 
-MCP Apps 2026-01-26 says a host MUST hide `visibility:["app"]` tools from the model and MUST
-reject app calls to tools without `"app"`. That is a duty of the host. The server receives the
-same bearer and the same `tools/call` whether the view, the model, a script or a non-Apps client
-sent it; client capabilities are self-declared. Visibility, annotations and an `answered_via`
-label are therefore not authorization and not proof of a learner gesture.
+Proposed, created and granted by nobody yet: `academy:practice.read` now;
+`academy:practice.write` only if D2 later allows MCP writes. `academy:progress.read` stays the
+`/mcp/me` baseline and is never widened.
 
-The only server-verifiable learner action available today is the first-party web session. For
-MCP the recommendation (D2) is layered and honest about its limit: (1) scored writes only for
-client ids on a reviewed allowlist of hosts that A2 proved to honor visibility and to keep
-result `_meta` from the model; (2) an answer proof in `_meta["ai.mctl.academy/answerProof"]`
-only, never in text or `structuredContent`: `exp` plus HMAC over (user, client, session,
-position, version, revision, exp), key derived by HKDF from `BETTER_AUTH_SECRET`, 30 min, single
-use through the version, replay of a committed key accepted; (3) other clients can read sessions
-but get `answer_not_confirmed` and a web link. This stops a model that sees only tool results.
-It does not stop a malicious or non-conforming allowlisted host, or a learner asking an
-assistant which option to choose. No certification or proctoring claim; keys are public in this
-repository and the web bundle, so withholding them is spoiler protection only. This resolves the
-carried #634 review gate (2026-11-28) only if the owner accepts the residual risk; otherwise MCP
-stays read-only for sessions.
+Provider facts that shape the migration:
 
-## Scopes, step-up, revocation
+- AS metadata `scopes_supported` is `advertisedMetadata.scopes_supported ?? scopes`
+  (`A:3464`); `tests/academy-mcp-auth-provider.test.mjs:40` pins the baseline.
+- A CIMD row stores `clientRegistrationDefaultScopes ?? scopes` union the allowed scopes; the
+  document's own `scope` is overwritten (`A:5185-5187,5589-5592`). Every re-persist of fetched
+  metadata rewrites it (`A:5623-5640`; cimd `index.mjs:937,963-993`), including, by reading,
+  the first resolution after a process starts.
+- An authorize without `scope` takes all of `client.scopes` (`A:8793-8805`).
+- Refresh validates the token's scopes against the client row (`A:2509-2518`).
 
-Proposed, granted to nobody: `academy:practice.read` (session questions, the learner's own
-selections and results) and `academy:practice.write` (create, answer, finish).
-`academy:progress.read` stays the baseline of `/mcp/me` and is never widened.
+Configuration, behind its own latch `ACADEMY_PRACTICE_SCOPES=on`: provider `scopes` = baseline
+plus practice; `advertisedMetadata.scopes_supported` = baseline;
+`clientRegistrationDefaultScopes` = baseline; `clientRegistrationAllowedScopes` = practice (so
+**every** CIMD row, both trusted origins, may request it; consent is still required); an
+authorize before-hook fills a missing `scope` with the baseline and refuses practice scopes
+while the MCP tools flag is off. PRM and the 401 challenge keep the invariants. Operator rows
+are frozen and a changed spec is `conflict` (`oauth-client-store.mjs:126-133`), so they need a
+new reviewed operation updating `scopes` and `specDigest` together (D5).
 
-Migration without pre-granting: keep `MCP_AUTH_INVARIANTS.scopes` as the baseline challenge; add
-a separate `practiceScopes` list used only when the flag is on, in the provider's allowed scopes
-and in the per-tool 403 challenge (baseline plus the missing ones). Do not add them to PRM
-`scopes_supported` or the 401 challenge, so a new connection is not asked for write by default.
-A per-tool check runs in the router before the SDK on effective scopes = token scopes
-intersected with consent scopes. The consent page needs labels, per-scope copy and a matching
-PRIVACY.md: the current "cannot read your answers, the questions" is false for a practice grant.
-Disconnect removes the whole grant, as today; re-connecting returns to baseline. Existing
-tokens, refresh tokens and operator client rows are not rewritten.
+**Step-up must not revoke.** Accepting consent *replaces* the stored scopes with the requested
+set (`A:260-285`), and `academy_oauth_consent_narrowed`
+(`migrations/1755300000000_oauth-revocation.mjs:141-151`) revokes the whole pair unless the new
+set is a superset. The 403 challenge therefore lists the union of baseline (with
+`offline_access`), what this (user, client) has consented, and what the tool needs; the verifier
+query returns the consented scopes. Authorize skips consent when the request is covered
+(`A:8884-8903`), so a plain baseline re-login does not narrow. Residual: a client that sends
+`prompt=consent` with fewer scopes, or a disjoint new set, or a learner who unticks, narrows and
+signs out every device of that client. The consent page must say so. The next union step-up
+widens again; a host that always forces a narrow consent is recorded unsupported by A2.
+Effective scopes = token scopes intersected with consent.
 
-Unproven, must be shown locally before any GO: provider 1.7.29 re-prompts consent for a superset
-request and does not auto-extend; how CIMD client rows acquire allowed scopes; how operator rows
-(frozen, `conflict` on change) are updated; whether ChatGPT and Claude perform step-up on a 403
-challenge (A2).
+**Rollback.** Turning the tools off keeps the latch on: grants and refresh keep working, new
+practice consents are refused. The release carrying the latch is the rollback floor and must run
+on every pod before the first practice grant. Going below it, or turning the latch off, first
+requires revoking every pair whose consent includes a practice scope (a new operator command;
+`scripts/oauth-client.mjs:63` has only create, disable, list). Skipping this lets an older image
+narrow CIMD rows, after which those refresh tokens fail `invalid_scope` and progress reading is
+lost too until the learner reconnects.
 
-Revocation: next call is refused by `bearer.mjs`; in-flight writes are ordered by step 4.
-Sessions are learner data, not client data: they survive disconnect (so another host resumes)
-and die with clear history or account deletion. `client_id` is plain text with no FK and goes
-with the session. New stored data (selected option, session history) needs a PRIVACY.md row.
-Backups keep it about 14 days.
+Consent labels, per-scope copy and PRIVACY.md change: "cannot read your answers, the questions"
+is false for a practice grant. Sessions survive disconnect; `client_id` is plain text.
+
+## Erasure and revocation
+
+New `deleteUserAttempts`: take the learner advisory lock (waiting, 5 s), delete sessions
+(receipts and items cascade) and attempts in one transaction. Account deletion cascades.
+Revocation refuses the next read in `bearer.mjs`.
+
+The trigger is a partial backstop for old images only. An old image's clear removes sessions
+only if it deleted at least one attempt: sessions with an answer are always covered, but sessions
+with only skipped or unanswered items survive (no answers, until purge or account deletion). With
+old and new pods mixed, an old pod's clear can miss an attempt a new pod is committing, as two web
+writes can today. Hence ordering: `ACADEMY_SESSIONS` stays off until every pod runs the release
+with the new clear; on rollback turn it off, wait for all pods, then roll the image.
 
 ## Threat model
 
 | Threat | Control | Residual |
 | --- | --- | --- |
-| IDOR, id guessing | user from token/session; predicate on every read; uniform `not_found` | none known |
-| Cross-client use of one learner's session | intended; scope-checked | another consented app sees the session |
-| Model or script answers | D2 layers; provenance per item | conforming-host trust |
-| Replay, duplicate, reorder | key+hash, version, item identity, one transaction | none known |
-| Stale card answers another question | `questionId`+revision+version | none known |
-| Answer/spoiler leak | one serializer; leak scan over all payloads and errors | keys public elsewhere |
-| Scope creep | no PRM/401 advertisement; consent; effective-scope check | host may request all it learns |
-| Revoke or erase race | consent lock; learner lock; trigger; cascades | old-image window during rollout |
-| Withdrawn content served | eligible bundle only; per-pod check | version skew minutes in rollout |
-| Prompt injection from content | reviewed content; tools take ids only | host-side |
-| Log leakage | method/path/status/code only; no ids, args, proofs | none known |
-| Pool exhaustion, flooding | try-lock, timeouts, limits, size caps | shared vendor-IP bucket |
-| CSRF on web routes | same-origin check, SameSite cookie | as today |
-| Content redistribution to third parties | D3 gate before any MCP text | host retention outside our control |
+| IDOR, guessing | identity from token/session; uniform `not_found` | none known |
+| Key leak before answer | keyless revision; one projection; metamorphic test | keys public elsewhere |
+| Model or script answers | no MCP writes (D2) | web session automation, as today |
+| Replay, reorder, stale card | key and canonical hash, version, item identity | none known |
+| Scope creep or lockout | baseline metadata, scope hook, union challenge, floor | CIMD rows all allowed; forced narrow consent |
+| Revoke or erase race | bearer per call; learner lock; cascades; ordering | old-image cases above |
+| Withdrawn or changed content | eligibility, two revisions, projection table | pod skew during rollout |
+| Extraction, flooding | daily caps, page limit, rate limits, try-lock | whole bank over days |
+| Log leakage | method, path, status, code only | none known |
+| CSRF | same-origin check, SameSite | as today |
+| Content redistribution | D3 gate before any MCP text | host retention uncontrolled |
 
-## Rollout, rollback, GO/NO-GO
+## Rollout and GO/NO-GO
 
-Flags, exactly `on` or off: `ACADEMY_SESSIONS` (runtime and web routes), `ACADEMY_MCP_SESSIONS`
-= `off|read|write` (requires the former and `ACADEMY_MCP_AUTH`). The migration ships first,
-inert. Order: dark release; web routes with synthetic accounts; MCP read after D1-D3 and the
-step-up proof; write after D2 evidence from A2 and a pilot GO. Rollback: flag off, then image
-rollback; tables stay (the trigger keeps erasure correct). Prove that the old image boots with
-the newer migration recorded. `down` is a manual, last resort and discards sessions, not
-attempts. Scope grants made meanwhile become inert when the flag is off; removing them is an
-operator action with its own GO.
+Flags, exactly `on` or off: `ACADEMY_SESSIONS` (domain, web routes),
+`ACADEMY_PRACTICE_SCOPES` (latch), `ACADEMY_MCP_SESSION_READ` (requires both and
+`ACADEMY_MCP_AUTH`). Order: R1 migration, domain and new clear, all off; R2 web routes; F scope
+latch; then MCP read. Tables stay on rollback; `down` only by owner decision. Prove the old image
+boots with the newer migration recorded.
 
-- GO now: independent review of this proposal.
-- NO-GO implementation: until the owner decides D1-D4 and approves a fresh digest; A2 (#705)
-  must be done, per the manifest.
-- NO-GO MCP write activation: without step-up proof, host visibility and `_meta` evidence,
-  revised consent copy and PRIVACY.md, content permission, #672 observability, and p95 <= 200 ms
-  on the fixture.
-- Stop and roll back on any isolation violation, pre-answer key leak, or a write without
-  consent.
+- GO now: independent re-review of this proposal.
+- NO-GO implementation: until D1-D5 and D11 are decided, a fresh digest approved and A2 done.
+- NO-GO MCP read activation: without D3 written permission, consent copy and PRIVACY.md, the
+  step-up and CIMD/rollback tests, floor on all pods, #672 observability.
+- NO-GO MCP write: not in A4.
+- Stop and roll back on any isolation violation, pre-answer key leak, unconsented access or an
+  unplanned revocation of existing grants.
 
 ## Open owner decisions
 
-1. D1 Scopes: (a) `practice.read` + `practice.write`; (b) one `academy:practice`; (c) reuse
-   `progress.read` (breaks consent). Recommend (a).
-2. D2 MCP learner authority: (a) allowlisted hosts + view proof; (b) MCP answers unscored until
-   confirmed on the web; (c) MCP sessions read-only; (d) trust any consented client. Recommend
-   (a), (c) per host where A2 cannot prove it.
-3. D3 Content: let stems, options and, after answering, explanations and excerpts reach
-   third-party hosts under `content/LICENSE`, noted in LEGAL.md? Recommend yes: authenticated,
-   per session item, no bulk export.
-4. D4 Step-up exposure: advertise practice scopes only in the per-tool 403. Recommend yes;
-   revisit per host from A2 evidence.
-5. D5 Existing operator clients: new rows or an explicit reviewed per-client scope update.
-   Recommend that; never bulk.
-6. D6 Web: ship web routes in A4, switch the practice screen in A6. Recommend yes.
-7. D7 Size and filter: default 10, max 50, `remaining` (web runs the whole queue). Recommend
-   yes; A6 may raise the web maximum.
-8. D8 Feedback: all four explanations after the first answer instead of the web's per-click
-   reveal. Recommend yes.
-9. D9 Retention: 30 idle days to expiry, finished sessions purged after 90 days at the next
-   start (a learner who never returns keeps them until clear or account deletion). Recommend
-   yes, stated in PRIVACY.md.
-10. D10 Disconnecting an app keeps sessions. Recommend yes.
+1. D1 Scopes: create only `practice.read` now, or read and write, or one combined scope.
+   Recommend read only. Reusing `progress.read` breaks consent.
+2. D2 MCP answers: (b) confirm on the web, (c) no scored MCP writes, (a) view receipt on
+   allowlisted hosts, which requires waiving the #634 gate. Recommend (c) now, (b) as the path.
+3. D3 Question text in third-party hosts: recommend **no** until the copyright holder gives
+   explicit written permission or adds a `content/LICENSE` clause covering authenticated display
+   in hosts, with the daily caps. Until then MCP read stays off.
+4. D4 Advertise practice scopes only in the per-tool 403. Recommend yes.
+5. D5 Clients: CIMD is all rows or none (recommend all, read scope only, after the floor);
+   operator rows by explicit per-client update with a new `specDigest`, never bulk.
+6. D6 Web routes in A4, practice screen switched in A6. Recommend yes.
+7. D7 Size default 10, max 50, `remaining`, caps 20 sessions and 200 items a day. Recommend yes.
+8. D8 All four explanations after the first answer. Recommend yes.
+9. D9 Expiry after 30 idle days; purge 90 days after finish or expiry, opportunistically at any
+   start, disclosed as having no guaranteed deadline. Recommend yes.
+10. D10 Disconnect keeps sessions. Recommend yes.
+11. D11 Rollback floor and revoke-before-downgrade procedure. Recommend adopting it.
