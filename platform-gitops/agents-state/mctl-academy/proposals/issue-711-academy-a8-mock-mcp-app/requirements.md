@@ -2,22 +2,32 @@
 
 ## Context
 
-Issue mctlhq/mctl-academy#711 (epic #634, roadmap v1.2 / A8) asks for a mock exam
-card with a server-authoritative timer, refresh and resume, navigation and
-flagging, an explicit reason when a bank is incomplete, no early answers or
-explanations, a final result by domain, accessibility, direct tool calls without
-mandatory model inference and parity with the web, with no second engine or tool
-family. The manifest makes A8 depend on A7 (#710). The owner GO of 2026-12-05
-allows research, a proposal that stays `proposed`, and independent review only.
+Issue mctlhq/mctl-academy#711 (epic #634, A8) asks for a mock exam card with a
+server-authoritative timer, refresh and resume, navigation and flagging, an
+explicit reason when a bank is incomplete, no early answers or explanations, a
+final result by domain, accessibility, direct tool calls without mandatory model
+inference and parity with the web, with no second engine or tool family.
+
+The epic manifest as changed by mctlhq/.github#459 (owner approved 2026-12-05)
+makes `a8` depend on `a7` (#710), `a5` (#708) and `a4-mcp` (#746, binding:
+mctlhq/.github#460, merged 2026-12-05T17:02Z). `a5` stays open until its
+external single-card acceptance, and #746 cannot be completed in full under the
+D2 and D3 gates, so `a8` is not ready in the dependency graph today. The MCP
+mock read shape, designed in the A7 proposal, is delivered here and needs #746.
 
 It builds on the `issue-707` ("A4"), `issue-708` ("A5") and `issue-710` ("A7")
 proposals. A deployed mock card that starts, answers or finishes is **blocked**
-by A4 D2 (no scored MCP writes); showing any question is blocked by D3; every
-practice scope by D1.
+by A4 D2 (decided: no scored writes over MCP; the path forward is a submit on a
+signed-in, same-origin Academy page). Showing any Academy bank question is
+blocked by D3 (decided: written permission, or a separately approved pilot on a
+small explicitly licensed set passing the same eligibility and evidence checks,
+with fresh consent for further learner data). By A8-D1 (a) nothing is built while
+D2 holds unless A5a has produced useful host evidence. The proposal stays
+`proposed`.
 
 Evidence is pinned to mctl-academy main
-`5e4d7af2024d97c91d97ed1c3d5eb1e60928aa3d`; view pattern PR #730 head
-`b8fd235366f24d165547e42bb89255b630bf5236`.
+`56bcf97607274d3a1e93f1bd09fcb019afd5c7e8`. The A1 and A3 views are
+merged (`server/academy/catalog-widget.html`, `dashboard-widget.html`).
 
 ## User stories
 
@@ -30,10 +40,27 @@ Evidence is pinned to mctl-academy main
 ## Acceptance criteria (EARS)
 
 Engine
-- THE CARD SHALL use only the A4 tools with the A7 extensions; no mock tool, no
-  rule, score or timer authority in the view.
+- THE CARD SHALL use only the session tools of #746 with the A7 extensions; no
+  mock tool, no rule, score or timer authority in the view.
 - THE SYSTEM SHALL extend the A5 session view as a new resource version; the
   earlier URI stays readable with unchanged bytes.
+
+MCP mock read shape (delivered here, needs #746)
+- THE SYSTEM SHALL add to the #746 read tools only the optional `position`
+  argument and the A7 mock projections, behind the default-off flag
+  `ACADEMY_MCP_MOCK_READ` (exactly `on`, requires `ACADEMY_MCP_SESSION_READ`).
+- AN MCP read SHALL NOT finalize an expired mock; it SHALL report it expired and
+  pending with no score or feedback (A7-D3).
+- WHILE D3 holds THE SYSTEM SHALL send no Academy question-bank payload over
+  this shape without written permission. The only exception is a separately
+  approved pilot on a small, explicitly licensed set whose questions pass the
+  same eligibility and evidence checks, with fresh consent for any further
+  learner data.
+- THE SYSTEM SHALL enforce that exception server side with an allowlist of the
+  exact pilot question ids, and SHALL fail closed: IF the allowlist is absent,
+  empty or unreadable, an item is not on it, an item fails the eligibility or
+  evidence checks, or a mock session holds any item outside it, THEN the
+  response SHALL carry no bank payload for that item or session.
 
 Timer and recovery
 - THE CARD SHALL derive remaining time from `expiresAt` minus `serverNow` of the
@@ -73,5 +100,6 @@ Accessibility and calls
 
 ## Out of scope
 
-Runtime rules (A7), writes enablement, new scopes, pass marks, certificates,
-proctoring, A9-A11, any real account or host access.
+Runtime rules (A7), the session tools and scopes themselves (#746), writes
+enablement, new scopes, pass marks, certificates, proctoring, A9-A11, any real
+account or host access.

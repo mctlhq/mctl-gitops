@@ -2,27 +2,33 @@
 
 ## Context
 
-Issue mctlhq/mctl-academy#707 (epic #634, roadmap v1.2 / A4) asks for one
-session state machine with `mode` `practice|mock_exam`, a compact tool set,
-server-side ownership, versioning, first-answer scoring and idempotency, a
-least-privilege scope design, and the conflict contract that A6 (#709) will
-consume. Practice ships first; mock policy belongs to A7 (#710). The owner GO of
-2026-12-05 limits A4 to research, a proposal that stays `proposed`, and
-independent review. It authorizes no implementer, no new or write OAuth scope,
-no deploy and no flag change. The epic manifest makes A4 depend on A2 (#705).
+Issue mctlhq/mctl-academy#707 (epic #634, A4) asks for one session state machine
+with `mode` `practice|mock_exam`, a compact tool set, server-side ownership,
+versioning, first-answer scoring and idempotency, a least-privilege scope
+design, and the conflict contract that A6 (#709) consumes. Practice ships first;
+mock policy belongs to A7 (#710).
 
-This revision narrows A4 to the domain, the web adapter and MCP **read** tools.
-MCP start, submit and finish are specified but not built in A4, because the
-learner-confirmation gate carried from #634 is not met (`design.md`).
+On 2026-12-05 the epic manifest was split (mctlhq/.github#459, owner approved;
+recorded on #707). **This issue, and this proposal, cover the shared session
+domain, the web adapter, and the scope and conflict-contract design.** The MCP
+session tools, scope step-up and re-consent, and their validation are work item
+`a4-mcp`, issue mctlhq/mctl-academy#746 (binding: mctlhq/.github#460, merged
+2026-12-05T17:02Z). Closing #707 does not satisfy them. Their design is kept,
+labelled, in `design.md`, "Tracked by #746".
+
+The owner decisions of 2026-12-05 are recorded in `design.md`, "Owner
+decisions". They approve no implementation: the proposal stays `proposed`, and
+no implementer, OAuth scope, deploy or flag change is authorized. The manifest
+makes A4 depend on A2 (#705), which was closed on 2026-12-05.
 
 Evidence is pinned to mctl-academy main
-`5e4d7af2024d97c91d97ed1c3d5eb1e60928aa3d` (release 0.1.125; since
-`5dc6c78`, which included #731, only a `PUBLIC_BASE_URL` message in
-`mcp-auth.mjs` after line 170, auth fingerprint tests and docs changed, so the
-cited lines are the same) and mctl-gitops main
-`ff89911ad`, where labs runs `ACADEMY_MCP`, `ACADEMY_MCP_AUTH` and
-`ACADEMY_MCP_CIMD` all `on`
-(`platform-gitops/services/labs/mctl-academy/values.yaml`).
+`56bcf97607274d3a1e93f1bd09fcb019afd5c7e8` (release 0.1.128 and later
+documentation commits) and mctl-gitops main `8311036ec`, where labs runs image
+`0.1.128` with `ACADEMY_MCP`, `ACADEMY_MCP_AUTH`, `ACADEMY_MCP_CIMD`,
+`ACADEMY_MCP_APPS` and `ACADEMY_MCP_DASHBOARD` all `on`
+(`platform-gitops/services/labs/mctl-academy/values.yaml`). Since the earlier
+pin `5e4d7af` the catalogue view (A1, #730, 0.1.126) and the personal dashboard
+(A3, #706, 0.1.127) shipped; neither added a tool, scope, route or migration.
 
 ## Evidence matrix (what exists today)
 
@@ -40,24 +46,25 @@ cited lines are the same) and mctl-gitops main
 | Web practice: client queue, shuffle, unseen first, first answer scored, skip allowed | `client/src/practice/usePracticeSession.ts:65-82,191-207` |
 | Web mock: client clock, `sessionStorage` | `client/src/exam/session.ts:25-35`; `client/src/exam/persistence.ts:4-8` |
 | One resource scope beyond `offline_access`; the verifier requires only it | `server/academy/mcp-auth.mjs:38-40`; `server/academy/bearer.mjs:56-75,101-104` |
-| The 401/403 challenge and PRM advertise every invariant scope | `server/academy/mcp-me.mjs:48-70` |
+| The 401/403 challenge and PRM advertise every invariant scope | `server/academy/mcp-me.mjs:51-73` |
 | Consent update replaces scopes; a non-superset revokes the pair | provider `authorize-BNRNu0Vn.mjs:260-285`; `migrations/1755300000000_oauth-revocation.mjs:141-151` |
 | CIMD rows receive provider-level registration scopes, not the document's | provider `authorize-BNRNu0Vn.mjs:5185-5187,5589-5592,5623-5640` |
 | Operator-created clients are frozen; a changed spec is `conflict` | `server/academy/oauth-client-policy.mjs:121`; `server/academy/oauth-client-store.mjs:126-133` |
 | Lock order user, client, pair advisory, consent | `migrations/1755400000000_oauth-request-fence.mjs:43,79-111` |
 | Consent copy and PRIVACY.md state an app cannot read answers or questions | `client/src/content/consentCopy.ts:10`; `PRIVACY.md:61-62` |
-| Pools 6 (app) + 4 (auth), role limit 30 | `server/db-pool.mjs:16`; `cluster.yaml:368-372` (mctl-gitops) |
+| Pools 6 (app) + 4 (auth), role limit 30 | `server/db-pool.mjs:16`; `cluster.yaml:370-373` (mctl-gitops) |
 | `/mcp/me` limits: 600/min per client address, 60/min per token; body 8 KiB | `server/academy/mcp-auth.mjs:47-51`; `server/academy/mcp-guards.mjs:7` |
 | Question content is all rights reserved; redistribution needs written permission | `content/LICENSE:14-22` |
+| `/mcp/me` registers the two catalogue tools and `academy_get_progress` only; there is no session tool, table or module | `server/academy/mcp-me.mjs` (`mountPersonalMcp`); `server/academy/`; `migrations/` |
+| The A3 dashboard is shipped and live: counts only, in-card read calls, domain links `/practice?course=<id>&domain=<domainId>` | `server/academy/dashboard-widget.mjs:19`; `docs/mcp-personal-dashboard.md` |
+| The "recommended domain" rule is shared by web and MCP | `shared/progress.mjs` (`recommendDomain`) |
 
 ## User stories
 
 - AS a signed-in learner I WANT my practice session kept on the server SO THAT I
-  can continue it on the web, and later see it in an AI host.
+  can continue it on the web (the AI-host surface is #746).
 - AS a learner I WANT only answers I chose to count, exactly once, SO THAT
   retries, stale cards or an assistant do not change my progress.
-- AS a learner I WANT practice access granted separately, without losing the
-  connection I already have.
 - AS the maintainer I WANT one domain layer, with mock added later as a policy.
 
 ## Acceptance criteria (EARS)
@@ -71,8 +78,12 @@ Runtime
   return it from start; replacing it SHALL require its id and expected version.
 - IF no pending item is available THEN THE SYSTEM SHALL report the session
   active and blocked, and SHALL end it only on an explicit finish or replace.
-- THE SYSTEM SHALL limit each learner to 20 new sessions and 200 new items per
-  UTC day for MCP (D7) and count web starts separately (D12).
+- THE SYSTEM SHALL count new sessions and new items per learner per UTC day per
+  channel, with a web ceiling of 40 sessions and 1,000 items (D12); the policy
+  SHALL carry the MCP limit of 20 sessions and 200 items (D7), which nothing in
+  A4 exercises.
+- THE SYSTEM SHALL default a session to 10 items of filter `remaining`, with a
+  maximum of 50 (D7), and SHALL accept an optional practice domain (D13).
 - IF a stored session has a mode this release does not implement THEN get,
   submit, finish and results SHALL answer `mode_not_available`, disclose nothing
   of it and write nothing; the purge SHALL skip unfinished `mock_exam` rows.
@@ -102,12 +113,47 @@ Content change
 - WHEN a session finishes THE SYSTEM SHALL store its score, denominator and
   withdrawn count once.
 
-Authority, authorization, deletion
-- THE SYSTEM SHALL take the learner id only from the token row or web session.
+Authority and deletion
+- THE SYSTEM SHALL take the learner id only from the web session in A4; no input
+  SHALL name a user.
 - IF a session id is unknown or foreign THEN THE SYSTEM SHALL answer `not_found`
   identically.
-- IN A4 THE SYSTEM SHALL register no MCP tool that creates, answers or finishes
-  a session.
+- IN A4 THE SYSTEM SHALL register no MCP session tool and SHALL change no OAuth
+  scope, metadata, challenge or consent page.
+- WHEN the learner clears history on the new release THE SYSTEM SHALL delete
+  their sessions in the same transaction; account deletion SHALL cascade. The
+  old-image limits stated in `design.md` apply during rollout and rollback.
+
+Scope and conflict-contract design
+- THE A4 design SHALL name the least-privilege scope each session operation
+  needs, SHALL widen no existing scope and SHALL pre-grant no write scope.
+- THE A4 design SHALL define one typed conflict contract with an authorized
+  snapshot, used by the web adapter and reusable by A6 (#709) and #746.
+
+Privacy disclosure (D9)
+- BEFORE `ACADEMY_SESSIONS` is enabled PRIVACY.md SHALL say that practice
+  sessions are stored on the server, expire after 30 idle days and are purged 90
+  days after finish or expiry, opportunistically at a start, with no guaranteed
+  deletion deadline; the published text SHALL be verified before the flag is
+  turned on.
+
+Performance and compatibility
+- Server time for a web answer submit SHALL be p95 <= 200 ms from request to
+  response, network excluded, on 200,000 synthetic attempts with 15 concurrent
+  learners. Host end-to-end p95 <= 1 s is A5's separate measure.
+- THE SYSTEM SHALL add no service, pool, worker, cron or model call.
+- WHILE `ACADEMY_SESSIONS` is off THE SYSTEM SHALL behave as at the pinned SHA;
+  only the clear-history transaction differs, with the same visible result.
+- Migrations SHALL be additive and reversible; `down` leaves `attempts` rows.
+
+## Tracked by #746, not part of this proposal's implementation
+
+Criteria kept from the earlier revision. They belong to work item `a4-mcp`
+(#746), need their own proposal or amendment there, and closing #707 does not
+satisfy them. Gates D2 and D3 apply.
+
+- WHEN an MCP adapter exposes the session operations THE SYSTEM SHALL take the
+  learner id only from the token row.
 - IF a token lacks the practice scope THEN THE SYSTEM SHALL answer 403
   `insufficient_scope` with a challenge listing baseline, already consented and
   required scopes.
@@ -118,30 +164,32 @@ Authority, authorization, deletion
   `scope` SHALL yield only the baseline.
 - BEFORE any rollback below the scope floor THE operator SHALL revoke grants
   that carry a practice scope.
-- WHEN the learner clears history on the new release THE SYSTEM SHALL delete
-  their sessions in the same transaction; account deletion SHALL cascade. The
-  old-image limits stated in `design.md` apply during rollout and rollback.
-
-Performance and compatibility
-- Server time for a web answer submit SHALL be p95 <= 200 ms from request to
-  response, network excluded, on 200,000 synthetic attempts with 15 concurrent
-  learners; MCP read tools are measured with the bearer check included. Host
-  end-to-end p95 <= 1 s is A5's separate measure.
-- THE SYSTEM SHALL add no service, pool, worker, cron or model call.
-- WHILE all session flags are off THE SYSTEM SHALL behave as at the pinned SHA
-  (tools, metadata, challenge, consent page); only the clear-history transaction
-  differs, with the same visible result.
-- Migrations SHALL be additive and reversible; `down` leaves `attempts` rows.
+- THE SYSTEM SHALL validate stable identity, revocation and deletion on the MCP
+  surface, and SHALL measure MCP read tools with the bearer check included.
+- WHILE D2 holds THE SYSTEM SHALL register no MCP tool that starts, answers or
+  finishes a session.
+- WHILE D3 holds THE SYSTEM SHALL send no Academy question-bank payload
+  (questions, options, explanations, excerpts) to an AI host without written
+  permission. The only exception is a separately approved pilot on a small,
+  explicitly licensed set whose questions pass the same eligibility and
+  evidence checks, with fresh consent for any further learner data.
+- THE SYSTEM SHALL enforce that exception server side with an allowlist of the
+  exact pilot question ids, and SHALL fail closed: IF the allowlist is absent,
+  empty or unreadable, an item is not on it, an item fails the eligibility or
+  evidence checks, or a session holds any item outside it, THEN the response
+  SHALL carry no bank payload for that item or session.
+- IF the pilot would use further learner data THEN THE SYSTEM SHALL obtain fresh
+  consent first.
 
 ## Out of scope
 
-MCP session writes (deferred, needs D2 change and A5 evidence); mock timing,
-weighting, navigation and revision (A7); the practice MCP App (A5); cross-host
-proof and moving the web practice screen to sessions (A6); guest sessions;
-offline queueing; any production, account, client-registration or scope action.
+MCP session tools, scope creation, step-up, re-consent and their validation
+(#746); MCP session writes (D2); mock timing, weighting, navigation and revision
+(A7); the practice MCP App (A5); moving the web practice screen to sessions (A6);
+the host round trip (#747); guest sessions; offline queueing; any production,
+account, client-registration or scope action.
 
 ## Open decisions
 
-Owner decisions D1-D13, with recommendations, are in `design.md`. One rule per
-PR: PR1 and PR2 need A2 done and D6-D10, D12 and D13; PR3 and PR4 need in
-addition D1-D5 and D11. D3 also blocks activation of MCP read.
+D1-D13 are decided (`design.md`, "Owner decisions"). What is still open is listed
+there under "Still open"; none of it blocks the domain or the web adapter.

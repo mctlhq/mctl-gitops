@@ -1,32 +1,31 @@
 # Tasks: issue-707-academy-a4-session-runtime
 
 HOLD. This is a research proposal in `status: proposed`. No task below may start
-without an owner GO bound to a fresh content digest and A2 (#705) done. PR1 and
-PR2 also need D6-D10, D12 and D13; PR3 and PR4 also need D1-D5 and D11. No
-DevLoop, deploy, flag, scope, client
-or account action is authorized by this file. Each PR is separate, default off,
-in mctlhq/mctl-academy, against main at or after
-`5e4d7af2024d97c91d97ed1c3d5eb1e60928aa3d`. Each PR merges only with the tests
+without an owner GO bound to a fresh content digest. No DevLoop, deploy, flag,
+scope, client or account action is authorized by this file. Only #707 work is
+listed: shared session domain, web adapter, scope and conflict-contract design
+(the design is in `design.md`). MCP session tools, scope step-up, re-consent and
+their validation (earlier PR3, PR4 and T15-T21) are #746. Each PR is separate,
+default off, in mctlhq/mctl-academy, against main at or after
+`56bcf97607274d3a1e93f1bd09fcb019afd5c7e8`. Each PR merges only with the tests
 listed under it. All tests are proposed, none run; synthetic users and local
 PostgreSQL 16 and 17.
 
 ## Gate 0
 
-- [ ] 0.1 Independent re-review; P1/P2 resolved.
-- [ ] 0.2 Owner records D6-D10, D12, D13 (before PR1) and D1-D5, D11 (before
-  PR3); amend the proposal by PR.
-- [ ] 0.3 Local spikes; a failed item returns the design to review. Before PR1:
-  old image booting with a newer migration. Before PR3, on provider and cimd
-  1.7.29: consent replace and narrowing; authorize before-hook reading the
-  session and consent, filling and refusing scopes; CIMD row contents before and
-  after refetch; old image on CIMD rows and refresh.
+- [ ] 0.1 Independent re-review of the amended proposal; P1/P2 resolved.
+- [ ] 0.2 Owner approval bound to a fresh content digest. (A2, #705, is closed;
+  D1-D13 are recorded in `design.md`.)
+- [ ] 0.3 Local spike before PR1: old image booting with a newer migration. A
+  failed spike returns the design to review.
 
 ## PR1: schema, domain, erasure (release R1, all off)
 
 - [ ] 1. Additive migration (four tables, indexes, trigger) with `down`.
 - [ ] 2. `question-bank.mjs` with manifest check, public revision, keyed MAC.
 - [ ] 3. `policy.mjs`, `store.mjs`, `service.mjs`: state machine, transaction and
-  lock order, error mapping, idempotency, projections, caps, purge, stored score.
+  lock order, error mapping, idempotency, projections, per-channel caps (D7,
+  D12), optional domain (D13), purge, stored score.
 - [ ] 4. `deleteUserAttempts`: learner lock, sessions and attempts, one
   transaction.
 - Tests (service level):
@@ -59,6 +58,10 @@ PostgreSQL 16 and 17.
 
 - [ ] 5. `/api/practice-sessions`: start (with replace), get, submit, finish,
   results; same-origin writes; rate limit; 409 conflict body.
+- [ ] 6. PRIVACY.md (D9): practice sessions stored on the server, expiry after
+  30 idle days, purge 90 days after finish or expiry, opportunistically at a
+  start, with no guaranteed deletion deadline. Verify the published text before
+  `ACADEMY_SESSIONS` is enabled anywhere; no enablement without it.
 - Tests:
   - T11 IDOR: byte-identical `not_found`; no input names a user; CSRF.
   - T12 key recovery: build two bundles differing only in which option is
@@ -71,52 +74,11 @@ PostgreSQL 16 and 17.
   - T14 p95 submit on the stated fixture; record start and get; report statement
     count.
 
-## PR3: scope floor (latch `ACADEMY_PRACTICE_SCOPES`, release F; needs D1, D4, D5, D11)
-
-- [ ] 6. Provider options, authorize hook, consent labels, per-scope copy,
-  PRIVACY.md and parity test; operator commands to update one client's scopes
-  with `specDigest` and to revoke practice grants; rollback runbook.
-- Tests:
-  - T15 AS metadata, PRM and 401 challenge unchanged (existing T15a passes);
-    authorize without scope yields baseline; latch off equals the pinned SHA.
-  - T16 step-up, both orders: baseline then step-up keeps an existing token and a
-    second token of the client; step-up then baseline re-login without
-    `prompt=consent` keeps practice consent; with `prompt=consent` or unticked
-    scope the pair is revoked (asserted, documented); union challenge then
-    widens without revoking.
-  - T17 CIMD: row scopes after register and refetch; with the tools flag off a
-    new practice scope is refused, an authorize covered by an existing practice
-    consent still succeeds without narrowing, and the signed-out path is checked
-    after login; simulated downgrade without revoke fails refresh, with the
-    revoke step the learner can reconnect for progress; operator row update, and
-    a stale create reports `conflict`.
-
-## PR4: MCP read (flag `ACADEMY_MCP_SESSION_READ`; needs D3)
-
-- [ ] 7. `academy_get_session`, `academy_session_results`, per-tool scope check,
-  effective scopes, union 403 challenge; LEGAL.md and licence text per D3.
-- Tests:
-  - T18 baseline token gets 403 on both tools; no write tool is listed or
-    callable; flag off leaves the tool list unchanged.
-  - T19 key recovery (T12) and IDOR over MCP, text, `structuredContent`, `_meta`.
-  - T20 revoke before a call, disabled client, expired token, deleted user.
-  - T21 p95 of both tools with bearer check.
-
-Each of T3, T7, T9, T12, T16 is shown to fail with its control reverted.
+Each of T3, T7, T9 and T12 is shown to fail with its control reverted.
 Existing content evidence, server, client and e2e suites stay required.
-
-## Deferred, not part of A4
-
-MCP start, submit and finish. Preconditions: owner changes D2, A5 evidence from a
-local or synthetic App, a proposal amendment (web confirmation under D2 b, or an
-explicit waiver of the #634 gate under D2 a), `practice.write` created by the
-owner. Its tests include missing, forged or foreign view receipt or
-confirmation, direct non-Apps call, consent lock against a held revocation.
 
 ## Rollback
 
-Turn `ACADEMY_MCP_SESSION_READ` off, then `ACADEMY_SESSIONS` off and wait for all
-pods, then roll the image if needed. Keep `ACADEMY_PRACTICE_SCOPES` on and stay
-at or above release F; to go below, first run the practice-grant revoke with its
-own GO. Keep the tables; run `down` only on an owner decision. No attempt row is
-deleted by rollback.
+Turn `ACADEMY_SESSIONS` off and wait for all pods, then roll the image if needed.
+Keep the tables; run `down` only on an owner decision. No attempt row is deleted
+by rollback.
