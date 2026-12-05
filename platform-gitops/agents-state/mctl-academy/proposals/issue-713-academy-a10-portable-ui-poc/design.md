@@ -2,13 +2,18 @@
 
 Nothing here is built, installed or measured except where a number is cited.
 
-## Recommendation
+## Verdict
 
-Expected verdict: **DEFER**. Academy's screens are fixed and deterministic, are
-already portable through MCP Apps, and have tight size budgets. A2UI pays off
-when layouts are composed at run time or one description must feed several
-renderers; Academy has neither requirement today. Run the PoC only if a second
-consumer is named (A10-D1).
+**DEFER** (current, A10-D1 as decided on 2026-12-05: the PoC runs only when a
+second consumer is named; none is). Academy's screens are fixed and
+deterministic, are already portable through MCP Apps, and have tight size
+budgets. A2UI pays off when layouts are composed at run time or one description
+must feed several renderers; Academy has neither requirement today.
+
+Reopen condition: a second consumer with an owner who will use the same
+document is named. Naming one does not start the PoC: A8 must also be complete
+(or a later owner manifest change merged), the digest fresh and a separate owner
+GO given.
 
 ## What exists
 
@@ -22,21 +27,48 @@ consumer is named (A10-D1).
 | #393 is research and coordination only; #430 is proposed product discovery; #376 is the portable MCP Apps host spike. No accepted portable UI contract was found in them; their comment threads were only sampled | issue bodies and recent comments read 2026-12-05 |
 | MCTL Workspace is a proposed discovery (mctlhq/.github#416) and `NOT_RUN` as an Academy host | `docs/mcp-public-launch.md` host table |
 
-## External facts (read 2026-12-05 through a page-fetch agent)
+## External facts (read 2026-12-05)
 
 | Fact | Source |
 | --- | --- |
-| A2UI v1.0 is listed as current, last updated 2026-06-08 | https://a2ui.org/specification/v1.0-a2ui/ (partly summarized) |
-| Declarative JSON, components from a registered catalog; functions are referenced by name with caller restrictions | https://a2ui.org/ and the specification page |
-| Official renderers listed: React, Lit, Angular, Flutter, SwiftUI, Jetpack Compose; Vue only as community | https://a2ui.org/ , https://github.com/a2ui-project/a2ui |
-| A guide describes rendering A2UI inside an MCP App sandboxed iframe; its sample is a community sample | https://a2ui.org/guides/a2ui-in-mcp-apps/ |
-| MCP Apps spec 2026-01-26 is stable; the official host list does not establish A2UI support in any host | https://github.com/modelcontextprotocol/ext-apps , https://modelcontextprotocol.io/extensions/apps/overview |
-| npm 0.17.0: `@a2ui/web_core` unpacked 11,403,782 B and depends on `lit`, `zod` and signals; `@a2ui/lit` unpacked 1,284,479 B and depends on `web_core`. Package sizes, not bundle sizes | `npm view`, 2026-12-05 |
-| The community sample linked by the MCP Apps guide emits A2UI v0.8 messages with `@a2ui/angular` 0.10.x (as the guide states); the guide's own walkthrough shows v1.0 and v0.9.1. The PoC needs v1.0, so the sample is not a v1.0 proof | https://a2ui.org/guides/a2ui-in-mcp-apps/ , sample `server.py` partly consistent |
+| A2UI v1.0 specification, "Last Updated: Jun 8, 2026" | https://a2ui.org/specification/v1.0-a2ui/ |
+| Declarative JSON, components from a registered catalog; functions are referenced by name with caller restrictions | https://a2ui.org/ and the specification page (read through a page-fetch agent) |
+| Official renderers listed: React, Lit, Angular, Flutter, SwiftUI, Jetpack Compose; Vue only as community | https://a2ui.org/ , https://github.com/a2ui-project/a2ui (read through a page-fetch agent) |
+| A guide describes rendering A2UI inside an MCP App sandboxed iframe. Its community sample currently emits v0.8 messages with `@a2ui/angular` 0.10.x; the walkthrough shows v1.0 and v0.9.1. The PoC needs v1.0, so the sample is not a v1.0 proof | https://a2ui.org/guides/a2ui-in-mcp-apps/ |
+| MCP Apps spec 2026-01-26; the official host list was not found to establish A2UI support in any host | https://github.com/modelcontextprotocol/ext-apps , https://modelcontextprotocol.io/extensions/apps/overview (host list read through a page-fetch agent) |
+| npm 0.17.0: `@a2ui/web_core` unpacked 11,403,782 B and depends on `lit`, `zod` and signals; `@a2ui/lit` unpacked 1,284,479 B and depends on `web_core`. Package sizes, not bundle sizes | `npm view` |
+| Static reading of the 0.17.0 packages: `web_core` registers a `1.0` protocol adapter and ships a v1.0 basic catalog (`catalogs/basic/v1`); the `@a2ui/lit` README directs v1.0 users to its package root. `@a2ui/lit` has no `v1_0` subpath. No rendering was executed | npm tarballs |
 
-Not verified: that the 0.17.0 packages render v1.0 documents, bundled size of an
-official renderer, whether it runs without
-`eval` and external assets, its accessibility, maturity labels.
+### Bundle size evidence relevant to A10-D2
+
+Static esbuild bundles (minified, ESM) of `@a2ui/web_core` and `@a2ui/lit`
+0.17.0 with their dependencies; nothing from them was executed. Raw / gzip
+bytes. Two independent measurements on 2026-12-05 with entry files that differ,
+so the figures differ; neither is the PoC measurement of task 5.
+
+| Bundle | Fact check recorded on #713 | Re-measurement for this revision (esbuild 0.28.2, gzip -9) |
+| --- | --- | --- |
+| processor and surface, no components | 466,377 / 122,473 | 411,651 / 111,238 |
+| five components | 551,150 / 143,442 | 497,507 / 132,814 |
+| basic catalog | 586,230 / 154,371 | 532,905 / 144,228 |
+
+The re-measurement entry imports `MessageProcessor` from `@a2ui/web_core` and
+`A2uiSurface` from `@a2ui/lit`; "five" adds a catalog of Column, Row, Card,
+Text and Button, "basic" adds `basicCatalog`. Against the dashboard budget of
+40,960 / 12,288 B even the smallest figure is about nine to ten times over, so
+V2 is very likely to fail the size threshold. In both re-measured end bundles
+(no components, basic catalog) a text search found no `eval(`, `new Function`,
+`fetch(`, `XMLHttpRequest` or `WebSocket`; a text search is not a CSP or
+network proof.
+
+This does not change A10-D2, which stays (a): if the PoC runs, V2 is built in an
+isolated spike and measured. A V2 FAIL on size is the expected result, not a
+recorded one; until measured V2 is `NOT_RUN`. If the PoC is ever started, the
+owner may be asked again whether to skip V2 (A10-D2 (b)); that would be a new
+decision.
+
+Not verified: that an official renderer actually draws v1.0 documents, whether
+it runs under the view's CSP, its accessibility, maturity labels.
 
 ## Alternatives
 
@@ -51,8 +83,9 @@ official renderer, whether it runs without
 ## PoC shape
 
 - Location: `spikes/a2ui/` in mctl-academy, outside `package.json`
-  dependencies. V2's packages are pinned in the spike's own lockfile and need the
-  owner's yes (A10-D2). The default is an unmerged branch. If it is merged, the
+  dependencies. V2's packages are pinned in the spike's own lockfile as
+  development dependencies of the isolated spike (A10-D2 (a)). The default is an
+  unmerged branch. If it is merged, the
   repository tooling sees it and the PR must handle that:
   - `eslint .` lints it unless `spikes/**` is added to `eslint.config.mjs`
     ignores; `prettier --check .` likewise unless added to `.prettierignore`;
@@ -62,12 +95,16 @@ official renderer, whether it runs without
     the build context and builder layer. The runner stage copies only listed
     paths, so it is not in the image; add a `.dockerignore` entry or accept this,
     and assert its absence in the image smoke;
-  - the Trivy filesystem scan of `security.yml` scans the whole tree, so a spike
-    lockfile can turn it red (expected from its configuration, not run).
+  - the Trivy filesystem scan of `security.yml` scans the whole tree. It fails
+    only on a fixable CRITICAL finding (`severity: CRITICAL`,
+    `ignore-unfixed: true`, version v0.69.3), and by default that Trivy version
+    does not report development dependencies of a `bun.lock`
+    (`docs/guide/coverage/language/nodejs.md` at v0.69.3). So a spike lockfile
+    can turn it red through a non-development dependency with such a finding;
+    for another lockfile format check its default first. Not run.
 - Screen: the personal dashboard for one course (counts, domain rows,
   recommendation, three actions). It is already released, read-only and free of
-  bank content. A mock results screen is added only with synthetic fixtures if
-  A8 has defined it (A10-D3).
+  bank content. Dashboard only (A10-D3); no mock results screen.
 - Data flow: synthetic `academy_get_progress` result -> pure
   `toA2ui(result)` -> `createSurface` / `updateComponents` / `updateDataModel`
   -> renderer -> existing bridge. Same input, same bytes.
@@ -91,7 +128,10 @@ official renderer, whether it runs without
 | Oversized or cyclic document | node count, depth and byte limits |
 | Prompt injection via text shown to a model | the view sends nothing to the model context |
 
-## Thresholds for ADOPT (all required, fixed before measuring)
+## Thresholds for ADOPT (all required)
+
+Adopted as written below on 2026-12-05 (A10-D4), before any PoC measurement. The
+bundle figures above are prior evidence and move no threshold.
 
 1. A named second consumer with an owner who will use the same document.
 2. Variant total within the compared view's existing size budget.
@@ -113,16 +153,16 @@ official renderer, whether it runs without
    projections, tests, fixtures, third-party packages and generated output. The
    committed script lists the counted files per side. Screens: the personal
    dashboard; the mock results screen is added to both sides only under A10-D3
-   (b).
+   (b), which was not chosen.
 
 Thresholds apply per variant, with the `NOT_RUN` rule in `requirements.md`.
 Otherwise DEFER, with the reopen condition written down.
 
 ## Telegram Mini App
 
-DEFER, not part of the PoC. No requirement or evidence justifies it, and it
-would need a Telegram identity path into Academy, which is a new sign-in
-surface. Reopen only with its own proposal (A10-D5).
+DEFER (A10-D5), not part of the PoC. No requirement or evidence justifies it,
+and it would need a Telegram identity path into Academy, which is a new sign-in
+surface. Reopen only with its own proposal.
 
 ## Cost
 
@@ -131,28 +171,29 @@ Time box: one PR or branch; stop at the report.
 
 ## Dependencies and GO/NO-GO
 
-A8 is a manifest predecessor and cannot currently be accepted while D2/D3 stand,
-so A10 is not startable until the owner changes that. Recommend keeping the
-dependency: nothing is lost by waiting.
+A8 is a manifest predecessor and X1 keeps it (mctlhq/.github#461 does not change
+A10). A8 cannot currently be accepted while D2/D3 of #707 stand. Nothing is lost
+by waiting.
 
 - GO now: independent review.
-- GO later: A8 complete (or an owner manifest change), A10-D1 yes, fresh digest.
-- NO-GO: shipping any A2UI path, new runtime dependency, platform contract
-  change, Mini App.
+- GO later, only if all hold: a second consumer is named, A8 is complete (or a
+  later owner manifest change is merged), a fresh digest and a separate owner
+  GO.
+- NO-GO: running the PoC without a named consumer, shipping any A2UI path, new
+  runtime dependency, platform contract change, Mini App.
 - Stop: a variant needs a CSP or sandbox relaxation, network access or
   model-authored documents.
 
-## Open owner decisions
+## Owner decisions (2026-12-05, recorded on #713)
 
-1. A10-D1 Run the PoC: (a) only when a second consumer is named, else record
-   DEFER on this analysis; (b) run it anyway after A8. Recommend (a).
-2. A10-D2 V2 official renderer: (a) dev-only in an isolated spike, measured;
-   (b) skip V2 and mark `NOT_RUN` (V2 cannot then be ADOPT; V1 is still judged
-   on its own measurements). Recommend
-   (a) if the PoC runs.
-3. A10-D3 Screen: (a) dashboard only; (b) also synthetic mock results.
-   Recommend (a).
-4. A10-D4 Thresholds above: adopt or change before any measurement. Recommend
-   adopt.
-5. A10-D5 Telegram Mini App: (a) DEFER; (b) separate research item. Recommend
-   (a).
+The owner accepted every recommendation. Recording them approves nothing to be
+built.
+
+| Decision | Outcome | Not chosen |
+| --- | --- | --- |
+| A10-D1 run the PoC | only when a second consumer is named, else DEFER; none is named, so DEFER | run it anyway after A8 |
+| A10-D2 V2 official renderer | if the PoC runs: dev-only in an isolated spike, measured | skip V2 |
+| A10-D3 screen | dashboard only | also synthetic mock results |
+| A10-D4 thresholds | adopted as written, before any measurement | changed thresholds |
+| A10-D5 Telegram Mini App | DEFER | separate research item |
+| X1 manifest | A10 stays behind A8 | |

@@ -5,10 +5,16 @@
 Issue mctlhq/mctl-academy#712 (epic #634, roadmap v1.2 / A9) asks to design
 minimal optional tools for gap analysis, a learning plan, explanations and
 sources, from authorized real progress, the existing evidence policy and
-eligible content. The manifest makes A9 optional and dependent on A8 (#711), A3
-(#706) and A6 (#709, now the web resume milestone). The owner GO of 2026-12-05
-(tail goal, block 4) allows research, a `proposed` proposal and independent
-review only.
+eligible content. A9 is optional. The owner GO of 2026-12-05 (tail goal, block
+4) allows research, a `proposed` proposal and independent review only.
+
+Owner decisions of 2026-12-05, recorded on #712: A9-D1..D7 (listed in
+`design.md`) and the manifest decision X1. Under X1 the manifest item bound to
+#712 is the counts-only slice A9a and depends on A3 (#706) only; the rest of
+#712 moves to the unbound item `a9-explanations`, behind A9a, A8 (#711) and A6
+(#709). The manifest change is mctlhq/.github#461; until it is merged, the
+earlier manifest (A9 behind A8, A3 and A6) is authoritative. None of this
+approves implementation, a deployment or a flag.
 
 Two recorded owner decisions (2026-12-05, #707) shape the scope: no scored
 writes over MCP (A4 D2) and no Academy question-bank payload (questions,
@@ -64,9 +70,11 @@ Gap analysis and plan
 - IF the progress owner changes, the learner signs out or a clear starts while
   the read is in flight THEN its response SHALL be discarded, and a plan already
   shown SHALL be removed.
-- AFTER a clear THE next read SHALL start only once the `DELETE` has completed;
-  IF the `DELETE` failed THEN the plan SHALL say that clearing did not reach the
-  server.
+- AFTER a clear THE next read SHALL start only once the `DELETE` has completed.
+- IF the `DELETE` failed THEN, within the same page session (until a reload) and
+  until a clear succeeds, the plan SHALL say that clearing did not reach the
+  server. No failed-clear marker is stored, so nothing is required after a
+  reload.
 - WHILE the web plan flag is off THE `sign-in-options` body SHALL be unchanged,
   the client SHALL make no plan read, and the flow SHALL cause no new
   `api_response` log line.
@@ -104,6 +112,14 @@ Tools and data
   card in a host that declares `openLinks`, SHALL offer a link to the signed-in
   web page. Text-only hosts get no new link in this slice, because `content` is
   unchanged.
+
+Decided limits (A9-D2, D5, D6, D7)
+- IN AI hosts THE plan SHALL have domain granularity only. Per-objective detail
+  is permitted on the web by A9-D2; no task of this proposal builds it.
+- THE SYSTEM SHALL ask for and store no learner input such as an exam date or a
+  time budget.
+- THE web plan list SHALL be behind `ACADEMY_STUDY_PLAN_WEB`, default off.
+- THE SYSTEM SHALL publish no skill over MCP under this proposal.
 
 Authority and cost
 - THE SYSTEM SHALL provide no tool or view action that answers, grades, edits or

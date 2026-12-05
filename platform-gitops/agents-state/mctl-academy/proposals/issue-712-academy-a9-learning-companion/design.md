@@ -17,7 +17,7 @@ neither requires nor pays for that.
 | Gap analysis per domain | already in `academy_get_progress`; ordered by the plan | nothing |
 | Link to explanations | web page and cards with `openLinks`; text-only hosts get none (recorded gap, since `content` is unchanged) | a later change to the text result |
 | Learning plan | A9a: pure function, web page and dashboard card | nothing beyond dependencies |
-| Gap analysis per objective | web only | host disclosure needs new consent text (A9-D2) |
+| Gap analysis per objective | web only; permitted, not part of the tasks | host disclosure needs new consent text (A9-D2) |
 | Explanations after a mistake | web link | host display needs D3 permission; then reuse `academy_session_results` |
 | Sources | web, next to the explanation | any host list of sources is treated as bank payload (A9-D3) |
 | New or similar questions, auto answers, grade edits | not built | refused by scope |
@@ -43,7 +43,7 @@ step = { domainId, weight, published, solved, openMistakes, unseen,
   `no_published_questions`, each tie broken by domain id.
 
 No inputs such as exam date or weekly hours: they would be new personal data and
-need storage (A9-D6).
+need storage. Decided: none, nothing stored (A9-D6).
 
 ## Surfaces
 
@@ -79,7 +79,8 @@ need storage (A9-D6).
    - If the `DELETE` failed, the module remembers it per owner until a clear
      succeeds, and the new plan says that clearing did not reach the server and
      that it is computed from attempts still saved to the account. The mark is
-     in memory and is lost on reload; the heading still names the account.
+     in memory and scoped to the page session: it is lost on reload, and the
+     requirement does not extend past that; the heading still names the account.
    - Known limit: an account switch or clear made in another tab or device is
      not fully observable here. The stored clear epoch catches a clear started
      in another tab during the read, not its unfinished `DELETE`, and the
@@ -104,8 +105,8 @@ Two independent default-off flags, each requiring the exact string `on`:
   `/api` path would hit the `app.all("/api/*")` 404 (`server/app.mjs:382`) and
   `apiErrorLog` would write a warning on every view. The client shows the plan,
   and reads attempts for it, only on a well-formed `true`; an error or any other
-  body hides it. Rollback: flag off, no new build. Shipping without a flag is
-  the alternative (A9-D7).
+  body hides it. Rollback: flag off, no new build. Decided: behind this flag,
+  default off (A9-D7).
 - `ACADEMY_MCP_STUDY_PLAN`: the card plan, requiring `ACADEMY_MCP_DASHBOARD`.
 
 `_meta` is not a confidentiality boundary: the host receives it. It is
@@ -117,8 +118,9 @@ id, objective id or text.
 
 A tool such as `academy_study_plan(courseId)` would repeat the read, scope and
 numbers of `academy_get_progress` and add surface to the epic's compact tool
-set. Reopen only with recorded host runs where a model composes a wrong plan
-from the existing result (A9-D1).
+set. Decided: no new plan tool, view-only `_meta` plus web (A9-D1). Reopen only
+with recorded host runs where a model composes a wrong plan from the existing
+result, and a new owner decision.
 
 ## Consent, privacy, content
 
@@ -160,23 +162,57 @@ the plan's basis and link to the cited explanations. No claim beyond that.
 
 The #634 note of 2026-12-04 asks to evaluate publishing original study
 methodology as read-only skills (SEP-2640), coordinated with A9/A11. A static
-text on "how to use your gaps" would need no learner data. Recommend DEFER:
-the current SEP status and host support were not verified for this proposal, the
-platform spike (mctlhq/.github#397) is open, and a skill is a new published
-content surface needing its own review (A9-D5). A deferred skill must contain no
-bank content, learner record or instruction to answer for the learner.
+text on "how to use your gaps" would need no learner data. Decided: deferred
+(A9-D5).
+
+Read 2026-12-05 from primary sources:
+
+- SEP-2640, Skills Extension, is Final; its pull request was merged 2026-09-13
+  (https://modelcontextprotocol.io/seps/2640-skills-extension.md,
+  https://github.com/modelcontextprotocol/modelcontextprotocol/pull/2640).
+- The extension page says SDK and host support is still being implemented
+  (https://modelcontextprotocol.io/extensions/skills/overview.md).
+- The community-maintained client matrix marks Skills for Claude (web) and
+  Claude Code, marks ChatGPT partial, and does not mark Claude Desktop or
+  Cursor (source file `docs/extensions/client-matrix.mdx` in
+  modelcontextprotocol/modelcontextprotocol; its Markdown rendering drops the
+  check marks). A matrix entry is not an Academy host run.
+
+An earlier revision gave unverified SEP status and host support as a reason to
+defer. The SEP status part of that reason no longer holds, and the matrix now
+shows some host support. The decision stands and rests on what remains: a skill
+is a new published content surface needing its own review, and the platform
+spike (mctlhq/.github#397) is still open (state read 2026-12-05; its content was
+not re-read). A deferred skill must contain no bank content, learner record or
+instruction to answer for the learner.
 
 ## Dependencies and GO/NO-GO
 
-The manifest requires A8 (#711), A3 and A6. A8 depends on A7, A5 and a4-mcp
-(#746), whose acceptance cannot be met while D2 and D3 stand without an owner
-change. So A9 as bound is not startable in practice. A9a technically needs only
-A3 (released, 0.1.127). Changing that is a manifest decision (X1 in
-`tasks.md`); until a manifest change is merged, the manifest applies.
+Under X1 (accepted 2026-12-05; manifest change mctlhq/.github#461):
+
+| Manifest item | Issue | Scope here | Depends on |
+| --- | --- | --- | --- |
+| `a9` | #712 | A9a, tasks 1-9 | A3 |
+| `a9-explanations` | unbound | task 10 | `a9`, A8, A6 |
+
+A3 (#706) is complete (released, 0.1.127), so after that merge A9a is ready in
+the graph. Readiness is not authorization. Until the merge, the earlier manifest
+applies and requires A8 (#711), A3 and A6; A8 depends on A7, A5 and a4-mcp
+(#746), whose acceptance cannot be met while D2 and D3 of #707 stand without an
+owner change. `a9-explanations` stays behind A8 and has no issue.
+
+Overwrite risk for these hand-written files. In mctl-agents main `f565f69`,
+`orchestrator/run_issue_investigator.py`: `resolve_slug` reuses the existing
+`issue-712-*` directory, and a proposal at status `proposed` is overwritable
+(`_OVERWRITABLE_STATUSES`). The run publishes its own `requirements.md`,
+`design.md`, `tasks.md` and `.status.yaml` in place of the existing ones. So a
+normal DevLoop investigation of #712, or an epic wave with
+`required_only: false` that selects it, would regenerate and overwrite this
+proposal. Read in source, not run. Start neither unless replacing these files is
+intended.
 
 - GO now: independent review.
-- GO later, A9a: owner GO on a fresh digest and manifest readiness (or the X1
-  change).
+- GO later, A9a: merged manifest change, a fresh digest and a separate owner GO.
 - NO-GO: any new tool, per-objective or per-question host data, host
   explanations or sources, skills publication, paid inference.
 
@@ -199,6 +235,12 @@ turns a test red. Privacy review of the `_meta` keys, the web read and the new
 `sign-in-options` field is recorded on the PR before any flag. Commercial hosts
 are `NOT_RUN` until separately approved.
 
+The `openLinks` host capability and the `ui/message` and
+`ui/update-model-context` methods appear in the MCP Apps specification of
+2026-01-26 (`specification/2026-01-26/apps.mdx` in
+modelcontextprotocol/ext-apps, read 2026-12-05). That a given host declares
+`openLinks` is still an observation per host.
+
 ## Rollout, rollback
 
 Release with both flags off, smoke `/mcp` and `/mcp/me`, record the privacy
@@ -206,23 +248,18 @@ review, then a separate change per flag. Rollback: the flag off; the web list
 disappears, or the dashboard link returns to the previous view version, which
 stays readable. No migration.
 
-## Open owner decisions
+## Owner decisions (2026-12-05, recorded on #712)
 
-1. A9-D1 New plan tool: (a) none, `_meta` plus web; (b) `academy_study_plan`.
-   Recommend (a).
-2. A9-D2 Granularity in hosts: (a) domain only; (b) per objective with new
-   consent. Recommend (a); per objective may appear on the web.
-3. A9-D3 Source links in hosts without bank permission: (a) none, web link only;
-   (b) a course-level reading list of public documentation titles and URLs,
-   which is possible only with an explicit recorded owner change of D3 (it
-   narrows what D3 treats as bank payload; this decision alone does not do
-   that). Recommend (a).
-4. A9-D4 Academy-paid inference: (a) none; (b) a separate cost and privacy
-   proposal. Recommend (a).
-5. A9-D5 Study skill over MCP: (a) defer; (b) separate research item. Recommend
-   (a).
-6. A9-D6 Learner inputs (exam date, time budget): (a) none, nothing stored;
-   (b) stored goals with PRIVACY and migration work. Recommend (a).
-7. A9-D7 Web list rollout: (a) behind `ACADEMY_STUDY_PLAN_WEB`, default off,
-   announced through `sign-in-options`; (b) ship unflagged and roll back by
-   reverting and releasing. Recommend (a).
+The owner accepted every recommendation. Recording them approves nothing to be
+built, deployed or switched on.
+
+| Decision | Outcome | Not chosen |
+| --- | --- | --- |
+| A9-D1 new plan tool | none; view-only `_meta` plus web | an `academy_study_plan` tool |
+| A9-D2 granularity in hosts | domain only; per objective may appear on the web | per objective in hosts with new consent |
+| A9-D3 source links in hosts without bank permission | none, web link only; D3 of #707 is unchanged | a course-level reading list, which would also have needed an explicit change of D3 |
+| A9-D4 Academy-paid inference | none | a separate cost and privacy proposal |
+| A9-D5 study skill over MCP | deferred | a separate research item |
+| A9-D6 learner inputs | none, nothing stored | stored goals with PRIVACY and migration work |
+| A9-D7 web list rollout | behind `ACADEMY_STUDY_PLAN_WEB`, default off | unflagged release |
+| X1 manifest | A9a depends on A3 only; the rest stays behind A8 | waiting for A8 |
