@@ -237,10 +237,16 @@ func apiHTTPClient() *http.Client {
 // registerAPIClient registers this sign-in's loopback redirect with the API
 // (RFC 7591) and returns the client id.
 func registerAPIClient(ctx context.Context, meta *apiOAuthMeta, redirectURI string) (string, error) {
+	return registerClientAs(ctx, meta, redirectURI, apiClientName, []string{"authorization_code", "refresh_token"})
+}
+
+// registerClientAs is registerAPIClient for a named client with the grant
+// types it will use.
+func registerClientAs(ctx context.Context, meta *apiOAuthMeta, redirectURI, name string, grantTypes []string) (string, error) {
 	reqBody, err := json.Marshal(map[string]any{
-		"client_name":                apiClientName,
+		"client_name":                name,
 		"redirect_uris":              []string{redirectURI},
-		"grant_types":                []string{"authorization_code", "refresh_token"},
+		"grant_types":                grantTypes,
 		"response_types":             []string{"code"},
 		"token_endpoint_auth_method": "none",
 	})
@@ -456,10 +462,16 @@ func revokeAPIToken(ctx context.Context, st *storedAPIToken) error {
 	if err != nil {
 		return err
 	}
+	return revokeRefreshToken(ctx, meta, st.APIURL, st.ClientID, st.Token.RefreshToken)
+}
+
+// revokeRefreshToken asks the API behind meta to revoke a refresh token.
+// Errors never carry the token.
+func revokeRefreshToken(ctx context.Context, meta *apiOAuthMeta, apiURL, clientID, refreshToken string) error {
 	if meta.RevocationEndpoint == "" {
-		return fmt.Errorf("%s offers no token revocation", st.APIURL)
+		return fmt.Errorf("%s offers no token revocation", apiURL)
 	}
-	form := url.Values{"token": {st.Token.RefreshToken}, "client_id": {st.ClientID}}
+	form := url.Values{"token": {refreshToken}, "client_id": {clientID}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, meta.RevocationEndpoint, strings.NewReader(form.Encode()))
 	if err != nil {
 		return err
