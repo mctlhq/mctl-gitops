@@ -183,10 +183,14 @@ the practice MCP App (A5); cross-host proof and moving the web practice screen
 to sessions (A6); guest sessions; offline queueing; any production, account,
 client-registration or scope action.
 
-## Open decisions
+## Owner decisions
 
-Owner decisions D1-D13 are in `design.md`: D2 and D3 as recorded decisions, the
-others with recommendations. A4's PR1 and PR2 need A2 done, D6-D10, D12 and D13,
-an independent review of this proposal and a fresh owner approval bound to its
-content digest; no later PR review replaces either. D1, D4, D5 and D11, with D2
-and D3 as constraints, govern `a4-mcp` and are not A4 gates.
+Owner decisions D1-D13 are recorded and stated in `design.md`. For D1 and D4-D13,
+owner `mashkovd` recorded on #707 on 2026-12-05
+([comment](https://github.com/mctlhq/mctl-academy/issues/707#issuecomment-7434844193)):
+"A4: D1, D4-D13 as recommended." A4's PR1 and PR2 need A2 done, an independent
+review of this proposal, a check that it matches the recorded choices and a fresh
+owner approval bound to its content digest; no later PR review replaces the
+proposal review or that approval. D1, D4, D5 and D11, with D2 and D3 as
+constraints, govern `a4-mcp`. The recorded decisions authorize no
+implementation, no `a4-mcp` work, no scope change and no live action.

@@ -378,11 +378,12 @@ scope latch, then MCP read. Tables stay on rollback; `down` only by owner decisi
 image boots with the newer migration recorded.
 
 - GO now: independent re-review of this proposal.
-- NO-GO A4 implementation (PR1-2): until A2 is done, D6-D10, D12 and D13 are decided, the
-  proposal review is complete and the owner gives a fresh approval bound to the content digest.
-  Review of a later implementation PR is separate and satisfies neither.
-- NO-GO `a4-mcp`: pending an issue binding and a separate authorization; wiring additionally
-  needs D1, D4, D5 and D11, within D2 and D3.
+- NO-GO A4 implementation (PR1-2): until A2 is done, the independent proposal review is
+  complete, the proposal is verified to match the recorded D1-D13 and the owner gives a fresh
+  approval bound to the content digest. The recorded decisions are not that approval. Review of
+  a later implementation PR is separate and satisfies neither.
+- NO-GO `a4-mcp`: pending an issue binding and a separate authorization, which the recorded
+  decisions do not give; wiring follows D1, D4, D5 and D11, within D2 and D3.
 - NO-GO MCP read activation (`a4-mcp`): without D3 written authorization (or, for a separately
   approved pilot, its small explicitly licensed set with the eligibility and evidence checks),
   consent copy and PRIVACY.md, the step-up and CIMD/rollback tests, floor on all pods, #672
@@ -393,11 +394,16 @@ image boots with the newer migration recorded.
 
 ## Owner decisions
 
-D2 and D3 are recorded owner decisions. The others are open, with recommendations. D6-D10, D12
-and D13 gate A4; D1, D4, D5 and D11 belong to `a4-mcp`.
+D1-D13 are recorded owner decisions. D2 and D3 are stated below as decided. For the others,
+owner `mashkovd` recorded on #707 on 2026-12-05
+([comment](https://github.com/mctlhq/mctl-academy/issues/707#issuecomment-7434844193)):
+"A4: D1, D4-D13 as recommended." D6-D10, D12 and D13 shape A4; D1, D4, D5 and D11 belong to
+`a4-mcp`. These decisions settle design choices only. They authorize no implementation, no
+`a4-mcp` work, no scope or client change and no live action, and they replace neither the
+independent proposal review nor the fresh digest-bound owner approval.
 
-1. D1 Scopes: create only `practice.read` now, or read and write, or one combined scope.
-   Recommend read only. Reusing `progress.read` breaks consent.
+1. D1 Scopes, **decided**: only `practice.read`, not read and write and not one combined scope;
+   nothing is created under this decision. Reusing `progress.read` breaks consent.
 2. D2 MCP answers, **decided**: no scored writes over MCP; the learner submits on Academy's
    signed-in same-origin web page. A view receipt on allowlisted hosts (a) would require waiving
    the #634 gate, and a web-confirmed proposed choice (b) would require its own amendment;
@@ -408,20 +414,22 @@ and D13 gate A4; D1, D4, D5 and D11 belong to `a4-mcp`.
    caps). A separately approved pilot may use a small explicitly licensed set with the existing
    eligibility and evidence checks; this proposal approves no pilot and picks no set. Without
    either, MCP read stays off.
-4. D4 Advertise practice scopes only in the per-tool 403. Recommend yes.
-5. D5 Clients: CIMD is all rows or none (recommend all, read scope only, after the floor);
-   operator rows by explicit per-client update with a new `specDigest`, never bulk.
-6. D6 Web routes in A4, practice screen switched in A6. Recommend yes.
-7. D7 Size default 10, max 50, `remaining`, caps 20 sessions and 200 items a day. Recommend yes.
-8. D8 All four explanations after the first answer. Recommend yes.
-9. D9 Expiry after 30 idle days; purge 90 days after finish or expiry, opportunistically at any
-   start, disclosed as having no guaranteed deadline. Recommend yes.
-10. D10 Disconnect keeps sessions. Recommend yes.
-11. D11 Rollback floor and revoke-before-downgrade procedure. Recommend adopting it.
-12. D12 Web quota (asked by A6 as A6-D3): the public web bundle already holds every question and
-    key, so the extraction caps buy nothing against a cookie session, and web practice is unlimited
-    today. Shared D7 caps, a separate web ceiling, or none. Recommend a separate ceiling of 40
-    sessions and 1,000 items a day, counted in `academy_session_quota.channel`.
-13. D13 Optional practice domain (A6-D4): `domain_id` and `domainId` on start and snapshot, one
-    active session per (user, course, mode) unchanged. Recommend add in PR1. If A6-D8 chooses
-    parallel queues instead, the unique index changes before PR1 too.
+4. D4 **Decided**: practice scopes are advertised only in the per-tool 403.
+5. D5 Clients, **decided**: CIMD is all rows or none, and the choice is all, read scope only,
+   after the floor; operator rows by explicit per-client update with a new `specDigest`, never
+   bulk.
+6. D6 **Decided**: web routes in A4, practice screen switched in A6.
+7. D7 **Decided**: size default 10, max 50, `remaining`, caps 20 sessions and 200 items a day.
+8. D8 **Decided**: all four explanations after the first answer.
+9. D9 **Decided**: expiry after 30 idle days; purge 90 days after finish or expiry,
+   opportunistically at any start, disclosed as having no guaranteed deadline.
+10. D10 **Decided**: disconnect keeps sessions.
+11. D11 **Decided**: the rollback floor and revoke-before-downgrade procedure are adopted.
+12. D12 Web quota (asked by A6 as A6-D3), **decided**: a separate web ceiling of 40 sessions and
+    1,000 items a day, counted in `academy_session_quota.channel`, not shared D7 caps and not
+    none. The public web bundle already holds every question and key, so the extraction caps buy
+    nothing against a cookie session.
+13. D13 Optional practice domain (A6-D4), **decided**: `domain_id` and `domainId` on start and
+    snapshot are added in PR1, one active session per (user, course, mode) unchanged. A6-D8 is
+    not decided by this record; if it chooses parallel queues instead, this needs an amendment
+    and the unique index changes before PR1 too.

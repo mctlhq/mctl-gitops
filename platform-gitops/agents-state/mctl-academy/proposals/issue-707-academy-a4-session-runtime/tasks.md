@@ -2,9 +2,12 @@
 
 HOLD. This is a research proposal in `status: proposed`. No task below may start
 without an owner GO bound to a fresh content digest and A2 (#705) done. The A4
-execution slices are PR1 and PR2, which also need D6-D10, D12 and D13. PR3 and
+execution slices are PR1 and PR2. PR3 and
 PR4 are not A4: they are tracked under `a4-mcp` below, pending an issue binding
-and a separate authorization. No DevLoop, deploy, flag, scope, client or account
+and a separate authorization. Owner `mashkovd` recorded on #707 on 2026-12-05
+([comment](https://github.com/mctlhq/mctl-academy/issues/707#issuecomment-7434844193)):
+"A4: D1, D4-D13 as recommended." With D2 and D3, already recorded, this settles
+D1-D13 (`design.md`) and authorizes no task here. No DevLoop, deploy, flag, scope, client or account
 action is authorized by this file. Each PR is separate, default off, in
 mctlhq/mctl-academy, against main at or after
 `5e4d7af2024d97c91d97ed1c3d5eb1e60928aa3d`. Each PR merges only with the tests
@@ -14,7 +17,9 @@ PostgreSQL 16 and 17.
 ## Gate 0 (A4)
 
 - [ ] 0.1 Independent re-review of this proposal; P1/P2 resolved.
-- [ ] 0.2 Owner records D6-D10, D12, D13 (before PR1); amend the proposal by PR.
+- [ ] 0.2 Verify that `requirements.md`, `design.md` and this file match the
+  recorded choices (D1-D13, with the #707 comment above for D1 and D4-D13); any
+  mismatch or changed choice is amended by PR before 0.3.
 - [ ] 0.3 After 0.1 and 0.2, a fresh owner approval bound to the content digest
   of the reviewed proposal. The proposal review and this approval are separate
   from the review of any later implementation PR, which replaces neither.
@@ -106,14 +111,15 @@ because other wave proposals refer to them.
 
 Entry, in addition to the binding and authorization:
 
-- [ ] M.1 Owner records D1, D4, D5, D11 (before PR3). D2 and D3 are already
-  decided and constrain this milestone.
+- [ ] M.1 Verify, before PR3, that this milestone's design and tasks match the
+  recorded D1, D4, D5 and D11. D2 and D3 constrain this milestone. None of these
+  decisions is the binding or the authorization.
 - [ ] M.2 Local spikes before PR3, on provider and cimd 1.7.29; a failed item
   returns the design to review: consent replace and narrowing; authorize
   before-hook reading the session and consent, filling and refusing scopes; CIMD
   row contents before and after refetch; old image on CIMD rows and refresh.
 
-### PR3: scope floor (latch `ACADEMY_PRACTICE_SCOPES`, release F; needs D1, D4, D5, D11)
+### PR3: scope floor (latch `ACADEMY_PRACTICE_SCOPES`, release F; per D1, D4, D5, D11)
 
 - [ ] M.3 Provider options, authorize hook, consent labels, per-scope copy,
   PRIVACY.md and parity test; operator commands to update one client's scopes
@@ -133,7 +139,7 @@ Entry, in addition to the binding and authorization:
     revoke step the learner can reconnect for progress; operator row update, and
     a stale create reports `conflict`.
 
-### PR4: MCP read (flag `ACADEMY_MCP_SESSION_READ`; needs D3)
+### PR4: MCP read (flag `ACADEMY_MCP_SESSION_READ`; within D3)
 
 Sends no Academy question-bank payload to a host without written authorization.
 A separately approved pilot may use a small explicitly licensed set with the
