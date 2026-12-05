@@ -1,0 +1,66 @@
+# Academy A10: portable UI, A2UI and Workspace PoC
+
+## Context
+
+Issue mctlhq/mctl-academy#713 (epic #634, roadmap v1.2 / A10) asks for an
+optional, bounded, synthetic PoC after native Apps and session parity: reuse
+MCTL UI and Workspace contracts (mctlhq/.github#393, #430, #376), a
+deterministic allowlisted A2UI projection only if evidence supports it, a
+comparison of native shell, declarative renderer and no A2UI, and an ADOPT or
+DEFER report. No arbitrary executable user code, new framework or service, or
+platform change without separate approval; a Telegram Mini App only if
+separately justified. The manifest makes A10 optional and dependent on A8
+(#711). A2UI is not an MVP dependency. The owner GO of 2026-12-05 allows
+research, a `proposed` proposal and independent review only.
+
+Evidence: mctl-academy `56bcf97607274d3a1e93f1bd09fcb019afd5c7e8`;
+mctl-getmatch `eaf8618f6c5b160db6daf1393517186bce67f966`; external pages read
+2026-12-05 (listed in `design.md`).
+
+## User stories
+
+- AS the owner I WANT an evidence-based ADOPT or DEFER on A2UI for Academy
+  without paying for it in the product.
+- AS a learner I WANT no change in speed, safety or accessibility from an
+  experiment.
+- AS the platform maintainer I WANT to know whether a portable UI descriptor has
+  a real second consumer.
+
+## Acceptance criteria (EARS)
+
+Scope
+- THE POC SHALL run locally or in CI on synthetic data only, with no production
+  route, resource, flag, account, host registration or outbound model call.
+- THE POC SHALL NOT be part of the shipped image or add a runtime dependency.
+- THE POC SHALL use no question-bank content; fixtures are synthetic.
+- THE POC SHALL compare, on one screen with equal data: V0 the native
+  hand-written view, V1 the same screen from an A2UI v1.0 document drawn by a
+  minimal closed-catalog renderer, V2 the same document drawn by an official
+  renderer.
+
+Safety
+- THE A2UI document SHALL be produced only by a deterministic code projection of
+  the tool result; no model-authored document, markup or code.
+- THE RENDERER SHALL accept only a fixed catalog id and allowlisted components,
+  props and actions, and SHALL reject the whole document on anything unknown,
+  showing the text fallback.
+- THE PROFILE SHALL use no A2UI functions, remote catalogs or remote assets.
+- Actions SHALL map only to the existing read tools and to links already allowed
+  for that view; text SHALL be set as text, never as markup.
+- EVERY variant SHALL run under the same sandbox and CSP as the native view
+  (empty allowlists, `connect-src 'none'`, no `eval` permission).
+
+Verdict
+- THE REPORT SHALL apply thresholds fixed before measurement and state ADOPT or
+  DEFER, with raw and gzip sizes, parity, accessibility, security results, code
+  size and the named second consumer or its absence.
+- WHEN a measurement was not run THE REPORT SHALL say `NOT_RUN`, and ADOPT SHALL
+  not be given.
+- THE REPORT SHALL treat host support for A2UI as unverified unless a run shows
+  it.
+
+## Out of scope
+
+Shipping A2UI; a Workspace product, builder, portal or gateway; AG-UI; changes
+in `@mctlhq/ui` or mctlhq/.github; a Telegram Mini App; new tools, scopes or
+data; mock or practice writes; real hosts.
