@@ -54,7 +54,8 @@ CI alone does not prove there is no runtime egress to public hostnames. The
 runtime check is #3279's post-migration telemetry and #3283's negative tests
 (public egress blocked). #3283 must include a caller whose internal URL
 answers with a redirect to a public MCTL host and show that the call fails.
-Blind spots 1 and 3 are covered by the source-code follow-up below.
+Blind spots 1 and 3 are covered by the source-code follow-up below
+(mctlhq/.github#465).
 
 ## Fixing a failure
 
@@ -130,7 +131,7 @@ Application-source URLs, empty-env fallbacks and externally sourced chart
 defaults are a required work item of `roadmap/epics/edge-independence.yaml`
 (PR to mctlhq/.github). Its test: an app whose env var is empty falls back to a
 public MCTL URL and its CI step fails. The owner signs it off before the epic
-closes. Tracking issue: to be linked here once filed.
+closes. Tracking issue: mctlhq/.github#465.
 
 ## Rollback
 
