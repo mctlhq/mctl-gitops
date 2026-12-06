@@ -1,5 +1,33 @@
 # Tasks: issue-758-p0-fde-1-course-definition-objective-blu
 
+## Proposed AMEND: gated execution checklist
+
+This block supersedes the old naming, tests and batching instructions
+below and is pending independent review plus a fresh owner decision.
+Do not decide the old grant.
+
+1. On pinned Academy main audit consumers; add explicit independent
+   track with no prepares_for, legacy certification default and
+   conditional validation. Require unchanged legacy/vendor-negative
+   fixtures and a failing-before change test using the actual served
+   independent title in llms.txt. The old equals-title acceptance
+   test is replaced, not weakened.
+2. Add public non-certification summary and test it in web and MCP
+   catalog plus served llms.txt; keep raw private metadata absent and
+   mock unavailable. Run `npm run test:content`, `npm run test:server`,
+   and the pinned repository's client/e2e and content-policy gates.
+3. Test explicit FDE scope vs unscoped weekly selection with one
+   published FDE fixture; no first publication until the scoped-only
+   guard is live. Keep the owner decision for coming-soon visibility.
+4. Propose a linked FDE-1b research work item for D1/D5/D8 evidence
+   coverage, licensing/retention and applied workflow evidence. No new
+   capture, allowlist, authored question, runtime deployment or
+   source admission from FDE-1 approval. Do not call FDE-2 complete
+   with held domains; retain independent acceptance gates.
+5. Validate FDE-2 arithmetic: 16 + 20 + 20 + 20 + 4, at most 20 per
+   PR; last two are evidence-gated. Coordinate #749 without weakening
+   the requirement to verify balanced stored answer positions.
+
 All tasks land in **one** FDE-1 PR from a feature branch (for example
 `feat/fde-1-course-map`; never `main`, no leading `_`). The PR has no question
 files, no source captures, no `ALLOWED_SOURCES` or allowlist-table change, and
