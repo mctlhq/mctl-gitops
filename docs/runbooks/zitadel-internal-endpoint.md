@@ -119,7 +119,8 @@ namespace is admitted yet. Manifests:
   the public route).
 - The `zitadel-internal-proxy` Deployment (Envoy, image pinned by digest)
   terminates TLS on 8443 with the `auth-internal-tls` leaf, drops every
-  client `x-zitadel-*` header, sets `x-zitadel-instance-host`, and forwards
+  client `x-zitadel-*` header and any `Forwarded` or `X-Forwarded-Host`, sets
+  `x-zitadel-instance-host`, and forwards
   only `/.well-known/openid-configuration`, `/oauth/v2/keys`,
   `/oauth/v2/token` and `/oidc/v1/userinfo`. Everything else gets 404 from
   the proxy. Paths are normalized and escaped slashes are rejected.
@@ -168,7 +169,7 @@ Results are recorded here. Never use `curl -k`.
 |---|---|---|
 | T1 | port-forward, `curl --cacert ca.crt --resolve auth-internal.zitadel.svc.cluster.local:18443:127.0.0.1 https://auth-internal.zitadel.svc.cluster.local:18443/.well-known/openid-configuration` and `/oauth/v2/keys`; `diff` against `https://auth.mctl.ai` | |
 | T2 | `/oauth/v2/authorize`, `/ui/v2/login`, `/ui/console`, `/debug/metrics`, `/`, `//oauth/v2/keys/../../ui/console` all 404 | |
-| T3 | request with `x-zitadel-instance-host: evil.example` and `x-zitadel-public-host: evil.example` still returns `issuer: https://auth.mctl.ai` | |
+| T3 | request with `x-zitadel-instance-host: evil.example`, `x-zitadel-public-host: evil.example`, `X-Forwarded-Host: evil.example` and `Forwarded: host=evil.example` still returns `issuer: https://auth.mctl.ai` | |
 | T4 | plain HTTP to the Service port is refused (TLS error or reset) | |
 | T5 | `cmctl renew -n zitadel auth-internal-tls`; `openssl s_client` shows the new serial; pod restart count unchanged | |
 | T6 | from a pod in another namespace, a connection to port 8443 times out | |

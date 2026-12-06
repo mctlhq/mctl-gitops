@@ -18,6 +18,12 @@ metadata:
 data:
   # No admin block: Envoy opens no admin listener.
   envoy.yaml: |
+    # File-based SDS needs a node id and cluster: without them Envoy rejects
+    # the config at startup ("TlsCertificateSdsApi: node 'id' and 'cluster'
+    # are required") and the pod crash-loops.
+    node:
+      id: zitadel-internal-proxy
+      cluster: zitadel-internal-proxy
     static_resources:
       listeners:
         - name: auth_internal
@@ -81,6 +87,11 @@ data:
                       virtual_hosts:
                         - name: auth_internal
                           domains: ["*"]
+                          # ZITADEL also reads the instance host from Forwarded and
+                          # X-Forwarded-Host. They come after x-zitadel-instance-host
+                          # today, so they cannot win, but a caller has no reason to
+                          # send them: drop them rather than rely on that order.
+                          request_headers_to_remove: ["forwarded", "x-forwarded-host"]
                           # Overwrites any forged value even if the Lua strip failed.
                           request_headers_to_add:
                             - header:
