@@ -980,6 +980,7 @@ jobs:
         # and assert-attempt names the real cause instead of blaming quota.
         run: |
           python3 tests/test_cwft_notify_telegram_deadline.py
+          python3 tests/test_cwft_notify_incident_internal_url.py
           python3 tests/test_cwft_implement_no_commits_skips_fallback.py
 
       - name: Unit-test the portal tool catalogue drift detector
