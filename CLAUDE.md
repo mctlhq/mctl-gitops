@@ -148,6 +148,9 @@ rollback, see `docs/runbooks/glovo-m1.md`.
 For the C2 cutover plan of the Glovo hosted service (flip order, ingress and
 edge, capacity, the owner's Vault steps), see `docs/runbooks/glovo-c2-cutover.md`.
 
+For the CI check that rejects new in-cluster dependencies on public MCTL
+hostnames and its allowlist, see `docs/runbooks/public-endpoint-dependencies.md`.
+
 ## Terraform (k3s-preview cluster)
 
 See `infrastructure/k3s-preview/README.md` for full runbook.

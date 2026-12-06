@@ -221,6 +221,37 @@ jobs:
           done
           exit $fail
 
+      - name: Public MCTL hostnames are not in-cluster dependencies (#3284)
+        # A pod calling a public MCTL hostname hairpins through Cloudflare and
+        # Traefik (mctl-gitops#3144). Renders every chart and compares URLs on
+        # mctl.ai/.me/.ru with the reviewed allowlist
+        # platform-gitops/governance/public-endpoint-dependencies.yaml.
+        # Runbook: docs/runbooks/public-endpoint-dependencies.md
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet pyyaml
+          python3 scripts/validate-public-endpoint-dependencies.py --selftest
+          tmpdir=$(mktemp -d)
+          args=()
+          for values in platform-gitops/services/*/*/values.yaml; do
+            svc=$(basename "$(dirname "$values")")
+            tenant=$(basename "$(dirname "$(dirname "$values")")")
+            out="$tmpdir/svc-$tenant-$svc.yaml"
+            helm template "$tenant-$svc" platform-gitops/helm-charts/base-service -f "$values" > "$out"
+            args+=(--render "$values=$out")
+          done
+          helm template test platform-gitops/bootstrap -f platform-gitops/bootstrap/values.yaml > "$tmpdir/bootstrap.yaml"
+          args+=(--render "platform-gitops/bootstrap/values.yaml=$tmpdir/bootstrap.yaml")
+          helm template test platform-gitops/argocd --namespace argocd > "$tmpdir/argocd.yaml"
+          args+=(--render "platform-gitops/argocd/values.yaml=$tmpdir/argocd.yaml")
+          for values in platform-gitops/tenants/*/values.yaml; do
+            tenant=$(basename "$(dirname "$values")")
+            helm template "$tenant" platform-gitops/helm-charts/tenant -f "$values" > "$tmpdir/tenant-$tenant.yaml"
+            args+=(--render "$values=$tmpdir/tenant-$tenant.yaml")
+          done
+          python3 scripts/validate-public-endpoint-dependencies.py "${args[@]}" \
+            --raw platform-gitops/infra-components --raw platform-gitops/argo-workflows
+
       # issue-2286: obiSpike.enabled is false by default, so this overlay is
       # the only place obi-spike.yaml renders in CI. teardownAfter is
       # injected relative to today (a fixed date would go stale), and the
