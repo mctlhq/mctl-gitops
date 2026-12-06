@@ -1,5 +1,5 @@
 status: implemented
-updated_at: '2026-12-06T19:47:40Z'
+updated_at: '2026-12-06T20:19:42Z'
 updated_by: mctl-agents[bot]
 execution:
   context_id: ex-73b657ee47c4b5ca
@@ -47,3 +47,4 @@ completion:
       required_total: 4
       optional_total: 2
   primary_observed: true
+merge_owner: human-codeowner
