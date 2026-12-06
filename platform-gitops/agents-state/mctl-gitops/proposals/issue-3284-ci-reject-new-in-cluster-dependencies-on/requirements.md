@@ -37,26 +37,30 @@ The owner's GO came with amendments (issue comment of 2026-12-06T12:07Z). They a
   - **One pass, no recursion.** A reference resolves only to a variable defined *earlier* in the same container's `env`, so cycles cannot occur.
   - **Escapes.** `$$(VAR)` is an escape that yields the literal `$(VAR)` and is not expanded.
   - **Unresolved.** A reference that does not resolve stays as literal text.
-- IF, after expansion, an individual tokenized candidate has an unresolved `$(...)` in its host or authority THEN THE SYSTEM SHALL apply this rule:
-  - **Scope.** The rule works per candidate, never on the whole field value. An escaped `$$(VAR)` does not count: it is literal text by design.
-  - **Domain test.** `urlsplit` still extracts the host, and the domain test runs on that host (never by substring). Only IDNA encoding is skipped, because `$(...)` is not valid IDNA input.
-  - **Finding.** IF the host matches an MCTL domain THEN THE SYSTEM SHALL record a finding. Its destination is that candidate only, normalized like any other with the reference text kept verbatim. It is not the surrounding value.
-  - **Allowlisting.** Such a finding can be allowlisted only by an entry that repeats that exact candidate and sets `unresolved: true`.
+- IF, after expansion, a tokenized candidate's host or port still contains `$(` THEN it is a **literal-reference candidate**. That covers an unresolved reference, a `$$(VAR)` escape and shell substitution in `script.source`, so no `$(...)` text ever reaches IDNA. THE SYSTEM SHALL handle it as follows:
+  - **Scope.** The rule works per candidate, never on the whole field value. A `$(...)` only in userinfo does not make a candidate literal, because userinfo is dropped first.
+  - **Parsing.** A candidate without a scheme is prefixed with `//` before `urlsplit`. Host and port are read from the netloc text; `.port` is never called, since the port may be `$(PORT)`.
+  - **Normalization.** The host is lower-cased **outside** `$(...)` segments, which keep their exact text. A trailing dot is removed and the default port elided as usual. IDNA is skipped.
+  - **Domain test.** The test runs on that host's dot-separated labels, never by substring.
+  - **Finding.** IF the host matches an MCTL domain THEN THE SYSTEM SHALL record a finding whose destination is that candidate alone, never the surrounding value.
+  - **Allowlisting.**
+    - Such a finding can be allowlisted only by an entry that repeats that exact destination and sets `literal_reference: true`.
+    - The entry validator checks a `literal_reference` destination as an exact string. It must contain `$(` and end in an MCTL domain, with no IDNA or host-syntax check. Every other entry keeps the strict URL and host validation.
   - It never passes silently.
-- Kubelet expansion applies to container `env[].value`, `command[]` and `args[]` (including Argo `container` and `script` `command`/`args`, which become pod containers). It does **not** apply to `script.source`, where `$(...)` is shell command substitution. There a candidate whose host contains `$(...)` is still tested per candidate as above.
+- Kubelet expansion applies to container `env[].value`, `command[]` and `args[]`, including Argo `container` and `script` env, command and args, which become pod containers. It does **not** apply to `script.source`, where `$(...)` is shell command substitution.
 - WHEN `validate-manifests.yml` runs on a pull request, a push to `main` or a merge group THE SYSTEM SHALL render the base-service chart for every `platform-gitops/services/*/*/values.yaml`, the bootstrap chart with `platform-gitops/bootstrap/values.yaml`, the tenant chart for every `platform-gitops/tenants/*/values.yaml` and the argocd chart. It SHALL then run `scripts/validate-public-endpoint-dependencies.py` over those renders plus the raw YAML under `platform-gitops/infra-components/` and `platform-gitops/argo-workflows/`.
 - WHEN the check finds a string in a scanned field whose host is `mctl.ai`, `mctl.me`, `mctl.ru` or any subdomain of them THE SYSTEM SHALL record a match identified by (source, workload, variable, destination).
   - **Variable names are scoped to their container or template**, so that one allowlisted call cannot cover another call to the same destination elsewhere in the same workload:
     - `<containers|initContainers>.<container>.env.<NAME>`, `...<container>.command[i]`, `...<container>.args[i]`;
-    - `templates.<template>.script.source`, `templates.<template>.script.command[i]`, `templates.<template>.script.args[i]`;
+    - `templates.<template>.script.source`, `templates.<template>.script.env.<NAME>`, `templates.<template>.script.command[i]`, `templates.<template>.script.args[i]`;
     - `templates.<template>.container.env.<NAME>`, `...container.command[i]`, `...container.args[i]`;
     - `configmap.<key>`, `probe.targets[i]`, `values.<dotted.path>` as before.
   - **Scanned fields:**
     - container `env[].value`, `command[]` and `args[]`, for `containers` and `initContainers` of every pod-template workload (Deployment, StatefulSet, DaemonSet, Job, CronJob, Argo Rollout);
-    - `ConfigMap` `data` and `binaryData` values;
+    - `ConfigMap` `data` values, and `binaryData` values after base64 decoding, read as text with undecodable bytes replaced (fail closed: a URL in binary data is still found);
     - `VMProbe`/`Probe` static targets;
     - the env-like keys and URL-valued leaves of an Argo CD Application's inline Helm values;
-    - for Argo Workflows templates, `script.source`, `script.command`, `script.args`, `container.command` and `container.args`.
+    - for Argo Workflows templates: `script.source`, and `env[].value`, `command` and `args` of both `script` and `container`.
   - **Destination:** the URL after parsing and normalization, without query or fragment:
     - scheme and host lower-cased;
     - a trailing dot on the host removed;

@@ -3,7 +3,7 @@
 - [ ] 1. Write `scripts/validate-public-endpoint-dependencies.py`.
   - **Sources.** It extracts findings from:
     - pod-template env, command and args of every container and initContainer, in workloads and Argo Workflows templates, after `$(VAR)` expansion;
-    - ConfigMap data;
+    - ConfigMap `data`, and `binaryData` after base64 decoding;
     - VMProbe/Probe static targets;
     - Argo CD Application inline Helm values (the `helm.values` string and `valuesObject`);
     - Argo Workflows `script.source`, `command` and `args`.
@@ -66,19 +66,22 @@
   - `https://api.mctl.ai.example.com` and `https://notmctl.ai` are not.
 - [ ] T10. Env expansion.
   - A container with `HOST=api.mctl.ai` and `URL=https://$(HOST)/v1` yields a finding for `containers.<c>.env.URL` with destination `https://api.mctl.ai/v1`. The same reference in that container's `args[0]` yields `containers.<c>.args[0]`.
-  - `URL=https://$(SUB).mctl.ai/v1` defined *before* `SUB=api` leaves `$(SUB)` unresolved, as the kubelet does. It yields a finding whose destination is that candidate with `$(SUB)` kept verbatim.
+  - `URL=https://$(SUB).mctl.ai/v1` defined *before* `SUB=api` leaves `$(SUB)` unresolved, as the kubelet does. It yields a finding whose destination is `https://$(SUB).mctl.ai/v1`, with the case of `$(SUB)` kept.
   - `URL=https://$(OTHER)/v1` with `OTHER` undefined yields no finding: its host names no MCTL domain.
   - `URLS=https://api.mctl.ai,https://$(SUB).mctl.ai` yields two findings, one resolved and one unresolved, never one finding for the whole value.
-  - `$$(HOST)` is not expanded, and its literal `$(HOST)` is not reported as unresolved.
+  - `$$(HOST)` is not expanded. Its literal `$(HOST)` is not reported as unresolved, and `https://$$(HOST).mctl.ai` still yields a literal-reference finding without an IDNA error.
+  - `https://api.mctl.ai:$(PORT)/v1` yields a literal-reference finding and does not raise on the port.
+  - `https://$(USER)@api.mctl.ai/v1` is an ordinary finding `https://api.mctl.ai/v1`, because userinfo is dropped.
+  - A bare `api.mctl.ai:8443` in an env value is parsed as host `api.mctl.ai`, port 8443, not as a scheme.
   - `https://$(X).notmctl.ai` is not a finding (the domain test runs on the tokenized host, not a substring).
   - An unresolved `https://$(X).mctl.ai`:
     - is a finding with the literal destination;
     - does not crash IDNA;
-    - is covered only by an exact-literal entry with `unresolved: true`.
+    - is covered only by an exact entry with `literal_reference: true`, which the entry validator accepts without IDNA.
 - [ ] T11. Allowlist strictness. Each of these is rejected as an invalid entry:
   - an entry without `owner`;
   - an entry whose `destination` is `*.mctl.ai` or a regex;
-  - an `externalHosts` item that is `*.mctl.ru` or `.mctl.ru`;
+  - an `externalHosts` item that is `*.mctl.ru` or `.mctl.ru`, or that lacks `owner` or `reason`;
   - an `oidc-issuer`, `oauth-audience` or `link-generation` entry without `evidence`;
   - a `pending-migration` or `justified-exception` entry without `tracked_by`.
   - Exactness: an entry or `externalHosts` item `mctl.ru` covers a bare `HOST=mctl.ru` finding but not `api.mctl.ru`.

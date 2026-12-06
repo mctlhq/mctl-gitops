@@ -35,7 +35,7 @@ externalHosts: []                             # exact MCTL hosts NOT served here
 entries:
   - source: platform-gitops/services/admins/mctl-support/values.yaml
     workload: Deployment/mctl-support          # kind/name as rendered
-    variable: containers.<container>.env.MCTL_AUTH_ISSUER   # scoped: <containers|initContainers>.<c>.{env.<NAME>|command[i]|args[i]} | templates.<t>.{script.source|script.command[i]|script.args[i]|container.env.<NAME>|container.command[i]|container.args[i]} | configmap.<key> | probe.targets[i] | values.<dotted.path>
+    variable: containers.<container>.env.MCTL_AUTH_ISSUER   # scoped: <containers|initContainers>.<c>.{env.<NAME>|command[i]|args[i]} | templates.<t>.{script.source|script.env.<NAME>|script.command[i]|script.args[i]|container.env.<NAME>|container.command[i]|container.args[i]} | configmap.<key> | probe.targets[i] | values.<dotted.path>
     destination: https://api.mctl.ai           # exact normalized URL (or host[:port] for a bare host)
     class: oidc-issuer
     owner: mctl-support
@@ -74,7 +74,7 @@ The detector follows the shape of `validate-tenant-networkpolicy-allowlist.py`: 
 - **Inputs.** `--render SOURCE=FILE` pairs, with one pair per rendered values file so that a finding can name the values file a human edits. It also takes `--raw DIR` (it globs `*.yaml`, skips `*_test.yaml` and `catalog-info.yaml`, and parses multi-doc YAML) and `--allowlist PATH`.
 - **Extraction** (per document):
   - Pod templates. For Deployment, StatefulSet, DaemonSet, Job, CronJob and Argo Rollout, read `env[].value`, `command[]` and `args[]` of every container and initContainer; the variable is `<containers|initContainers>.<name>.env.<NAME>` (or `.command[i]`, `.args[i]`). For Workflow, WorkflowTemplate, ClusterWorkflowTemplate and CronWorkflow, read every template's `container` and `script` env, command and args, and `script.source`; the variable is prefixed with `templates.<template>.`. Scoping the variable stops one allowlisted call from covering a new call to the same destination in another container or template.
-  - ConfigMap: each `data` value; the variable is `configmap.<key>`.
+  - ConfigMap: each `data` value, and each `binaryData` value after base64 decoding (read as text, undecodable bytes replaced); the variable is `configmap.<key>`.
   - VMProbe/Probe: `spec.targets.staticConfig.targets[]`; the variable is `probe.targets`.
   - Argo CD Application: parse each `spec.source(s)[].helm.values` (a string) and `valuesObject` as YAML, then walk the tree. Leaves under any map key named `env`, `extraEnv` or `envVars` are scanned like env values. Any other string leaf is scanned for URLs only. The variable is `values.<dotted.path>` and the workload is `Application/<name>`. This is what covers mctl-api and mctl-portal, whose charts are not rendered here.
 - **Matching.**
@@ -83,17 +83,21 @@ The detector follows the shape of `validate-tenant-networkpolicy-allowlist.py`: 
     - a schemeless `//host/...`;
     - in env-like values and script text, a bare `host[:port]` as well.
   - **Expansion.** Kubernetes `$(VAR)` references are expanded from the same container's env first.
-  - **Parsing.** Each candidate is parsed with `urllib.parse.urlsplit`. The host goes through `.lower()`, `.rstrip('.')` and IDNA, the default port is elided and userinfo is dropped.
+  - **Parsing.** Each candidate is parsed with `urllib.parse.urlsplit`. A schemeless or bare `host[:port]` candidate is prefixed with `//` first, otherwise `urlsplit` reads `api.mctl.ai:8443` as a scheme. The host goes through `.lower()`, `.rstrip('.')` and IDNA, the default port is elided and userinfo is dropped. Literal-reference candidates (below) take a separate path.
   - **Domain test.** A host matches when it equals a configured domain or ends with `.` plus a domain. The test runs on the parsed host, never on the raw string.
   - **Lists.** Comma- or space-separated lists (for example `OAUTH_ALLOWED_REDIRECT_URIS`) produce one finding per destination, de-duplicated per (source, workload, variable, destination).
   - **Unresolvable references.**
     - Expansion follows the kubelet. It applies to `env[].value`, `command[]` and `args[]`, in one pass. A reference resolves only to a variable defined earlier in the same container, and `$$(VAR)` is a literal.
-    - The rule is per tokenized candidate. A candidate whose host or authority still holds a `$(...)` after expansion is parsed with `urlsplit` as usual, and the domain test runs on its host. Only IDNA is skipped.
-    - If the host matches an MCTL domain, the finding's destination is that candidate alone, normalized with the reference text kept verbatim. Other candidates in the same value are handled independently.
-    - Such a finding can only be allowlisted by an exact-candidate entry with `unresolved: true`.
-    - `script.source` is not kubelet-expanded. Its `$(...)` is shell command substitution, but its candidates still go through the same per-candidate test.
+    - **Literal-reference candidates.** A candidate whose host or port still contains `$(`, whatever the cause (unresolved reference, `$$` escape, shell substitution in `script.source`), takes the literal path. It never reaches IDNA:
+      - userinfo is dropped first;
+      - host and port are split from the netloc text, without `.port`;
+      - the host is lower-cased outside `$(...)` segments;
+      - the domain test runs on its labels;
+      - a match is a finding with that candidate as destination.
+    - **Allowlisting a literal reference.** Only an exact entry with `literal_reference: true` covers it. The entry validator checks such a destination as an exact string that contains `$(` and ends in an MCTL domain; all other entries keep strict URL and host validation.
+    - **Independence.** Other candidates in the same value are handled independently.
 - **Argo Workflows script text.** `script.source`, `script.command[]`, `script.args[]`, `container.command[]` and `container.args[]` of every template are tokenized the same way, so the M5 exit-handler curls are visible. Comment lines (`#` after optional whitespace) are skipped only in `script.source` whose interpreter (`script.command[0]`) is a shell or Python, where `#` starts a comment. Any other interpreter is scanned in full (fail closed).
-- **Escapes.** Expansion records which `$(...)` sequences came from a `$$` escape, so those are never treated as unresolved references.
+- **Escapes.** A `$$(VAR)` escape is not expanded. Its literal `$(VAR)` is not reported as an *unresolved reference* in diagnostics, but it follows the literal-reference path, so it never reaches IDNA.
 - **Verdict:**
   - an unmatched finding is a violation, printed with a YAML stub;
   - an entry with no finding is stale;
