@@ -35,7 +35,7 @@ externalHosts: []                             # exact MCTL hosts NOT served here
 entries:
   - source: platform-gitops/services/admins/mctl-support/values.yaml
     workload: Deployment/mctl-support          # kind/name as rendered
-    variable: env.MCTL_AUTH_ISSUER             # env.<NAME> | configmap.<key> | probe.targets[i] | values.<dotted.path> | script | command[i] | args[i]
+    variable: containers.<container>.env.MCTL_AUTH_ISSUER   # scoped: <containers|initContainers>.<c>.{env.<NAME>|command[i]|args[i]} | templates.<t>.{script.source|script.command[i]|script.args[i]|container.env.<NAME>|container.command[i]|container.args[i]} | configmap.<key> | probe.targets[i] | values.<dotted.path>
     destination: https://api.mctl.ai           # exact normalized URL (or host[:port] for a bare host)
     class: oidc-issuer
     owner: mctl-support
@@ -43,7 +43,7 @@ entries:
     reason: Issuer string compared against token iss; not a fetch target.
   - source: platform-gitops/services/admins/mctl-support/values.yaml
     workload: Deployment/mctl-support
-    variable: env.MCTL_API_URL
+    variable: containers.<container>.env.MCTL_API_URL
     destination: https://api.mctl.ai
     class: pending-migration
     owner: mctl-support
@@ -73,7 +73,7 @@ The detector follows the shape of `validate-tenant-networkpolicy-allowlist.py`: 
 
 - **Inputs.** `--render SOURCE=FILE` pairs, with one pair per rendered values file so that a finding can name the values file a human edits. It also takes `--raw DIR` (it globs `*.yaml`, skips `*_test.yaml` and `catalog-info.yaml`, and parses multi-doc YAML) and `--allowlist PATH`.
 - **Extraction** (per document):
-  - Pod templates. For Deployment, StatefulSet, DaemonSet, Job, CronJob and Argo Rollout, read `env[].value` of every container and initContainer. For Workflow, WorkflowTemplate, ClusterWorkflowTemplate and CronWorkflow, read every `templates[].container|script.env[].value`. The variable is `env.<NAME>`.
+  - Pod templates. For Deployment, StatefulSet, DaemonSet, Job, CronJob and Argo Rollout, read `env[].value`, `command[]` and `args[]` of every container and initContainer; the variable is `<containers|initContainers>.<name>.env.<NAME>` (or `.command[i]`, `.args[i]`). For Workflow, WorkflowTemplate, ClusterWorkflowTemplate and CronWorkflow, read every template's `container` and `script` env, command and args, and `script.source`; the variable is prefixed with `templates.<template>.`. Scoping the variable stops one allowlisted call from covering a new call to the same destination in another container or template.
   - ConfigMap: each `data` value; the variable is `configmap.<key>`.
   - VMProbe/Probe: `spec.targets.staticConfig.targets[]`; the variable is `probe.targets`.
   - Argo CD Application: parse each `spec.source(s)[].helm.values` (a string) and `valuesObject` as YAML, then walk the tree. Leaves under any map key named `env`, `extraEnv` or `envVars` are scanned like env values. Any other string leaf is scanned for URLs only. The variable is `values.<dotted.path>` and the workload is `Application/<name>`. This is what covers mctl-api and mctl-portal, whose charts are not rendered here.
@@ -88,9 +88,10 @@ The detector follows the shape of `validate-tenant-networkpolicy-allowlist.py`: 
   - **Lists.** Comma- or space-separated lists (for example `OAUTH_ALLOWED_REDIRECT_URIS`) produce one finding per destination, de-duplicated per (source, workload, variable, destination).
   - **Unresolvable references.**
     - Expansion follows the kubelet. It applies to `env[].value`, `command[]` and `args[]`, in one pass. A reference resolves only to a variable defined earlier in the same container, and `$$(VAR)` is a literal.
-    - An unresolved `$(...)` in a value that names an MCTL domain is a finding whose destination is the lower-cased literal text.
-    - That destination skips URL parsing and IDNA, so it cannot crash the parser.
-    - It can only be allowlisted by an exact-literal entry with `unresolved: true`.
+    - The rule is per tokenized candidate. A candidate whose host or authority still holds a `$(...)` after expansion is parsed with `urlsplit` as usual, and the domain test runs on its host. Only IDNA is skipped.
+    - If the host matches an MCTL domain, the finding's destination is that candidate alone, normalized with the reference text kept verbatim. Other candidates in the same value are handled independently.
+    - Such a finding can only be allowlisted by an exact-candidate entry with `unresolved: true`.
+    - `script.source` is not kubelet-expanded. Its `$(...)` is shell command substitution, but its candidates still go through the same per-candidate test.
 - **Argo Workflows script text.** `script.source`, `script.command[]`, `script.args[]`, `container.command[]` and `container.args[]` of every template are tokenized the same way, so the M5 exit-handler curls are visible. Comment lines (`#` after optional whitespace) are skipped only in `script.source` whose interpreter (`script.command[0]`) is a shell or Python, where `#` starts a comment. Any other interpreter is scanned in full (fail closed).
 - **Escapes.** Expansion records which `$(...)` sequences came from a `$$` escape, so those are never treated as unresolved references.
 - **Verdict:**

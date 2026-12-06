@@ -2,13 +2,13 @@
 
 - [ ] 1. Write `scripts/validate-public-endpoint-dependencies.py`.
   - **Sources.** It extracts findings from:
-    - pod-template env, in workloads and Argo Workflows templates, after `$(VAR)` expansion;
+    - pod-template env, command and args of every container and initContainer, in workloads and Argo Workflows templates, after `$(VAR)` expansion;
     - ConfigMap data;
     - VMProbe/Probe static targets;
     - Argo CD Application inline Helm values (the `helm.values` string and `valuesObject`);
     - Argo Workflows `script.source`, `command` and `args`.
   - **Matching.** It parses and normalizes every candidate URL or host as described in the design, then matches the parsed host against the `mctl.ai`/`mctl.me`/`mctl.ru` suffixes.
-  - **Comparison.** It compares the findings with the allowlist on (source, workload, variable, destination).
+  - **Comparison.** It compares the findings with the allowlist on (source, workload, variable, destination), with the variable scoped to its container or template.
   - **Modes.** It needs a `CheckError` for unreadable input, plus the `--selftest` and `--print-baseline` modes.
   - **DoD.** Running it on local renders prints findings that name source, workload, variable and destination. Exit codes are 0 for pass, 1 for a violation and 2 for an input error.
 - [ ] 2. Add fixtures under `tests/fixtures/public-endpoint-dependencies/` (Deployment render, ConfigMap, VMProbe, Application with inline values, and good, bad and stale allowlists) and wire them into `--selftest` (depends on 1). DoD: the selftest asserts every case in T1 to T6 and fails if any detector branch stops firing.
@@ -46,7 +46,7 @@
 
 ## Tests
 
-- [ ] T1. Mutation: a fixture Deployment gains `env MCTL_API_URL=https://api.mctl.ai` and the allowlist has no entry. The check fails and names `env.MCTL_API_URL` and the destination `https://api.mctl.ai`.
+- [ ] T1. Mutation: a fixture Deployment gains `env MCTL_API_URL=https://api.mctl.ai` and the allowlist has no entry. The check fails and names `containers.<container>.env.MCTL_API_URL` and the destination `https://api.mctl.ai`. The same URL added to a Deployment's `args[0]` also fails.
 - [ ] T2. The same fixture with a valid entry (class and reason) passes.
 - [ ] T3. An allowlist entry without `reason`, with an unknown `class`, or a `pending-migration` entry without `tracked_by` each fails, even when it matches a finding.
 - [ ] T4. A stale allowlist entry that matches no finding fails.
@@ -65,8 +65,10 @@
   - `wss://tg.mctl.ai/ws`, `grpc://api.mctl.ai` and `//api.mctl.ai/x` are findings.
   - `https://api.mctl.ai.example.com` and `https://notmctl.ai` are not.
 - [ ] T10. Env expansion.
-  - A container with `HOST=api.mctl.ai` and `URL=https://$(HOST)/v1` yields a finding for `env.URL` with destination `https://api.mctl.ai/v1`. The same reference in `args[0]` yields `args[0]`.
-  - `URL` defined *before* `HOST` leaves `$(HOST)` unresolved, as the kubelet does.
+  - A container with `HOST=api.mctl.ai` and `URL=https://$(HOST)/v1` yields a finding for `containers.<c>.env.URL` with destination `https://api.mctl.ai/v1`. The same reference in that container's `args[0]` yields `containers.<c>.args[0]`.
+  - `URL=https://$(SUB).mctl.ai/v1` defined *before* `SUB=api` leaves `$(SUB)` unresolved, as the kubelet does. It yields a finding whose destination is that candidate with `$(SUB)` kept verbatim.
+  - `URL=https://$(OTHER)/v1` with `OTHER` undefined yields no finding: its host names no MCTL domain.
+  - `URLS=https://api.mctl.ai,https://$(SUB).mctl.ai` yields two findings, one resolved and one unresolved, never one finding for the whole value.
   - `$$(HOST)` is not expanded, and its literal `$(HOST)` is not reported as unresolved.
   - `https://$(X).notmctl.ai` is not a finding (the domain test runs on the tokenized host, not a substring).
   - An unresolved `https://$(X).mctl.ai`:
@@ -82,9 +84,10 @@
   - Exactness: an entry or `externalHosts` item `mctl.ru` covers a bare `HOST=mctl.ru` finding but not `api.mctl.ru`.
   - An entry for `https://api.mctl.ai/v1` does not cover a finding for `https://api.mctl.ai/v2`.
 - [ ] T12. Script text.
-  - A ClusterWorkflowTemplate whose `script.source` runs `curl -fsS https://api.mctl.ai/api/v1/x` yields a finding with variable `script`.
+  - A ClusterWorkflowTemplate whose `script.source` runs `curl -fsS https://api.mctl.ai/api/v1/x` yields a finding with variable `templates.<t>.script.source`. A shell `$(date)` elsewhere in that script does not turn the script into one literal destination.
+  - Scoping: allowlisting `templates.a.script.source` -> `https://api.mctl.ai/api/v1/x` does not cover the same call added to `templates.b.script.source`, nor to a second container's `args[0]`.
   - The same URL on a `#` comment line does not.
-  - `args: ["--url=https://tg.mctl.ai"]` yields `args[0]`, both under `container` and under `script`.
+  - `args: ["--url=https://tg.mctl.ai"]` yields `templates.<t>.container.args[0]` under a `container` template and `templates.<t>.script.args[0]` under a `script` template.
   - A `script` with `command: [node]` is scanned in full: a URL on a `#` line is still a finding.
 - [ ] T13. Verification mapping for the two amendment cases that rendered config cannot show. Both rows sit in the reconciliation table (task 8), each with a named test and an owner.
   - **Hard-coded runtime fallback.** Owned by the source-code follow-up of task 7, which must include a test: an app whose env var is empty falls back to a public MCTL URL, and its CI step fails.

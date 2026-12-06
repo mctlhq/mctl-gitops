@@ -37,14 +37,22 @@ The owner's GO came with amendments (issue comment of 2026-12-06T12:07Z). They a
   - **One pass, no recursion.** A reference resolves only to a variable defined *earlier* in the same container's `env`, so cycles cannot occur.
   - **Escapes.** `$$(VAR)` is an escape that yields the literal `$(VAR)` and is not expanded.
   - **Unresolved.** A reference that does not resolve stays as literal text.
-- IF a value still contains an unresolved `$(...)` after expansion (an escaped `$$(VAR)` does not count: it is literal text by design) and a tokenized candidate in it has a host that matches an MCTL domain by the domain test (never by substring) THEN THE SYSTEM SHALL record a finding.
-  - Its destination is the literal text, lower-cased, without URL parsing or IDNA. Such a destination is never valid input to IDNA.
-  - It can be allowlisted only by an entry that repeats the exact literal and sets `unresolved: true`. The validator checks that entry as a literal, not as a URL.
+- IF, after expansion, an individual tokenized candidate has an unresolved `$(...)` in its host or authority THEN THE SYSTEM SHALL apply this rule:
+  - **Scope.** The rule works per candidate, never on the whole field value. An escaped `$$(VAR)` does not count: it is literal text by design.
+  - **Domain test.** `urlsplit` still extracts the host, and the domain test runs on that host (never by substring). Only IDNA encoding is skipped, because `$(...)` is not valid IDNA input.
+  - **Finding.** IF the host matches an MCTL domain THEN THE SYSTEM SHALL record a finding. Its destination is that candidate only, normalized like any other with the reference text kept verbatim. It is not the surrounding value.
+  - **Allowlisting.** Such a finding can be allowlisted only by an entry that repeats that exact candidate and sets `unresolved: true`.
   - It never passes silently.
+- Kubelet expansion applies to container `env[].value`, `command[]` and `args[]` (including Argo `container` and `script` `command`/`args`, which become pod containers). It does **not** apply to `script.source`, where `$(...)` is shell command substitution. There a candidate whose host contains `$(...)` is still tested per candidate as above.
 - WHEN `validate-manifests.yml` runs on a pull request, a push to `main` or a merge group THE SYSTEM SHALL render the base-service chart for every `platform-gitops/services/*/*/values.yaml`, the bootstrap chart with `platform-gitops/bootstrap/values.yaml`, the tenant chart for every `platform-gitops/tenants/*/values.yaml` and the argocd chart. It SHALL then run `scripts/validate-public-endpoint-dependencies.py` over those renders plus the raw YAML under `platform-gitops/infra-components/` and `platform-gitops/argo-workflows/`.
 - WHEN the check finds a string in a scanned field whose host is `mctl.ai`, `mctl.me`, `mctl.ru` or any subdomain of them THE SYSTEM SHALL record a match identified by (source, workload, variable, destination).
+  - **Variable names are scoped to their container or template**, so that one allowlisted call cannot cover another call to the same destination elsewhere in the same workload:
+    - `<containers|initContainers>.<container>.env.<NAME>`, `...<container>.command[i]`, `...<container>.args[i]`;
+    - `templates.<template>.script.source`, `templates.<template>.script.command[i]`, `templates.<template>.script.args[i]`;
+    - `templates.<template>.container.env.<NAME>`, `...container.command[i]`, `...container.args[i]`;
+    - `configmap.<key>`, `probe.targets[i]`, `values.<dotted.path>` as before.
   - **Scanned fields:**
-    - container `env[].value`;
+    - container `env[].value`, `command[]` and `args[]`, for `containers` and `initContainers` of every pod-template workload (Deployment, StatefulSet, DaemonSet, Job, CronJob, Argo Rollout);
     - `ConfigMap` `data` and `binaryData` values;
     - `VMProbe`/`Probe` static targets;
     - the env-like keys and URL-valued leaves of an Argo CD Application's inline Helm values;
