@@ -414,6 +414,12 @@ spec:
     # firing warning into a ticket. Exhausting a budget is a process decision,
     # not a page.
     #
+    # interval: 5m, the same as mctl-telegram-slo-compliance, which records
+    # the ratios read here. Evaluating faster than the recording group only
+    # re-reads the same sample, and a late recording write could otherwise
+    # show up as a gap between evaluations and reset for: 1h. Five minutes of
+    # extra latency is nothing against a 28d ratio and a 1h for:.
+    #
     # OAuth availability has no budget alert yet, on purpose. On 2026-12-06
     # its 28d ratio was 0.99878 against the 0.999 objective, from real 5xx
     # (19 of 27 were the retryable 503 /oauth/token returns when a CIMD
@@ -421,11 +427,11 @@ spec:
     # for its client.json on 2026-11-29 ~05:03Z and failed again on
     # 2026-12-03 ~14:10Z). An alert added now would fire on deploy for a
     # third-party outage that leaves the 28d window around 2026-12-27. It
-    # comes in a follow-up, together with a decision on whether such
-    # dependency failures count against this SLI. Tool and borrow were
+    # comes in a follow-up, after mctl-telegram#1675 counts such dependency
+    # refusals separately so the SLI can exclude them. Tool and borrow were
     # 0.99692 and 0.99959 that day, above their objectives.
     - name: mctl-telegram-slo-budget
-      interval: 1m
+      interval: 5m
       rules:
         - alert: MctlTelegramToolAvailabilityErrorBudgetExhausted
           expr: mctl_telegram:tool_availability:ratio_rate28d < 0.995
