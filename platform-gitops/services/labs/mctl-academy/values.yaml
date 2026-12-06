@@ -107,10 +107,10 @@ extraContainers: []
 # DO NOT write double braces anywhere in these objects except the renderIf, the trigger
 # ConfigMap data and the image line: Helm evaluates them (see the observability loki.yaml note).
 oauthOps:
-  list: "true"
+  list: "false"
   createDryRun: "false"
   create: "false"
-  disable: "true"
+  disable: "false"
 # Argo CD runs a PostSync hook only inside a sync, and a change that touches only
 # hook resources never makes the app OutOfSync, so flipping a flag alone starts
 # nothing (observed on gitops#3210: merged, app Synced, no Job). This plain
