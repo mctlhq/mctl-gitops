@@ -22,7 +22,7 @@ already admits Antigravity for OAuth: implicit host, CIMD host, an
 has been observed (docs/platforms/compatibility.md, #1386). The spike therefore
 produces a minimal, validated, source-pinned plugin artifact design, a test
 plan and a disposition. It is not a production rollout. This proposal
-recommends **GO_GITHUB_FIRST** (see design.md, "Disposition").
+recommends **GO_GITHUB_FIRST** for packaging preparation only, conditional on validation and a separately approved live test (see design.md, "Disposition").
 
 ## User stories
 
@@ -42,17 +42,17 @@ Artifact
 - WHILE the plugin is installed THE SYSTEM SHALL authorize every tool call server-side through the existing OAuth scopes, `MCP_CLIENT_PROFILES` ceiling, consent and send gate. No plugin file SHALL be read by the server for authorization.
 
 Validation and release
-- WHEN a pull request changes any plugin file THE SYSTEM SHALL run a Go test that checks the manifest invariants above. IF a pinned `agy` CLI is available in CI THEN it SHALL also run `agy plugin validate --strict --json <root>`, and IF it is not available THEN the job SHALL report the validator as skipped, never as passed.
+- WHEN a pull request changes any plugin file THE SYSTEM SHALL run Go packaging tests. WHEN a pinned, checksum-verified `agy` is available THE SYSTEM SHALL validate the repository root with `agy plugin validate --json .`, fail on validator nonzero exit, malformed/missing output, every error and all warnings except explicitly documented shadowed other-tool files (`mcp.json`, `.mcp.json`, `AGENTS.md`, and shadowed root `plugin.json` only if the selected manifest is `.antigravity-plugin/plugin.json`). Strict validation SHALL remain mandatory on a clean standalone staged bundle. IF the CLI is unavailable THEN report SKIPPED, never PASS; no release-ready claim without a recorded pinned validator run.
 - WHEN release-please cuts a release THE SYSTEM SHALL bump `.antigravity-plugin/plugin.json` `$.version` to the same `MAJOR.MINOR.PATCH` as the server tag.
 
 OAuth and tools
 - WHEN Antigravity connects for the first time THE SYSTEM SHALL use the existing discovery, PKCE and CIMD or DCR path and the existing consent screen with "Read only" preselected. The plugin SHALL NOT pre-register a client or embed a client_id.
 - WHILE a connection holds read-only consent THE SYSTEM SHALL refuse `send_message` with the existing permission error.
-- WHILE the Antigravity CLI ignores `_meta.ui.visibility` THE SYSTEM SHALL expose no tool whose authority depends on that hint. Every tool already lists `"model"` (internal/mcp/apps.go `setWorkspaceToolVisibility`), and a test SHALL keep it that way.
+- WHILE Antigravity CLI ignores `_meta.ui.visibility`, THE SYSTEM SHALL not rely on visibility as authorization. Test the current inventory and deny unauthorized calls to app/model helpers through the actual server, including no-scope and read-only cases. If a future app-only helper is unsafe when visible to the model, exclude it from the compatible surface or HOLD; never widen visibility or grants merely to pass a test.
 - IF the host does not advertise `io.modelcontextprotocol/ui` THEN `telegram_dashboard` SHALL still return a plain-text `content` summary alongside `structuredContent`.
 
 Measurement
-- WHEN an OAuth grant's redirect URI host is `antigravity.google` THE SYSTEM SHALL record the bounded funnel label `antigravity` in `connectfunnel.ClientLabel`, and in no other case. No message content, peer, token or IP SHALL be added to metrics.
+- WHEN a successfully authorized OAuth grant is associated with an evidence-backed exact Antigravity callback host (`antigravity.google` or the documented `antigravity.google.com` when verified), THE SYSTEM SHALL record only the bounded label `antigravity`. Lookalike/suffix hosts, ambiguous Google redirects and loopback clients remain `other`. No message content, peer, token or IP in metrics.
 
 Evidence and disposition
 - WHEN the spike report is written THE SYSTEM SHALL separate "documented (URL, retrieval date)" from "observed (host version, date, redacted evidence)". Every Antigravity cell in docs/platforms/compatibility.md and docs/runbooks/telegram-workspace-validation.md SHALL stay `not tested` / `UNMEASURED` until a separately authorized live run records evidence.
@@ -72,8 +72,8 @@ Evidence and disposition
 
 - Path resolution: when `.antigravity-plugin/plugin.json` takes precedence, does `agy` resolve `mcp_config.json`, `skills/` and `logo` relative to the repository root or to `.antigravity-plugin/`? The docs say the manifest may live there in multi-provider repos but do not say where the components live. The design assumes repository-root components; task 2 verifies it with `agy plugin validate` before anything merges.
 - Does `agy plugin install <github-url>` track a branch, a tag or the default branch, and is there an update command? Update is not documented on 2026-11-29.
-- Is the CIMD `client_id` that the Antigravity App and CLI actually present `https://antigravity.google/oauth/client-metadata.json` (gitops profile key), or does the CLI use DCR with a loopback redirect? This is unverified. The gitops comment says the CLI registers with an `antigravity.google` redirect.
-- Marketplace eligibility, review process, branding rules, privacy requirements and geographic limits are not documented on the public pages fetched on 2026-11-29. Only an interest form is named. Whether "unofficial Telegram connector" naming is acceptable to Google, and whether MCTL's publisher identity is enough, are owner decisions.
+- What exact CIMD/DCR client_id, redirect URI and browser Origin do App and CLI use? Google documents `https://antigravity.google.com/oauth/callback` (Build plugins, pre-publish checklist, checked 2026-11-30); existing GitOps admission mentions `antigravity.google` only. Before live validation, prove the exact callback/profile/Origin is admitted without scope widening. If not, HOLD live validation and prepare a separately reviewed, owner-approved narrow admission change; do not modify production here. No static OAuth client secret; a public client ID, if actually required, needs separate contract review.
+- Google documents the plugin manifest, complete listing materials, bundled square logo, naming conventions and partner intake; legal publisher eligibility, review decision, privacy and geographic limits still require evidence. No submission or claim of official affiliation.
 - Does the Antigravity App negotiate `com.google.antigravity/ui` `aux_pane` or `global` entrypoints without a second resource? Adding an entrypoint removes inline rendering, per the MCP Apps doc. The design keeps inline only until #650 evidence exists.
 - The blog posts listed in the issue were not fetched in this run. Pin them in the spike report.
 - Production logs were not queried in this run for Antigravity registrations or grants. It is unknown whether any Antigravity user has already connected, so this is a gap and not an observed zero.
