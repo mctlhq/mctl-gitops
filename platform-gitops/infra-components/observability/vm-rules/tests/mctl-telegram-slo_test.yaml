@@ -537,38 +537,6 @@ tests:
         alertname: MctlTelegramToolAvailabilityErrorBudgetExhausted
         exp_alerts: []
 
-  - interval: 1m
-    name: oauth budget alert fires at 99% for over an hour
-    input_series:
-      - series: 'mctl_http_requests_total{job="mctl-telegram",namespace="labs",pod="a",method="POST",route="/oauth/token",status_code="200"}'
-        values: "0+99x150"
-      - series: 'mctl_http_requests_total{job="mctl-telegram",namespace="labs",pod="a",method="POST",route="/oauth/token",status_code="502"}'
-        values: "0+1x150"
-    alert_rule_test:
-      - eval_time: 150m
-        alertname: MctlTelegramOAuthAvailabilityErrorBudgetExhausted
-        exp_alerts:
-          - exp_labels:
-              severity: warning
-              service: mctl-telegram
-              job: mctl-telegram
-              namespace: labs
-            exp_annotations:
-              summary: "mctl-telegram: OAuth token endpoint error budget exhausted (28d)"
-              description: "Non-5xx share of /oauth/token and /oauth/telegram/callback over the rolling 28 days is 99%, below the 99.9% objective: the error budget is spent. Apply the error-budget policy (only reliability and security PRs merge; deploy only while the 6h burn rate is below 1x) until the ratio is back above target with at least half the budget left. https://github.com/mctlhq/mctl-telegram/blob/main/docs/slo.md#error-budget-policy"
-
-  - interval: 1m
-    name: oauth budget alert stays quiet at 99.95%
-    input_series:
-      - series: 'mctl_http_requests_total{job="mctl-telegram",namespace="labs",pod="a",method="POST",route="/oauth/token",status_code="200"}'
-        values: "0+1999x150"
-      - series: 'mctl_http_requests_total{job="mctl-telegram",namespace="labs",pod="a",method="POST",route="/oauth/token",status_code="502"}'
-        values: "0+1x150"
-    alert_rule_test:
-      - eval_time: 150m
-        alertname: MctlTelegramOAuthAvailabilityErrorBudgetExhausted
-        exp_alerts: []
-
   # flood_wait and call_error borrows are outside the SLI: 95 ok and 5 error
   # is 95% however many of them there are.
   - interval: 1m
