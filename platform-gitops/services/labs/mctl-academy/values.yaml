@@ -38,6 +38,9 @@ env:
   ACADEMY_MCP_CIMD: "on"
   ACADEMY_MCP_APPS: "on"
   ACADEMY_MCP_DASHBOARD: "on"
+  # Time-boxed diagnostic (owner, 2026-12-06): one mcp_request line per MCP
+  # message, to compare how Grok and ChatGPT use the card. Switch off after.
+  ACADEMY_MCP_REQUEST_LOG: "on"
 ingress:
   enabled: true
   hosts:
