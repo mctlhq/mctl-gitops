@@ -1,5 +1,13 @@
 # Tasks: issue-3282-feat-identity-route-server-side-oidc-cal
 
+- [ ] 0. Provision the introspection probe client (prerequisite of 1). One
+  PR to zitadel-iac adds the dedicated client from design §2 with an
+  introspection-only role; its credentials go to Vault, readable by the
+  operator who runs the probe, never by an agent. zitadel-iac is applied by
+  its usual pipeline, not by the implementer. — DoD: the PR is merged and
+  applied, the Vault path is recorded in the runbook (path only, no value).
+  Until it exists, task 1 runs the discovery and keys probes and records
+  introspection as pending; tasks 3 onward wait for the introspection result.
 - [ ] 1. Read-only probe of ZITADEL host/instance behaviour, run by the lead
   or the owner, not by the implementer agent. No agent reads a Secret value.
   Port-forward `svc/zitadel` in namespace `zitadel` (8080). Curl
@@ -41,8 +49,13 @@
   - ConfigMap with the NGINX config: header set from task 1, strip
     client-supplied `x-zitadel-*`, exact-path allowlist for discovery, keys,
     token, introspect and userinfo, 404 otherwise;
-  - Deployment `zitadel-internal-proxy` (nginx-unprivileged pinned by digest,
-    non-root, read-only root FS);
+  - Deployment `zitadel-internal-proxy` (pinned by digest, non-root,
+    read-only root FS) with the certificate-reload mechanism chosen in
+    design §1, recorded in the runbook: either a proxy that watches its
+    certificate files natively (for example Envoy with file-based SDS), or
+    nginx-unprivileged plus an in-pod sidecar that runs `nginx -s reload`
+    when the mounted Secret changes (`shareProcessNamespace: true`). NGINX
+    alone does not pick up a renewed leaf;
   - TLS listener only, on 8443, serving `auth-internal-tls`; no plaintext
     listener;
   - ClusterIP Service `auth-internal:8443`.
@@ -85,13 +98,17 @@
   plaintext debt, filed as its own issue. — DoD: runbook section written,
   debt issue linked. Tasks 7 and 8 need each caller's CA-trust evidence
   from task 2, not a further owner answer.
-- [ ] 7. Switch C5 Grafana token/userinfo (depends on 3, 6). In
+- [ ] 7. Switch C5 Grafana token/userinfo (depends on 3, 4, 6; task 4
+  distributes the internal CA to `monitoring` and admits it in
+  `allow-auth-internal-ingress`). In
   `bootstrap/templates/observability/monitoring.yaml`, `token_url` and
   `api_url` move to the internal HTTPS URL, Grafana trusts the internal CA
   without disabling verification, and `auth_url` stays public. Add
   monitoring namespace egress if a policy restricts it. — DoD: Grafana SSO
   login works for an admin and is refused for a non-admin; T1-T5 green;
-  rollback note in the PR.
+  T7 green for Grafana (a wrong CA or a wrong name on the internal endpoint
+  makes the token exchange fail, never silently fall back); rollback note
+  in the PR.
 - [ ] 8. Cross-repo follow-ups (depends on 2). Open issues in:
   - mctl-glovo: optional `ZITADEL_TOKEN_URL` for `token-refresher` (C2, C3);
     the assertion `aud` stays the issuer;
