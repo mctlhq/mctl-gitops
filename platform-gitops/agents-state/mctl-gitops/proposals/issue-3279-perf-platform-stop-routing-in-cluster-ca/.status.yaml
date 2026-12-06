@@ -1,5 +1,5 @@
-status: proposed
-updated_at: '2026-12-06T12:23:25Z'
+status: needs-triage
+updated_at: '2026-12-06T17:32:34Z'
 updated_by: mctl-agents[bot]
 execution:
   context_id: ex-50936197fe6b4b7b
@@ -18,3 +18,65 @@ context:
   content_hash: sha256:ae2ba0fcb4e3a5faac7ecf785824d92b19b1ab00bbf54a5fe81534c35d0eb900
   strategy: deterministic-fixed-order
   strategy_version: 1.0.0
+approval:
+  approved_by: dmitrii.mashkov
+  approved_at: '2026-12-06T17:29:21Z'
+  content_digest: sha256:de4e978d5325c1685e6a9b951fd21cab59e8c27d3871cadca344011968a88d6d
+  digest_binding: reviewed
+  approval_ref: aar_a9cbdb0d51de4be0b0359220c0bec5c1
+attempt:
+  id: 62c3fb196c0b804d72f32043a9a450c00b039353281a579e775abba1057ab80c
+  started_at: '2026-12-06T17:32:04Z'
+  expires_at: '2026-12-06T19:42:04Z'
+  finished_at: '2026-12-06T17:32:31Z'
+failure:
+  code: refused-scope
+  stage: agent
+  message: 'tasks.md describes a multi-PR program, not one change: ''Each migration
+    PR reverts on its own'', ''Every migration PR follows the per-caller contract
+    in design.md section 7''. Task 1 (classify rows M1-M22 from issue comment 7457750859
+    and Traefik/Cloudflare evidence) and task 2 (runbook) must precede every migration
+    PR (''PR A, M5 (depends on 1, 2)''), and need live issue comments, Cloudflare
+    queries and access logs unavailable here. Tasks 4-8 each require runtime evidence
+    (T2-T4 netpol, negative-auth and no-fallback tests), and task 9 rows are blocked
+    on an owner decision.'
+notes: 'agent: tasks.md describes a multi-PR program, not one change: ''Each migration
+  PR reverts on its own'', ''Every migration PR follows the per-caller contract in
+  design.md section 7''. Task 1 (classify rows M1-M22 from issue comment 7457750859
+  and Traefik/Cloudflare evidence) and task 2 (runbook) must precede every migration
+  PR (''PR A, M5 (depends on 1, 2)''), and need live issue comments, Cloudflare queries
+  and access logs unavailable here. Tasks 4-8 each require runtime evidence (T2-T4
+  netpol, negative-auth'
+refusal:
+  kind: scope
+  reason: 'tasks.md describes a multi-PR program, not one change: ''Each migration
+    PR reverts on its own'', ''Every migration PR follows the per-caller contract
+    in design.md section 7''. Task 1 (classify rows M1-M22 from issue comment 7457750859
+    and Traefik/Cloudflare evidence) and task 2 (runbook) must precede every migration
+    PR (''PR A, M5 (depends on 1, 2)''), and need live issue comments, Cloudflare
+    queries and access logs unavailable here. Tasks 4-8 each require runtime evidence
+    (T2-T4 netpol, negative-auth and no-fallback tests), and task 9 rows are blocked
+    on an owner decision.'
+  recommendation: 'Split into separate issues/proposals: (1) audit + runbook docs/runbooks/in-cluster-service-discovery.md
+    with CLAUDE.md link; then one proposal per migration PR (A: M5 MCTL_API_URL in
+    cwft-mctl-agents-*, E, F, C1) after the audit lands; task 10 code-first issues
+    per source repo; task 9 stays blocked until owner decides.'
+  recorded_at: '2026-12-06T17:32:31Z'
+  attempt_id: 62c3fb196c0b804d72f32043a9a450c00b039353281a579e775abba1057ab80c
+completion:
+  api_version: completion.mctl.ai/v1alpha1
+  run_id: mctl-agents-implement-5f604dba
+  authoritative:
+    completion_id: ic-e070fdb092be1faa
+    content_hash: sha256:e070fdb092be1faa0919872d185ed88b4609ddc74b12decc780cbacfce9cdfbc
+    proposal_digest: sha256:de4e978d5325c1685e6a9b951fd21cab59e8c27d3871cadca344011968a88d6d
+    attempt_id: 62c3fb196c0b804d72f32043a9a450c00b039353281a579e775abba1057ab80c
+    step: primary
+    outcome: bounded_refusal
+    stop_reason: implement_refused
+    head_sha: null
+    verification:
+      required_passed: 0
+      required_total: 4
+      optional_total: 1
+  primary_observed: true
