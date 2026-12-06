@@ -87,10 +87,20 @@ derive the issuer from the internal host, which breaks condition 1. Instead,
 add a small header-injecting reverse proxy, new manifests in
 `platform-gitops/infra-components/identity/zitadel/`:
 
-- `internal-proxy.yaml`: ConfigMap + Deployment (`nginx-unprivileged`, pinned
-  by digest, 1 replica, 10m/32Mi requests, read-only root FS, non-root) +
-  ClusterIP Service `auth-internal` port 8080. The full internal URL is
-  `http://auth-internal.zitadel.svc.cluster.local:8080`. The NGINX config:
+- `internal-proxy.yaml`: ConfigMap, Deployment and Service.
+  - Deployment: `nginx-unprivileged` pinned by digest, 1 replica, 10m/32Mi requests, read-only root FS, non-root.
+  - ClusterIP Service `auth-internal`, port **8443, TLS only**. The full internal URL is `https://auth-internal.zitadel.svc.cluster.local:8443`. There is no plaintext listener (owner amendment).
+- `internal-ca.yaml`: the certificate chain, through cert-manager, which is already installed. Today it has only the Let's Encrypt ClusterIssuers; no internal CA exists.
+  - A namespaced `selfSigned` Issuer in `zitadel` signs a CA `Certificate` (`auth-internal-ca`).
+  - A CA `Issuer` built from that CA signs the leaf `Certificate` `auth-internal-tls`, with the single DNS SAN `auth-internal.zitadel.svc.cluster.local`.
+  - The CA signs nothing else.
+  - The leaf renews automatically, and NGINX reloads it. A CA rotation is a planned change: callers that read their trust store only at start need a restart, which the runbook lists.
+- **CA distribution** to switched callers. Only the CA *certificate* is distributed; the CA key never leaves the `zitadel` namespace. Two options, to be decided in this proposal's first PR and recorded in the runbook:
+  - a trust-manager `Bundle` that writes the CA certificate, together with the public roots, into a ConfigMap in each switched namespace;
+  - a per-namespace ConfigMap kept in sync by a small reconcile.
+
+  Each caller trusts the internal CA **in addition to** the public roots. With Go's `SSL_CERT_FILE`, that means a combined bundle, because the variable replaces the system roots. Its own client option, such as Grafana `tls_client_ca`, is used only where it does not cut off another server-side fetch the caller still makes publicly.
+- The NGINX config:
   - forwards to `zitadel.zitadel.svc.cluster.local:8080` (Service name
     confirmed from the rendered chart in the first PR);
   - sets `x-zitadel-instance-host: auth.mctl.ai`, and also
@@ -108,7 +118,7 @@ add a small header-injecting reverse proxy, new manifests in
   - strips any client-supplied `x-zitadel-*` headers before setting its own,
     so a caller cannot pick another instance.
 - `networkpolicy.yaml` additions:
-  - `allow-auth-internal-ingress`: :8080 on the proxy pods, only from
+  - `allow-auth-internal-ingress`: :8443 on the proxy pods, only from
     namespaces of switched callers. This list grows one PR at a time; the first
     entry is `mctl-glovo`;
   - add the proxy pods (`app.kubernetes.io/name: zitadel-internal-proxy`) to
@@ -116,8 +126,10 @@ add a small header-injecting reverse proxy, new manifests in
   - egress for the proxy: DNS + the zitadel API pods :8080 only, in the
     existing `zitadel` egress-allowlist pattern.
 - Each switched caller's namespace gets an egress rule to
-  `namespace zitadel, pod zitadel-internal-proxy, port 8080`. The caller keeps
+  `namespace zitadel, pod zitadel-internal-proxy, port 8443`. The caller keeps
   its existing public 443 egress until its rollback window has passed.
+
+The proxy-to-ZITADEL leg uses ZITADEL's existing plain :8080 listener in the `zitadel` namespace. That is the leg Traefik already uses for the public route, so the change adds no plaintext hop. Caller-to-proxy, the leg that leaves the caller's pod, is always TLS with a verified peer. A TLS listener on ZITADEL itself is a separate change and is listed as an alternative.
 
 Discovery fetched through the proxy still lists the **public** endpoints (as
 long as ZITADEL prints its public host). A library that follows the document
@@ -132,27 +144,36 @@ none; `x-zitadel-instance-host`; plus `x-zitadel-public-host`; `Host` +
 `X-Forwarded-Proto`. Record for each: HTTP status, `issuer` and every
 `*_endpoint` in discovery, and JWKS `kid` set. Compare with the public
 `https://auth.mctl.ai/.well-known/openid-configuration` (`diff` must be
-empty). Introspection with a throwaway token: the `iss` field must equal
-`https://auth.mctl.ai`. The results go into the runbook. If no header variant
+empty).
+
+The introspection check uses a dedicated probe client created through
+zitadel-iac for this purpose, with an introspection-only role. Its
+credentials reach only the operator who runs the probe, through Vault; no
+agent reads a Secret value. The `iss` field in the answer must equal
+`https://auth.mctl.ai`. The port-forward and the curls are run by the lead or
+the owner, not by the implementer agent. The results go into the runbook. If no header variant
 gives a byte-identical document, stop and re-plan; do not configure an
 internal domain on the instance.
 
 ### 3. Switch order (one caller per PR)
 
-1. **C1 mctl-glovo control JWKS** (gitops-only): change
-   `GLOVO_C2_CONTROL_JWKS_URL` to
-   `http://auth-internal.zitadel.svc.cluster.local:8080/oauth/v2/keys`.
-   `GLOVO_C2_CONTROL_ISSUER` is unchanged. Add the glovo egress rule and the
-   proxy ingress entry. JWKS is public data, so the plaintext question does not
-   arise. Precondition: the mctl-glovo JWKS fetcher accepts an `http://` URL.
-   Check in the mctl-glovo repo; if it refuses, that is a code follow-up and C1
-   waits.
+1. **C1 mctl-glovo control JWKS** (gitops only, once the CA bundle is mounted):
+   - change `GLOVO_C2_CONTROL_JWKS_URL` to `https://auth-internal.zitadel.svc.cluster.local:8443/oauth/v2/keys`;
+   - leave `GLOVO_C2_CONTROL_ISSUER` unchanged;
+   - mount the combined CA bundle;
+   - add the glovo egress rule and the proxy ingress entry.
+
+   JWKS is public data but integrity-critical, so it gets TLS like every other path.
+
+   Precondition: the mctl-glovo JWKS fetcher verifies TLS against the mounted bundle, keeps verifying the public hosts it still calls, and refuses a wrong certificate (T7). Check this in the mctl-glovo repo. If it cannot, that is a code follow-up and C1 waits.
 2. **C5 Grafana**: `token_url` and `api_url` move to the internal URL;
-   `auth_url` stays public. Gated on the plaintext open question, because the
-   token request carries the client secret and the code.
+   `auth_url` stays public. The token request carries the client secret and
+   the code, so it goes only over the verified TLS endpoint. Precondition: the
+   Grafana version in use can trust the internal CA for these two calls
+   without turning off verification (evidence in the inventory).
 3. **C2/C3 token-refresher**: needs mctl-glovo to add an optional
    `ZITADEL_TOKEN_URL` (the JWT assertion `aud` stays `ZITADEL_ISSUER`).
-   Gitops switches after that release. Same plaintext gate.
+   Gitops switches after that release, over the TLS endpoint only.
 4. **C4 mctl-api upstream**, **C7 portal oidcProvider**: cross-repo issues
    asking for a separate JWKS/token URL setting (for example go-oidc
    `NewRemoteKeySet` with an explicit URL while still verifying `iss`). Until
@@ -160,8 +181,9 @@ internal domain on the instance.
 5. **C6, C8, C9, C10**: justified exceptions, because their library takes the
    issuer or discovery URL only and derives every endpoint from it. C6 could
    move only the discovery fetch, which is not worth a separate route. Each is
-   recorded with its reason in the #3284 allowlist (class "OIDC issuer
-   string") and in the runbook inventory.
+   recorded with its reason in the #3284 allowlist and in the runbook
+   inventory. The allowlist class is `justified-exception` with `tracked_by`
+   #3282, not "OIDC issuer string": these issuers are also fetch bases.
 
 ### 4. Runbook and regression suite
 
@@ -174,8 +196,17 @@ New `docs/runbooks/zitadel-internal-endpoint.md`:
   - MCP connector OAuth against mctl-api: discovery, DCR and CIMD, authorize,
     token, refresh;
   - token validation in the switched resource server: valid token accepted;
-  - **negative**: a token with a wrong `iss` is rejected, and a token signed by
-    a key not in the JWKS is rejected;
+  - **negative**: a token with a wrong `iss`, a wrong `aud` or an expired `exp`
+    is rejected, and a token signed by a key not in the JWKS is rejected;
+  - **JWKS unavailable** and **key rotation**: run against the caller's code
+    with a stub TLS JWKS server (in the caller's repo tests or a contained
+    test pod), never by breaking the production endpoint. With the JWKS
+    unreachable, a token with an unknown key is rejected. After the stub
+    rotates, the new key is fetched and accepted and the removed key is
+    rejected;
+  - **TLS peer identity**: a stub serving a certificate from another CA, or
+    for another name, is refused, and the caller does not silently fall back
+    to the public URL;
   - the public discovery is unchanged;
   - the Cloudflare GraphQL query of #3144, filtered to the cluster egress IPs
     and host `auth.mctl.ai`.
@@ -202,6 +233,13 @@ runbooks, and from `docs/runbooks/zitadel.md`.
   would need a carve-out. That is a larger blast radius than a self-contained
   proxy in the `zitadel` namespace. Dropped for now. If more internal routes
   need the same pattern later (#3279), it can replace the proxy.
+- **Plain HTTP proxy (the first draft of this proposal).** Rejected by the
+  owner amendment: credentials and JWKS would cross the unencrypted pod
+  network, and ADR 0003 decision 4 already rejects plaintext JWKS.
+- **TLS listener on ZITADEL itself.** It would remove the last plain leg, but
+  it changes ZITADEL's chart configuration and Traefik's backend scheme for the
+  public route. That is a larger change than this issue's scope. It is
+  recorded as a follow-up in the runbook.
 - **CoreDNS rewrite of auth.mctl.ai / grey-cloud DNS.** Rejected by ADR 0005
   (mTLS handshake failure; loss of the external perimeter).
 
@@ -223,9 +261,11 @@ runbooks, and from `docs/runbooks/zitadel.md`.
   - The NetworkPolicy admits only switched namespaces.
   - Client-supplied `x-zitadel-*` headers are stripped.
   - Validators keep verifying signature, `iss`, `aud` and `exp`.
-  - Plaintext in-cluster transport is the residual risk. Moving only
-    public-data fetches first contains it until the owner decides (open
-    question).
+  - Caller-to-endpoint traffic is TLS with a verified peer, for every path.
+    The remaining plain leg (proxy to ZITADEL :8080) is the same leg the
+    public route already uses, and the runbook records it. The CNI (flannel,
+    `vxlan`) does not encrypt node-to-node traffic, so nothing in this design
+    relies on the pod network being private.
 - **Risks:**
   - (a) Wrong header set leads to a wrong issuer. Mitigation: the byte-diff
     probe gates the first deploy, and regression T2 re-checks it after deploy.
@@ -239,9 +279,10 @@ runbooks, and from `docs/runbooks/zitadel.md`.
 
 - ZITADEL v4.20.5 header semantics (instance-host vs public-host vs Host) on
   the internal path: not observed. Task 1 decides.
-- Plaintext token/introspection traffic in the pod network: owner decision
-  needed before switching C2, C3 and C5. Whether the CNI encrypts node-to-node
-  traffic was not checked.
+- (Answered.) Plaintext in the pod network is not acceptable (owner
+  amendment). The CNI is flannel with the `vxlan` backend: no encryption.
+- CA distribution: trust-manager `Bundle` or per-namespace ConfigMap. The
+  first PR decides and records why.
 - Live config of the platform Applications (mctl-glovo, mctl-api, Grafana,
   portal) could not be read with the catalogue tools ("ArgoCD application not
   found" for mctl-glovo). The gitops source was used instead.
