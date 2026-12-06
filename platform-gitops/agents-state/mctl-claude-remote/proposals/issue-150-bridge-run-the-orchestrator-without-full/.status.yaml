@@ -1,0 +1,20 @@
+status: proposed
+updated_at: '2026-12-06T13:23:11Z'
+updated_by: mctl-agents[bot]
+execution:
+  context_id: ex-02bd2c03f3b3e36f
+  trace_id: be0580ef1a420e6f28da3494e42326cd
+  agent: issue-investigator
+  version: ''
+source:
+  type: github_issue
+  repo: mctlhq/mctl-claude-remote
+  issue: 150
+  url: https://github.com/mctlhq/mctl-claude-remote/issues/150
+control:
+  requires_human_approval: true
+context:
+  snapshot_id: cs-f427f0ad2f15802b
+  content_hash: sha256:f427f0ad2f15802bf7e87d8962b798fc2e88b33e156bc499bac2ed82036bc55f
+  strategy: deterministic-fixed-order
+  strategy_version: 1.0.0
