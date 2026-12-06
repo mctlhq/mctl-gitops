@@ -1,6 +1,6 @@
-status: proposed
-updated_at: '2026-11-09T13:31:22Z'
-updated_by: mctl-agents[bot]
+status: rejected
+updated_at: '2026-12-06T18:45:33Z'
+updated_by: mashkovd
 execution:
   context_id: ex-2ee2bb434f6f84cb
   trace_id: 122ef7d52254211978da7fe3ce15621a
@@ -18,3 +18,10 @@ context:
   content_hash: sha256:a2798f2abfc5be0b803f7b5a0c824c3acb7fff33d7749f087e0a7c4c102cdc05
   strategy: deterministic-fixed-order
   strategy_version: 1.0.0
+notes: >-
+  Superseded by #2929, which re-filed #2544 with the same scope; the harness
+  landed through #2939, #2942, #2943 and the consumer promotions up to #2972.
+  This proposal still asks to create that harness, so approving it could
+  re-introduce older pins or duplicate working code (review: #3272). The
+  remaining work is #3312. DevLoopWorkflow
+  dev-loop-mctlhq-mctl-gitops-2544 is Completed (checked 2026-12-06).
