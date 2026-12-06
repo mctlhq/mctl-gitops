@@ -3,8 +3,11 @@
 #   zitadel (API, Console, OIDC)  :8080 from the ingress controller, from the
 #                                 Login UI (it calls the API in-cluster), from
 #                                 monitoring (/debug/metrics scrape) and from
-#                                 the zitadel-iac Job (#1520)
+#                                 the zitadel-iac Job (#1520) and the
+#                                 auth-internal proxy (#3302)
 #   zitadel-login (Login V2 UI)   :3000 from the ingress controller only
+#   auth-internal proxy           :8443 from no namespace yet; each caller
+#                                 switch PR adds its own peer
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -43,9 +46,28 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: zitadel-iac
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: zitadel-internal-proxy
       ports:
         - protocol: TCP
           port: 8080
+---
+# auth-internal proxy (#3302): empty ingress list = nothing admitted.
+# default-deny-ingress already denies; the list is kept empty and explicit so
+# each caller switch PR adds its own namespace peer on TCP 8443.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-auth-internal-ingress
+  namespace: zitadel
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: zitadel-internal-proxy
+  policyTypes:
+    - Ingress
+  ingress: []
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -79,6 +101,7 @@ spec:
 #                                 identity hook's Actions v2 targets on
 #                                 api.mctl.ai (mctl-web onboarding B1).
 #   zitadel-login                 DNS + the zitadel Service, in-namespace.
+#   zitadel-internal-proxy        DNS + the zitadel API pods on :8080 (#3302).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -142,6 +165,30 @@ spec:
     matchLabels:
       app.kubernetes.io/name: zitadel-login
       app.kubernetes.io/instance: zitadel
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: zitadel
+              app.kubernetes.io/instance: zitadel
+              app.kubernetes.io/component: start
+      ports:
+        - protocol: TCP
+          port: 8080
+---
+# auth-internal proxy (#3302): the ZITADEL API pods on :8080 only. DNS comes
+# from allow-dns-egress.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-auth-internal-proxy-egress
+  namespace: zitadel
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: zitadel-internal-proxy
   policyTypes:
     - Egress
   egress:
