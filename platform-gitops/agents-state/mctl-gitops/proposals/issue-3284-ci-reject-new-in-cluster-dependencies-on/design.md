@@ -31,7 +31,7 @@ Deployed state checked:
 # runbook docs/runbooks/public-endpoint-dependencies.md
 schema: mctl-public-endpoint-dependencies/v1
 domains: [mctl.ai, mctl.me, mctl.ru]          # suffix match, including apex
-externalHosts: []                             # exact MCTL hosts NOT served here: {host, reason, owner}; no suffixes or wildcards
+externalHosts: []                             # exact MCTL hosts NOT served here: {host, reason, owner}; exact match only, no `*` or leading-dot suffix
 entries:
   - source: platform-gitops/services/admins/mctl-support/values.yaml
     workload: Deployment/mctl-support          # kind/name as rendered
@@ -64,7 +64,8 @@ entries:
 
 **Destinations.**
 - An entry covers exactly one normalized destination. Another path or port on the same host is a new finding and needs its own review.
-- A `destination` that contains `*`, is a bare domain or is not a parseable URL or host is an invalid entry.
+- A `destination` that contains `*`, is a regex or is not a parseable URL or host is an invalid entry. A bare host, the apex included, is valid and means only that host, because matching is exact. The same holds for `externalHosts`.
+- Root path: an empty path and a lone `/` normalize to no path. Other paths are kept exactly.
 
 ### 2. Detector `scripts/validate-public-endpoint-dependencies.py`
 
@@ -90,7 +91,8 @@ The detector follows the shape of `validate-tenant-networkpolicy-allowlist.py`: 
     - An unresolved `$(...)` in a value that names an MCTL domain is a finding whose destination is the lower-cased literal text.
     - That destination skips URL parsing and IDNA, so it cannot crash the parser.
     - It can only be allowlisted by an exact-literal entry with `unresolved: true`.
-- **Argo Workflows script text.** `script.source`, `container.command[]` and `container.args[]` of every template are tokenized the same way, so the M5 exit-handler curls are visible. Comment lines (`#` after optional whitespace) in shell sources are skipped.
+- **Argo Workflows script text.** `script.source`, `script.command[]`, `script.args[]`, `container.command[]` and `container.args[]` of every template are tokenized the same way, so the M5 exit-handler curls are visible. Comment lines (`#` after optional whitespace) are skipped only in `script.source` whose interpreter (`script.command[0]`) is a shell or Python, where `#` starts a comment. Any other interpreter is scanned in full (fail closed).
+- **Escapes.** Expansion records which `$(...)` sequences came from a `$$` escape, so those are never treated as unresolved references.
 - **Verdict:**
   - an unmatched finding is a violation, printed with a YAML stub;
   - an entry with no finding is stale;

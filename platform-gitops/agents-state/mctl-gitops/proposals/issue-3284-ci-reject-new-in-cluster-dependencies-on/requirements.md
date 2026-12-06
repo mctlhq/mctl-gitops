@@ -37,7 +37,7 @@ The owner's GO came with amendments (issue comment of 2026-12-06T12:07Z). They a
   - **One pass, no recursion.** A reference resolves only to a variable defined *earlier* in the same container's `env`, so cycles cannot occur.
   - **Escapes.** `$$(VAR)` is an escape that yields the literal `$(VAR)` and is not expanded.
   - **Unresolved.** A reference that does not resolve stays as literal text.
-- IF a value still contains an unresolved `$(...)` after expansion and also names an MCTL domain THEN THE SYSTEM SHALL record a finding.
+- IF a value still contains an unresolved `$(...)` after expansion (an escaped `$$(VAR)` does not count: it is literal text by design) and a tokenized candidate in it has a host that matches an MCTL domain by the domain test (never by substring) THEN THE SYSTEM SHALL record a finding.
   - Its destination is the literal text, lower-cased, without URL parsing or IDNA. Such a destination is never valid input to IDNA.
   - It can be allowlisted only by an entry that repeats the exact literal and sets `unresolved: true`. The validator checks that entry as a literal, not as a URL.
   - It never passes silently.
@@ -48,14 +48,14 @@ The owner's GO came with amendments (issue comment of 2026-12-06T12:07Z). They a
     - `ConfigMap` `data` and `binaryData` values;
     - `VMProbe`/`Probe` static targets;
     - the env-like keys and URL-valued leaves of an Argo CD Application's inline Helm values;
-    - for Argo Workflows templates, `script.source`, `container.command` and `container.args`.
+    - for Argo Workflows templates, `script.source`, `script.command`, `script.args`, `container.command` and `container.args`.
   - **Destination:** the URL after parsing and normalization, without query or fragment:
     - scheme and host lower-cased;
     - a trailing dot on the host removed;
     - IDNA applied;
     - userinfo dropped;
     - the default port for the scheme elided, any other port kept;
-    - the path kept.
+    - the path kept, except that an empty path and a lone `/` both normalize to no path: `https://api.mctl.ai/` and `https://api.mctl.ai` are the same destination, `https://api.mctl.ai`. Any other path, including its trailing slash, is kept exactly.
     - A bare `host[:port]` in an env-like value has the host and port as its destination.
   - **Domain matching** works on the parsed host, never on a substring. `api.mctl.ai.example.com` and `notmctl.ai` do not match.
 - IF a match has no allowlist entry with the same (source, workload, variable, destination) THEN THE SYSTEM SHALL fail with a GitHub `::error::` annotation that names the source file, the workload, the variable and the destination, and SHALL print a ready-to-fill allowlist stub.
@@ -63,7 +63,7 @@ The owner's GO came with amendments (issue comment of 2026-12-06T12:07Z). They a
   - `reason` or `owner` is empty or missing;
   - `class` is outside the closed set (`oidc-issuer`, `oauth-audience`, `oauth-redirect`, `link-generation`, `outside-in-probe`, `pending-migration`, `justified-exception`);
   - a `pending-migration` or `justified-exception` entry has no `tracked_by`;
-  - `destination` is not an exact normalized URL or host, for example it contains `*`, is a bare domain suffix or is a regex.
+  - `destination` is not an exact normalized URL or host, for example it contains `*` or is a regex. Matching is exact equality, so a bare host such as `mctl.ru` is valid and covers only that host, never its subdomains.
 - IF an entry has class `oidc-issuer`, `oauth-audience` or `link-generation` THEN it SHALL carry `evidence`: a file and line in the consuming code or chart showing that the value is used only as an identifier or to build links, and never fetched.
   - A value that is both the issuer and the base of a server-side fetch (discovery, JWKS, token, introspection, userinfo) is a fetch. Its class is `pending-migration` (tracked by #3282) or `justified-exception` (tracked by the decision that keeps it public), never `oidc-issuer`.
 - IF an allowlist entry matches no current finding THEN THE SYSTEM SHALL fail with a "stale entry" error, so that the allowlist shrinks as #3279 migrates callers.
@@ -71,7 +71,7 @@ The owner's GO came with amendments (issue comment of 2026-12-06T12:07Z). They a
 - WHEN a workload gains `https://api.mctl.ai` as a base URL (for example `env.MCTL_API_URL: https://api.mctl.ai` in a service's `values.yaml`) and no allowlist entry covers it THE SYSTEM SHALL fail.
 - WHEN the check runs with `--selftest` THE SYSTEM SHALL prove both directions on fixtures under `tests/fixtures/public-endpoint-dependencies/`: a new `api.mctl.ai` base URL fails, the same URL with a valid entry passes, an entry without a reason fails, a stale entry fails, and an internal `*.svc.cluster.local` URL passes.
 - WHILE `main` holds the complete allowlist THE SYSTEM SHALL pass the check on `main`.
-- WHERE a host is an MCTL public hostname not served by this cluster THE SYSTEM SHALL still treat it as a match unless `externalHosts` lists that exact host with a reason and an owner (fail closed). A suffix, a wildcard or a domain apex standing for its subdomains is rejected as an invalid entry.
+- WHERE a host is an MCTL public hostname not served by this cluster THE SYSTEM SHALL still treat it as a match unless `externalHosts` lists that exact host with a reason and an owner (fail closed). `externalHosts` also matches by exact equality: an apex such as `mctl.ru` exempts only the apex, never a subdomain. A wildcard (`*.mctl.ru`) or a leading-dot suffix (`.mctl.ru`) is rejected as an invalid entry.
 - WHEN the PR that introduces the check is opened, its description SHALL include a reconciliation table. Each row is a line of #3279's Cloudflare traffic attribution or one of #3279's M/O rows, mapped to either:
   - the allowlist entry that covers it; or
   - a named blind spot with a tracking issue: application-code default, Secret or `envFrom` value, externally sourced chart default, or HTTP redirect.

@@ -61,26 +61,31 @@
     - `https://api.mctl.ai:443/`
     - `https://user@api.mctl.ai/`
   - `https://api.mctl.ai:8443/` is a different destination, so it is a new finding.
+  - `https://api.mctl.ai` and `https://api.mctl.ai/` are one destination; `https://api.mctl.ai/v1` and `https://api.mctl.ai/v1/` are two.
   - `wss://tg.mctl.ai/ws`, `grpc://api.mctl.ai` and `//api.mctl.ai/x` are findings.
   - `https://api.mctl.ai.example.com` and `https://notmctl.ai` are not.
 - [ ] T10. Env expansion.
   - A container with `HOST=api.mctl.ai` and `URL=https://$(HOST)/v1` yields a finding for `env.URL` with destination `https://api.mctl.ai/v1`. The same reference in `args[0]` yields `args[0]`.
   - `URL` defined *before* `HOST` leaves `$(HOST)` unresolved, as the kubelet does.
-  - `$$(HOST)` is not expanded.
+  - `$$(HOST)` is not expanded, and its literal `$(HOST)` is not reported as unresolved.
+  - `https://$(X).notmctl.ai` is not a finding (the domain test runs on the tokenized host, not a substring).
   - An unresolved `https://$(X).mctl.ai`:
     - is a finding with the literal destination;
     - does not crash IDNA;
     - is covered only by an exact-literal entry with `unresolved: true`.
 - [ ] T11. Allowlist strictness. Each of these is rejected as an invalid entry:
   - an entry without `owner`;
-  - an entry whose `destination` is `*.mctl.ai`, `mctl.ai` (standing for subdomains) or a regex;
-  - an `externalHosts` item that is a suffix;
-  - an `oidc-issuer` entry without `evidence`.
+  - an entry whose `destination` is `*.mctl.ai` or a regex;
+  - an `externalHosts` item that is `*.mctl.ru` or `.mctl.ru`;
+  - an `oidc-issuer`, `oauth-audience` or `link-generation` entry without `evidence`;
+  - a `pending-migration` or `justified-exception` entry without `tracked_by`.
+  - Exactness: an entry or `externalHosts` item `mctl.ru` covers a bare `HOST=mctl.ru` finding but not `api.mctl.ru`.
   - An entry for `https://api.mctl.ai/v1` does not cover a finding for `https://api.mctl.ai/v2`.
 - [ ] T12. Script text.
   - A ClusterWorkflowTemplate whose `script.source` runs `curl -fsS https://api.mctl.ai/api/v1/x` yields a finding with variable `script`.
   - The same URL on a `#` comment line does not.
-  - `args: ["--url=https://tg.mctl.ai"]` yields `args[0]`.
+  - `args: ["--url=https://tg.mctl.ai"]` yields `args[0]`, both under `container` and under `script`.
+  - A `script` with `command: [node]` is scanned in full: a URL on a `#` line is still a finding.
 - [ ] T13. Verification mapping for the two amendment cases that rendered config cannot show. Both rows sit in the reconciliation table (task 8), each with a named test and an owner.
   - **Hard-coded runtime fallback.** Owned by the source-code follow-up of task 7, which must include a test: an app whose env var is empty falls back to a public MCTL URL, and its CI step fails.
   - **HTTP redirect to a public host.** Owned by #3283: its contained negative test, with public egress blocked, must include a caller whose internal URL answers with a redirect to a public MCTL host, and show that the call fails rather than leaving the cluster.
