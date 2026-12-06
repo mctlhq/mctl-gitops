@@ -55,6 +55,7 @@ locals {
     email_routing_addresses_write = "e4589eb09e63436686cd64252a3aebeb"
     email_routing_rules_read      = "1b600d9d8062443e986a973f097e728a"
     email_routing_rules_write     = "79b3ec0d10ce4148a8f8bdc0cc5f97f2"
+    individual_workers_editor     = "7e79ec33834341f28dd431ab73884400"
     mcp_portals_read              = "b84a912ebb4a418888fec65f65c8ff3b"
     mcp_portals_write             = "db3d398df73946acb755c05b69edfc30"
     pages_write                   = "8d28297797f24fb8a0c332fe0866ec89"
@@ -333,6 +334,25 @@ locals {
     {
       name     = "mctl-glovo-landing-worker deploy (mctl-glovo CLOUDFLARE_API_TOKEN)"
       policies = [{ permission_groups = [local.pg.workers_scripts_write], resources = { (local.account) = "*" } }]
+    },
+    # mctlhq/portfolio: `wrangler deploy` of the portfolio-mcp script, which
+    # serves dmitriimashkov.com/mcp (portfolio#231; secret
+    # CLOUDFLARE_API_TOKEN of the cloudflare-production environment). Editor
+    # on that one Worker and nothing else: no zone, DNS or route permission.
+    # Its two routes live on the non-IaC zone and are owner-managed, not part
+    # of the deploy. The API nests the script under the account
+    # (`com.cloudflare.edge.worker.script.<tag> = *`); the provider cannot
+    # represent a nested resource map and returns `resources = null`, so this
+    # entry declares null and the single-Worker scope is NOT verified here:
+    # only the name, status and permission group are. A per-Worker scope is
+    # nested by nature, so unlike `Edit zone DNS` below it cannot be re-issued
+    # flat; check.tf reports it as unverified on every run.
+    {
+      name = "portfolio-mcp-deploy (portfolio #231)"
+      policies = [{
+        permission_groups = [local.pg.individual_workers_editor]
+        resources         = null
+      }]
     },
     {
       name = "pelican-catalog-worker CI deploy"

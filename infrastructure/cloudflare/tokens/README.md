@@ -46,6 +46,13 @@ rather than in sync. Re-issuing the token with its zones listed flat removes
 the gap: `cert-manager-dns01 (k3s-preview)` is that re-issue, and `Edit zone
 DNS` is deleted once cert-manager has issued a certificate with it.
 
+A token scoped to individual Workers has the same blind spot and no flat form:
+the API nests each script under the account, so the provider returns
+`resources = null` for it too. `portfolio-mcp-deploy (portfolio #231)` is such
+a token. Which Worker it is limited to is therefore not verified by this root;
+its name, status and permission group (`Individual Workers Editor`) are, and it
+stays on the UNVERIFIED list for as long as it exists.
+
 A failed read is a failed plan, never an empty list. Without
 `Account API Tokens Read` the API answers 9109 and the data source errors. A
 listing that does come back empty fails the first postcondition.
