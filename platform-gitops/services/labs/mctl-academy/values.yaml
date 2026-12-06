@@ -109,7 +109,7 @@ extraContainers: []
 oauthOps:
   list: "false"
   createDryRun: "false"
-  create: "true"
+  create: "false"
   disable: "false"
 # Argo CD runs a PostSync hook only inside a sync, and a change that touches only
 # hook resources never makes the app OutOfSync, so flipping a flag alone starts
