@@ -160,8 +160,12 @@ Each migration is its own PR and reverts on its own.
 - **What to revert:** the value change, plus mctl-api's `ROLLOUT_MARKER` where
   it applies. The caller goes back to the public hostname, which this work
   never changes.
-- **Recorded in every PR:** the exact revert, and the check that proves the
-  rollback took (the T3 requests over the public path return the same codes).
+- **Recorded in every PR:** the exact revert, and caller-side proof that the
+  rollback took. The rendered or running config shows the public URL again,
+  the caller completes one real operation (for example an incident POST or a
+  work-context call) with 2xx, and that request is visible on the public host
+  (Cloudflare query or Traefik access log) with no internal-path error. The T3
+  codes over the public path match the pre-migration baseline.
 - **NetworkPolicy rules** are additive allows. Leaving them after a value
   revert is harmless, but the PR names them so that they can be removed.
 - **Runbook and allowlist entries** are documentation plus a CI check.

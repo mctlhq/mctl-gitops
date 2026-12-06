@@ -278,7 +278,7 @@ Each PR body carries:
      tenant or principal where scoped; the same codes as on the public path.
 5. **No fallback (T4).** A failing internal path makes the caller fail
    visibly, and no request goes to the public host.
-6. **Rollback.** The exact revert, and the check that proves it took.
+6. **Rollback.** The exact revert, and caller-side proof that it took: the public URL is back in the config, one real operation succeeds, and it shows up on the public host.
 7. **Allowlist.** It removes its `pending-migration` entry from #3284's file,
    if that file exists, and updates the runbook line.
 
