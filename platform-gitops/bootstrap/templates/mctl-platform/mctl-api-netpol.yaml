@@ -51,3 +51,20 @@ spec:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: admins
+    # Backstage backend (work-items, tenant-backend, sign-in resolution,
+    # custom-domains) calls the Service directly (#3279 C1). Separate element
+    # so the ports restriction applies only to this peer. Namespace AND pod in
+    # one peer: no other backstage pod, no hostNetwork pod. This also makes
+    # /metrics (clusterOnly telemetry) reachable from the pod, as it already is
+    # from argo-workflows, admins and monitoring.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: backstage
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: backstage
+              app.kubernetes.io/component: backstage
+      ports:
+        - protocol: TCP
+          port: 8080
