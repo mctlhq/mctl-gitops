@@ -122,21 +122,105 @@ python3 scripts/validate-public-endpoint-dependencies.py --render SOURCE=FILE ..
 python3 scripts/validate-public-endpoint-dependencies.py --print-baseline ...   # stubs, never used by CI
 ```
 
-## Reconciliation with #3279
+## Reconciliation with #3279 (task 8)
 
-Each line of #3279's Cloudflare traffic attribution and each M/O row maps to
-an allowlist entry or to a blind spot above. The table is completed in the
-introducing PR from #3279's inventory; the epic closes only after #3283's
-negative tests and #3279's post-migration telemetry agree with it.
+Rows: M1 to M22 and O1 to O15 of #3279's static inventory (issue comment of
+2026-12-06; the M rows are also in `docs/runbooks/in-cluster-service-discovery.md`,
+section 5), then every line of the Cloudflare traffic attribution in the same
+runbook. Each row maps to the allowlist entries that cover it (workload and
+variable; every entry is `pending-migration` with `tracked_by:
+mctlhq/mctl-gitops#3279` unless noted) or to a numbered blind spot above with
+its tracking issue. A migration PR removes its own entries and updates its row.
 
-| #3279 host | allowlist coverage |
-| --- | --- |
-| `api.mctl.ai` | `pending-migration` entries (env, Application values, Argo script text) |
-| `ops.mctl.ai` | `pending-migration` entries (mctl-api `ARGOCD_URL`, ConfigMaps) |
-| `tg.mctl.ai`, `tg-preview.mctl.ai`, `alice.mctl.ai` | entries under `services/labs/mctl-telegram`, `mctl-telegram-preview`, `pa-server` |
-| `secrets.mctl.ai` | `VAULT_ADDR` entries |
-| `auth.mctl.ai` | #3282 entries |
-| hard-coded code defaults, Secret values, external chart defaults, redirects | blind spots 1-4 |
+**CI alone does not prove there is no runtime egress to public hostnames.**
+The rows mapped to a blind spot are invisible to this check by construction,
+and a mapped entry only proves the configuration, not the traffic. The
+runtime check is #3279's post-migration telemetry (the Cloudflare
+cluster-egress attribution below, re-run after each wave) and #3283's
+negative tests with public egress blocked.
+
+### M rows (runtime requests)
+
+| row | caller -> host | coverage | tracking |
+| --- | --- | --- | --- |
+| M1 | mctl-api Argo CD client -> ops | `Application/admins-mctl-api` `values.env.ARGOCD_URL` | #3279 (owner decision) |
+| M2 | mctl-agents Temporal workers -> api | blind spot 1: default in mctl-agents `orchestrator/temporal/mctl_client.py` | mctlhq/.github#465, #3279 (code-first) |
+| M3 | mctl-agents Argo pods -> api | blind spot 1: `MCTL_API_BASE_URL` deliberately unset in `wft-lifecycle-bootstrap.yaml`, code default as M2 | mctlhq/.github#465, #3279 (code-first) |
+| M4 | mctl-agents usage collector -> api | `ClusterWorkflowTemplate/mctl-agents-usage-collector` `templates.collect-usage.container.env.MCTL_API_BASE_URL` | #3279 (code-first) |
+| M5 | Argo exit-handler `curl` -> api incidents | `ClusterWorkflowTemplate/mctl-agents-{implement,investigate,run,shepherd}` `templates.notify-telegram.script.source`, destinations `/api/v1/incidents` and `/api/v1/incidents/resolve-by-fingerprint` (8 entries) | #3308 (PR A) |
+| M6 | Claude Agent SDK sessions -> api `/mcp` | blind spot 1: constant in mctl-agents `config/settings.py` | mctlhq/.github#465, #3279 (code-first) |
+| M7 | mctl-telegram work context, assistant registry -> api | blind spot 1: `workContext.apiBaseUrl: ""` in `services/labs/mctl-telegram/values.yaml`, so mctl-telegram's code default applies | #3310 (PR F), mctlhq/.github#465 |
+| M8 | mctl-telegram-preview -> api | blind spot 1: as M7, in `services/labs/mctl-telegram-preview/values.yaml` | #3310 (PR F), mctlhq/.github#465 |
+| M9 | mctl-glovo C2 server JWKS -> api | blind spot 1: constant in mctl-glovo `internal/config/config.go` | mctlhq/.github#465, #3279 (code-first) |
+| M10 | ZITADEL Actions v2 targets -> api webhooks | blind spot 5: `helm-charts/zitadel-iac/iac/customers.tf` | #3279 (own PR, later) |
+| M11 | mctl-api support A2A client -> support | `Application/admins-mctl-api` `values.env.SUPPORT_A2A_URL` | #3279 (owner decision) |
+| M12 | mctl-support REST and MCP clients -> api | `Deployment/admins-mctl-support-base-service` `containers.base-service.env.MCTL_API_URL` (`MCTL_AUTH_ISSUER` is an identifier: reclassify, do not migrate) | #3309 (PR E) |
+| M13 | Backstage Vault client -> secrets | blind spot 2: `VAULT_ADDR` is a literal in the target template of ExternalSecret `backstage-oauth` (`bootstrap/templates/mctl-platform/mctl-portal.yaml`), which lands in Secret `backstage-secrets` | #3279 (owner decision) |
+| M14 | coolify-mcp Vault client -> secrets | `Deployment/labs-coolify-mcp-base-service` `containers.base-service.env.VAULT_ADDR` | #3279 (owner decision) |
+| M15 | Backstage work items, tenant backend, sign-in resolution -> api | `Application/admins-mctl-portal` `values.backstage.appConfig.workItems.baseUrl` | #3311 (PR C1) |
+| M16 | Backstage custom-domains plugin -> api | blind spot 1: `customDomains.baseUrl` unset, plugin default | #3311 (PR C1) |
+| M17 | Backstage scaffolder Argo Workflows module -> workflows | `Application/admins-mctl-portal` `values.backstage.appConfig.argoWorkflows.baseUrl` | #3279 (owner decision) |
+| M18 | mctl-getmatch feed poller -> tg `/mcp` | blind spot 1: `TG_MCP_URL` unset, mctl-getmatch `src/config.ts` default | mctlhq/.github#465, #3279 (owner decision) |
+| M19 | pa-server -> tg token, revoke, MCP | `Deployment/labs-pa-server-base-service` `containers.base-service.env.PA_SERVER_TG_*` (7 entries) | #3279 (owner decision) |
+| M20 | pa-server -> alice | `Deployment/labs-pa-server-base-service` `containers.base-service.env.PA_SERVER_ALICE_*` (7 entries) | #3279 (owner decision) |
+| M21 | mctl-telegram-preview PA -> tg-preview | `Deployment/labs-mctl-telegram-preview-base-service` `containers.base-service.env.PA_SERVER_TG_*` (7 entries) | #3279 (owner decision) |
+| M22 | mctl-telegram-preview PA -> alice | `Deployment/labs-mctl-telegram-preview-base-service` `containers.base-service.env.PA_SERVER_ALICE_*` (7 entries) | #3279 (owner decision) |
+
+The `PA_SERVER_TG_*` and `PA_SERVER_ALICE_*` entries of
+`Deployment/labs-mctl-telegram-base-service` are the inert copies listed on
+#3279 (`PA_ENABLED: "false"`); they go with M19 to M22.
+
+### O rows (OIDC consumers of `auth.mctl.ai`, and O15)
+
+These are #3282's scope. Their entries carry the baseline class
+`pending-migration` with `tracked_by: #3279` until #3282 reclassifies or
+moves them.
+
+| row | consumer | coverage | tracking |
+| --- | --- | --- | --- |
+| O1 | argocd-server OIDC | `ConfigMap/argocd-cm` `configmap.oidc.config` (source `platform-gitops/argocd/values.yaml`) | #3282 |
+| O2 | Argo Workflows server SSO | `Application/argo-workflows` `values.server.sso.issuer` | #3282 |
+| O3 | Grafana generic OAuth (server side) | `Application/monitoring` `values.grafana.grafana.ini.auth.generic_oauth.token_url` and `.api_url` (`.auth_url` is browser-facing) | #3282 (C5) |
+| O4 | Forgejo OIDC discovery | `Application/forgejo` `values.gitea.oauth.MCTL.autoDiscoverUrl` | #3282 |
+| O5 | Vault OIDC auth | blind spot 5: `helm-charts/vault-human-auth-iac/iac/oidc.tf` | #3282 |
+| O6 | Backstage auth providers | `Application/admins-mctl-portal` `values.backstage.appConfig.auth.providers.{oidc,zitadel-customer,zitadel-customer-google}.production.metadataUrl` | #3282 |
+| O7 | Backstage oidc-provider ZITADEL upstream | `Application/admins-mctl-portal` `values.backstage.appConfig.oidcProvider.zitadel.issuer` | #3282 |
+| O8 | mctl-api federation verifier, OAuth upstream | blind spots 2 and 5: `zitadel-iac/iac/mctl-api.tf` writes `MCTL_OIDC_PROVIDERS` into a Secret read through `envFrom` | #3282 |
+| O9 | mctl-api sidecar `c2-control-token-refresher` | `Application/admins-mctl-api` `values.extraContainers.c2-control-token-refresher.env.ZITADEL_ISSUER.value` | #3282 |
+| O10 | mctl-glovo sidecar `consent-token-refresher` | `Deployment/mctl-glovo` `containers.consent-token-refresher.env.ZITADEL_ISSUER` | #3282 |
+| O11 | mctl-glovo C2 control verifier | `Deployment/mctl-glovo` `containers.server.env.GLOVO_C2_CONTROL_ISSUER` and `GLOVO_C2_CONTROL_JWKS_URL` | #3282 (C1) |
+| O12 | mctl-academy | blind spots 2 and 5: `zitadel-iac/iac/labs-apps.tf` writes `ZITADEL_ISSUER` into a Secret | #3282 |
+| O13 | coolify-mcp | blind spots 2 and 5: same Secret as O12 | #3282 |
+| O14 | kube-apiserver (k3s control plane) | blind spot 5: `--oidc-issuer-url` in `infrastructure/k3s-preview/kube.tf` | #3282 |
+| O15 | mctl-rules -> Backstage oidc-provider on app | `Deployment/labs-mctl-rules-base-service` `containers.base-service.env.OIDC_ISSUER` | #3282 or #3279 (owner to assign) |
+
+### Cloudflare traffic attribution (cluster egress, 2026-11-29 to 2026-12-06)
+
+| traffic | rows | coverage |
+| --- | --- | --- |
+| `tg.mctl.ai` `ChatGPT-User`, `Perplexity-User`, `Claude-User` | mctl-telegram canary, login-path edge check | `CronJob/labs-mctl-telegram-canary` `containers.canary.env.CANARY_BASE_URL`; an outside-in probe that is not migrating; its baseline entry is still `pending-migration` and is to be reclassified `outside-in-probe` |
+| `tg.mctl.ai` `node` | M18 | blind spot 1 |
+| `api.mctl.ai` `claude-code` | M6 | blind spot 1 |
+| `api.mctl.ai` `curl` | M5 | M5 entries; the unexplained remainder (U3 on #3279) is empty in this window |
+| `ops.mctl.ai` `Go-http-client` | M1 | M1 entry |
+| `api.mctl.ai` `Python-urllib` | M2, M3 | blind spot 1 |
+| `api.mctl.ai` `python-httpx` | M2 to M4 (the #3279 comment also names M12) | blind spot 1 (M2, M3); M4 and M12 entries |
+| `api.mctl.ai` `Go-http-client` | M7/M8, M10, M9 (M9 inferred) | blind spot 1 (M7, M8, M9); blind spot 5 (M10) |
+| `tg.mctl.ai` `Go-http-client` | canary discovery check; M19 | canary entry as above; M19 entries |
+| `tg-preview.mctl.ai`, `alice.mctl.ai` `Go-http-client` | M21; M20, M22 | M20 to M22 entries |
+| `secrets.mctl.ai` `node` | M14 (only the `coolify-mcp-users` mount) | M14 entry; M13 is not seen in this window |
+| `auth.mctl.ai` `Go-http-client` | O1 to O5, O8 to O11, O14 (not attributable to one workload) | O rows above (#3282) |
+
+### Cases the rendered configuration cannot show (#3284 T13)
+
+| case | blind spot | runtime proof and owner |
+| --- | --- | --- |
+| Hard-coded runtime fallback: an app whose env var is empty falls back to a public MCTL URL | 1 | mctlhq/.github#465 (source-code follow-up). Its test: such an app makes its CI step fail. |
+| HTTP redirect from an internal URL to a public MCTL host | 4 | #3283: its contained negative test, with public egress blocked, includes a caller whose internal URL answers with a redirect to a public MCTL host, and shows that the call fails rather than leaving the cluster. |
+| Redirect URIs registered with the IdP (configuration) | none | In this check, class `oauth-redirect` (T6). |
+
+The epic closes only after #3283's negative tests and #3279's post-migration
+telemetry agree with this table.
 
 ## Follow-up: source code and runtime defaults
 
