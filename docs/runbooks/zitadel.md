@@ -862,3 +862,5 @@ entry; those roles are added to `kubernetes-admins`, never substituted for it.
 Verify destination grants live before removing the source entry from Vault.
 List only the source user and its exact managed grant addresses in
 `allowedDeletes`, and clear that exception after the deletion applies.
+
+See also docs/runbooks/zitadel-internal-endpoint.md for the in-cluster OIDC endpoint (auth-internal).
