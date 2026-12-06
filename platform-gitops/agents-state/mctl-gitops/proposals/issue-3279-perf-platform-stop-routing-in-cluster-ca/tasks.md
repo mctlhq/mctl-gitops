@@ -3,7 +3,7 @@
 The row ids M1-M22 and O1-O15 refer to the static inventory on the issue
 (comment 7457750859). The edge-side answers are in the dynamic half (comment
 7457850380). Every migration PR follows the per-caller contract in design.md
-§6: pinned evidence, the edge controls it preserves, the transport decision it
+§7: pinned evidence, the edge controls it preserves, the transport decision it
 relies on, negative authorization tests, a no-fallback check and a rollback.
 
 - [ ] 1. Caller classification and edge controls (read-only). Start from rows
@@ -28,7 +28,7 @@ relies on, negative authorization tests, a no-fallback check and a rollback.
 
     The answer per control is one of: also enforced by the service, not
     applicable (with evidence), or a blocker.
-  - **Threat-model preconditions** (design §5). Confirm:
+  - **Threat-model preconditions** (design §6). Confirm:
     - Traefik reaches each target backend over plain HTTP today;
     - which namespaces may run `hostNetwork` pods (the tenant chart sets PSA
       `baseline`; check for overrides);
@@ -40,8 +40,8 @@ relies on, negative authorization tests, a no-fallback check and a rollback.
 - [ ] 2. Runbook `docs/runbooks/in-cluster-service-discovery.md`, linked from
   `CLAUDE.md`. It contains:
   - the convention (design §1);
-  - the threat model and the owner's decision record (design §5);
-  - the per-caller contract (design §6);
+  - the threat model and the owner's decision record (design §6);
+  - the per-caller contract (design §7);
   - the task 1 table.
 
   — DoD: runbook merged.
@@ -59,41 +59,51 @@ relies on, negative authorization tests, a no-fallback check and a rollback.
   `cwft-mctl-agents-{implement,investigate,run,shepherd}.yaml` use
   `${MCTL_API_URL}` from `mctl-platform-config` (`configMapKeyRef`), not a
   hard-coded URL.
-  - If the variable is empty the step logs and skips; it never falls back to
-    `https://api.mctl.ai`.
+  - If the variable is empty, the leg logs an error and the exit-handler step
+    exits non-zero, so a misconfigured ConfigMap is visible in Argo. It never
+    falls back to `https://api.mctl.ai`.
   - The usage collector (M4) is **not** in this PR: `usage_ledger.py`
     refuses non-https with a token, so it is code-first (task 10).
 
-  — DoD: the §6 contract; one failed and one succeeded run of each template
+  — DoD: the §7 contract; one failed and one succeeded run of each template
   post or resolve with 2xx.
 - [ ] 5. PR E, M12 (depends on 1, 2): mctl-support `MCTL_API_URL` ->
   `http://mctl-api.mctl-api.svc.cluster.local:8080`. `MCTL_AUTH_ISSUER` stays
-  public, with a comment. — DoD: the §6 contract; a support task completes end
+  public, with a comment. — DoD: the §7 contract; a support task completes end
   to end.
 - [ ] 6. PR F, M7/M8 (depends on 1, 2): mctl-telegram and
   mctl-telegram-preview `workContext.apiBaseUrl` -> internal. Add an
   mctl-api-netpol rule for `labs` AND the named instances, TCP 8080. — DoD: the
-  §6 contract; no 401 or timeout in the work-context logs.
+  §7 contract; no 401 or timeout in the work-context logs.
 - [ ] 7. PR C1, M15/M16 (depends on 1, 2): Backstage `workItems.baseUrl` and
   `customDomains.baseUrl` -> internal mctl-api, plus an mctl-api-netpol rule
-  for the backstage pod, TCP 8080. — DoD: the §6 contract; the work-items and
+  for the backstage pod, TCP 8080. — DoD: the §7 contract; the work-items and
   custom-domains pages work.
-- [ ] 8. PR G1, M18 (depends on 1): mctl-getmatch `TG_MCP_URL` -> the labs
-  Service, only if task 1 shows that the tg MCP server does not bind the
-  request to the public Host or OAuth `resource`. Otherwise the row becomes
-  code-first (task 10). — DoD: the §6 contract.
-- [ ] 9. **Blocked rows: owner decision required.** M1 (mctl-api to the
-  Argo CD API), M13 (Backstage to Vault) and M14 (coolify-mcp to Vault) carry
-  an Argo CD API token or return secret values. The owner's 2026-12-06
-  decision does not cover them.
+- [ ] 8. PR G1, M18 (depends on 1, 9): mctl-getmatch `TG_MCP_URL` -> the labs
+  Service. Two conditions apply:
+  - task 1 shows that the tg MCP server does not bind the request to the
+    public Host or the OAuth `resource`; otherwise the row becomes
+    code-first (task 10);
+  - the owner has accepted a transport for tg on #3279 (task 9). The call
+    carries an OAuth token, and the 2026-12-06 decision covers mctl-api only.
+  — DoD: the §7 contract.
+- [ ] 9. **Blocked rows: owner decision required.** The owner's 2026-12-06
+  decision covers only mctl-api targets. These rows carry other credentials
+  or return secret values:
+  - M1: mctl-api to the Argo CD API;
+  - M13 and M14: Backstage and coolify-mcp to Vault;
+  - M11: mctl-api to mctl-support A2A;
+  - M18-M22: getmatch and pa-server to the tg and alice MCP and OAuth
+    endpoints.
   - No PR is opened until the owner accepts a transport for them on #3279:
-    plaintext under the §5 threat model, or the internal TLS endpoint pattern
+    plaintext under the §6 threat model, or the internal TLS endpoint pattern
     from #3282.
   - Their allowlist and runbook entries stay `pending-migration` with that
     reason.
 
-  — DoD: the decision is linked from the runbook; then PRs B, C2 and D follow
-  the §6 contract.
+  — DoD: the decision for each target is linked from the runbook. Then PRs
+  B, C2, D, G1 and the values PRs for M11 and M19-M22 follow the §7
+  contract.
 - [ ] 10. Code-first rows (depends on 1): M2-M4, M6, M9, M11 and M19-M22.
   File one issue per source repo. Each asks for:
   - a configurable internal base URL (never derived from the public URL);
@@ -103,12 +113,14 @@ relies on, negative authorization tests, a no-fallback check and a rollback.
 
   — DoD: issues open and linked from the runbook rows.
 - [ ] 11. Values PRs for code-first rows (depends on 10, per row): once the
-  code ships, set the internal URL, following the §6 contract.
+  code ships, set the internal URL, following the §7 contract. Rows whose
+  target is not mctl-api (M11, M19-M22) also depend on task 9.
 - [ ] 12. Measurement (after each rollout). Re-run the Cloudflare GraphQL
   query (`httpRequestsAdaptiveGroups`, zone mctl.ai, cluster egress, the same
   host and UA) over 7 days and record before and after in the runbook row. —
-  DoD: every migrated row shows the drop, and every other row is `blocked`
-  with a tracker. These numbers are the runtime check that #3284's
+  DoD: every migrated row shows the drop. Every remaining `runtime-request`
+  row is `blocked` with a tracker, and rows of the other classes stay public
+  with their class and reason. These numbers are the runtime check that #3284's
   reconciliation table names.
 
 ## Tests
@@ -133,7 +145,7 @@ relies on, negative authorization tests, a no-fallback check and a rollback.
   - The caller fails visibly: an error log or a non-zero exit.
   - It makes no request to the public host. Show this with the Cloudflare
     query for that window, or with the client's request log.
-- [ ] T5. Threat-model preconditions (design §5) are recorded with evidence
+- [ ] T5. Threat-model preconditions (design §6) are recorded with evidence
   before the first plaintext PR merges:
   - Traefik to backend is plain HTTP for the target;
   - no `hostNetwork` in tenant namespaces;

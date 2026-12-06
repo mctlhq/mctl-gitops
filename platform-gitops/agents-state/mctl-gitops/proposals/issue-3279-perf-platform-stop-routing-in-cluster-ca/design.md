@@ -171,10 +171,10 @@ by some entry. #3284 later turns the same file into its enforced allowlist.
 
 | PR | Change | NetworkPolicy |
 |---|---|---|
-| A | CWFTs implement/investigate/run/shepherd: replace hard-coded `https://api.mctl.ai/api/v1/incidents...` with `${MCTL_API_URL}` from `mctl-platform-config` (env `valueFrom.configMapKeyRef`). An empty value skips the leg; it never falls back to the public URL. The usage collector (M4) is code-first: `usage_ledger.py` refuses non-https with a token | none (argo-workflows already admitted; `NO_PROXY` already has it) |
-| B | **Blocked on the owner's transport decision for Argo CD (§5).** mctl-api `ARGOCD_URL` -> `http://argocd-server.argocd.svc.cluster.local` (only if mctl-api uses it as API base only; otherwise mctl-api adds `ARGOCD_INTERNAL_URL`, see section 4) | `allow-mctl-api-to-argocd-server` in `argocd/templates/networkpolicy.yaml`: ns `mctl-api` AND pod `app.kubernetes.io/name: mctl-api`, port 8080 |
-| C | Split. **C1:** `workItems.baseUrl` and `customDomains.baseUrl` -> `http://mctl-api.mctl-api.svc.cluster.local:8080`. **C2, blocked on the owner's Vault decision (§5):** mctl-portal `VAULT_ADDR` -> `http://vault-active.vault.svc.cluster.local:8200` | vault-netpol: backstage pod rule, port 8200; mctl-api-netpol: backstage pod rule, port 8080 |
-| D | **Blocked on the owner's Vault decision (§5).** coolify-mcp `VAULT_ADDR` -> internal | vault-netpol: labs AND `instance: labs-coolify-mcp`, port 8200 |
+| A | CWFTs implement/investigate/run/shepherd: replace hard-coded `https://api.mctl.ai/api/v1/incidents...` with `${MCTL_API_URL}` from `mctl-platform-config` (env `valueFrom.configMapKeyRef`). An empty value fails the exit-handler step visibly; it never falls back to the public URL. The usage collector (M4) is code-first: `usage_ledger.py` refuses non-https with a token | none (argo-workflows already admitted; `NO_PROXY` already has it) |
+| B | **Blocked on the owner's transport decision for Argo CD (§6).** mctl-api `ARGOCD_URL` -> `http://argocd-server.argocd.svc.cluster.local` (only if mctl-api uses it as API base only; otherwise mctl-api adds `ARGOCD_INTERNAL_URL`, see section 4) | `allow-mctl-api-to-argocd-server` in `argocd/templates/networkpolicy.yaml`: ns `mctl-api` AND pod `app.kubernetes.io/name: mctl-api`, port 8080 |
+| C | Split. **C1:** `workItems.baseUrl` and `customDomains.baseUrl` -> `http://mctl-api.mctl-api.svc.cluster.local:8080`. **C2, blocked on the owner's Vault decision (§6):** mctl-portal `VAULT_ADDR` -> `http://vault-active.vault.svc.cluster.local:8200` | vault-netpol: backstage pod rule, port 8200; mctl-api-netpol: backstage pod rule, port 8080 |
+| D | **Blocked on the owner's Vault decision (§6).** coolify-mcp `VAULT_ADDR` -> internal | vault-netpol: labs AND `instance: labs-coolify-mcp`, port 8200 |
 | E | mctl-support `MCTL_API_URL` -> internal (admins already admitted); `MCTL_AUTH_ISSUER` stays public | none |
 | F | mctl-telegram / -preview `workContext.apiBaseUrl` -> internal | mctl-api-netpol: labs AND `instance in (labs-mctl-telegram, labs-mctl-telegram-preview, labs-pa-server)`, port 8080 |
 | G | PA and claude-remote MCP transport to tg/tg-preview/alice: `PA_SERVER_ALICE_MCP_INTERNAL_URL`, `PA_SERVER_TG_MCP_INTERNAL_URL`, claude-remote telegram MCP internal URL, set to `http://labs-mctl-alice-base-service.labs.svc.cluster.local:8080/mcp` etc. Only after the mctl-telegram / claude-remote code reads them | none (labs -> labs) |
@@ -205,7 +205,7 @@ After each rollout, re-run the same Cloudflare query filtered to cluster
 egress and the host/UA, record before/after in the inventory entry, and set
 `status: done` only when the count dropped to probe-only levels.
 
-### 5. Threat model for plaintext in-cluster transport (owner decision 2026-12-06)
+### 6. Threat model for plaintext in-cluster transport (owner decision 2026-12-06)
 
 **Assets.** Bearer tokens sent to mctl-api:
 - the mctl-agents service token;
@@ -249,12 +249,19 @@ target backend.
 **Decision.** The owner accepted plaintext for mctl-api-bound rows under these
 preconditions on 2026-12-06.
 
-**Not covered:** Vault (M13, M14: the replies carry secret values) and the
-Argo CD API (M1: mctl-api's Argo CD token). These rows wait for a separate
-owner decision on #3279: either this threat model, or the internal TLS
-pattern from #3282 (a cert-manager CA and a TLS-only ClusterIP endpoint).
+**Not covered.** The decision covers only rows whose target is the
+mctl-api Service. Every other credential-bearing target waits for a
+separate owner decision on #3279: either this threat model, or the
+internal TLS pattern from #3282 (a cert-manager CA and a TLS-only
+ClusterIP endpoint). Today that means:
+- Vault (M13, M14): the replies carry secret values;
+- the Argo CD API (M1): mctl-api's Argo CD token;
+- mctl-support's A2A endpoint (M11);
+- the tg and alice MCP and OAuth endpoints (M18-M22): OAuth access and
+  refresh tokens.
+A row found later with a non-mctl-api target joins this list.
 
-### 6. Per-caller contract (every migration PR)
+### 7. Per-caller contract (every migration PR)
 
 Each PR body carries:
 
@@ -263,7 +270,7 @@ Each PR body carries:
    retry another base URL.
 2. **Edge controls.** The task 1 line for the target host, with how each
    control is preserved.
-3. **Transport.** The owner decision it relies on (§5), and the T5
+3. **Transport.** The owner decision it relies on (§6), and the T5
    preconditions for that target.
 4. **Negative tests.**
    - T2: NetworkPolicy both ways.
@@ -308,7 +315,7 @@ Each PR body carries:
     and the PR test plan calls the endpoint from the pod after sync.
   - Plain HTTP inside the cluster: bearer tokens cross the pod network
     unencrypted. Precedent alone is not enough under the amendment. The
-    threat model and the owner's decision are in §5. They cover
+    threat model and the owner's decision are in §6. They cover
     mctl-api-bound rows; Vault and Argo CD rows wait for their own decision.
   - A caller silently falling back to the public host would hide internal
     failures and keep the edge dependency. T4 checks each caller, and the

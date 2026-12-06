@@ -41,12 +41,14 @@ The owner's GO came with amendments (issue comment of 2026-12-06T12:07Z):
 Owner decisions of 2026-12-06 (in chat with the lead session, recorded here
 and on the issue):
 - **mctl-api-bound rows:** plaintext HTTP to the mctl-api Service is accepted
-  under the threat model in design §5, provided its preconditions are
+  under the threat model in design §6, provided its preconditions are
   verified (task 1, T5). This covers M5, M7/M8, M12 and M15/M16, and the
   mctl-api code-first rows once their code ships.
-- **Vault and Argo CD rows (M1, M13, M14):** not covered. They stay blocked
-  until the owner accepts a transport for them separately on #3279.
-- The amendments are folded into the criteria below and into design §5-§6.
+- **Every other credential-bearing target** is not covered: Vault (M13,
+  M14), Argo CD (M1), mctl-support A2A (M11), and the tg and alice MCP and
+  OAuth endpoints (M18-M22). These rows stay blocked until the owner
+  accepts a transport for them separately on #3279.
+- The amendments are folded into the criteria below and into design §6-§7.
 
 ## User stories
 
