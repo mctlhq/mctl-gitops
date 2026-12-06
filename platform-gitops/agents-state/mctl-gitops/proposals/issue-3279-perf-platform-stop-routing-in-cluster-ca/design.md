@@ -177,6 +177,7 @@ by some entry. #3284 later turns the same file into its enforced allowlist.
 | D | **Blocked on the owner's Vault decision (§6).** coolify-mcp `VAULT_ADDR` -> internal | vault-netpol: labs AND `instance: labs-coolify-mcp`, port 8200 |
 | E | mctl-support `MCTL_API_URL` -> internal (admins already admitted); `MCTL_AUTH_ISSUER` stays public | none |
 | F | mctl-telegram / -preview `workContext.apiBaseUrl` -> internal | mctl-api-netpol: labs AND `instance in (labs-mctl-telegram, labs-mctl-telegram-preview, labs-pa-server)`, port 8080 |
+| G1 | **Blocked on the owner's transport decision for tg (§6).** mctl-getmatch `TG_MCP_URL` -> `http://labs-mctl-telegram-base-service.labs.svc.cluster.local:8080/mcp`, only if the tg MCP server does not bind requests to the public Host or OAuth `resource` | none for the path (labs -> labs is same namespace); if the tg Service gains an ingress policy later, it must admit `instance: labs-mctl-getmatch` on 8080 |
 | G | PA and claude-remote MCP transport to tg/tg-preview/alice: `PA_SERVER_ALICE_MCP_INTERNAL_URL`, `PA_SERVER_TG_MCP_INTERNAL_URL`, claude-remote telegram MCP internal URL, set to `http://labs-mctl-alice-base-service.labs.svc.cluster.local:8080/mcp` etc. Only after the mctl-telegram / claude-remote code reads them | none (labs -> labs) |
 
 The exact Service name of each base-service release is taken from the

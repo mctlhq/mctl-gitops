@@ -140,8 +140,11 @@ relies on, negative authorization tests, a no-fallback check and a rollback.
     another tenant or principal -> 403;
   - each result equals what the public path returns for the same request.
 - [ ] T4. No public fallback, per migrated caller. Make the internal path fail
-  (point the value at a non-existent Service in a test render, or block it
-  with a temporary deny in a test namespace; never in production).
+  at runtime, outside production. Run the caller's image in a non-production
+  pod or namespace (a preview environment or a one-off test pod with the same
+  client and config), point it at a non-existent Service or deny its egress
+  with a test NetworkPolicy, and exercise one real operation. A rendered
+  manifest alone is not evidence.
   - The caller fails visibly: an error log or a non-zero exit.
   - It makes no request to the public host. Show this with the Cloudflare
     query for that window, or with the client's request log.
