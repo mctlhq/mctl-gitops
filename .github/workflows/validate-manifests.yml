@@ -1335,9 +1335,10 @@ jobs:
           set -euo pipefail
           scripts/check-vm-rules.sh --selftest
           scripts/check-vm-rules.sh
-          # Hard rule of #3280: edge steering never inhibits a public-failure alert.
-          scripts/check-no-steering-inhibition.sh --selftest
-          scripts/check-no-steering-inhibition.sh
+          # Hard rule of #3280 (ADR 0005): edge steering never suppresses a
+          # public-failure alert. Checks effective routing with amtool.
+          python3 scripts/check-no-steering-inhibition.py --selftest
+          python3 scripts/check-no-steering-inhibition.py
 
       - name: Unit-test the investigate CWFT's optional work-context argv
         # The omit-both argv is a cross-repo compatibility contract, not a

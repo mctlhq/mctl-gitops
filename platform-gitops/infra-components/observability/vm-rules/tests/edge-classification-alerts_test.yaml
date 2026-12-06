@@ -1,5 +1,6 @@
-# Unit tests for edge-classification-alerts.yaml. Both rule files are loaded so
-# the tests can prove PublicEndpointDown is untouched during steering.
+# Unit tests for edge-classification-alerts.yaml. blackbox-alerts.yaml is
+# loaded too, to prove PublicEndpointDown is untouched during steering.
+# Fixtures use the real Service URLs of the origin-direct pairs (vmprobes.yaml).
 rule_files:
   - generated/edge-classification-alerts.yaml
   - generated/blackbox-alerts.yaml
@@ -7,19 +8,21 @@ rule_files:
 evaluation_interval: 1m
 
 tests:
-  # T1: steering episode, slow but succeeding. EdgeDegradation only.
+  # T1 steering with a slow succeeding public probe is edge degradation only
   - interval: 1m
-    name: steering with a slow succeeding public probe is edge degradation only
+    name: T1 steering with a slow succeeding public probe is edge degradation only
     input_series:
-      - series: 'probe_failed_due_to_regex{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
+      - series: 'probe_success{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
+        values: '0x20'
+      - series: 'probe_success{job="cf-edge-trace",instance="https://mctl.ai/cdn-cgi/trace"}'
         values: '1x20'
-      - series: 'probe_http_status_code{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
-        values: '200x20'
+      - series: 'probe_success{job="origin-direct-observer",instance="http://blackbox-exporter.monitoring.svc.cluster.local:9115/-/healthy"}'
+        values: '1x30'
       - series: 'probe_success{job="mctl-telegram-healthz",instance="https://tg.mctl.ai/healthz"}'
         values: '1x20'
       - series: 'probe_duration_seconds{job="mctl-telegram-healthz",instance="https://tg.mctl.ai/healthz"}'
         values: '4x20'
-      - series: 'probe_success{job="origin-direct",instance="http://tg/healthz",public_instance="https://tg.mctl.ai/healthz"}'
+      - series: 'probe_success{job="origin-direct",instance="http://labs-mctl-telegram-base-service.labs.svc.cluster.local:8080/healthz",public_instance="https://tg.mctl.ai/healthz"}'
         values: '1x20'
     alert_rule_test:
       - eval_time: 10m
@@ -36,25 +39,37 @@ tests:
               description: >-
                 https://tg.mctl.ai/healthz answers but slowly, the origin-direct probe
                 is healthy and cf-edge-colo reports a far data center. Likely
-                Cloudflare steering, not a service fault. See #3144 and #3280.
+                Cloudflare steering, not a service fault (heuristic: it is the
+                colo of the cluster's own egress). See #3144 and #3280.
       - eval_time: 10m
         alertname: PublicAccessOutage
         exp_alerts: []
       - eval_time: 10m
         alertname: ServiceOutage
         exp_alerts: []
+      - eval_time: 10m
+        alertname: OriginDirectPathFailure
+        exp_alerts: []
+    promql_expr_test:
+      - expr: 'mctl:cf_edge_off_region'
+        eval_time: 10m
+        exp_samples:
+          - labels: 'mctl:cf_edge_off_region'
+            value: 1
 
-  # T2: steering does not suppress a real public failure.
+  # T2 steering does not hide a public failure
   - interval: 1m
-    name: steering does not hide a public failure
+    name: T2 steering does not hide a public failure
     input_series:
-      - series: 'probe_failed_due_to_regex{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
+      - series: 'probe_success{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
+        values: '0x20'
+      - series: 'probe_success{job="cf-edge-trace",instance="https://mctl.ai/cdn-cgi/trace"}'
         values: '1x20'
-      - series: 'probe_http_status_code{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
-        values: '200x20'
+      - series: 'probe_success{job="origin-direct-observer",instance="http://blackbox-exporter.monitoring.svc.cluster.local:9115/-/healthy"}'
+        values: '1x30'
       - series: 'probe_success{job="platform-public",instance="https://mctl.ai/"}'
         values: '0x20'
-      - series: 'probe_success{job="origin-direct",instance="http://web/",public_instance="https://mctl.ai/"}'
+      - series: 'probe_success{job="origin-direct",instance="http://admins-mctl-web-base-service.admins.svc.cluster.local/",public_instance="https://mctl.ai/"}'
         values: '1x20'
     alert_rule_test:
       - eval_time: 10m
@@ -97,62 +112,19 @@ tests:
         alertname: EdgeDegradation
         exp_alerts: []
 
-  # T4: origin-direct failure is a service outage, not a public-access outage.
+  # T3 public failure near-region is a public-access outage
   - interval: 1m
-    name: origin-direct failure is a service outage
+    name: T3 public failure near-region is a public-access outage
     input_series:
-      - series: 'probe_success{job="mctl-telegram-healthz",instance="https://tg.mctl.ai/healthz"}'
-        values: '0x20'
-      - series: 'probe_success{job="origin-direct",instance="http://tg/healthz",public_instance="https://tg.mctl.ai/healthz"}'
-        values: '0x20'
-    alert_rule_test:
-      - eval_time: 10m
-        alertname: ServiceOutage
-        exp_alerts:
-          - exp_labels:
-              severity: critical
-              service: platform
-              class: service-outage
-              job: origin-direct
-              instance: http://tg/healthz
-              public_instance: https://tg.mctl.ai/healthz
-            exp_annotations:
-              summary: "http://tg/healthz fails when probed directly, bypassing the edge"
-              description: >-
-                The origin-direct probe to http://tg/healthz (public
-                counterpart https://tg.mctl.ai/healthz) has failed for 3
-                minutes. The service itself is down, whatever the edge is doing.
-      - eval_time: 10m
-        alertname: PublicAccessOutage
-        exp_alerts: []
-
-  # T5: no cf-edge-colo series means no EdgeDegradation.
-  - interval: 1m
-    name: missing off-region sample classifies nothing
-    input_series:
-      - series: 'probe_success{job="mctl-telegram-healthz",instance="https://tg.mctl.ai/healthz"}'
+      - series: 'probe_success{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
         values: '1x20'
-      - series: 'probe_duration_seconds{job="mctl-telegram-healthz",instance="https://tg.mctl.ai/healthz"}'
-        values: '4x20'
-      - series: 'probe_success{job="origin-direct",instance="http://tg/healthz",public_instance="https://tg.mctl.ai/healthz"}'
+      - series: 'probe_success{job="cf-edge-trace",instance="https://mctl.ai/cdn-cgi/trace"}'
         values: '1x20'
-    alert_rule_test:
-      - eval_time: 10m
-        alertname: EdgeDegradation
-        exp_alerts: []
-
-  # T3: public failure while served near-region is still a public-access
-  # outage. The off-region value plays no part in it.
-  - interval: 1m
-    name: public failure near-region is a public-access outage
-    input_series:
-      - series: 'probe_failed_due_to_regex{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
-        values: '0x20'
-      - series: 'probe_http_status_code{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
-        values: '200x20'
+      - series: 'probe_success{job="origin-direct-observer",instance="http://blackbox-exporter.monitoring.svc.cluster.local:9115/-/healthy"}'
+        values: '1x30'
       - series: 'probe_success{job="platform-public",instance="https://mctl.ai/"}'
         values: '0x20'
-      - series: 'probe_success{job="origin-direct",instance="http://web/",public_instance="https://mctl.ai/"}'
+      - series: 'probe_success{job="origin-direct",instance="http://admins-mctl-web-base-service.admins.svc.cluster.local/",public_instance="https://mctl.ai/"}'
         values: '1x20'
     alert_rule_test:
       - eval_time: 10m
@@ -173,16 +145,111 @@ tests:
       - eval_time: 10m
         alertname: EdgeDegradation
         exp_alerts: []
+    promql_expr_test:
+      - expr: 'mctl:cf_edge_off_region'
+        eval_time: 10m
+        exp_samples:
+          - labels: 'mctl:cf_edge_off_region'
+            value: 0
 
-  # T6: no origin-direct series means no classification at all (unknown is
-  # BlackboxProbeMetricAbsent, never "origin healthy").
+  # T4 both paths failing with a healthy observer is a service outage
   - interval: 1m
-    name: missing origin-direct sample classifies nothing
+    name: T4 both paths failing with a healthy observer is a service outage
     input_series:
-      - series: 'probe_failed_due_to_regex{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
+      - series: 'probe_success{job="origin-direct-observer",instance="http://blackbox-exporter.monitoring.svc.cluster.local:9115/-/healthy"}'
+        values: '1x30'
+      - series: 'probe_success{job="mctl-telegram-healthz",instance="https://tg.mctl.ai/healthz"}'
+        values: '0x20'
+      - series: 'probe_success{job="origin-direct",instance="http://labs-mctl-telegram-base-service.labs.svc.cluster.local:8080/healthz",public_instance="https://tg.mctl.ai/healthz"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ServiceOutage
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: platform
+              class: service-outage
+              job: origin-direct
+              instance: https://tg.mctl.ai/healthz
+              public_instance: https://tg.mctl.ai/healthz
+            exp_annotations:
+              summary: "https://tg.mctl.ai/healthz fails both publicly and on the direct in-cluster path"
+              description: >-
+                The public probe for https://tg.mctl.ai/healthz and its origin-direct
+                twin both fail, and the observer canary is healthy. The service
+                itself is the likely fault, whatever the edge is doing. Confirm
+                with the pods' status before acting.
+      - eval_time: 10m
+        alertname: PublicAccessOutage
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: OriginDirectPathFailure
+        exp_alerts: []
+
+  # T4b a broken observer classifies nothing and says so
+  - interval: 1m
+    name: T4b a broken observer classifies nothing and says so
+    input_series:
+      - series: 'probe_success{job="origin-direct-observer",instance="http://blackbox-exporter.monitoring.svc.cluster.local:9115/-/healthy"}'
+        values: '0x20'
+      - series: 'probe_success{job="mctl-telegram-healthz",instance="https://tg.mctl.ai/healthz"}'
+        values: '0x20'
+      - series: 'probe_success{job="origin-direct",instance="http://labs-mctl-telegram-base-service.labs.svc.cluster.local:8080/healthz",public_instance="https://tg.mctl.ai/healthz"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ServiceOutage
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: OriginDirectPathFailure
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: EdgeClassificationObserverDown
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: platform
+              class: observer-down
+            exp_annotations:
+              summary: The origin-direct observer cannot reach its own Service
+              description: >-
+                blackbox-exporter fails to probe its own Service, so DNS or the
+                in-cluster network on the observer's side is broken. Failure
+                classification (ServiceOutage, OriginDirectPathFailure) is off
+                until it recovers. Public-failure alerts are unaffected.
+
+  # T5 missing trace samples classify nothing
+  - interval: 1m
+    name: T5 missing trace samples classify nothing
+    input_series:
+      - series: 'probe_success{job="origin-direct-observer",instance="http://blackbox-exporter.monitoring.svc.cluster.local:9115/-/healthy"}'
+        values: '1x30'
+      - series: 'probe_success{job="mctl-telegram-healthz",instance="https://tg.mctl.ai/healthz"}'
         values: '1x20'
-      - series: 'probe_http_status_code{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
-        values: '200x20'
+      - series: 'probe_duration_seconds{job="mctl-telegram-healthz",instance="https://tg.mctl.ai/healthz"}'
+        values: '4x20'
+      - series: 'probe_success{job="origin-direct",instance="http://labs-mctl-telegram-base-service.labs.svc.cluster.local:8080/healthz",public_instance="https://tg.mctl.ai/healthz"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: EdgeDegradation
+        exp_alerts: []
+    promql_expr_test:
+      - expr: 'mctl:cf_edge_off_region'
+        eval_time: 10m
+        exp_samples: []
+
+  # T6 missing origin-direct sample classifies nothing
+  - interval: 1m
+    name: T6 missing origin-direct sample classifies nothing
+    input_series:
+      - series: 'probe_success{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
+        values: '0x20'
+      - series: 'probe_success{job="cf-edge-trace",instance="https://mctl.ai/cdn-cgi/trace"}'
+        values: '1x20'
+      - series: 'probe_success{job="origin-direct-observer",instance="http://blackbox-exporter.monitoring.svc.cluster.local:9115/-/healthy"}'
+        values: '1x30'
       - series: 'probe_success{job="mctl-telegram-healthz",instance="https://tg.mctl.ai/healthz"}'
         values: '0x20'
       - series: 'probe_duration_seconds{job="mctl-telegram-healthz",instance="https://tg.mctl.ai/healthz"}'
@@ -192,22 +259,30 @@ tests:
         alertname: PublicAccessOutage
         exp_alerts: []
       - eval_time: 10m
+        alertname: ServiceOutage
+        exp_alerts: []
+      - eval_time: 10m
         alertname: EdgeDegradation
         exp_alerts: []
+      - eval_time: 10m
+        alertname: OriginDirectPathFailure
+        exp_alerts: []
 
-  # T7: recovery. Steering ends at 12m; the warning resolves.
+  # T7 edge degradation resolves when steering ends
   - interval: 1m
-    name: edge degradation resolves when steering ends
+    name: T7 edge degradation resolves when steering ends
     input_series:
-      - series: 'probe_failed_due_to_regex{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
-        values: '1x12 0x13'
-      - series: 'probe_http_status_code{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
-        values: '200x25'
+      - series: 'probe_success{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
+        values: '0x12 1x13'
+      - series: 'probe_success{job="cf-edge-trace",instance="https://mctl.ai/cdn-cgi/trace"}'
+        values: '1x25'
+      - series: 'probe_success{job="origin-direct-observer",instance="http://blackbox-exporter.monitoring.svc.cluster.local:9115/-/healthy"}'
+        values: '1x30'
       - series: 'probe_success{job="mctl-telegram-healthz",instance="https://tg.mctl.ai/healthz"}'
         values: '1x25'
       - series: 'probe_duration_seconds{job="mctl-telegram-healthz",instance="https://tg.mctl.ai/healthz"}'
         values: '4x12 0.3x13'
-      - series: 'probe_success{job="origin-direct",instance="http://tg/healthz",public_instance="https://tg.mctl.ai/healthz"}'
+      - series: 'probe_success{job="origin-direct",instance="http://labs-mctl-telegram-base-service.labs.svc.cluster.local:8080/healthz",public_instance="https://tg.mctl.ai/healthz"}'
         values: '1x25'
     alert_rule_test:
       - eval_time: 10m
@@ -224,43 +299,185 @@ tests:
               description: >-
                 https://tg.mctl.ai/healthz answers but slowly, the origin-direct probe
                 is healthy and cf-edge-colo reports a far data center. Likely
-                Cloudflare steering, not a service fault. See #3144 and #3280.
+                Cloudflare steering, not a service fault (heuristic: it is the
+                colo of the cluster's own egress). See #3144 and #3280.
       - eval_time: 22m
         alertname: EdgeDegradation
         exp_alerts: []
+    promql_expr_test:
+      - expr: 'mctl:cf_edge_off_region'
+        eval_time: 22m
+        exp_samples:
+          - labels: 'mctl:cf_edge_off_region'
+            value: 0
 
-  # T8: off-region and slow, but the origin itself fails. That is a service
-  # outage, and steering must not be blamed for it.
+  # T8 a failing direct path while the public probe succeeds is not a service outage
   - interval: 1m
-    name: failing origin during steering is a service outage, not edge degradation
+    name: T8 a failing direct path while the public probe succeeds is not a service outage
     input_series:
-      - series: 'probe_failed_due_to_regex{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
+      - series: 'probe_success{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
+        values: '0x20'
+      - series: 'probe_success{job="cf-edge-trace",instance="https://mctl.ai/cdn-cgi/trace"}'
         values: '1x20'
-      - series: 'probe_http_status_code{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
-        values: '200x20'
+      - series: 'probe_success{job="origin-direct-observer",instance="http://blackbox-exporter.monitoring.svc.cluster.local:9115/-/healthy"}'
+        values: '1x30'
       - series: 'probe_success{job="mctl-telegram-healthz",instance="https://tg.mctl.ai/healthz"}'
         values: '1x20'
       - series: 'probe_duration_seconds{job="mctl-telegram-healthz",instance="https://tg.mctl.ai/healthz"}'
         values: '4x20'
-      - series: 'probe_success{job="origin-direct",instance="http://tg/healthz",public_instance="https://tg.mctl.ai/healthz"}'
+      - series: 'probe_success{job="origin-direct",instance="http://labs-mctl-telegram-base-service.labs.svc.cluster.local:8080/healthz",public_instance="https://tg.mctl.ai/healthz"}'
         values: '0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: OriginDirectPathFailure
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: platform
+              class: direct-path-failure
+              job: origin-direct
+              instance: https://tg.mctl.ai/healthz
+              public_instance: https://tg.mctl.ai/healthz
+            exp_annotations:
+              summary: "https://tg.mctl.ai/healthz answers publicly but not on its direct in-cluster path"
+              description: >-
+                The origin-direct probe for https://tg.mctl.ai/healthz fails while
+                the public probe succeeds. The service is up; the direct path
+                from monitoring is not (Service name or port, NetworkPolicy, or
+                the probe target). Edge classification for this target is
+                unavailable until it is fixed.
+      - eval_time: 15m
+        alertname: ServiceOutage
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: EdgeDegradation
+        exp_alerts: []
+
+  # T9a a 200 without a well-formed colo line is unknown, not off-region
+  - interval: 1m
+    name: T9a a 200 without a well-formed colo line is unknown, not off-region
+    input_series:
+      - series: 'probe_success{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
+        values: '0x20'
+      - series: 'probe_http_status_code{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
+        values: '200x20'
+      - series: 'probe_success{job="cf-edge-trace",instance="https://mctl.ai/cdn-cgi/trace"}'
+        values: '0x20'
+      - series: 'probe_success{job="origin-direct-observer",instance="http://blackbox-exporter.monitoring.svc.cluster.local:9115/-/healthy"}'
+        values: '1x30'
+      - series: 'probe_success{job="mctl-telegram-healthz",instance="https://tg.mctl.ai/healthz"}'
+        values: '1x20'
+      - series: 'probe_duration_seconds{job="mctl-telegram-healthz",instance="https://tg.mctl.ai/healthz"}'
+        values: '4x20'
+      - series: 'probe_success{job="origin-direct",instance="http://labs-mctl-telegram-base-service.labs.svc.cluster.local:8080/healthz",public_instance="https://tg.mctl.ai/healthz"}'
+        values: '1x20'
     alert_rule_test:
       - eval_time: 10m
         alertname: EdgeDegradation
         exp_alerts: []
+    promql_expr_test:
+      - expr: 'mctl:cf_edge_off_region'
+        eval_time: 10m
+        exp_samples: []
+
+  # T9b a non-200 from the trace endpoint is unknown, not near
+  - interval: 1m
+    name: T9b a non-200 from the trace endpoint is unknown, not near
+    input_series:
+      - series: 'probe_success{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
+        values: '0x20'
+      - series: 'probe_http_status_code{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
+        values: '503x20'
+      - series: 'probe_success{job="cf-edge-trace",instance="https://mctl.ai/cdn-cgi/trace"}'
+        values: '0x20'
+      - series: 'probe_success{job="origin-direct-observer",instance="http://blackbox-exporter.monitoring.svc.cluster.local:9115/-/healthy"}'
+        values: '1x30'
+      - series: 'probe_success{job="mctl-telegram-healthz",instance="https://tg.mctl.ai/healthz"}'
+        values: '1x20'
+      - series: 'probe_duration_seconds{job="mctl-telegram-healthz",instance="https://tg.mctl.ai/healthz"}'
+        values: '4x20'
+      - series: 'probe_success{job="origin-direct",instance="http://labs-mctl-telegram-base-service.labs.svc.cluster.local:8080/healthz",public_instance="https://tg.mctl.ai/healthz"}'
+        values: '1x20'
+    alert_rule_test:
       - eval_time: 10m
-        alertname: ServiceOutage
+        alertname: EdgeDegradation
+        exp_alerts: []
+    promql_expr_test:
+      - expr: 'mctl:cf_edge_off_region'
+        eval_time: 10m
+        exp_samples: []
+
+  # T9c far colo with the validity probe missing is unknown
+  - interval: 1m
+    name: T9c far colo with the validity probe missing is unknown
+    input_series:
+      - series: 'probe_success{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
+        values: '0x20'
+      - series: 'probe_success{job="origin-direct-observer",instance="http://blackbox-exporter.monitoring.svc.cluster.local:9115/-/healthy"}'
+        values: '1x30'
+      - series: 'probe_success{job="mctl-telegram-healthz",instance="https://tg.mctl.ai/healthz"}'
+        values: '1x20'
+      - series: 'probe_duration_seconds{job="mctl-telegram-healthz",instance="https://tg.mctl.ai/healthz"}'
+        values: '4x20'
+      - series: 'probe_success{job="origin-direct",instance="http://labs-mctl-telegram-base-service.labs.svc.cluster.local:8080/healthz",public_instance="https://tg.mctl.ai/healthz"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: EdgeDegradation
+        exp_alerts: []
+    promql_expr_test:
+      - expr: 'mctl:cf_edge_off_region'
+        eval_time: 10m
+        exp_samples: []
+
+  # T10 one missing pair is named, the others stay quiet, and it recovers
+  - interval: 1m
+    name: T10 one missing pair is named, the others stay quiet, and it recovers
+    input_series:
+      - series: 'probe_success{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
+        values: '1x45'
+      - series: 'probe_success{job="cf-edge-trace",instance="https://mctl.ai/cdn-cgi/trace"}'
+        values: '1x45'
+      - series: 'probe_success{job="origin-direct-observer",instance="http://blackbox-exporter.monitoring.svc.cluster.local:9115/-/healthy"}'
+        values: '1x45'
+      - series: 'probe_success{job="platform-public",instance="https://mctl.ai/"}'
+        values: '1x45'
+      - series: 'probe_success{job="origin-direct",instance="http://admins-mctl-web-base-service.admins.svc.cluster.local/",public_instance="https://mctl.ai/"}'
+        values: '1x45'
+      - series: 'probe_success{job="platform-web",instance="https://docs.mctl.ai/"}'
+        values: '1x45'
+      - series: 'probe_success{job="origin-direct",instance="http://admins-mctl-docs-base-service.admins.svc.cluster.local/",public_instance="https://docs.mctl.ai/"}'
+        values: '1x45'
+      - series: 'probe_success{job="mctl-telegram-healthz",instance="https://tg.mctl.ai/healthz"}'
+        values: '1x45'
+      - series: 'probe_success{job="origin-direct",instance="http://labs-mctl-telegram-base-service.labs.svc.cluster.local:8080/healthz",public_instance="https://tg.mctl.ai/healthz"}'
+        values: '1x45'
+      - series: 'probe_success{job="mctl-alice-healthz",instance="https://alice.mctl.ai/healthz"}'
+        values: '1x45'
+      - series: 'probe_success{job="mctl-api-healthz",instance="https://api.mctl.ai/healthz"}'
+        values: '1x45'
+      - series: 'probe_success{job="origin-direct",instance="http://mctl-api.mctl-api.svc.cluster.local:8080/healthz",public_instance="https://api.mctl.ai/healthz"}'
+        values: '1x45'
+      - series: 'probe_success{job="origin-direct",instance="http://labs-mctl-alice-base-service.labs.svc.cluster.local:8080/healthz",public_instance="https://alice.mctl.ai/healthz"}'
+        values: '1x5 _x30 1x10'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: EdgeClassificationInputMissing
+        exp_alerts: []
+      - eval_time: 32m
+        alertname: EdgeClassificationInputMissing
         exp_alerts:
           - exp_labels:
-              severity: critical
+              severity: warning
               service: platform
-              class: service-outage
               job: origin-direct
-              instance: http://tg/healthz
-              public_instance: https://tg.mctl.ai/healthz
+              public_instance: https://alice.mctl.ai/healthz
             exp_annotations:
-              summary: "http://tg/healthz fails when probed directly, bypassing the edge"
+              summary: An input of the edge classification has stopped reporting
               description: >-
-                The origin-direct probe to http://tg/healthz (public
-                counterpart https://tg.mctl.ai/healthz) has failed for 3
-                minutes. The service itself is down, whatever the edge is doing.
+                No probe_success series for job origin-direct, target https://alice.mctl.ai/healthz
+                for 15 minutes. The edge classification for that target is
+                unknown, not healthy, while this fires.
+      - eval_time: 45m
+        alertname: EdgeClassificationInputMissing
+        exp_alerts: []

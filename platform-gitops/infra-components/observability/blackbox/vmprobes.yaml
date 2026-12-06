@@ -317,9 +317,10 @@ spec:
       targets:
         - https://academy.mctl.ai/.well-known/oauth-protected-resource/mcp/me
 ---
-# Cloudflare edge location (#3280). One probe of the edge's own trace endpoint;
-# see module http_cf_trace_near for how off-region is derived. It classifies
-# slowness only and must never be used to suppress a failing-request alert.
+# Cloudflare edge location (#3280): two probes of the edge's own trace
+# endpoint. See modules http_cf_trace_valid / http_cf_trace_near for how
+# off-region, near and unknown are derived. They classify slowness only and
+# must never be used to suppress a failing-request alert (ADR 0005).
 apiVersion: operator.victoriametrics.com/v1beta1
 kind: VMProbe
 metadata:
@@ -335,6 +336,47 @@ spec:
     staticConfig:
       targets:
         - https://mctl.ai/cdn-cgi/trace
+---
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMProbe
+metadata:
+  name: cf-edge-trace
+  namespace: monitoring
+spec:
+  jobName: cf-edge-trace
+  interval: 60s
+  module: http_cf_trace_valid
+  vmProberSpec:
+    url: blackbox-exporter.monitoring.svc.cluster.local:9115
+  targets:
+    staticConfig:
+      targets:
+        - https://mctl.ai/cdn-cgi/trace
+---
+# Observer canary for the origin-direct probes (#3280). The exporter probes
+# its own Service with the same module: DNS, kube-proxy and the CNI on the
+# observer's side. While this fails, a failing origin-direct probe says
+# nothing about the service, so ServiceOutage and OriginDirectPathFailure
+# stay quiet and EdgeClassificationObserverDown fires instead.
+#
+# All of these probes share ONE in-cluster vantage (one blackbox-exporter).
+# They are not independent observers; per-node and external vantages are
+# separate work (#3144, #2220, #1638).
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMProbe
+metadata:
+  name: origin-direct-observer
+  namespace: monitoring
+spec:
+  jobName: origin-direct-observer
+  interval: 60s
+  module: http_origin_direct
+  vmProberSpec:
+    url: blackbox-exporter.monitoring.svc.cluster.local:9115
+  targets:
+    staticConfig:
+      targets:
+        - http://blackbox-exporter.monitoring.svc.cluster.local:9115/-/healthy
 ---
 # Origin-direct twin of the public probe for https://tg.mctl.ai/healthz: same path minus the
 # Cloudflare edge and Traefik (#3280). public_instance is the public probe's

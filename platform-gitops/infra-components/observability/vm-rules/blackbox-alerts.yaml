@@ -83,9 +83,6 @@ spec:
             absent(probe_success{job="platform-public"})
             or absent(probe_success{job="redirect-zones"})
             or absent(probe_success{job="mctl-telegram-healthz"})
-            or absent(probe_success{job="cf-edge-colo"})
-            or absent(probe_success{job="origin-direct"})
-            or absent(probe_success{job="mctl-api-healthz"})
           for: 15m
           labels:
             severity: warning

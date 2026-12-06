@@ -621,19 +621,21 @@ spec:
                     matchers:
                       - alertname =~ "InfoInhibitor|Watchdog"
                   # Edge classification (#3280, vm-rules/edge-classification-alerts.yaml).
-                  # Hard rule: the steering signal classifies slowness only. No
-                  # inhibit_rules, and PublicEndpointDown and the other public
-                  # failure alerts are never routed to "null"
-                  # (scripts/check-no-steering-inhibition.sh enforces this).
+                  # Hard rule (ADR 0005): the steering signal classifies slowness
+                  # only. No inhibit_rules use it, and no alert on failing public
+                  # requests resolves to "null". scripts/check-no-steering-inhibition.py
+                  # checks the effective routing of every such alert with amtool.
                   # EdgeDegradation is a warning with no page by design.
                   - receiver: "null"
                     matchers:
                       - alertname = "EdgeDegradation"
-                  # SHADOW until the 24h follow-up flips these to telegram.
-                  # Allow-listed in scripts/check-no-steering-inhibition.sh.
+                  # SHADOW, dated: until 2026-12-10T00:00Z only (the expiry lives
+                  # in EdgeClassificationShadowOverdue, which fires after it, and
+                  # the CI guard fails after it). #3280 task 11 then routes these
+                  # to telegram and deletes this entry.
                   - receiver: "null"
                     matchers:
-                      - alertname =~ "PublicAccessOutage|ServiceOutage"
+                      - alertname =~ "PublicAccessOutage|ServiceOutage|OriginDirectPathFailure"
                   # Kept namespace-wide on purpose. A failed vault-backup pod
                   # sits in Waiting (init container errored) and would pin this
                   # alert, but KubeContainerWaiting adds nothing there:

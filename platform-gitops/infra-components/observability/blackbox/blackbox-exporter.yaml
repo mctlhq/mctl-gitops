@@ -84,11 +84,29 @@ data:
           preferred_ip_protocol: ip4
           ip_protocol_fallback: false
       # Which Cloudflare data center serves us (#3280). /cdn-cgi/trace is answered
-      # by the edge itself and carries a `colo=XXX` line. A 200 with a colo outside
-      # the near list fails ONLY the regexp, which blackbox reports as
-      # probe_failed_due_to_regex=1 with probe_http_status_code=200; that pair is
-      # "served off-region" (mctl:cf_edge_off_region). An unreachable edge has a
-      # non-200 status instead, so it is never read as steering.
+      # by the edge itself and carries a `colo=XXX` line. Two modules probe the
+      # same URL, because one probe cannot tell WHICH regexp failed:
+      #   http_cf_trace_valid  200 and a well-formed `colo=` line (any colo);
+      #   http_cf_trace_near   200 and a colo from the near list below.
+      # mctl:cf_edge_off_region is 0 only when the near probe succeeds, 1 only
+      # when the trace is valid and the near probe fails, and absent (unknown)
+      # otherwise: a non-200, an HTML page from something in between, or a
+      # missing series is never read as either answer.
+      #
+      # Heuristic, not proof: this is the colo serving the cluster's own egress
+      # to mctl.ai. It correlates with what other clients and hostnames get at
+      # the same minute; it does not show it.
+      http_cf_trace_valid:
+        prober: http
+        timeout: 10s
+        http:
+          method: GET
+          valid_status_codes: [ 200 ]
+          follow_redirects: false
+          preferred_ip_protocol: ip4
+          ip_protocol_fallback: false
+          fail_if_body_not_matches_regexp:
+            - '(?m)^colo=[A-Z]{3}$'
       http_cf_trace_near:
         prober: http
         timeout: 10s
