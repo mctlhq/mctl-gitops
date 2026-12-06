@@ -42,7 +42,7 @@ The owner's GO came with amendments (issue comment of 2026-12-06T12:07Z). They a
   - in `script.source` only, also `${...}` and `$NAME` (shell parameter expansion).
 - IF a tokenized candidate's host or port contains a reference segment, OR its host fails IDNA encoding, THEN it is a **literal-reference candidate**, and no such text ever reaches IDNA. THE SYSTEM SHALL handle it as follows:
   - **Scope.** The rule works per candidate, never on the whole field value. A reference segment only in userinfo does not make a candidate literal, because userinfo is dropped first.
-  - **Parsing.** A candidate without a scheme is prefixed with `//` before `urlsplit`. Host and port are read from the netloc text; `.port` is never called, since the port may be a reference.
+  - **Parsing.** A bare candidate, with no scheme and no leading `//`, is prefixed with `//` before `urlsplit`. A candidate already starting with `//` is not prefixed again. Host and port are read from the netloc text; `.port` is never called, since the port may be a reference.
   - **Normalization.**
     - The scheme is lower-cased.
     - The host is lower-cased **outside** reference segments, which keep their exact text.
@@ -52,7 +52,7 @@ The owner's GO came with amendments (issue comment of 2026-12-06T12:07Z). They a
   - **Finding.** IF the host matches an MCTL domain THEN THE SYSTEM SHALL record a finding whose destination is that candidate alone, never the surrounding value.
   - **Allowlisting.**
     - Such a finding can be allowlisted only by an entry that repeats that exact destination and sets `literal_reference: true`.
-    - The entry validator parses a `literal_reference` destination with the same literal-reference parser. It accepts the entry only if all of these hold:
+    - The entry validator parses a `literal_reference` destination with the same literal-reference parser, in the detector's mode for that entry's field: `${...}` and `$NAME` count as reference segments if and only if the entry's `variable` ends with `.script.source`. It accepts the entry only if all of these hold:
       - the parsed host or port contains a reference segment, or the host fails IDNA encoding;
       - the host's labels match a configured MCTL domain;
       - the string equals its own normalized form.
