@@ -44,15 +44,19 @@ spec:
       interval: 60s
       rules:
         # 0 = a valid trace from a near colo; 1 = a valid trace from a far
-        # colo; absent = unknown (no valid trace, non-200, a page from
-        # something in between, or a probe series missing).
+        # colo, which needs the near probe's OWN 200 with a body that did
+        # not match the near list (a timeout or connection failure of the
+        # near probe is not a far colo); absent = unknown (no valid trace,
+        # non-200, a timeout, a page from something in between, or a probe
+        # series missing).
         - record: mctl:cf_edge_off_region
           expr: |
             max without (job, instance) (probe_success{job="cf-edge-colo"} == 1) * 0
             or
             max without (job, instance) (
               (probe_success{job="cf-edge-trace"} == 1)
-              and on (instance) (probe_success{job="cf-edge-colo"} == 0)
+              and on (instance) (probe_failed_due_to_regex{job="cf-edge-colo"} == 1)
+              and on (instance) (probe_http_status_code{job="cf-edge-colo"} == 200)
             )
         # Origin-direct success keyed by the public probe's instance.
         - record: mctl:origin_direct_success

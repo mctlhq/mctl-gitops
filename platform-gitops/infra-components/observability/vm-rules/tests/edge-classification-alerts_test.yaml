@@ -14,6 +14,10 @@ tests:
     input_series:
       - series: 'probe_success{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
         values: '0x20'
+      - series: 'probe_failed_due_to_regex{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
+        values: '1x20'
+      - series: 'probe_http_status_code{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
+        values: '200x20'
       - series: 'probe_success{job="cf-edge-trace",instance="https://mctl.ai/cdn-cgi/trace"}'
         values: '1x20'
       - series: 'probe_success{job="origin-direct-observer",instance="http://blackbox-exporter.monitoring.svc.cluster.local:9115/-/healthy"}'
@@ -63,6 +67,10 @@ tests:
     input_series:
       - series: 'probe_success{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
         values: '0x20'
+      - series: 'probe_failed_due_to_regex{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
+        values: '1x20'
+      - series: 'probe_http_status_code{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
+        values: '200x20'
       - series: 'probe_success{job="cf-edge-trace",instance="https://mctl.ai/cdn-cgi/trace"}'
         values: '1x20'
       - series: 'probe_success{job="origin-direct-observer",instance="http://blackbox-exporter.monitoring.svc.cluster.local:9115/-/healthy"}'
@@ -118,6 +126,10 @@ tests:
     input_series:
       - series: 'probe_success{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
         values: '1x20'
+      - series: 'probe_failed_due_to_regex{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
+        values: '0x20'
+      - series: 'probe_http_status_code{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
+        values: '200x20'
       - series: 'probe_success{job="cf-edge-trace",instance="https://mctl.ai/cdn-cgi/trace"}'
         values: '1x20'
       - series: 'probe_success{job="origin-direct-observer",instance="http://blackbox-exporter.monitoring.svc.cluster.local:9115/-/healthy"}'
@@ -246,6 +258,10 @@ tests:
     input_series:
       - series: 'probe_success{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
         values: '0x20'
+      - series: 'probe_failed_due_to_regex{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
+        values: '1x20'
+      - series: 'probe_http_status_code{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
+        values: '200x20'
       - series: 'probe_success{job="cf-edge-trace",instance="https://mctl.ai/cdn-cgi/trace"}'
         values: '1x20'
       - series: 'probe_success{job="origin-direct-observer",instance="http://blackbox-exporter.monitoring.svc.cluster.local:9115/-/healthy"}'
@@ -274,6 +290,10 @@ tests:
     input_series:
       - series: 'probe_success{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
         values: '0x12 1x13'
+      - series: 'probe_failed_due_to_regex{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
+        values: '1x12 0x13'
+      - series: 'probe_http_status_code{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
+        values: '200x25'
       - series: 'probe_success{job="cf-edge-trace",instance="https://mctl.ai/cdn-cgi/trace"}'
         values: '1x25'
       - series: 'probe_success{job="origin-direct-observer",instance="http://blackbox-exporter.monitoring.svc.cluster.local:9115/-/healthy"}'
@@ -317,6 +337,10 @@ tests:
     input_series:
       - series: 'probe_success{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
         values: '0x20'
+      - series: 'probe_failed_due_to_regex{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
+        values: '1x20'
+      - series: 'probe_http_status_code{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
+        values: '200x20'
       - series: 'probe_success{job="cf-edge-trace",instance="https://mctl.ai/cdn-cgi/trace"}'
         values: '1x20'
       - series: 'probe_success{job="origin-direct-observer",instance="http://blackbox-exporter.monitoring.svc.cluster.local:9115/-/healthy"}'
@@ -359,10 +383,41 @@ tests:
     input_series:
       - series: 'probe_success{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
         values: '0x20'
+      - series: 'probe_failed_due_to_regex{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
+        values: '1x20'
       - series: 'probe_http_status_code{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
         values: '200x20'
       - series: 'probe_success{job="cf-edge-trace",instance="https://mctl.ai/cdn-cgi/trace"}'
         values: '0x20'
+      - series: 'probe_success{job="origin-direct-observer",instance="http://blackbox-exporter.monitoring.svc.cluster.local:9115/-/healthy"}'
+        values: '1x30'
+      - series: 'probe_success{job="mctl-telegram-healthz",instance="https://tg.mctl.ai/healthz"}'
+        values: '1x20'
+      - series: 'probe_duration_seconds{job="mctl-telegram-healthz",instance="https://tg.mctl.ai/healthz"}'
+        values: '4x20'
+      - series: 'probe_success{job="origin-direct",instance="http://labs-mctl-telegram-base-service.labs.svc.cluster.local:8080/healthz",public_instance="https://tg.mctl.ai/healthz"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: EdgeDegradation
+        exp_alerts: []
+    promql_expr_test:
+      - expr: 'mctl:cf_edge_off_region'
+        eval_time: 10m
+        exp_samples: []
+
+  # T9d a near-probe timeout with a valid trace is unknown, not off-region
+  - interval: 1m
+    name: T9d a near-probe timeout with a valid trace is unknown, not off-region
+    input_series:
+      - series: 'probe_success{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
+        values: '0x20'
+      - series: 'probe_failed_due_to_regex{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
+        values: '0x20'
+      - series: 'probe_http_status_code{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
+        values: '0x20'
+      - series: 'probe_success{job="cf-edge-trace",instance="https://mctl.ai/cdn-cgi/trace"}'
+        values: '1x20'
       - series: 'probe_success{job="origin-direct-observer",instance="http://blackbox-exporter.monitoring.svc.cluster.local:9115/-/healthy"}'
         values: '1x30'
       - series: 'probe_success{job="mctl-telegram-healthz",instance="https://tg.mctl.ai/healthz"}'
@@ -385,6 +440,8 @@ tests:
     name: T9b a non-200 from the trace endpoint is unknown, not near
     input_series:
       - series: 'probe_success{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
+        values: '0x20'
+      - series: 'probe_failed_due_to_regex{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
         values: '0x20'
       - series: 'probe_http_status_code{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
         values: '503x20'
@@ -413,6 +470,10 @@ tests:
     input_series:
       - series: 'probe_success{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
         values: '0x20'
+      - series: 'probe_failed_due_to_regex{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
+        values: '1x20'
+      - series: 'probe_http_status_code{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
+        values: '200x20'
       - series: 'probe_success{job="origin-direct-observer",instance="http://blackbox-exporter.monitoring.svc.cluster.local:9115/-/healthy"}'
         values: '1x30'
       - series: 'probe_success{job="mctl-telegram-healthz",instance="https://tg.mctl.ai/healthz"}'
@@ -436,6 +497,10 @@ tests:
     input_series:
       - series: 'probe_success{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
         values: '1x45'
+      - series: 'probe_failed_due_to_regex{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
+        values: '0x45'
+      - series: 'probe_http_status_code{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
+        values: '200x45'
       - series: 'probe_success{job="cf-edge-trace",instance="https://mctl.ai/cdn-cgi/trace"}'
         values: '1x45'
       - series: 'probe_success{job="origin-direct-observer",instance="http://blackbox-exporter.monitoring.svc.cluster.local:9115/-/healthy"}'
