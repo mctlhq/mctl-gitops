@@ -1,5 +1,43 @@
 # Design: issue-758-p0-fde-1-course-definition-objective-blu
 
+## Proposed AMEND: selected candidate and implementation boundaries
+
+This review draft selects alternative B as the proposed design. The
+original alternative-A analysis below is retained as historical context,
+not instructions. `tests/llms-txt.test.mjs:645-654` currently adds each
+`prepares_for` to forbidden certification names, and the generated
+`/llms.txt` emits the course title. Using the title as `prepares_for`
+therefore makes the course title a forbidden name.
+
+- Use the explicit independent discriminator with absent `prepares_for`.
+  Certification remains the legacy default when the discriminator is
+  absent; extend schema and lint with track-aware validation. Audit
+  consumers of both fields, including generated artifacts, web/API/MCP
+  catalogs, SEO/llms.txt, sitemap, source tools and tests. Ensure the
+  certification naming scanner skips only explicitly independent
+  courses, continues to test all certification courses and rejects
+  vendor text through existing negative fixtures. Do not weaken
+  existing certification guardrails.
+- Put "Independent MCTL training track. Not a certification." into the
+  public vendor-neutral summary using the existing public projection,
+  or a reviewed equally narrow projection if needed. Confirm the
+  rendered web course, MCP tool output and served llms.txt; test that
+  private metadata remains absent and mock stays unavailable.
+- Add a fail-closed selector for unscoped FDE replenishment before the
+  first public question, with explicit opt-in for later general runs.
+  Test a course with one published item as a denied unscoped target;
+  explicit scope must not bypass evidence or ownership.
+- Keep the evidence discovery/link step distinct from source admission.
+  For D1/D5/D8 record owner, licence, retention, review and coverage
+  for a separate FDE-1b work item; held objectives remain unavailable
+  until verified. Verify claims on pinned Academy main. Preserve the
+  no-live-deploy, no-question and no-new-source FDE-1 boundaries.
+- FDE-2 target is 80, with PR cap 20: 16 + 20 + 20 + 20 + 4. The last
+  24 cover the two remaining evidence-gated batches across D1/D5/D8.
+  Balance each objective/domain using actual reviewed evidence; no
+  quota padding. Coordinate #749, but allow manually verified balanced
+  option positions if the safety checks are independently satisfied.
+
 ## Current state
 
 Baseline: `mctlhq/mctl-academy` main at `49b8fb4ed1ebd8447d7105c91c7972ce8d4445e7`,
