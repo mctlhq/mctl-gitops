@@ -45,9 +45,24 @@
 
 ## Local execution
 
-Keep SIWC in the existing cli/mctl module with its own auth commands and keychain namespace. Browser consent binds the issued client ID to the selected Personal workspace. Verified OpenAI identity and MCTL principal are different authorities. Direct HTTPS uses only the documented OpenAI endpoints. A smoke invocation discovers the account catalog, selects the requested slug and accepts only a completed SSE response containing the expected synthetic text. Phase 1 uses a stable local host ID and a serialized Keychain update for rotating refresh tokens. Revocation clears local tokens and keeps the registration metadata for later sign-in.
+Keep SIWC in the existing cli/mctl module with its own auth commands and keychain namespace. Browser consent binds the issued client ID to the selected Personal workspace. Verified OpenAI identity and MCTL principal are different authorities. Direct HTTPS uses only the documented OpenAI endpoints. A smoke invocation discovers the account catalog, selects the requested slug and accepts only a completed SSE response containing the expected synthetic text. Phase 1 uses a stable local host ID and a serialized Keychain update for rotating refresh tokens. Revocation clears local tokens and keeps the registration metadata for later sign-in. An explicit command must also be able to forget the registration, so a disconnected app or a changed account cannot lock the user out.
 
 The running Codex bridge is a documentary comparison baseline. A dedicated fake-credential app-server comparison is conditional on a demonstrated gap in direct Responses and uses isolated configuration. No app-server launch, Kubernetes, Vault or Workload Identity Federation is needed for the local smoke. This flow has no supported access to a specific existing ChatGPT web conversation.
+
+## Pre-approval review gate (target design)
+
+mctl-api already sees the DevLoop approval grant being created, with the target `service/slug` and content digest, keeps a GitOps checkout and owns the review store. It therefore produces the review request itself, and this design needs no mctl-agents change.
+
+- The review host is a separate machine identity that can only claim a job, upload findings and report a failure. A claim returns a short-lived `review` token for one job. The receipt uses the existing worker receipt route. The host holds no admin or service credential, and no other agent runs under its OS user.
+- The reviewer execution belongs to a separate review work item, so it cannot block DevLoop resume or join the author's lineage. Attaching it from the claim route changes the reviewer-eligibility contract: document it and security-review it before ingestion is enabled.
+- Limits are reserved by the server at claim: one concurrent job, three per day, a 300-second deadline, no retry, no model fallback.
+- Findings text is stored privately next to the review store, never in GitOps or GitHub, and is shown on the decision page as escaped plain text. The issue text needed by the rubric is not covered by the content digest, so record its hash with the findings.
+- Requirement marks are sticky per repository and issue. A failed label read means the requirement is unknown and gates with override.
+- Any gate read error is `unknown`, never "not required" or "no findings".
+- The check applies to every approve path, break-glass included, and writes a clearance record (receipt or override reason) with the decision. Grant spending refuses a required target without that record and does not re-run the gate. Deny, abandon and re-sending an approved grant are never blocked.
+- Modes are `off`, `observe` and `enforce`, default off. #908 places the setting in worker Helm values, while this gate runs in mctl-api: reconcile that in #908 before implementation.
+
+Reuse the #986 request and receipt contract and its store. The #986 producer must not open a second request for a binding that mctl-api already owns; record this in #1177.
 
 ## Review execution
 

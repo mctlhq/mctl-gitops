@@ -6,13 +6,28 @@ GO WITH AMENDMENTS authorizes local OAuth smoke and credential lifecycle develop
 
 Separate decisions govern release of real historical evidence, DevLoop observe, automated enforce and any required GitHub merge gate. OpenAI's local OSS authorization must apply to the actual deployment. A user connects their own ChatGPT plan and runs their own MCTL jobs. OpenAI credentials stay on the local host. Shared hosting, commercial service and multi-user dispatch need a separate policy decision. No credential sharing, account pooling, general-purpose proxy or paid fallback.
 
+## Outcomes list
+
+The spike ends with exactly one of: `ADOPT_SIWC_MCTL_CLI`, `ADOPT_SIWC_CLI_PLUS_CODEX`, `ADOPT_SIWC_CLI_PLUS_THIN_ADAPTER`, `DEFER_COMMERCIAL_HOSTED_ACCESS`, `REJECT_SIWC_FOR_MCTL`.
+
+## Owner decision, 2026-12-06: independent review before DevLoop approval
+
+This records the target behaviour. It authorizes no server change, identity, flag, deployment or live job. Each of those needs its own proposal in the owning repository and its own approval.
+
+- A pull worker on a dedicated user-controlled Mac reviews a proposal automatically before the human MFA decision. The SIWC credential stays on that host and the model gets no tools.
+- Without a PASS for the current content digest, approve is blocked. The owner may override with a written reason, which is audited. Reject is never blocked, and reviewer unavailability never hard-stops work.
+- Review is required for a proposal that matches a server-side allowlist or carries a marking label (either one is enough). Proposal text, PR text and model output are never inputs to that decision.
+- The allowlist is also the data-sharing boundary: issue text from a private repository goes to the provider only when that repository is listed explicitly.
+
+Automatic invocation requires a dated OpenAI source or written answer that permits unattended use of this authorization. Without it the review stays manually invoked.
+
 ## Acceptance
 
 - Phase 0 uses dynamic client registration, verified ID token, issued client ID, stable host ID, loopback PKCE S256, state and nonce. Request all six documented scopes including offline_access. Run at most one synthetic inference per manual invocation, then revoke the in-memory session.
 - Phase 1 adds a dedicated macOS Keychain session, status, discovery, serialized refresh, revocation and fresh negative tests. Existing MCTL login and Codex credentials remain separate. All automated tests use fake credentials.
 - Phase 2 uses ten pinned historical proposals with adjudicated findings, identical approved inputs and separate hidden labels. Record discovered and missed P0/P1, false positives, latency, tokens and observed quota for Sol, Astra, Claude and Antigravity. Mark blocked models, incomplete results and unavailable measurements explicitly.
 - Phase 3 starts off and requires separate approval for observe. Use a manually invoked local pull with one job per invocation, one concurrent job, three jobs per day, a 300-second deadline, zero quota retries and no fallback. Quota exhaustion is UNOBSERVABLE.
-- Phase 4 is HOLD. An optional future enforce stage must satisfy #908 and receive separate approval. Required GitHub merge gating stays on HOLD.
+- Phase 4 activation is HOLD. Switching the pre-approval gate to enforce must satisfy #908, include the Phase 2 results, at least three owner-labelled observe reviews and zero false PASS results on mutation fixtures, and receive separate approval. Required GitHub merge gating stays on HOLD; the pre-approval gate is not a GitHub merge gate.
 
 Report and decision
 - WHEN the spike completes THE SYSTEM SHALL provide `docs/spikes/891-siwc-byos.md` with a current-state map of `cli/mctl` auth, config and credential ownership; the end-user journey from `mctl auth login` to the first SIWC-backed inference; the policy matrix; the measurements table; and a `## Decision` section with exactly one token from the Outcomes list.

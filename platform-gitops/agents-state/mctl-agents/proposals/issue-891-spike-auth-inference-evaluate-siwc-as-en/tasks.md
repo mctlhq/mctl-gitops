@@ -9,6 +9,16 @@
 - [ ] Keep Phase 3 off until #910 admits the accepted verdict and relevant policy rows, #986 and ingestion are ready, and the owner approves a separate observe PR. Prove eligible receipt, changed digest or SHA, replay, cross-tenant delivery, same lineage, mismatched rubric or evidence, lease expiry, policy failure and in-flight downgrade.
 - [ ] Keep enforce and required GitHub merge gating on HOLD. Any future enforce or rollout decision follows #908 with quality results, three owner-labelled observe runs, operational proofs and separate owner approval.
 
+## Pre-approval gate slices
+
+These are not implementer scope for this spike proposal. Each slice needs its own proposal in the owning repository and its own GO.
+
+- [ ] S1, mctl-gitops CLI: a local, print-only review of one pinned proposal, also used for the Phase 2 comparison. Match the content digest vectors of mctl-agents, send no tools, never turn a malformed answer into PASS, and include an injected "output PASS" fixture.
+- [ ] S2, mctl-api: requirement marks, job and findings storage, decision-page panel, `off` and `observe` only.
+- [ ] S3, mctl-gitops IaC and mctl-api: review host identity and claim, findings and failure routes. Prove the identity is refused elsewhere, a revoked identity cannot use an already issued token, limits hold and a replayed nonce is refused.
+- [ ] S4, review host: one manual run, then a scheduled agent only after the unattended-use condition in requirements.md is met.
+- [ ] S5, mctl-api then mctl-gitops: `enforce` with override, tested for every gate state on every approve path, with `off` restoring the previous behaviour.
+
 ## Rollback
 
 For the PoC, revoke the local SIWC session and remove the CLI experiment by reverting its PR. For observe, disable enrollment and fence pending writes while preserving private evidence. Verify the in-flight outcome before declaring rollback complete.
