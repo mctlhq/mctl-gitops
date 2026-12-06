@@ -81,7 +81,7 @@
   - The `literal_reference` entries `https://$(SUB).mctl.ai/v1` and `https://api.mctl.ai:$(PORT)/v1` are valid and cover their findings.
   - These `literal_reference` entries are rejected:
     - `https://evil.com/$(X)/mctl.ai` (the host is not MCTL);
-    - `https://api.mctl.ai/v1` (no `$(` in the host or port);
+    - `https://api.mctl.ai/v1` (no reference segment in the host or port, and the host passes IDNA);
     - `HTTPS://$(SUB).MCTL.AI/v1` (not in normalized form).
 - [ ] T11. Allowlist strictness. Each of these is rejected as an invalid entry:
   - an entry without `owner`;
@@ -97,6 +97,9 @@
   - The same URL on a `#` comment line does not.
   - `args: ["--url=https://tg.mctl.ai"]` yields `templates.<t>.container.args[0]` under a `container` template and `templates.<t>.script.args[0]` under a `script` template.
   - A `script` with `command: [node]` is scanned in full: a URL on a `#` line is still a finding.
+  - In `script.source`, `curl https://${SUB}.mctl.ai/x` and `curl https://$SUB.mctl.ai/x` yield literal-reference findings with `${SUB}` and `$SUB` kept in their case. Each is covered by a `literal_reference: true` entry for exactly that destination.
+  - A host that fails IDNA encoding but names an MCTL domain is a literal-reference finding, not dropped, and can be allowlisted only as such. Use a host that fails under both the stdlib codec and the `idna` package: an empty label (`https://api..mctl.ai/x`) or a label over 63 characters. The stdlib codec accepts `$`, `{` and `_`, which is why `${...}` and `$NAME` are routed explicitly rather than through this fallback.
+  - Outside `script.source`, `${SUB}` is not a reference segment.
 - [ ] T13. Verification mapping for the two amendment cases that rendered config cannot show. Both rows sit in the reconciliation table (task 8), each with a named test and an owner.
   - **Hard-coded runtime fallback.** Owned by the source-code follow-up of task 7, which must include a test: an app whose env var is empty falls back to a public MCTL URL, and its CI step fails.
   - **HTTP redirect to a public host.** Owned by #3283: its contained negative test, with public egress blocked, must include a caller whose internal URL answers with a redirect to a public MCTL host, and show that the call fails rather than leaving the cluster.
