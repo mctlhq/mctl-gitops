@@ -10,13 +10,16 @@ import (
 
 func init() {
 	account := &cobra.Command{Use: "openai", Short: "Manage the experimental local ChatGPT sign-in"}
+	var forgetClient bool
+	logout := &cobra.Command{Use: "logout", Short: "Revoke the saved ChatGPT session", Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error { return auth.OpenAILogout(forgetClient) }}
+	logout.Flags().BoolVar(&forgetClient, "forget-client", false, "Also forget the local ChatGPT registration")
 	account.AddCommand(
 		&cobra.Command{Use: "login", Short: "Connect your Personal ChatGPT account", Args: cobra.NoArgs,
 			RunE: func(cmd *cobra.Command, args []string) error {
 				return auth.OpenAILogin(cmd.Context(), cmd.OutOrStdout())
 			}},
-		&cobra.Command{Use: "logout", Short: "Revoke the saved ChatGPT session", Args: cobra.NoArgs,
-			RunE: func(cmd *cobra.Command, args []string) error { return auth.OpenAILogout() }},
+		logout,
 		&cobra.Command{Use: "status", Short: "Show the saved local session expiry", Args: cobra.NoArgs,
 			RunE: func(cmd *cobra.Command, args []string) error {
 				expiry, err := auth.OpenAIStatus()

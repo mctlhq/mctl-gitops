@@ -22,9 +22,16 @@ func newOpenAIUUID() string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:])
 }
 
+// Replaceable in tests so session flows exercise the real file lock without
+// reading or modifying the user's Keychain.
+var (
+	readOpenAISessionItem  = readOpenAIKeychain
+	writeOpenAISessionItem = writeOpenAIKeychain
+)
+
 func loadOpenAISession() (openAISession, error) {
 	var session openAISession
-	raw, err := readOpenAIKeychain()
+	raw, err := readOpenAISessionItem()
 	if err != nil || raw == nil {
 		return session, err
 	}
@@ -39,7 +46,7 @@ func saveOpenAISession(session openAISession) error {
 	if err != nil {
 		return err
 	}
-	return writeOpenAIKeychain(data)
+	return writeOpenAISessionItem(data)
 }
 
 func revokeOpenAI(session openAISession) error {
@@ -97,21 +104,25 @@ func OpenAIStatus() (time.Time, error) {
 	return session.Expiry, nil
 }
 
-func OpenAILogout() error {
+func OpenAILogout(forgetClient bool) error {
 	_, unlock, err := openAIState()
 	if err != nil {
 		return err
 	}
 	defer unlock()
 	old, err := loadOpenAISession()
-	if err != nil || old.Refresh == "" {
+	if err != nil || (old.Refresh == "" && (!forgetClient || old.ClientID == "" && old.Subject == "")) {
 		return err
 	}
 	revokeErr := revokeOpenAI(old)
 	if revokeErr != nil {
 		revokeErr = errors.New("remote revocation could not be confirmed; disconnect mctl in ChatGPT settings")
 	}
-	return errors.Join(revokeErr, saveOpenAISession(openAISession{ClientID: old.ClientID, Subject: old.Subject}))
+	var kept openAISession
+	if !forgetClient {
+		kept.ClientID, kept.Subject = old.ClientID, old.Subject
+	}
+	return errors.Join(revokeErr, saveOpenAISession(kept))
 }
 
 func OpenAIModels(ctx context.Context) ([]OpenAIModel, error) {
@@ -144,16 +155,20 @@ func usableOpenAISession(ctx context.Context) (openAISession, error) {
 	defer cancel()
 	fresh, err := openAIExchange(ctx, old.ClientID, url.Values{
 		"grant_type": {"refresh_token"}, "refresh_token": {old.Refresh},
-	})
+	}, old.Scope)
 	if err != nil {
-		return old, errors.Join(err, revokeOpenAI(fresh))
+		return openAISession{}, errors.Join(
+			fmt.Errorf("OpenAI refresh failed: %w; if the session cannot be renewed, run mctl auth openai logout, then mctl auth openai login", err),
+			revokeOpenAI(fresh))
 	}
 	fresh.Subject = old.Subject
 	// Retain the verified identity token. Refresh does not perform a new
 	// browser sign-in, and the refreshed ID token is not needed here.
 	fresh.ID = old.ID
 	if err := saveOpenAISession(fresh); err != nil {
-		return old, errors.Join(err, revokeOpenAI(fresh))
+		return openAISession{}, errors.Join(
+			fmt.Errorf("OpenAI rotated the session but the replacement could not be saved in Keychain: %w; restore Keychain access, then run mctl auth openai logout and mctl auth openai login", err),
+			revokeOpenAI(fresh))
 	}
 	return fresh, nil
 }

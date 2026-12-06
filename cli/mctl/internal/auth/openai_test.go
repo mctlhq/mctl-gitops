@@ -79,7 +79,7 @@ func TestOpenAIExchange(t *testing.T) {
 		})}
 		session, err := openAIExchange(t.Context(), "oaiapp_test", url.Values{
 			"grant_type": {"refresh_token"}, "refresh_token": {"old"},
-		})
+		}, openAIScopes)
 		if scope == "openid" {
 			if err == nil {
 				t.Fatal("missing inference permission accepted")

@@ -186,5 +186,13 @@ go run . openai models
 go run . auth openai logout
 ```
 
+Run `mctl auth openai logout --forget-client` before connecting a different
+Personal registration. This also works after an ordinary logout. It forgets
+the registration on this Mac. To remove the app grant in ChatGPT, disconnect
+it in ChatGPT settings.
+
+If OpenAI rotated the session but Keychain could not save it, restore
+Keychain access, then run `mctl auth openai logout` and `mctl auth openai login`.
+
 If remote revocation could not be confirmed, disconnect the registration in
 ChatGPT settings. Local SIWC availability does not grant DevLoop enrollment.

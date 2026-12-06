@@ -116,15 +116,28 @@ func openAIStatusError(status int) error {
 	return fmt.Errorf("OpenAI returned HTTP %d", status)
 }
 
-func openAIExchange(ctx context.Context, client string, form url.Values) (openAISession, error) {
+func openAIExchange(ctx context.Context, client string, form url.Values, previousScope string) (openAISession, error) {
 	form.Set("client_id", client)
 	form.Set("resource", openAIResource)
 	session := openAISession{ClientID: client}
-	err := openAIJSON(ctx, http.MethodPost, openAIIssuer+"/api/accounts/oauth/token", "", "application/x-www-form-urlencoded", strings.NewReader(form.Encode()), &session)
+	response := struct {
+		*openAISession
+		Scope json.RawMessage `json:"scope"`
+	}{openAISession: &session}
+	err := openAIJSON(ctx, http.MethodPost, openAIIssuer+"/api/accounts/oauth/token", "", "application/x-www-form-urlencoded", strings.NewReader(form.Encode()), &response)
+	session.ClientID = client
 	if err != nil {
 		return session, err
 	}
-	session.ClientID = client
+	// RFC 6749 permits omitting scope when the refreshed grant is unchanged.
+	// An explicit scope always supersedes the saved grant, even if narrower.
+	if response.Scope == nil && form.Get("grant_type") == "refresh_token" {
+		session.Scope = previousScope
+	} else if response.Scope != nil {
+		if err := json.Unmarshal(response.Scope, &session.Scope); err != nil {
+			return session, errors.New("invalid OpenAI grant scope")
+		}
+	}
 	scopes := strings.Fields(session.Scope)
 	for _, required := range []string{"offline_access", "resource.invoke", "chatgpt.tokens.use.direct"} {
 		if !slices.Contains(scopes, required) {
@@ -180,7 +193,7 @@ func openAIAuthorize(ctx context.Context, out io.Writer, host string, previous o
 	session, err := openAIExchange(ctx, callback.client, url.Values{
 		"grant_type": {"authorization_code"}, "code": {callback.code},
 		"code_verifier": {verifier}, "redirect_uri": {redirect},
-	})
+	}, "")
 	if err != nil {
 		return session, err
 	}
@@ -236,7 +249,13 @@ func awaitOpenAICallback(ctx context.Context, ln net.Listener, state, client str
 	})
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second}
 	go srv.Serve(ln)
-	defer srv.Close()
+	defer func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		if err := srv.Shutdown(shutdownCtx); err != nil {
+			_ = srv.Close()
+		}
+	}()
 	if err := launch(); err != nil {
 		return openAICallbackResult{}, errors.New("could not open the browser")
 	}
