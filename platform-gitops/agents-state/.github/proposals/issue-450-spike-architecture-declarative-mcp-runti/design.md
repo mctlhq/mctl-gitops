@@ -539,10 +539,15 @@ MP2c adds:
 - bounded field projection, rename and filter;
 - array limits;
 - pagination;
-- explicit truncation (`truncated: true` with `nextCursor`). For every tool
-  that allows truncation, the compiler adds `truncated` (boolean) and
-  `nextCursor` to the tool's `outputSchema`, so `structuredContent` still
-  validates. Before MP2c neither field exists, and oversize is refused;
+- explicit truncation (`truncated: true`).
+  - `nextCursor` already exists from S1a for paginated tools.
+  - MP2c adds only `truncated` (boolean). For every tool that allows
+    truncation, the compiler adds it to the tool's `outputSchema`, and adds
+    `nextCursor` where the tool does not have one yet, so `structuredContent`
+    still validates.
+  - Before MP2c, `truncated` does not exist and oversize is refused.
+  - How one cursor format resumes both a page and a truncated response,
+    without gaps or duplicates, is an open question (requirements.md).
 - `structuredContent` validated against `outputSchema`;
 - safe normalization of errors.
 

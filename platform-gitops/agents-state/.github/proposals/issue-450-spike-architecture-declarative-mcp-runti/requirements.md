@@ -77,9 +77,10 @@ Spike deliverables (this proposal):
   - GitOps provisioning and policy.
 
   Each row SHALL give repo, path, line range and SHA, plus test evidence where
-  it exists. Each row SHALL state its review status, coupling, reuse mode
-  (extract / wrap / existing dependency / pattern only / not reusable) and the
-  change since the pin in the cited paths.
+  it exists. Each row SHALL state its review status, its reuse mode
+  (extract / wrap / existing dependency / pattern only / not reusable), any
+  coupling as part of its caveat, and the change since the pin in the cited
+  paths.
 - WHEN the proposal is reviewed THE SYSTEM SHALL compare:
   - options A (site handlers with a shared content contract), B (shared SDK
     with one configurable binary per endpoint), C (pooled multi-tenant runtime)
@@ -273,3 +274,21 @@ Invariants for any later implementation (design constraints recorded here):
 - The end state of this proposal's DevLoop: accept it without implementation,
   abandon it, or keep it open until S1a has its own proposal. This is an owner
   decision.
+
+Raised in the review of mctl-gitops#3322, left for the task 1 review and for
+MP2a/MP2c design (owner, 2026-12-07):
+
+- How the egress proxy tells tenants apart. Several tenants share the
+  runtime's pods and identity and connect out through `CONNECT host:443`. A
+  proxy that cannot tell which tenant sent a request can enforce only the
+  union of all tenants' allowlists, so tenant A could reach a host that only
+  tenant B allowlisted. MP2a must choose one of these:
+  - an authenticated per-request tenant and endpoint assertion that the proxy
+    verifies, similar to the MP3a broker;
+  - a proxy instance per tenant;
+  - another mechanism with equal isolation.
+
+  MP2a-T12 must then gain a cross-tenant refusal case.
+- One cursor format for page cursors and resumption after truncation, so that
+  a tool with both pagination and MP2c truncation resumes without gaps or
+  duplicates.

@@ -290,6 +290,16 @@ Oracle and stop conditions:
     test must fail.
   - With `networkTargetsEnabled: false`, a revision holding an MP2b target is
     refused at load and at call time, and no request reaches the proxy.
+- [ ] MP2a-T12. Proxy policy:
+  - An allowlisted host through the proxy succeeds.
+  - A host that is not allowlisted is refused.
+  - An allowlisted name that resolves to a private, CGNAT, IPv4-mapped or
+    NAT64 address is refused after resolution.
+  - A DNS answer mixing public and private addresses is refused.
+  - DNS rebinding: an allowlisted name that answers a public address at the
+    proxy's check and a refused address at connect time. The proxy connects
+    to the checked address or fails, and the rebound address receives
+    nothing. This gates MP2a; MP2b-T4 repeats it through the adapter.
 - [ ] MP2a-T13. Ordered flag and policy sequence:
   - While any replica still reports the flag enabled, or a network call is
     still in flight, the disable procedure refuses to continue to the policy
@@ -298,12 +308,6 @@ Oracle and stop conditions:
     flag is refused.
   - A deliberate mutation is caught. Removing the policy before the flag
     reaches every replica makes the check fail.
-- [ ] MP2a-T12. Proxy policy:
-  - An allowlisted host through the proxy succeeds.
-  - A host that is not allowlisted is refused.
-  - An allowlisted name that resolves to a private, CGNAT, IPv4-mapped or
-    NAT64 address is refused after resolution.
-  - A DNS answer mixing public and private addresses is refused.
 
 ### MP2b
 
