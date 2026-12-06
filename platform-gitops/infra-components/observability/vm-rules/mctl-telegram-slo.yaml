@@ -201,7 +201,8 @@ spec:
     # target with >=50% budget left"). They do not page — a burnt budget is a
     # process decision — but the mctl-telegram-slo-budget group below turns
     # tool availability or session borrow falling under its objective into a
-    # ticket, so the policy has a trigger (OAuth: see that group). 28d is the doc's cache-friendly approximation of 30 days.
+    # ticket, so the policy has a trigger (OAuth: see that group). 28d is
+    # the doc's cache-friendly approximation of 30 days.
     #
     # Separate group at a 5m interval on purpose: a 28d range query is far
     # more expensive than the 1h/6h ones above and does not need per-minute
@@ -415,11 +416,14 @@ spec:
     #
     # OAuth availability has no budget alert yet, on purpose. On 2026-12-06
     # its 28d ratio was 0.99878 against the 0.999 objective, from real 5xx
-    # (mostly 503 on /oauth/token, a burst on 2026-11-29 ~06Z, cause under
-    # investigation): an alert added now would fire on deploy for a burst
-    # that ends its 28d window around 2026-12-27. It is added in a follow-up
-    # once the ratio is back above target and the burst is explained. Tool
-    # and borrow were 0.99692 and 0.99959 that day, above their objectives.
+    # (19 of 27 were the retryable 503 /oauth/token returns when a CIMD
+    # client's metadata document cannot be fetched: chatgpt.com answered 503
+    # for its client.json on 2026-11-29 ~05:03Z and failed again on
+    # 2026-12-03 ~14:10Z). An alert added now would fire on deploy for a
+    # third-party outage that leaves the 28d window around 2026-12-27. It
+    # comes in a follow-up, together with a decision on whether such
+    # dependency failures count against this SLI. Tool and borrow were
+    # 0.99692 and 0.99959 that day, above their objectives.
     - name: mctl-telegram-slo-budget
       interval: 1m
       rules:
