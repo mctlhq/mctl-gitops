@@ -98,3 +98,16 @@ daemon, the Portal or gitops.
 The spike adds only a document. Roll back by reverting the docs PR. No runtime, gitops,
 Portal or credential state is changed, so there is nothing else to undo. If Stage A
 used a temporary ChatGPT connector on the owner's account, remove that connector.
+
+## Owner amendment — 2026-12-06: P0 direct MCP bridge, read-first
+
+This section supersedes conflicting earlier Portal-only, Voice-first and implementation wording. Refs mctlhq/mctl-claude-remote#188/#150, mctlhq/.github#236/#453 and manual handoff blocker mctlhq/mctl-gitops#3285. This grant authorizes research/report and a bounded design packet only. A0 is source and authorized local read-only inventory; A1 is a separately reviewed read-only MCP adapter PoC; B is a separately reviewed write-capable PoC, HOLD until #150 enforced isolation and independent negative-control evidence plus explicit owner GO. No adapter code, new endpoint, connector registration, credentials, tunnel, Mac mini configuration, deployment, live write or new execution under this grant. No restart or second orchestrator. Voice failure blocks Voice only, not text ChatGPT. Normal independent review and digest-bound owner approval remain mandatory.
+### Superseding research-only task order
+- [ ] A0.1 Re-pin current repo; audit appserver/codexctl/waker/store/bridge/publisher and #150. Gather authorized read-only Mac mini evidence via local operator/Codex if available; distinguish code/config/runtime/UNKNOWN. No secret contents, turns or restarts. DoD: dated sanitized evidence.
+- [ ] A0.2 Compare direct native MCP/CIMD-first existing MCTL ingress/outbound broker vs Portal and native remote control. Verify auth/resource/audience, compatibility, boundaries and reuse. DoD: one ADR; no provisioning. Voice failure does not block text.
+- [ ] A0.3 Define A1 read-only status/result contract, owner/thread/task binding, typed errors, current grants/revocation, bounded report, no generic logs/cross-slot disclosure, retention/audit/test plan. DoD: separate A1 review packet, no adapter implementation or connector trial.
+- [ ] A0.4 Define B durable task/turn correlation, common single-writer arbitration, fencing, atomic idempotency/digest checks, busy/unknown recovery, follow-up. Planned negatives: competing waker/manual/remote writer, duplicate/different digest, stale lease, lost reply, restart, foreign task, revoked scope, injection, approval refusal, no credentials. Cancel deferred unless exact version/ownership proven. B HOLD until #150 enforcement evidence and separate GO.
+- [ ] A0.5 Consolidate original tasks 1–8,10–11 as design only; task 9/T3 NOT_RUN unless existing authorized read-only evidence is available. T1/T2/T5 document checks allowed. Deliver revised report, dependencies/effort and smallest separately gated A1/B follow-ups. Draft issues only; no automatic intake, implementation or deployment.
+
+Future A1 proof: real ChatGPT authorized status/result, cross-principal/thread and revoked-scope negatives, no writes, unavailable mini UNKNOWN, reconnect. Future B proof: after #150 and separate approval, harmless submit/status/result/follow-up, restart and concurrency/replay/approval negatives; no auto retry. Voice separate. No production enablement without separate deployment gate.
+
