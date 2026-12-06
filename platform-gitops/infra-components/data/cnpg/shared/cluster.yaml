@@ -160,6 +160,22 @@ spec:
       - host grafana grafana all scram-sha-256
       - host labs-mctl-rules labs-mctl-rules all scram-sha-256
       - host admins-mctl-support admins-mctl-support all scram-sha-256
+      # Basket canary roles on the mctl-api database (mctlhq/mctl-api#1006,
+      # runbook step D1). Each role needs its own rule: the mctl-api entry
+      # above names only the mctl-api role.
+      - host mctl-api glovo_runtime all scram-sha-256
+      - host mctl-api glovo_migrator all scram-sha-256
+      - host mctl-api mctl_api_workitems all scram-sha-256
+      # C2 cluster service (own database, one rule per role: a role reaches
+      # only the database named here). The migrator is used by the migration
+      # Job only; the runtime role holds DML grants, applied by the migrator.
+      - host mctl-glovo glovo_c2_runtime all scram-sha-256
+      - host mctl-glovo glovo_c2_migrator all scram-sha-256
+      # Agent Connect collaboration store (mctlhq/.github#453): its own
+      # database, one login role. The rule is scoped to this one database;
+      # without it a connection falls through to the reject-all below and the
+      # store never initialises.
+      - host mctl_collab mctl_collab all scram-sha-256
       - host all all 0.0.0.0/0 reject
 
   managed:
@@ -212,6 +228,101 @@ spec:
         ensure: present
         passwordSecret:
           name: mctl-api-db-creds
+      # Basket canary roles (mctlhq/mctl-api#1006, runbook step D1). Attributes
+      # only; mctl-api's ApplySchema owns every grant. NOINHERIT and none of
+      # superuser, createdb, createrole, replication or bypassrls. Limits
+      # (owner decision 2026-11-14): 3 pods x (8 pooled + 3 unpooled) = 33
+      # per runtime role at a rolling update, so 36; the migrator is one
+      # operator-run connection, 2 allows a retry. Rehearsed on a schema-only
+      # copy of production (mctl-api#1006).
+      - name: glovo_runtime
+        login: true
+        inherit: false
+        superuser: false
+        createdb: false
+        createrole: false
+        replication: false
+        bypassrls: false
+        connectionLimit: 36
+        ensure: present
+        passwordSecret:
+          name: glovo-runtime-db-creds
+      - name: mctl_api_workitems
+        login: true
+        inherit: false
+        superuser: false
+        createdb: false
+        createrole: false
+        replication: false
+        bypassrls: false
+        connectionLimit: 36
+        ensure: present
+        passwordSecret:
+          name: workitems-db-creds
+      - name: glovo_migrator
+        login: true
+        inherit: false
+        superuser: false
+        createdb: false
+        createrole: false
+        replication: false
+        bypassrls: false
+        connectionLimit: 2
+        ensure: present
+        passwordSecret:
+          name: glovo-migrator-db-creds
+      # C2 cluster service roles (own database, databases.yaml).
+      # The runtime pool is small: one replica, so one pool and a short-lived
+      # migration Job. The migrator owns the database and is DDL-capable, used
+      # only by the migration Job; the runtime role gets DML grants only.
+      - name: glovo_c2_runtime
+        login: true
+        inherit: false
+        superuser: false
+        createdb: false
+        createrole: false
+        replication: false
+        bypassrls: false
+        connectionLimit: 10
+        ensure: present
+        passwordSecret:
+          name: glovo-c2-runtime-db-creds
+      - name: glovo_c2_migrator
+        login: true
+        inherit: false
+        superuser: false
+        createdb: false
+        createrole: false
+        replication: false
+        bypassrls: false
+        connectionLimit: 2
+        ensure: present
+        passwordSecret:
+          name: glovo-c2-migrator-db-creds
+      # Agent Connect collaboration store (mctl-api internal/collab,
+      # mctlhq/.github#453). One role that OWNS its own database `mctl_collab`
+      # (databases.yaml): the store creates its five collab_* tables at
+      # startup with CREATE TABLE IF NOT EXISTS, so it needs DDL there, and
+      # nowhere else (no superuser, no createdb, no createrole, and a pg_hba
+      # rule for this one database only). The password comes from Vault
+      # platform/mctl-api/collab-database through the ExternalSecret in
+      # secrets.yaml; the owner creates that entry BEFORE this lands.
+      # connectionLimit: mctl-api opens one shared pool per database URL,
+      # 8 connections by default (DB_POOL_MAX_CONNS), and a rolling update
+      # runs three pods at once: 3 x 8 = 24, plus headroom for the schema
+      # step. Rollback: remove this role, the pg_hba rule and the Database.
+      - name: mctl_collab
+        login: true
+        inherit: false
+        superuser: false
+        createdb: false
+        createrole: false
+        replication: false
+        bypassrls: false
+        connectionLimit: 32
+        ensure: present
+        passwordSecret:
+          name: mctl-collab-db-creds
       # Team app roles
       - name: admins-mctl-support
         login: true
@@ -243,15 +354,22 @@ spec:
         ensure: present
         passwordSecret:
           name: labs-seerrsense-db-creds
+      # Per pod: two pg pools of up to 10 (storage and telemetry) = 20. Two
+      # pods during a rolling update = 40, plus 5 for operator and restore-check
+      # jobs = 45. At 10 the app was refused (#3242). Raising a pool or adding a
+      # replica changes this sum. SharedPgRoleConnectionsHigh mirrors this limit
+      # at 80% (36).
       - name: labs-mctl-alice
         login: true
-        connectionLimit: 10
+        connectionLimit: 45
         ensure: present
         passwordSecret:
           name: labs-mctl-alice-db-creds
+      # Two pg pools per pod (6 + 4, mctl-academy server/db-pool.mjs), two pods
+      # during a rolling update, plus the migration client and operator Jobs.
       - name: labs-mctl-academy
         login: true
-        connectionLimit: 10
+        connectionLimit: 30
         ensure: present
         passwordSecret:
           name: labs-mctl-academy-db-creds
@@ -291,15 +409,28 @@ spec:
         ensure: present
         passwordSecret:
           name: labs-mctl-telegram-preview-db-creds
+      # One role, two services: the mctl-telegram server and pa-server each
+      # open a pool of up to 10 (DB_MAX_OPEN_CONNS default). Budget: server 10
+      # (strategy Recreate, never two) + two pa-server pods during a rolling
+      # update 20 + 5 for the CronJobs that psql with the same credentials and
+      # operator jobs = 35. At 10 the server was refused from the pa-server
+      # split on (#3242). Raising a pool or adding a replica changes this sum.
+      # SharedPgRoleConnectionsHigh mirrors this limit at 80% (28).
       - name: labs-mctl-telegram
         login: true
-        connectionLimit: 10
+        connectionLimit: 35
         ensure: present
         passwordSecret:
           name: labs-mctl-telegram-db-creds
+      # Per pod: two uvicorn workers (WEB_CONCURRENCY 2) and the temporal-worker
+      # container, each with a SQLAlchemy pool of 2 plus 3 overflow = 15. Two
+      # pods during a rolling update = 30, plus 5 for migrations and operator
+      # jobs = 35. At 10 the app was refused (#3242). Raising a pool, a worker
+      # count or a replica changes this sum. SharedPgRoleConnectionsHigh mirrors
+      # this limit at 80% (28).
       - name: labs-kuptsi-app
         login: true
-        connectionLimit: 10
+        connectionLimit: 35
         ensure: present
         passwordSecret:
           name: labs-kuptsi-app-db-creds

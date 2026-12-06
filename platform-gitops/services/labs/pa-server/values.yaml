@@ -1,0 +1,238 @@
+# Service: pa-server
+# Team: labs
+# Chart: base-service
+
+# The Personal Assistant's server half as its own process (cmd/pa-server in
+# mctlhq/mctl-telegram, Dockerfile.pa-server; extraction plan: phase 3).
+# It serves the PA Telegram webhook, the account-linking and OAuth callback
+# routes, the run-loop routes the PA worker claims from, the outbox retry
+# loop and the connector dispatcher. It serves no MCP, no OAuth issuer and
+# mints no tokens: those stay in labs/mctl-telegram.
+#
+# LIVE since the cutover (2026-12-03, owner GO): one replica, the edge route
+# for /pa/* below targets this chart's own Service, labs/agent-worker-pa
+# claims jobs from it (AGENT_PA_BASE_URL), and labs/mctl-telegram runs with
+# PA_ENABLED "false" (it keeps the KEK and PA_SERVER_* settings: account
+# deletion revokes provider tokens through its connection manager).
+#
+# Same Telegram webhook URL (https://tg.mctl.ai/pa/bot/webhook), so cutover
+# needs no setWebhook call. Rollback is reverting the cutover PR: replicas 0
+# here, the route back at labs-mctl-telegram, PA_ENABLED "true" on the server
+# and AGENT_PA_BASE_URL back at the server. The server's PA_ENABLED flip is
+# one Recreate restart; never run both with the PA loop on longer than a
+# rollout (update dedup and job leases are in the database, but one loop is
+# the design).
+#
+# Image: ghcr.io/mctlhq/pa-server, built and tagged with every mctl-telegram
+# release (pa-server-release in release-please.yml; one release-please
+# package, so one shared tag). release-deploy bumps the tag below and pins the
+# digest next to it. Until the first release publishes the image nothing
+# pulls it, because replicaCount is 0.
+replicaCount: 1
+image:
+  repository: ghcr.io/mctlhq/pa-server
+  tag: "0.162.7"
+  digest: "sha256:60fbba3fd4c841031f2d76e6a2e57598b6e66a5f3c85a4bc866817fc240d6042"
+imagePullSecrets:
+  - name: ghcr-credentials
+service:
+  port: 8080
+# Ingress is off: tg.mctl.ai is already served by labs/mctl-telegram (its
+# Ingress and certificate). The /pa/* route is the IngressRoute under
+# extraObjects.
+ingress:
+  enabled: false
+backstage:
+  kubernetesId: pa-server
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    cpu: 1000m
+    memory: 512Mi
+# No MTProto session, so no Recreate: update dedup is in the database
+# (pa_updates ON CONFLICT) and startup migrations take an advisory lock.
+podSecurityContext:
+  runAsUser: 1000
+  runAsGroup: 1000
+containerSecurityContext:
+  runAsNonRoot: true
+  readOnlyRootFilesystem: true
+# The identity the Vault role pa-telegram admits (see
+# bootstrap/templates/system/labs-mctl-telegram-pa-rbac.yaml): the PA wraps
+# and unwraps connection keys with transit key pa-connections. Shared with
+# the server, so the role needs no change. The default token stays mounted
+# (the SA has no RBAC); the Vault login uses a projected token with
+# audience "vault".
+serviceAccount:
+  create: false
+  name: labs-mctl-telegram-pa
+extraVolumes:
+  - name: vault-token
+    projected:
+      sources:
+        - serviceAccountToken:
+            audience: vault
+            expirationSeconds: 3600
+            path: token
+extraVolumeMounts:
+  - name: vault-token
+    mountPath: /var/run/secrets/vault
+    readOnly: true
+probes:
+  readiness:
+    path: /readyz
+    port: http
+    initialDelaySeconds: 2
+    periodSeconds: 2
+    failureThreshold: 3
+env:
+  GOMEMLIMIT: 450MiB
+  LOG_LEVEL: info
+  # local-jwt with the dedicated key: config.Load refuses PA_ENABLED without it.
+  AUTH_MODE: local-jwt
+  AUTH_REQUIRED: "true"
+  PUBLIC_BASE_URL: https://tg.mctl.ai
+  OAUTH_ISSUER_URL: https://tg.mctl.ai
+  # Same list as labs/mctl-telegram: db.Migrate reconciles session-TTL
+  # exemptions from it, so two processes with different lists would undo each
+  # other on every start. Keep the two in step.
+  SESSION_TTL_EXEMPT_TG_IDS: "210408407,924671154,8745115872"
+  # The PA settings are the server's, key for key (PA_* in
+  # labs/mctl-telegram/values.yaml). Both processes read the same settings
+  # until cutover; after it the server runs with PA_ENABLED "false" and this
+  # file is the only copy that matters. PA_ALLOWED_PRINCIPALS, PA_BOT_TOKEN
+  # and PA_WEBHOOK_SECRET come from the labs-pa-server-pa Secret below.
+  PA_ENABLED: "true"
+  PA_KEK_MODE: transit
+  PA_KEK_TRANSIT_ADDR: http://vault.vault.svc.cluster.local:8200
+  PA_KEK_TRANSIT_MOUNT: transit
+  PA_KEK_TRANSIT_KEY: pa-connections
+  PA_KEK_TRANSIT_AUTH_MOUNT: kubernetes
+  PA_KEK_TRANSIT_ROLE: pa-telegram
+  PA_KEK_TRANSIT_JWT_PATH: /var/run/secrets/vault/token
+  PA_BUDGET_USD_JOB: "0.25"
+  PA_BUDGET_USD_DAY: "20"
+  PA_BUDGET_USD_MONTH: "200"
+  PA_RATE_MESSAGES: "100"
+  PA_WEBHOOK_URL: https://tg.mctl.ai/pa/bot/webhook
+  PA_EXTERNAL_TOOLS_ENABLED: "true"
+  PA_WRITES_ENABLED: "true"
+  PA_SERVER_ALICE_ENABLED: "true"
+  PA_SERVER_ALICE_CLIENT_ID: chatgpt_978a773bf25a43e49f46e27edb79242a
+  PA_SERVER_ALICE_ISSUER: https://alice.mctl.ai
+  PA_SERVER_ALICE_AUTHORIZATION_ENDPOINT: https://alice.mctl.ai/oauth/authorize
+  PA_SERVER_ALICE_TOKEN_ENDPOINT: https://alice.mctl.ai/oauth/token
+  PA_SERVER_ALICE_REVOCATION_ENDPOINT: https://alice.mctl.ai/oauth/revoke
+  PA_SERVER_ALICE_MCP_URL: https://alice.mctl.ai/mcp
+  PA_SERVER_ALICE_RESOURCE: https://alice.mctl.ai/mcp
+  PA_SERVER_ALICE_ALLOWED_HOSTS: alice.mctl.ai
+  PA_SERVER_TG_ENABLED: "true"
+  PA_BOT_USERNAME: mctl_pa_bot
+  PA_MINI_APP_NAME: link
+  PA_APP_URL: https://tg.mctl.ai/pa/link/app
+  PA_SERVER_TG_CLIENT_ID: pa-prod
+  PA_SERVER_TG_ISSUER: https://tg.mctl.ai
+  PA_SERVER_TG_AUTHORIZATION_ENDPOINT: https://tg.mctl.ai/oauth/authorize
+  PA_SERVER_TG_TOKEN_ENDPOINT: https://tg.mctl.ai/oauth/token
+  PA_SERVER_TG_REVOCATION_ENDPOINT: https://tg.mctl.ai/oauth/revoke
+  PA_SERVER_TG_MCP_URL: https://tg.mctl.ai/mcp
+  PA_SERVER_TG_RESOURCE: https://tg.mctl.ai/mcp
+  PA_SERVER_TG_ALLOWED_HOSTS: tg.mctl.ai
+envFrom:
+  - secretRef:
+      name: "labs-pa-server-db-creds"
+  - secretRef:
+      name: "labs-pa-server-encryption"
+  - secretRef:
+      name: "labs-pa-server-oauth"
+  - secretRef:
+      name: "labs-pa-server-pa"
+# Same database as labs/mctl-telegram (the PA tables and the user table live
+# there). Own Secret name, same Vault path.
+dbSecret:
+  vaultPath: "teams/labs/mctl-telegram/database"
+  secretName: "labs-pa-server-db-creds"
+dbInitJob:
+  enabled: false
+# One ExternalSecret per Secret, each reading the same Vault paths and
+# properties as the server's (no Vault write, no new path). Only what
+# config.Load and the PA need: no TG_API_*, no login bot, no events password.
+extraExternalSecrets:
+  labs-pa-server-encryption:
+    store: vault-backend
+    storeKind: ClusterSecretStore
+    refreshInterval: 1h
+    targetSecret: labs-pa-server-encryption
+    data:
+      - secretKey: ENCRYPTION_KEY
+        remoteKey: secret/data/platform/mctl-telegram/encryption
+        property: ENCRYPTION_KEY
+  # OAUTH_JWT_SIGNING_KEY only: the pa-server verifies worker and pa-job
+  # tokens and signs the PA job tokens. The OIDC client secret stays with the
+  # server.
+  labs-pa-server-oauth:
+    store: vault-backend
+    storeKind: ClusterSecretStore
+    refreshInterval: 1h
+    targetSecret: labs-pa-server-oauth
+    annotations:
+      argocd.argoproj.io/sync-options: ServerSideApply=false
+    data:
+      - secretKey: OAUTH_JWT_SIGNING_KEY
+        remoteKey: secret/data/platform/mctl-telegram/oauth
+        property: jwt-signing-key
+  labs-pa-server-pa:
+    store: vault-backend
+    storeKind: ClusterSecretStore
+    refreshInterval: 1h
+    targetSecret: labs-pa-server-pa
+    data:
+      - secretKey: PA_BOT_TOKEN
+        remoteKey: secret/data/platform/mctl-telegram/pa
+        property: bot-token
+      - secretKey: PA_WEBHOOK_SECRET
+        remoteKey: secret/data/platform/mctl-telegram/pa
+        property: webhook-secret
+      - secretKey: PA_ALLOWED_PRINCIPALS
+        remoteKey: secret/data/platform/mctl-telegram/pa
+        property: allowed-principals
+# Edge route for the PA paths on the shared host tg.mctl.ai: /pa/bot/webhook,
+# /pa/link/* and /pa/oauth/*. The worker reaches /api/pa/v1/* over the
+# cluster Service (AGENT_PA_BASE_URL), not through the edge, so those are not
+# routed here.
+#
+# TARGET: this chart's own Service, since the cutover. Before it the route
+# pointed at labs-mctl-telegram-base-service, the server that then served
+# these paths. Rollback is reverting that line together with replicaCount.
+# Deleting the route falls back to the server's own Ingress on the same host.
+#
+# Priority 900: above the Ingress rule (Host && PathPrefix(/)), below the
+# /metrics deny route (1000) in labs/mctl-telegram, which does not overlap
+# /pa/. websecure only, like that route: the web entrypoint redirects to https
+# before any router matches. Labels are literal for the same reason as there
+# (a values file must parse as YAML before tpl runs over it).
+extraObjects:
+  - apiVersion: traefik.io/v1alpha1
+    kind: IngressRoute
+    metadata:
+      name: '{{ include "base-service.fullname" . }}-pa-edge'
+      labels:
+        app.kubernetes.io/name: base-service
+        app.kubernetes.io/instance: labs-pa-server
+        app.kubernetes.io/part-of: mctl-platform
+        app.kubernetes.io/managed-by: Helm
+        mctl.me/component: pa-edge
+    spec:
+      entryPoints:
+        - websecure
+      routes:
+        - match: Host(`tg.mctl.ai`) && PathPrefix(`/pa/`)
+          kind: Rule
+          priority: 900
+          services:
+            - name: '{{ include "base-service.fullname" . }}'
+              port: 8080
+      tls:
+        secretName: mctl-telegram-tls

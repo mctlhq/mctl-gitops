@@ -18,3 +18,48 @@ path "secret/data/platform/*" {
 path "secret/metadata/platform/*" {
   capabilities = ["read", "list"]
 }
+
+# Explicit deny, so a broad platform/* grant never reaches the GitHub App
+# signing key. Nothing reads it through this store: the rotation CronWorkflow
+# reads it under its own Vault role. A deny wins over any read grant above.
+# The glob also covers the throwaway canary path used to prove the rule.
+# Keep this narrow: `platform/github-app` (no suffix) is a different secret and
+# stays readable here.
+path "secret/data/platform/github-app-agents*" {
+  capabilities = ["deny"]
+}
+
+path "secret/metadata/platform/github-app-agents*" {
+  capabilities = ["deny"]
+}
+
+# Explicit deny on the Glovo C2 service prefix (private keys, DB passwords, audit
+# key, tailnet auth key). This store is usable from every namespace, so anything
+# it can read is readable from any of them. The service reads its keys through
+# its own namespaced SecretStore `mctl-glovo-vault` and Vault role
+# `eso-mctl-glovo` (vault-policy-eso-mctl-glovo.hcl); the database role
+# passwords synced in platform-db use the store `glovo-db-creds` and role
+# `glovo-db-creds` (vault-policy-glovo-db-creds-read.hcl). A deny wins over the
+# platform/* grant above. Apply this only AFTER both stores are live and every
+# ExternalSecret reading the prefix is Ready through them (README.md, "Glovo C2
+# ESO roles"), or they lose access. tests/test_no_glovo_prefix_on_vault_backend.py
+# keeps any ExternalSecret in this repo from reading the prefix through a
+# ClusterSecretStore.
+path "secret/data/platform/mctl-glovo*" {
+  capabilities = ["deny"]
+}
+
+path "secret/metadata/platform/mctl-glovo*" {
+  capabilities = ["deny"]
+}
+
+# Explicit deny on the dedicated writer prefix. A deny wins over any grant, so
+# a later broadening of a neighbouring glob cannot reach it. Served only by the
+# gitops-writer-read policy.
+path "secret/data/writers/*" {
+  capabilities = ["deny"]
+}
+
+path "secret/metadata/writers/*" {
+  capabilities = ["deny"]
+}

@@ -15,6 +15,9 @@ tenant:
   # Degraded for 684 reconciliations over 7 days.
   ghcrCredentials:
     enabled: false
+  # The control worker's Recreate rollout proves its image is cached first.
+  prepullVerifier:
+    enabled: true
   # cwft-rotate-github-token force-refreshes these ExternalSecrets after minting
   # each 1h GitHub App token. Workflow RBAC on ExternalSecrets is read-only
   # everywhere else, and resourceNames keeps the grant to exactly these objects.
@@ -42,7 +45,13 @@ tenant:
     # during an outage. Raised 1 -> 2 to keep ~1000m+ headroom for
     # deploy-pipeline / rollback workflow pods and rollout surges.
     requests.cpu: "2"
-    requests.memory: "2Gi"
+    # Bumped 2026-11-04: 2Gi -> 3Gi. Steady state is 1792Mi, so the
+    # 320Mi surge pod of the mctl-agents-worker rolling update (1792 + 320 =
+    # 2112Mi) was refused by the quota. The 1.117.0 rollout sat in
+    # ProgressDeadlineExceeded for 34h with the old 1.115.0 pod still serving
+    # and the ArgoCD app Degraded. 3Gi leaves room for one surge pod plus
+    # one more.
+    requests.memory: "3Gi"
     # Bumped 2026-05-13: openclaw sidecar limit increase (s3-sync 2000m +
     # skills-fanout 300m) brings pod limits to 6300m; bumped from 7 to 8
     # to preserve 1000m+ headroom for deploy workflow pods.
@@ -57,7 +66,9 @@ tenant:
     # cluster-wide memory-limit quota ceiling for onboarding more tenants
     # (docs/audit/PLATFORM_ASSESSMENT_2026-07.md capacity note).
     limits.memory: "5Gi"
-    pods: "12"
+    # Bumped for the control worker's pre-pull: 3 DaemonSet pods and the PreSync
+    # Job on top of 10 steady-state pods (mctl-agents#1007).
+    pods: "16"
     persistentvolumeclaims: "2"
     # Added 2026-10-20: a PVC count alone does not bound storage; every
     # PVC on the default class is a billed Hetzner volume.

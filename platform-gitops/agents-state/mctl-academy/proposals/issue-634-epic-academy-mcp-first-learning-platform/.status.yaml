@@ -1,0 +1,55 @@
+status: merged
+updated_at: '2026-11-29T18:34:42Z'
+updated_by: mctl-agents[bot]
+execution:
+  context_id: ex-4131f3b5dfa5c4b0
+  trace_id: b5afeab566f9bf3dd88f8d53227e6c61
+  agent: implementer
+  version: ''
+source:
+  type: github_issue
+  repo: mctlhq/mctl-academy
+  issue: 634
+  url: https://github.com/mctlhq/mctl-academy/issues/634
+control:
+  requires_human_approval: true
+context:
+  snapshot_id: cs-efe7d28cf1bce795
+  content_hash: sha256:efe7d28cf1bce7952013c9256c317bd9875c1116a144d41c28260a33dd79e088
+  strategy: deterministic-fixed-order
+  strategy_version: 1.0.0
+approval:
+  approved_by: dmitrii.mashkov
+  approved_at: '2026-11-28T23:10:32Z'
+  content_digest: sha256:b01fd8a276da606cb2d24af2778f92a1b07b2d5e19e18ecd681c21953a431d90
+  digest_binding: reviewed
+  approval_ref: aar_07b343d712c0433fa33dbe12c9488093
+attempt:
+  id: 07832f0544cfe373cf0068eb50bbba534d7a488b4ee4e21c6d2c937d1b60c46c
+  started_at: '2026-11-28T23:12:13Z'
+  expires_at: '2026-11-29T01:22:13Z'
+  finished_at: '2026-11-28T23:24:53Z'
+pr: https://github.com/mctlhq/mctl-academy/pull/635
+completion:
+  api_version: completion.mctl.ai/v1alpha1
+  run_id: mctl-agents-implement-e2858fb9
+  authoritative:
+    completion_id: ic-a2dbd7b822544527
+    content_hash: sha256:a2dbd7b822544527214da412fe1f53f0728ac1225a499d5537165666d2d4be54
+    proposal_digest: sha256:b01fd8a276da606cb2d24af2778f92a1b07b2d5e19e18ecd681c21953a431d90
+    attempt_id: 07832f0544cfe373cf0068eb50bbba534d7a488b4ee4e21c6d2c937d1b60c46c
+    step: primary
+    outcome: complete
+    stop_reason: gates_passed
+    head_sha: 030748cf01209a4d3c6a16a30d52ad53c5449038
+    verification:
+      required_passed: 4
+      required_total: 4
+      optional_total: 2
+  primary_observed: true
+github:
+  state: merged
+  head_sha: c52eaeef290715c727626ff04175fe9f2e16e1ee
+  observed_at: '2026-11-29T18:34:42Z'
+merged_at: '2026-11-29T18:34:42Z'
+merge_commit: 850575435d9ea424fba5dbdacc594584c9177417

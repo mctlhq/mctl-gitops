@@ -211,6 +211,78 @@ spec:
               Yandex answered 4xx (client credentials, YANDEX_CLIENT_SECRET),
               5xx or timed out.
 
+        - alert: MctlAliceSseStreamsHigh
+          # Each legacy-SSE stream holds a socket and about 0.15 MiB (measured
+          # with 500 streams: RSS 71 -> 148 MiB). Real peak is a handful; 800
+          # streams would add ~120 MiB to a pod that peaks near 200 MiB against
+          # a 384 MiB limit, i.e. an OOM kill is close.
+          expr: max by (pod) (mctl_alice_sse_streams_open{namespace="labs"}) > 800
+          for: 10m
+          labels:
+            severity: warning
+            service: mctl-alice
+          annotations:
+            summary: "mctl-alice: {{ $value | humanize }} SSE streams open"
+            description: >-
+              More than 800 legacy SSE streams have been open for 10 minutes.
+              They live in pod memory (about 0.15 MiB each) and are not shared
+              between replicas, so this approaches the 384 MiB limit. Look for
+              clients that reconnect without closing, or a leak in the
+              transport map (sseTransports).
+
+        - alert: MctlAliceMemoryNearLimit
+          # Usage is read from the cAdvisor endpoint only: the kubelet exports
+          # container_memory_working_set_bytes a second time under /metrics/resource,
+          # and summing both would double the value (see mctl-alerts.yaml:19-23).
+          expr: |
+            (
+              sum by (namespace, pod) (
+                container_memory_working_set_bytes{
+                  namespace="labs", pod=~"labs-mctl-alice-base-service-.*", container="base-service",
+                  metrics_path="/metrics/cadvisor"
+                }
+              )
+              /
+              sum by (namespace, pod) (
+                container_spec_memory_limit_bytes{
+                  namespace="labs", pod=~"labs-mctl-alice-base-service-.*", container="base-service"
+                }
+              )
+            ) > 0.85
+            and
+            sum by (namespace, pod) (
+              container_spec_memory_limit_bytes{
+                namespace="labs", pod=~"labs-mctl-alice-base-service-.*", container="base-service"
+              }
+            ) > 0
+          for: 5m
+          labels:
+            severity: warning
+            service: mctl-alice
+          annotations:
+            summary: "mctl-alice pod {{ $labels.pod }} memory is above 85% of limit"
+            description: >-
+              Working set memory for pod {{ $labels.pod }} is at {{ $value | humanizePercentage }}
+              of its container memory limit. Check for memory leaks or high concurrent SSE streams.
+
+        - alert: MctlAliceRateLimitSpike
+          # mctl_alice_rate_limited_total is exported by mctl-alice on :9464/metrics
+          # (src/metrics.ts) and incremented whenever a request is answered 429.
+          expr: |
+            sum by (bucket) (
+              rate(mctl_alice_rate_limited_total{namespace="labs"}[5m])
+            ) > 1
+          for: 2m
+          labels:
+            severity: warning
+            service: mctl-alice
+          annotations:
+            summary: "mctl-alice: rate limit rejections spiking on bucket {{ $labels.bucket }}"
+            description: >-
+              More than 1 request per second is being rejected by the {{ $labels.bucket }}
+              rate limiter over 5 minutes. Check whether a client is flooding requests or
+              if token lookup limits need tuning.
+
     - name: mctl.alice.upstream
       interval: 60s
       rules:
@@ -265,3 +337,117 @@ spec:
               10-second deadline. Tool calls that need several Quasar requests
               are close to timing out. Compare with
               MctlAliceUpstreamErrorRatioHigh for upstream=quasar.
+
+        - alert: MctlAliceUpstreamBlocked
+          # outcome="blocked" is HTTP 429 or a redirect to a captcha page. It is
+          # not in MctlAliceUpstreamErrorRatioHigh's outcome list on purpose:
+          # that rule is about Yandex being down, this one is about Yandex
+          # refusing us, which looks healthy from the outside.
+          expr: |
+            sum by (upstream) (increase(mctl_alice_upstream_requests_total{namespace="labs",outcome="blocked"}[15m])) >= 3
+          # No `for`: the 15 m window already filters a lone event, and a `for`
+          # would shrink the effective window (3 events spread over 11 m would
+          # roll out of the window before the pending timer ended).
+          keep_firing_for: 30m
+          labels:
+            severity: warning
+            service: mctl-alice
+          annotations:
+            summary: "mctl-alice: Yandex {{ $labels.upstream }} is throttling or challenging us"
+            description: >-
+              At least three calls to the Yandex {{ $labels.upstream }}
+              upstream in 15 minutes were answered 429 or redirected to a
+              captcha page. Yandex is treating an egress IP as a bot. Pods
+              leave through the worker nodes' public IPs, so check whether
+              one node or all of them are affected before changing anything.
+              The pod log has no body; compare with
+              sum by (outcome) (rate(mctl_alice_upstream_requests_total{upstream="{{ $labels.upstream }}"}[15m])).
+
+    # Socket watchdog (mctlhq/mctl-alice#230): one smart socket that powers an
+    # operator's host. Aggregated with max/sum so a rolling update's two pods
+    # stay one series. A check that could not observe publishes no state
+    # series, so only MctlAliceWatchdogBlind and MctlAliceWatchdogAbsent speak
+    # for it.
+    - name: mctl.alice.watchdog
+      interval: 60s
+      rules:
+        - alert: MctlAliceWatchdogSocketOffline
+          expr: max(mctl_alice_watchdog_socket_online{namespace="labs"}) == 0
+          for: 2m
+          labels:
+            severity: warning
+            service: mctl-alice
+          annotations:
+            summary: "Watched smart socket is offline"
+            description: >-
+              Yandex reports the watched socket offline: it has most likely lost mains
+              power or its network, and the host it powers may be down. Commands cannot
+              reach it until it comes back; the watchdog keeps sending "on" and the
+              socket is switched on as soon as one gets through.
+
+        - alert: MctlAliceWatchdogSocketSwitchedOn
+          expr: sum(increase(mctl_alice_watchdog_turn_on_total{namespace="labs",result="ok"}[15m])) > 0
+          for: 0m
+          labels:
+            severity: warning
+            service: mctl-alice
+          annotations:
+            summary: "Watched smart socket was not on and has been switched back on"
+            description: >-
+              The watchdog found the socket off or offline and Yandex accepted "on" in
+              the last 15 minutes. The host it powers has probably rebooted or is
+              booting: check it, and find out what switched the socket off.
+
+        - alert: MctlAliceWatchdogSocketStillOff
+          expr: max(mctl_alice_watchdog_socket_on{namespace="labs"}) == 0
+          for: 3m
+          labels:
+            severity: warning
+            service: mctl-alice
+          annotations:
+            summary: "Watched smart socket stays off"
+            description: >-
+              The socket is online but has read as off for 3 minutes. Either the
+              watchdog is in observe mode, its commands are failing (pod log,
+              watchdog_turn_on_failed), or something keeps switching the socket off.
+
+        - alert: MctlAliceWatchdogLowPower
+          expr: max(mctl_alice_watchdog_socket_power_watts{namespace="labs"}) < 5 and max(mctl_alice_watchdog_socket_on{namespace="labs"}) == 1
+          for: 10m
+          labels:
+            severity: warning
+            service: mctl-alice
+          annotations:
+            summary: "Watched socket is on but its load draws almost nothing"
+            description: >-
+              Less than 5 W for 10 minutes through a socket that is on: the host it
+              powers is shut down, hung without power, or unplugged. Switching the
+              socket will not start it; look at the host.
+
+        - alert: MctlAliceWatchdogBlind
+          expr: time() - max(mctl_alice_watchdog_last_success_timestamp_seconds{namespace="labs"}) > 300
+          for: 5m
+          labels:
+            severity: warning
+            service: mctl-alice
+          annotations:
+            summary: "Socket watchdog cannot read the socket: its state is unknown"
+            description: >-
+              No successful read for over 5 minutes. This is not "socket fine": nothing
+              is known and nothing is being switched on. The pod log line
+              watchdog_check_failed names the reason (account connection, device id,
+              Yandex or storage failure).
+
+        - alert: MctlAliceWatchdogAbsent
+          expr: absent(mctl_alice_watchdog_info{namespace="labs",mode="keep-on"})
+          for: 15m
+          labels:
+            severity: warning
+            service: mctl-alice
+          annotations:
+            summary: "Socket watchdog is not keeping the socket on"
+            description: >-
+              No running watchdog in keep-on mode for 15 minutes: it is in observe or
+              off mode, its Secret mctl-alice-watchdog is missing, the configuration was
+              refused (pod log, watchdog_disabled_invalid_config), the image predates it,
+              or metrics are not being scraped.

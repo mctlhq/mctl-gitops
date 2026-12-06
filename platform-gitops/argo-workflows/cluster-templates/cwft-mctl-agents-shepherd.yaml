@@ -121,7 +121,7 @@ spec:
         # subprocess and does NOT call `gh pr merge`. Useful for
         # operator dry runs and local smoke tests.
       - name: agent_image
-        value: ghcr.io/mctlhq/mctl-agents:1.112.1
+        value: ghcr.io/mctlhq/mctl-agents:1.117.6
         # Default = today's pin, so submitting without this parameter is a
         # zero-behaviour-change no-op. Overridden by the agent registry's
         # resolved image_ref once a caller starts pinning per-run.
@@ -190,6 +190,7 @@ spec:
     - name: github-token-file
       secret:
         secretName: mctl-agents-secrets
+        defaultMode: 0440
         items:
           - key: github-token
             path: github-token
@@ -377,7 +378,7 @@ spec:
         # window is dropped (gitops#2164). Hold the pod until the proxy
         # accepts a TCP connect, at most ~90s.
         - name: wait-egress-proxy
-          image: alpine:3.19
+          image: alpine:3.19@sha256:6baf43584bcb78f2e5847d1de515f23499913ac9f12bdf834811a3145eb11ca1 # alpine:3.19
           command: [sh, -c]
           args:
             - |
@@ -399,7 +400,7 @@ spec:
             requests: {cpu: 10m, memory: 8Mi}
             limits: {cpu: 50m, memory: 16Mi}
         - name: clone-gitops
-          image: alpine/git:2.43.0
+          image: alpine/git:2.43.0@sha256:76fdb7210689fc26c6ff101c4adacf9d12d3d25a919a7d8ff42ebaef5bedba65 # alpine/git:2.43.0
           env:
             - name: HTTPS_PROXY
               value: "http://agent-egress-proxy.mctl-agents-egress.svc.cluster.local:3128"
@@ -455,7 +456,22 @@ spec:
               GITHUB_HOST_KEYS
               chmod 600 ~/.ssh/known_hosts
               chmod 600 ~/.ssh/config
-              git clone --depth=1 git@github.com:mctlhq/mctl-gitops.git /workdir/mctl-gitops
+              # Bounded retry. On 2026-11-04 10:54-11:16Z GitHub dropped SSH
+              # sessions right after the handshake (proxy tunnels were 200), every
+              # clone exited 128 and each failed run fanned out into an incident.
+              # Same key and URL on every try; git prints its own stderr.
+              for attempt in 1 2 3; do
+                if git clone --depth=1 git@github.com:mctlhq/mctl-gitops.git /workdir/mctl-gitops; then
+                  break
+                fi
+                rm -rf /workdir/mctl-gitops
+                if [ "$attempt" = 3 ]; then
+                  echo "clone-gitops: git clone failed after 3 attempts" >&2
+                  exit 128
+                fi
+                echo "clone-gitops: attempt $attempt failed, retrying" >&2
+                sleep $((attempt * 15))
+              done
               mkdir -p /workdir/mctl-gitops/platform-gitops/agents-state
               # Pre-create a PVC-backed scratch dir for the implementer
               # subprocess's `gh repo clone` targets (address-review path).
@@ -535,8 +551,8 @@ spec:
             # `gh auth setup-git` installs `gh auth git-credential` as
             # the credential helper, which reads GITHUB_TOKEN from the
             # env at push time. Skip silently if no token.
-            if [ -n "$GITHUB_TOKEN" ]; then
-              gh auth setup-git
+            if [ -s "$GITHUB_TOKEN_FILE" ]; then
+              GITHUB_TOKEN="$(cat "$GITHUB_TOKEN_FILE")" gh auth setup-git
             fi
             # Read params from env, NOT inline workflow.parameters
             # (Argo template syntax) interpolation: a value like
@@ -766,17 +782,11 @@ spec:
           # calls. PAT must have repo write scope on mctlhq/*.
           # Marked optional: a local smoke run without GITHUB_TOKEN
           # can still exercise the discovery path (--dry-run).
-          - name: GITHUB_TOKEN
-            valueFrom:
-              secretKeyRef:
-                name: mctl-agents-secrets
-                key: github-token
-                optional: true
           # Path to the mounted Secret volume (see spec.volumes above).
           # refresh_github_token() re-reads GITHUB_TOKEN from this file
           # before every gh/git subprocess, so a tick that outlives the
-          # token's ~60min TTL still authenticates correctly. GITHUB_TOKEN
-          # above only seeds the very first call before any refresh happens.
+          # token's ~60min TTL still authenticates correctly. There is no
+          # GITHUB_TOKEN env seed (#2288): the file is the only delivery.
           - name: GITHUB_TOKEN_FILE
             value: /var/run/gh/github-token
           # Optional MCP token, same convention as the run + implement
@@ -908,8 +918,12 @@ spec:
           # could resolve it to full. Move these three back to fix-only
           # before claude-remote's steward is re-enabled, or the two
           # lifecycles race on the merge again (mctl-telegram#730).
+          # Temporary: every service under agents-state/ except mctl-academy is
+          # in FIX_ONLY, and mctl-academy alone is in SKIP (fix-only would win
+          # over skip). This overrides the split described above. A newly
+          # onboarded service must be added here.
           - name: SHEPHERD_FIX_ONLY_SERVICES
-            value: "mctl-gitops"
+            value: ".github,mctl-agent,mctl-agents,mctl-alice,mctl-api,mctl-claude-remote,mctl-design,mctl-docs,mctl-gitops,mctl-openclaw,mctl-pairdesk,mctl-portal,mctl-support,mctl-telegram,mctl-web,newton-mcp-gateway,portfolio,seerrsense"
           - name: SHEPHERD_SKIP_SERVICES
             value: "mctl-academy"
           # How long run_implementer --review-feedback waits for an
@@ -977,7 +991,7 @@ spec:
         # window is dropped (gitops#2164). Hold the pod until the proxy
         # accepts a TCP connect, at most ~90s.
         - name: wait-egress-proxy
-          image: alpine:3.19
+          image: alpine:3.19@sha256:6baf43584bcb78f2e5847d1de515f23499913ac9f12bdf834811a3145eb11ca1 # alpine:3.19
           command: [sh, -c]
           args:
             - |
@@ -999,7 +1013,7 @@ spec:
             requests: {cpu: 10m, memory: 8Mi}
             limits: {cpu: 50m, memory: 16Mi}
         - name: clone-gitops
-          image: alpine/git:2.43.0
+          image: alpine/git:2.43.0@sha256:76fdb7210689fc26c6ff101c4adacf9d12d3d25a919a7d8ff42ebaef5bedba65 # alpine/git:2.43.0
           env:
             - name: HTTPS_PROXY
               value: "http://agent-egress-proxy.mctl-agents-egress.svc.cluster.local:3128"
@@ -1044,7 +1058,22 @@ spec:
               GITHUB_HOST_KEYS
               chmod 600 ~/.ssh/known_hosts
               chmod 600 ~/.ssh/config
-              git clone --depth=1 git@github.com:mctlhq/mctl-gitops.git /workdir/mctl-gitops
+              # Bounded retry. On 2026-11-04 10:54-11:16Z GitHub dropped SSH
+              # sessions right after the handshake (proxy tunnels were 200), every
+              # clone exited 128 and each failed run fanned out into an incident.
+              # Same key and URL on every try; git prints its own stderr.
+              for attempt in 1 2 3; do
+                if git clone --depth=1 git@github.com:mctlhq/mctl-gitops.git /workdir/mctl-gitops; then
+                  break
+                fi
+                rm -rf /workdir/mctl-gitops
+                if [ "$attempt" = 3 ]; then
+                  echo "clone-gitops: git clone failed after 3 attempts" >&2
+                  exit 128
+                fi
+                echo "clone-gitops: attempt $attempt failed, retrying" >&2
+                sleep $((attempt * 15))
+              done
               mkdir -p /workdir/mctl-gitops/platform-gitops/agents-state
               echo "✓ gitops cloned (fresh checkout, never touched by the agent)"
           resources:
@@ -1069,7 +1098,7 @@ spec:
       # Argo ARTIFACT addressed by literal S3 key — NOT via output parameters,
       # see the note above `templates:` for why this file has none.
       script:
-        image: alpine/git:2.43.0
+        image: alpine/git:2.43.0@sha256:76fdb7210689fc26c6ff101c4adacf9d12d3d25a919a7d8ff42ebaef5bedba65 # alpine/git:2.43.0
         command: [sh]
         env:
           - name: HTTPS_PROXY
@@ -1365,7 +1394,7 @@ spec:
         # window is dropped (gitops#2164). Hold the pod until the proxy
         # accepts a TCP connect, at most ~90s.
         - name: wait-egress-proxy
-          image: alpine:3.19
+          image: alpine:3.19@sha256:6baf43584bcb78f2e5847d1de515f23499913ac9f12bdf834811a3145eb11ca1 # alpine:3.19
           command: [sh, -c]
           args:
             - |
@@ -1429,7 +1458,7 @@ spec:
             s3:
               key: "{{workflow.name}}/onexit-degraded.tgz"
       script:
-        image: alpine/k8s:1.33.12
+        image: alpine/k8s:1.33.12@sha256:7aa52956f4bfa7e95bd9a6ee59674748033e2f192df3ccf8487086b1c390974b # alpine/k8s:1.33.12
         command: [bash]
         env:
           - name: HTTPS_PROXY
@@ -1562,17 +1591,36 @@ spec:
           if [ -n "$BAD" ]; then
             echo "⚠️  Newly Degraded apps detected: $BAD — waiting 120s to confirm (rolling-update grace)…"
             sleep 120
-            RAW2=$(kubectl get applications.argoproj.io -n argocd -o json 2>/dev/null) || RAW2=""
-            BAD2=""
-            if [ -n "$RAW2" ]; then
-              BAD2=$(printf '%s' "$RAW2" | jq -r --arg ts "$THRESHOLD" '
-                ($ts | fromdateiso8601) as $threshold
-                | .items[]
-                | select(.status.health.status == "Degraded")
-                | select(((.status.health.lastTransitionTime // "1970-01-01T00:00:00Z") | fromdateiso8601) > $threshold)
-                | "\(.metadata.namespace)/\(.metadata.name)"
-              ' | tr '\n' ' ')
+            # The post-grace read decides whether a Degraded app recovered.
+            # A failed or empty read is "could not observe", never "no longer
+            # Degraded" (#1049): retry it like the first read, and fail the
+            # step with kubectl-failed if it never succeeds.
+            RAW2=""
+            RC2=1
+            for attempt in 1 2 3; do
+              set +e
+              RAW2=$(kubectl get applications.argoproj.io -n argocd -o json 2>/dev/null)
+              RC2=$?
+              set -e
+              if [ "$RC2" -eq 0 ] && [ -n "$RAW2" ]; then
+                break
+              fi
+              echo "⚠️  post-grace kubectl get applications attempt ${attempt}/3 failed (rc=$RC2)"
+              [ "$attempt" -lt 3 ] && sleep 5
+            done
+            if [ "$RC2" -ne 0 ] || [ -z "$RAW2" ]; then
+              echo "❌ post-grace kubectl get applications failed 3× — cannot confirm recovery of: $BAD"
+              printf 'kubectl-failed' > /tmp/onexit/verify_status
+              echo "kubectl-failed post-grace (rc=$RC2)" > /tmp/onexit/degraded.txt
+              exit 1
             fi
+            BAD2=$(printf '%s' "$RAW2" | jq -r --arg ts "$THRESHOLD" '
+              ($ts | fromdateiso8601) as $threshold
+              | .items[]
+              | select(.status.health.status == "Degraded")
+              | select(((.status.health.lastTransitionTime // "1970-01-01T00:00:00Z") | fromdateiso8601) > $threshold)
+              | "\(.metadata.namespace)/\(.metadata.name)"
+            ' | tr '\n' ' ')
             if [ -n "$BAD2" ]; then
               echo "❌ Still Degraded after 120s grace: $BAD2"
               echo "Threshold (workflow.creationTimestamp): $THRESHOLD"
@@ -1611,7 +1659,7 @@ spec:
           - name: primary
           - name: fallback
       script:
-        image: alpine:3.19
+        image: alpine:3.19@sha256:6baf43584bcb78f2e5847d1de515f23499913ac9f12bdf834811a3145eb11ca1 # alpine:3.19
         command: [sh]
         env:
           - name: PARAM_PRIMARY
@@ -1635,13 +1683,16 @@ spec:
     # ── 5. Telegram notification (onExit) ──────────────────────────────────
     # Same pattern as cwft-mctl-agents-run / cwft-mctl-agents-implement.
     - name: notify-telegram
+      # A hung Telegram call must not pin the workflow (#568); the egress
+      # wait is ~90s, the send itself is seconds.
+      activeDeadlineSeconds: 300
       initContainers:
         # kube-router admits a new pod's IP into the proxy's ingress ipset a
         # few seconds after the pod starts; a first connection inside that
         # window is dropped (gitops#2164). Hold the pod until the proxy
         # accepts a TCP connect, at most ~90s.
         - name: wait-egress-proxy
-          image: alpine:3.19
+          image: alpine:3.19@sha256:6baf43584bcb78f2e5847d1de515f23499913ac9f12bdf834811a3145eb11ca1 # alpine:3.19
           command: [sh, -c]
           args:
             - |
@@ -1697,7 +1748,7 @@ spec:
             s3:
               key: "{{workflow.name}}/onexit-degraded.tgz"
       script:
-        image: alpine:3.19
+        image: alpine:3.19@sha256:6baf43584bcb78f2e5847d1de515f23499913ac9f12bdf834811a3145eb11ca1 # alpine:3.19
         command: [sh]
         env:
           - name: HTTPS_PROXY

@@ -1,0 +1,204 @@
+name: Release gate watch
+
+# Tells a person when main stops satisfying release-gates.yaml
+# (mctlhq/mctl-agents#1007). validate-manifests.yml runs the same check on main,
+# but a red run there reaches nobody, and deploy keys push to main with no
+# pull request. Argo CD syncs main either way, so this is the only signal.
+#
+# A detector, not enforcement: it reports after the push, it reverts nothing,
+# and it sees what `release-gate.py verify` checks (tags, repository,
+# `requires`). On a push it also compares the gated files and the gate policy
+# between the parent and the pushed commit by content, reading the policy from
+# the parent. A read that fails is reported as unknown, never as clean. A push
+# can change this file too, so the daily run reads whatever main then holds.
+#
+# Release ledger (mctlhq/mctl-api#1022 S4b): on a push that writes the image of
+# a hold with a `ledger:` block, it asks mctl-api whether that exact digest was
+# approved with MFA. Under `enforce` a write without such a decision is a
+# violation and an unreadable ledger is unknown; under `shadow` it only
+# reports. It runs in its own `ledger` job, only on a push, and that job is
+# the only one holding id-token: write; mctl-api admits GitHub OIDC tokens only
+# from push, workflow_dispatch and release events on main anyway.
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '40 6 * * *'
+  pull_request:
+    paths:
+      - '.github/workflows/release-gate-watch.yml'
+      - 'scripts/release-gate.py'
+      - 'scripts/release-ledger-shadow.py'
+      - 'platform-gitops/release-gates.yaml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A group keeps one pending run and drops older pending ones, so a push that
+# arrives while a run is in progress could be skipped. Each push therefore gets
+# its own group (by commit) and is always judged; the other triggers keep one
+# group per ref.
+concurrency:
+  group: release-gate-watch-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: main satisfies the release gates
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          fetch-depth: 0
+
+      - name: Install PyYAML
+        run: python3 -m pip install --quiet --require-hashes -r scripts/requirements-ci-hashed.txt
+
+      - name: Compare content with the parent
+        id: diff
+        if: (success() || failure()) && github.event_name == 'push'
+        env:
+          BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
+        run: |
+          # 6 = content that the parent policy does not allow, 7 = a read of
+          # either side failed. Both end the step red; 7 is never clean.
+          rc=0
+          python3 scripts/release-gate.py diff --base "$BEFORE" --head "$SHA" || rc=$?
+          case "$rc" in
+            0) echo "gated content matches the parent policy" ;;
+            6) echo "state=violated" >> "$GITHUB_OUTPUT"
+               echo "::error::the push changed gated content" ;;
+            7) echo "state=unknown" >> "$GITHUB_OUTPUT"
+               echo "::error::could not compare the push with its parent" ;;
+            *) echo "::error::release-gate.py exited $rc, nothing was compared" ;;
+          esac
+          exit "$rc"
+
+      - name: Verify
+        id: verify
+        # Runs even when the comparison step failed, so both results are
+        # reported; a cancelled run still stops here.
+        if: success() || failure()
+        run: |
+          # Only exit 6, the gate's own refusal, counts as a violation. Anything
+          # else is a check that did not run, which says nothing about main.
+          # `|| rc=$?`: GitHub runs this under bash -e, so a bare call would end the
+          # step before the state is written.
+          rc=0
+          python3 scripts/release-gate.py verify || rc=$?
+          case "$rc" in
+            0) echo "release gates hold" ;;
+            6) echo "state=violated" >> "$GITHUB_OUTPUT"
+               echo "::error::main does not satisfy release-gates.yaml" ;;
+            *) echo "::error::release-gate.py exited $rc, nothing was checked" ;;
+          esac
+          exit "$rc"
+
+      - name: Notify Telegram - gate violated
+        if: failure() && github.event_name != 'pull_request' && steps.verify.outputs.state == 'violated'
+        uses: appleboy/telegram-action@390cf7345777cd821dba28c72f436a78bce19cc5 # master 2026-05
+        with:
+          to: ${{ secrets.TELEGRAM_CHAT_ID }}
+          token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          message: |
+            ⚠️ *Release gate violated on main*
+            main no longer satisfies release-gates.yaml, and Argo CD syncs it.
+            Commit: ${{ github.sha }}
+            Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+      # The push changed gated content beyond the image tag while main still
+      # satisfies release-gates.yaml (verify ran and passed: its outcome, not an
+      # empty state, because a crashed or skipped verify also leaves no state
+      # and must land in "could not run" instead). A reviewed PR that edits a
+      # gated file does exactly this, so the text must not claim main is broken;
+      # a push with no PR (the deploy-key case this watch exists for) does it
+      # too, so the text must not call it fine either. It still pages.
+      - name: Notify Telegram - gated content changed
+        if: failure() && github.event_name != 'pull_request' && steps.diff.outputs.state == 'violated' && steps.verify.outcome == 'success'
+        uses: appleboy/telegram-action@390cf7345777cd821dba28c72f436a78bce19cc5 # master 2026-05
+        with:
+          to: ${{ secrets.TELEGRAM_CHAT_ID }}
+          token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          message: |
+            ⚠️ *Gated content changed on main*
+            The push edited a gated file beyond its image tag. release-gates.yaml still holds on main.
+            Expected when the commit is the merge of a reviewed PR. If it has no PR, treat it as a violation.
+            Commit: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
+            Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+      - name: Notify Telegram - the check itself failed
+        if: failure() && github.event_name != 'pull_request' && steps.verify.outputs.state != 'violated' && (steps.diff.outputs.state != 'violated' || steps.verify.outcome != 'success')
+        uses: appleboy/telegram-action@390cf7345777cd821dba28c72f436a78bce19cc5 # master 2026-05
+        with:
+          to: ${{ secrets.TELEGRAM_CHAT_ID }}
+          token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          message: |
+            🔧 *Release gate check could not run*
+            Main is unverified, not known to be clean: checkout, PyYAML, the script or a read of the parent commit failed.
+            Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+  # Its own job, so that this is the only job holding an OIDC-capable token
+  # (id-token: write), and only on a push: `verify` also runs on pull_request
+  # (PR-head code) and on schedule, and must never be able to mint one.
+  ledger:
+    name: held-image writes carry a ledger decision
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # The reader token for mctl-api (audience https://api.mctl.ai).
+      id-token: write
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          fetch-depth: 0
+
+      - name: Install PyYAML
+        run: python3 -m pip install --quiet --require-hashes -r scripts/requirements-ci-hashed.txt
+
+      - name: Release ledger decisions for held-image writes
+        id: ledger
+        env:
+          BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
+        run: |
+          # 6 = an enforced hold's image was written with no approved MFA
+          # decision for its digest, 7 = the ledger, the registry or a commit
+          # could not be read. A shadow hold only reports and exits 0.
+          rc=0
+          python3 scripts/release-ledger-shadow.py watch --base "$BEFORE" --head "$SHA" || rc=$?
+          case "$rc" in
+            0) echo "no enforced held-image write lacks a ledger decision" ;;
+            6) echo "state=violated" >> "$GITHUB_OUTPUT"
+               echo "::error::the push wrote a held image the release ledger did not approve" ;;
+            7) echo "state=unknown" >> "$GITHUB_OUTPUT"
+               echo "::error::could not judge the push against the release ledger" ;;
+            *) echo "::error::release-ledger-shadow.py exited $rc, nothing was judged" ;;
+          esac
+          exit "$rc"
+
+      - name: Notify Telegram - ledger violated
+        if: failure() && steps.ledger.outputs.state == 'violated'
+        uses: appleboy/telegram-action@390cf7345777cd821dba28c72f436a78bce19cc5 # master 2026-05
+        with:
+          to: ${{ secrets.TELEGRAM_CHAT_ID }}
+          token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          message: |
+            ⚠️ *Release gate violated on main*
+            The push wrote a held image that the release ledger did not approve, and Argo CD syncs it.
+            Commit: ${{ github.sha }}
+            Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+      - name: Notify Telegram - ledger check could not run
+        if: failure() && steps.ledger.outputs.state != 'violated'
+        uses: appleboy/telegram-action@390cf7345777cd821dba28c72f436a78bce19cc5 # master 2026-05
+        with:
+          to: ${{ secrets.TELEGRAM_CHAT_ID }}
+          token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          message: |
+            🔧 *Release gate check could not run*
+            The push is unverified against the release ledger, not known to be clean: checkout, PyYAML, the script, a commit, the registry or the ledger read failed.
+            Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

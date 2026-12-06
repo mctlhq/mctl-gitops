@@ -61,9 +61,15 @@ things:
        infrastructure/cloudflare/portal/allowlists/catalogue.json no longer
        matches it (a server re-synced) -- update that file in a PR, which is
        what mcp-portal.tf builds updated_tools from. Do NOT re-snapshot
+    6  the only finding is a status-5 lag, and for every lagging server an open
+       allowlist bump PR (--pending) already names every live tool: the
+       update exists and waits on review, so the remedy is merging that PR.
+       Lowest priority on purpose: any other finding returns its own status.
+       A --pending file that is absent or unreadable covers nothing (status 5)
 
-Every non-zero status is a failure a caller must surface. The numbers say
-which one happened, never that any of them is ignorable.
+Every non-zero status is a finding a caller must surface. 6 is the one a
+caller may surface without paging -- cloudflare-drift.yml hands it to the land
+job, which names the PR -- never one it may drop.
 """
 from __future__ import annotations
 
@@ -73,7 +79,9 @@ import http.client
 import json
 import os
 import pathlib
+import re
 import sys
+import tempfile
 import urllib.error
 import urllib.request
 
@@ -116,9 +124,23 @@ OWNERS = {
 # fetch path change under a check whose whole job is noticing changes.
 PRIVATE_OWNERS = {"projects"}
 
+# Upstreams with no owning repository to fetch an allowlist from. `argocd` is a
+# third-party server (a fork of the Argo CD MCP server kept free of anything
+# specific to this portal), so there is no docs/portal-allowlist.json to
+# vendor. Its statement of the tool set is the literal `updated_tools` list in
+# mapping.json -- the entry the validator already requires for any server with
+# `vendored: false`. Named here rather than inferred from mapping.json, for the
+# same reason PRIVATE_OWNERS is: a server should have to be added to this file
+# to change how it is checked, and a vendored server must never silently fall
+# back to the weaker, in-repo statement.
+MAPPING_OWNED = {"argocd"}
+
+# Every upstream this check expects to find on the portal.
+KNOWN_SERVERS = set(OWNERS) | MAPPING_OWNED
+
 # Read by the fetch below. `ALLOWLIST_TOKEN` is set by cloudflare-drift.yml
-# from a mctl-agents App token with contents:read, the way release-drift.yml
-# mints one; GITHUB_TOKEN would not do, being scoped to this repository.
+# from a mctl-org-read App token (environment app-org-read) with contents:read;
+# GITHUB_TOKEN would not do, being scoped to this repository.
 TOKEN_ENV = "ALLOWLIST_TOKEN"
 GITHUB_API = "https://api.github.com"
 PORTAL = "mcp"
@@ -128,6 +150,9 @@ PORTAL = "mcp"
 # here with the live catalogue, names and order both: the attribute is a list.
 CATALOGUE_FILE = (pathlib.Path(__file__).resolve().parents[1]
                   / "infrastructure/cloudflare/portal/allowlists/catalogue.json")
+
+# The literal list for MAPPING_OWNED servers, next to catalogue.json.
+MAPPING_FILE = CATALOGUE_FILE.with_name("mapping.json")
 
 
 class Undetermined(Exception):
@@ -255,7 +280,34 @@ def allowlist_source(server: str, repo: str, token: str | None) -> tuple[str, st
     )
 
 
+def mapping_allowlist(server: str, mapping_doc: object) -> dict:
+    """The allowlist of a MAPPING_OWNED server, from mapping.json's literal list.
+
+    Same shape as an owner's file for compare(): {"server", "tools": [{name,
+    enabled}]}. Pure (the document is passed in) so selftest() can drive every
+    refusal without touching the repository. A vendored entry is refused: its
+    statement lives in an owning repo, and reading a literal list that the
+    validator does not allow on it would compare against the wrong thing.
+    """
+    servers = mapping_doc.get("servers") if isinstance(mapping_doc, dict) else None
+    entry = servers.get(server) if isinstance(servers, dict) else None
+    if not isinstance(entry, dict):
+        raise Undetermined(f"{server}: no entry in {MAPPING_FILE.name}; cannot read its tool list")
+    if entry.get("vendored") is not False:
+        raise Undetermined(f"{server}: is in MAPPING_OWNED but {MAPPING_FILE.name} does not say vendored: false")
+    tools = entry.get("updated_tools")
+    if not isinstance(tools, list):
+        raise Undetermined(f"{server}: {MAPPING_FILE.name} updated_tools is not a list")
+    return {"server": server, "tools": tools}
+
+
 def owner_allowlist(server: str) -> dict:
+    if server in MAPPING_OWNED:
+        try:
+            doc = json.loads(MAPPING_FILE.read_text(encoding="utf-8"))
+        except Exception as e:  # noqa: BLE001 - the exit code is the point
+            raise Undetermined(f"{server}: {MAPPING_FILE.name} could not be read: {e!r}") from e
+        return mapping_allowlist(server, doc)
     repo = OWNERS.get(server)
     if not repo:
         raise Undetermined(f"{server}: no owning repository known; add it to OWNERS")
@@ -466,16 +518,63 @@ def compare(server: str, snapshot: dict, allowlist: dict) -> list[dict]:
 KNOWN_STALE = {
     ("tg", "missing-tool"): {
         "until": "2026-12-31",
-        # Not stale and never will be while the flag is off: mctl-telegram
-        # registers prepare_send_message only with MCP_APPS_ENABLED=true (the
-        # MCP Apps prototype, mctlhq/mctl-telegram#569), which production does
-        # not set. Its allowlist entry is `enabled: false` for that reason.
-        # Confirmed after tg moved to DCR: the catalogue synced on 2026-09-26
-        # 07:19 and the tool is still absent, so re-snapshotting (what this
-        # finding tells the on-call to do) would change nothing.
-        "tools": ["prepare_send_message"],
-        "why": "flag-gated (MCP_APPS_ENABLED) and disabled in the allowlist; "
-               "never registered in production -- mctlhq/mctl-telegram#569",
+        # None of these is stale, and re-snapshotting would change nothing:
+        # tg is a DCR server (since 2026-09-26), the portal re-syncs it on its
+        # own (last_synced moves nightly), and the sync still lacks them.
+        # The server filters tools/list by what the caller may use, and the
+        # portal's admin sync credential is not that caller.
+        #   - prepare_send_message: registered only with MCP_APPS_ENABLED=true
+        #     and MCP_APPS_WORKSPACE_ONLY off (the MCP Apps prototype,
+        #     mctlhq/mctl-telegram#569), which production does not do.
+        #     Disabled in the allowlist. Confirmed after tg moved to DCR:
+        #     synced 2026-09-26 07:19, still absent.
+        #   - draft_reply, send_reply: offered only to a connection whose OAuth
+        #     client is bound to the core-reply tool profile; the shared portal
+        #     carries no profile. Disabled in the allowlist.
+        #   - list_dashboard_templates, get_dashboard_template,
+        #     save_dashboard_template, delete_dashboard_template,
+        #     prepare_dashboard_action: the legacy MCP Apps dashboard, which
+        #     the server registers only with MCP_APPS_ENABLED=true AND
+        #     MCP_APPS_WORKSPACE_ONLY off (legacyAppsEnabled); production sets
+        #     both to "true". Disabled in the allowlist. Red since
+        #     2026-11-25.
+        # The four *_broadcast and two *_pa_principal_* tools were listed here
+        # while the sync could not see them. It sees them now (they are in
+        # catalogue.json), so they are no longer excused.
+        "tools": ["prepare_send_message", "draft_reply", "send_reply",
+                  "list_dashboard_templates", "get_dashboard_template",
+                  "save_dashboard_template", "delete_dashboard_template",
+                  "prepare_dashboard_action"],
+        "why": "not registered for the portal's sync: flag-gated "
+               "(prepare_send_message and the five dashboard tools, "
+               "mctlhq/mctl-telegram#569; production sets "
+               "MCP_APPS_WORKSPACE_ONLY) or core-reply profile only "
+               "(draft_reply, send_reply); a re-snapshot cannot add them",
+    },
+    ("alice", "closed-input-schemas"): {
+        "until": "2026-12-31",
+        # Deliberate upstream: mctlhq/mctl-alice src/tools/definitions.ts
+        # declares additionalProperties:false, and the handler refuses any
+        # argument besides 'device' and 'query'.
+        "tools": ["alice_play_music"],
+        "why": "closed on purpose upstream: alice_play_music accepts only "
+               "'device' and 'query'",
+    },
+    ("argocd", "closed-input-schemas"): {
+        "until": "2026-12-31",
+        # argocd has no owning allowlist repo (a third-party MCP server), and
+        # its published input schemas are closed. There is no release of ours
+        # that opens them and a re-snapshot captures them closed again.
+        "tools": ["get_application", "get_application_events",
+                  "get_application_managed_resources",
+                  "get_application_resource_tree",
+                  "get_application_sync_windows",
+                  "get_application_workload_logs", "get_appproject",
+                  "get_appproject_sync_windows", "get_resource_actions",
+                  "get_resource_events", "get_resources",
+                  "list_applications", "list_clusters"],
+        "why": "closed upstream in a third-party server; a re-snapshot "
+               "captures them closed again",
     },
 }
 
@@ -583,10 +682,17 @@ def waiver_is_wellformed(key, w) -> bool:
     if not isinstance(tools, list) or not all(isinstance(t, str) and t
                                               for t in tools):
         return False
+    # Exactly YYYY-MM-DD, not just what fromisoformat takes: from Python 3.11
+    # it also reads `20261231` and `2026-W53-4`, and apply_waivers() compares
+    # `until` with today's ISO date AS A STRING, where `20261231` sorts after
+    # every `2026-..` date -- a waiver that would never expire.
+    until = w.get("until")
+    if not isinstance(until, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", until):
+        return False
     try:
-        _dt.date.fromisoformat(w["until"])
+        _dt.date.fromisoformat(until)
         return (bool(tools) and bool(w.get("why"))
-                and key[0] in OWNERS and key[1] in KINDS)
+                and key[0] in KNOWN_SERVERS and key[1] in KINDS)
     except (KeyError, ValueError, TypeError):
         return False
 
@@ -603,13 +709,94 @@ def expected_missing(servers, applied: set[str] | None = None) -> list[str]:
     --account path -- and then OWNERS is taken at its word, which is the
     behaviour this check had before.
     """
-    expected = set(OWNERS) if applied is None else set(OWNERS) & applied
+    expected = set(KNOWN_SERVERS) if applied is None else set(KNOWN_SERVERS) & applied
     return [
         f"{missing}: expected on portal {PORTAL} and not mapped there at all "
         "-- restore the mapping, or drop it from OWNERS in this script if it "
         "was retired on purpose"
         for missing in sorted(expected - set(servers))
     ]
+
+
+def apply_catalogue_fix(cat_doc: dict, updates: dict[str, list[str]]) -> dict:
+    """Apply live portal tools to a catalogue document."""
+    servers = cat_doc.setdefault("servers", {})
+    for s, tools in updates.items():
+        servers[s] = list(tools)
+    return cat_doc
+
+
+def load_pending(path: str | None) -> tuple[dict[str, list[set[str]]], str | None]:
+    """The --pending file: {server: [[tool names in one open bump PR], ...]}.
+
+    One list per PR, never a union: two partial PRs together are not a PR
+    that carries the lag. Anything other than a readable object of lists of
+    string lists covers nothing and says why: a bump PR this run could not
+    observe is not one it may assume.
+    """
+    if not path:
+        return {}, None
+    try:
+        doc = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+        if not isinstance(doc, dict):
+            raise ValueError("not an object")
+        out: dict[str, list[set[str]]] = {}
+        for server, prs in doc.items():
+            if not isinstance(prs, list) or not all(
+                    isinstance(names, list) and all(isinstance(n, str) for n in names) for names in prs):
+                raise ValueError(f"{server!r} is not a list of per-PR tool-name lists")
+            out[server] = [set(names) for names in prs]
+        return out, None
+    except Exception as e:  # noqa: BLE001 - unreadable means no coverage
+        return {}, f"{path}: --pending could not be read, so no lag counts as awaiting review: {e!r}"
+
+
+def split_lag(lag_live: dict[str, list[str]], pending: dict[str, list[set[str]]],
+              committed: dict | None = None) -> tuple[set[str], set[str]]:
+    """(covered, uncovered) lagging servers.
+
+    Covered only when the lag is additions alone -- every tool committed in
+    catalogue.json is still live, since a bump PR adds tools and never
+    explains one that left the portal -- and ONE open bump PR for that server
+    names every tool the portal now lists. A server with no readable live
+    list, or whose committed entry cannot be read as a list, is never covered.
+    """
+    committed = committed or {}
+    covered, uncovered = set(), set()
+    for server, live in lag_live.items():
+        was = committed.get(server, [])
+        only_added = isinstance(was, list) and set(was) <= set(live)
+        if live and only_added and any(set(live) <= names for names in pending.get(server, [])):
+            covered.add(server)
+        else:
+            uncovered.add(server)
+    return covered, uncovered
+
+
+def exit_status(vanished, failing, uncovered_lag, undetermined, maintenance, covered_lag) -> int:
+    """Ordered by how loud the finding is; a covered lag never hides another."""
+    if vanished:
+        return 4
+    if failing:
+        return 1
+    if uncovered_lag:
+        return 5
+    if undetermined:
+        return 2
+    if maintenance:
+        return 3
+    if covered_lag:
+        return 6
+    return 0
+
+
+def write_lag(path: str, updates: dict[str, list[str]]) -> str | None:
+    """The --lag-out file, or why it could not be written."""
+    try:
+        pathlib.Path(path).write_text(json.dumps(updates), encoding="utf-8")
+    except OSError as e:
+        return f"{path}: could not write --lag-out: {e!r}"
+    return None
 
 
 def selftest() -> int:
@@ -873,6 +1060,12 @@ def selftest() -> int:
          {"until": "2026-10-15", "tools": ["a"], "why": "fixture"}, False),
         ("an undated waiver fails", ("tg", "closed-output-schemas"),
          {"until": "soon", "tools": ["a"], "why": "fixture"}, False),
+        ("a basic-form date fails (never expires as a string)", ("tg", "closed-output-schemas"),
+         {"until": "20261015", "tools": ["a"], "why": "fixture"}, False),
+        ("an ISO week date fails", ("tg", "closed-output-schemas"),
+         {"until": "2026-W42-4", "tools": ["a"], "why": "fixture"}, False),
+        ("an impossible date fails", ("tg", "closed-output-schemas"),
+         {"until": "2026-02-30", "tools": ["a"], "why": "fixture"}, False),
         ("a waiver naming no tools fails", ("tg", "closed-output-schemas"),
          {"until": "2026-10-15", "tools": [], "why": "fixture"}, False),
         ("a key that is not a (server, kind) tuple fails", "seerrsense",
@@ -908,10 +1101,12 @@ def selftest() -> int:
     # decision here with no case: an upstream OWNERS expects and the portal
     # does not map at all.
     for name, servers, want in [
-        ("every expected upstream mapped is quiet", set(OWNERS), 0),
-        ("an upstream missing from the portal fires", set(OWNERS) - {"tg"}, 1),
+        ("every expected upstream mapped is quiet", set(KNOWN_SERVERS), 0),
+        ("an upstream missing from the portal fires", set(KNOWN_SERVERS) - {"tg"}, 1),
+        ("a mapping-owned upstream missing from the portal fires",
+         set(KNOWN_SERVERS) - MAPPING_OWNED, 1),
         ("a server the portal maps and OWNERS does not is not missing",
-         set(OWNERS) | {"unknown"}, 0),
+         set(KNOWN_SERVERS) | {"unknown"}, 0),
     ]:
         got = 1 if expected_missing(servers) else 0
         print(f"{'ok  ' if got == want else 'FAIL'} {name}")
@@ -923,11 +1118,11 @@ def selftest() -> int:
     # is the expected state of the world and not a production outage.
     for name, servers, applied, want in [
         ("an OWNERS entry not applied yet is not missing",
-         set(OWNERS) - {"projects"}, set(OWNERS) - {"projects"}, 0),
+         set(KNOWN_SERVERS) - {"projects"}, set(KNOWN_SERVERS) - {"projects"}, 0),
         ("an applied entry missing from the portal still fires",
-         set(OWNERS) - {"projects"}, set(OWNERS), 1),
+         set(KNOWN_SERVERS) - {"projects"}, set(KNOWN_SERVERS), 1),
         ("state is not consulted when it was not piped in",
-         set(OWNERS) - {"projects"}, None, 1),
+         set(KNOWN_SERVERS) - {"projects"}, None, 1),
     ]:
         got = 1 if expected_missing(servers, applied) else 0
         print(f"{'ok  ' if got == want else 'FAIL'} {name}")
@@ -994,11 +1189,115 @@ def selftest() -> int:
     print(f"{'ok  ' if ok else 'FAIL'} a server with no readable catalogue is left to compare()")
     if not ok:
         failures.append("lag unreadable")
+    # mapping_allowlist(): the literal list is the statement for a MAPPING_OWNED
+    # server, and every shape that is not that is refused, not guessed at.
+    lit = {"servers": {"s": {"vendored": False, "updated_tools": [{"name": "a", "enabled": True}]}}}
+    ok = mapping_allowlist("s", lit) == {"server": "s", "tools": [{"name": "a", "enabled": True}]}
+    print(f"{'ok  ' if ok else 'FAIL'} a mapping-owned server's literal list is its allowlist")
+    if not ok:
+        failures.append("mapping allowlist literal")
+    for label, doc in (
+        ("a server absent from mapping.json", {"servers": {}}),
+        ("a vendored entry", {"servers": {"s": {"vendored": True, "updated_tools": []}}}),
+        ("an entry without a vendored flag", {"servers": {"s": {"updated_tools": []}}}),
+        ("a non-list updated_tools", {"servers": {"s": {"vendored": False, "updated_tools": None}}}),
+        ("a document that is not an object", []),
+    ):
+        try:
+            mapping_allowlist("s", doc)
+            ok = False
+        except Undetermined:
+            ok = True
+        print(f"{'ok  ' if ok else 'FAIL'} mapping_allowlist refuses {label}")
+        if not ok:
+            failures.append(f"mapping allowlist refuses {label}")
+    for sid in sorted(MAPPING_OWNED):
+        try:
+            got = {t.get("name") for t in owner_allowlist(sid)["tools"]}
+            want_names = set(json.loads(CATALOGUE_FILE.read_text(encoding="utf-8"))["servers"][sid])
+            ok = got == want_names
+        except Exception:  # noqa: BLE001 - a FAIL line is the point
+            ok = False
+        print(f"{'ok  ' if ok else 'FAIL'} the committed mapping.json literal list matches catalogue.json for {sid}")
+        if not ok:
+            failures.append(f"mapping literal vs catalogue {sid}")
     real = json.loads(CATALOGUE_FILE.read_text(encoding="utf-8")).get("servers")
-    ok = isinstance(real, dict) and set(real) == set(OWNERS)
-    print(f"{'ok  ' if ok else 'FAIL'} the committed catalogue.json names exactly the OWNERS servers")
+    ok = isinstance(real, dict) and set(real) == KNOWN_SERVERS
+    print(f"{'ok  ' if ok else 'FAIL'} the committed catalogue.json names exactly the OWNERS and MAPPING_OWNED servers")
     if not ok:
         failures.append("catalogue owners")
+
+    sample_cat = {"servers": {"a": ["old"]}}
+    updated_cat = apply_catalogue_fix(sample_cat, {"a": ["new1", "new2"], "b": ["tool_b"]})
+    ok = updated_cat.get("servers", {}).get("a") == ["new1", "new2"] and updated_cat.get("servers", {}).get("b") == ["tool_b"]
+    print(f"{'ok  ' if ok else 'FAIL'} apply_catalogue_fix updates servers in catalogue doc")
+    if not ok:
+        failures.append("apply_catalogue_fix")
+
+    with tempfile.TemporaryDirectory() as d:
+        lag_file = pathlib.Path(d) / "lag.json"
+        ok = write_lag(str(lag_file), {"a": ["t"]}) is None and json.loads(lag_file.read_text()) == {"a": ["t"]}
+        print(f"{'ok  ' if ok else 'FAIL'} --lag-out writes the lagging servers")
+        if not ok:
+            failures.append("lag-out write")
+        ok = bool(write_lag(str(pathlib.Path(d) / "missing" / "lag.json"), {}))
+        print(f"{'ok  ' if ok else 'FAIL'} an unwritable --lag-out is reported, not swallowed")
+        if not ok:
+            failures.append("lag-out failure")
+
+    # A lag counts as awaiting review only when an open bump PR names every
+    # live tool -- and even then it never hides another finding.
+    for label, lag_live, pending, want in (
+        ("a lag whose bump PR names every live tool is covered", {"s": ["a", "b"]}, {"s": [{"a", "b", "c"}]}, ({"s"}, set())),
+        ("a lag with a live tool its bump PR lacks is not covered", {"s": ["a", "b"]}, {"s": [{"a"}]}, (set(), {"s"})),
+        ("two partial bump PRs together do not cover a lag", {"s": ["a", "b"]}, {"s": [{"a"}, {"b"}]}, (set(), {"s"})),
+        ("one full bump PR next to a partial one covers it", {"s": ["a", "b"]}, {"s": [{"a"}, {"a", "b"}]}, ({"s"}, set())),
+        ("a lag with no bump PR is not covered", {"s": ["a"]}, {}, (set(), {"s"})),
+        ("a lag with no readable live list is not covered", {"s": []}, {"s": [{"a"}]}, (set(), {"s"})),
+    ):
+        ok = split_lag(lag_live, pending) == want
+        print(f"{'ok  ' if ok else 'FAIL'} {label}")
+        if not ok:
+            failures.append(label)
+    # A tool that left the portal is never explained by a bump PR, even one
+    # that still names it alongside every live tool.
+    for label, committed_cat, want in (
+        ("a lag that only adds tools is covered", {"s": ["a"]}, ({"s"}, set())),
+        ("a lag where a committed tool left the portal is not covered", {"s": ["a", "gone"]}, (set(), {"s"})),
+        ("a lag with an unreadable committed entry is not covered", {"s": "a"}, (set(), {"s"})),
+    ):
+        ok = split_lag({"s": ["a", "b"]}, {"s": [{"a", "b", "gone"}]}, committed_cat) == want
+        print(f"{'ok  ' if ok else 'FAIL'} {label}")
+        if not ok:
+            failures.append(label)
+    for label, args_, want in (
+        ("a covered lag alone exits 6", ([], [], [], [], [], ["c"]), 6),
+        ("an uncovered lag next to a covered one exits 5", ([], [], ["u"], [], [], ["c"]), 5),
+        ("a covered lag does not hide an undetermined server", ([], [], [], ["x"], [], ["c"]), 2),
+        ("a covered lag does not hide a waiver to fix", ([], [], [], [], ["m"], ["c"]), 3),
+        ("a covered lag does not hide a stale catalogue", ([], ["f"], [], [], [], ["c"]), 1),
+        ("nothing at all exits 0", ([], [], [], [], [], []), 0),
+    ):
+        ok = exit_status(*args_) == want
+        print(f"{'ok  ' if ok else 'FAIL'} {label}")
+        if not ok:
+            failures.append(label)
+    with tempfile.TemporaryDirectory() as d:
+        good = pathlib.Path(d) / "p.json"
+        good.write_text(json.dumps({"s": [["a"], ["b"]]}))
+        ok = load_pending(str(good)) == ({"s": [{"a"}, {"b"}]}, None)
+        print(f"{'ok  ' if ok else 'FAIL'} --pending is read as one tool-name set per PR")
+        if not ok:
+            failures.append("pending read")
+        for name, body in (("missing.json", None), ("list.json", "[]"), ("bad.json", '{"s": "a"}'), ("flat.json", '{"s": ["a"]}'), ("junk.json", "{")):
+            f = pathlib.Path(d) / name
+            if body is not None:
+                f.write_text(body)
+            got, problem = load_pending(str(f))
+            ok = got == {} and bool(problem)
+            print(f"{'ok  ' if ok else 'FAIL'} an unusable --pending ({name}) covers nothing and says so")
+            if not ok:
+                failures.append(f"pending {name}")
 
     if failures:
         print(f"\n{len(failures)} failing: {', '.join(map(str, failures))}")
@@ -1010,6 +1309,9 @@ def selftest() -> int:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--account", help="Cloudflare account id (default: $CLOUDFLARE_ACCOUNT_ID)")
+    ap.add_argument("--fix", action="store_true", help="update allowlists/catalogue.json when committed catalogue lags the live portal")
+    ap.add_argument("--lag-out", help="write {server: [live tool names]} of the lagging servers here, for portal-catalogue-land.py")
+    ap.add_argument("--pending", help="JSON {server: [[tool names], ...]}, one list per open allowlist bump PR; a lag one PR fully names exits 6, not 5")
     ap.add_argument("--selftest", action="store_true")
     args = ap.parse_args()
     if args.selftest:
@@ -1075,13 +1377,17 @@ def main() -> int:
     # the real finding waited until someone opened the raw step log.
     compared: set[str] = set()
     lagging: list[str] = []
+    committed_doc: dict | None = None
     committed: dict | None = None
     try:
-        committed = json.loads(CATALOGUE_FILE.read_text(encoding="utf-8"))["servers"]
+        committed_doc = json.loads(CATALOGUE_FILE.read_text(encoding="utf-8"))
+        committed = committed_doc["servers"]
         if not isinstance(committed, dict):
             raise ValueError("'servers' is not an object")
     except Exception as e:  # noqa: BLE001 - the exit code is the point
         undetermined.append(f"{CATALOGUE_FILE.name}: could not be read, so it was not compared: {e!r}")
+    fix_updates: dict[str, list[str]] = {}
+    lag_live: dict[str, list[str]] = {}
     for server in servers:
         try:
             snapshot = live_snapshot(account, server, token)
@@ -1092,6 +1398,13 @@ def main() -> int:
                 lag = catalogue_file_lag(server, snapshot, committed)
                 if lag:
                     lagging.append(lag)
+                    lag_live[server] = []
+                    # Replace the catalogue entry wholesale with the portal's live tools in portal order.
+                    # An empty or non-array tool list is left to compare() to report as undetermined.
+                    live_tools = [t.get("name") for t in (snapshot.get("tools") or []) if isinstance(t, dict) and t.get("name")]
+                    if live_tools:
+                        fix_updates[server] = live_tools
+                        lag_live[server] = live_tools
             allowlist = owner_allowlist(server)
             findings += compare(server, snapshot, allowlist)
             checked.append(f"{server}={len(snapshot.get('tools') or [])}@{snapshot.get('last_synced')}")
@@ -1101,8 +1414,33 @@ def main() -> int:
         except Exception as e:  # noqa: BLE001 - the exit code is the point
             undetermined.append(f"{server}: the check failed before it could compare: {e!r}")
 
+    if args.lag_out:
+        problem = write_lag(args.lag_out, fix_updates)
+        if problem:
+            undetermined.append(problem)
+
+    if args.fix and fix_updates and committed_doc is not None:
+        try:
+            apply_catalogue_fix(committed_doc, fix_updates)
+            CATALOGUE_FILE.write_text(json.dumps(committed_doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            for s, tools in fix_updates.items():
+                print(f"[fix] updated {s} in {CATALOGUE_FILE.name} ({len(tools)} tools)")
+            # Retain any lag findings that were not fixed by this run; clear only the fixed servers.
+            lagging = [lag for lag in lagging if not any(lag.startswith(f"{s}:") for s in fix_updates)]
+            for s in fix_updates:
+                lag_live.pop(s, None)
+        except Exception as e:  # noqa: BLE001 - record write failure as undetermined
+            undetermined.append(f"{CATALOGUE_FILE.name}: could not write --fix update: {e!r}")
+
     failing, waived, maintenance = apply_waivers(
         findings, _dt.date.today().isoformat(), compared)
+
+    pending, pending_problem = load_pending(args.pending)
+    if pending_problem:
+        print(pending_problem, file=sys.stderr)
+    covered, uncovered = split_lag(lag_live, pending, committed)
+    covered_lines = [lag for lag in lagging if lag.split(":", 1)[0] in covered]
+    lagging = [lag for lag in lagging if lag.split(":", 1)[0] not in covered]
 
     # Waived findings print on stdout even on a clean run. They are the
     # difference between "nothing is stale" and "nothing is stale that we have
@@ -1148,6 +1486,12 @@ def main() -> int:
             print(f"  (and {quieter} other finding(s) in this output -- servers that could "
                   "not be compared, waivers to fix -- which this exit status "
                   "does not name)", file=sys.stderr)
+    if covered_lines:
+        print("the committed catalogue lags the portal, and an open allowlist "
+              "bump PR already names every live tool of each server below "
+              "(awaiting review -- merge that PR; do NOT re-snapshot):", file=sys.stderr)
+        for line in covered_lines:
+            print(f"  {line}", file=sys.stderr)
     if maintenance:
         # Its own heading and its own exit status: this one is fixed in this
         # file, not on the portal.
@@ -1169,17 +1513,7 @@ def main() -> int:
     # that lags the portal (the nightly plan is red for the same reason, and
     # this names it), which outranks a server that could not be read, which
     # outranks a waiver needing a delete.
-    if vanished:
-        return 4
-    if failing:
-        return 1
-    if lagging:
-        return 5
-    if undetermined:
-        return 2
-    if maintenance:
-        return 3
-    return 0
+    return exit_status(vanished, failing, lagging, undetermined, maintenance, covered_lines)
 
 
 if __name__ == "__main__":

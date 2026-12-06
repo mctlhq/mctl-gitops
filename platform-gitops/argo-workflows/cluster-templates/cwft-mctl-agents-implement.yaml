@@ -105,7 +105,7 @@ spec:
         # Bound subscription usage and blast radius. Set explicitly to 0 only
         # for an operator-reviewed manual batch.
       - name: agent_image
-        value: ghcr.io/mctlhq/mctl-agents:1.112.1
+        value: ghcr.io/mctlhq/mctl-agents:1.117.6
         # Default = today's pin, so submitting without this parameter is a
         # zero-behaviour-change no-op. Overridden by the agent registry's
         # resolved image_ref once a caller starts pinning per-run.
@@ -211,9 +211,25 @@ spec:
     - name: github-token-file
       secret:
         secretName: mctl-agents-secrets
+        defaultMode: 0440
         items:
           - key: github-token
             path: github-token
+    # Least-privilege credentials for the implement run (mctlhq/mctl-agents#717,
+    # mctl-gitops#1980), as on investigate: a pod-bound ServiceAccount token
+    # with an audience only mctl-api's run-token exchange accepts. mctl-api
+    # verifies it with TokenReview, finds the pod and this Workflow, and
+    # issues a run token scoped to the implement surface and this run's
+    # execution_id. It grants nothing in the Kubernetes API (mctl-agents-runner
+    # has no role bindings). Mounted into run-implementer's agent container
+    # only.
+    - name: mctl-api-run-token
+      projected:
+        sources:
+          - serviceAccountToken:
+              audience: mctl-api-agent-run
+              expirationSeconds: 3600
+              path: token
 
   # No `outputs.parameters` anywhere in this file. onExit used to read
   # `/workdir/activity` off the shared PVC precisely to avoid
@@ -267,7 +283,20 @@ spec:
         # success.
         - - name: implement-fallback
             template: run-implementer
-            when: "{{steps.implement.status}} != Succeeded"
+            # Exit 45 is a refusal, not a failure worth a second run on the
+            # other account, which would reach the identical answer:
+            #   45  EXIT_BLOCKED_ONLY from run_implementer: only proposals
+            #       blocked on a missing approval, decided before any model
+            #       call (mctl-agents#349, gitops#1206)
+            # A no-commits result is NOT skipped: it is indistinguishable
+            # from a 429 / usage-limit result, which the fallback is for.
+            # Expression tag with an explicit default rather than a plain
+            # `{{steps...exitCode}}`: a pod-level Error (deadline, OOM,
+            # controller error) can leave the node without outputs, an
+            # unresolved plain tag would fail the whole step group, and the
+            # fallback must still run on exactly that path. `??` yields '0'
+            # there. Compared as strings; exitCode is one.
+            when: "{{=steps['implement'].status != 'Succeeded' && !((steps['implement'].exitCode ?? '0') in ['45'])}}"
             arguments:
               parameters:
                 - name: oauth-key
@@ -292,6 +321,11 @@ spec:
                   value: "{{steps.implement.status}}"
                 - name: fallback
                   value: "{{steps.implement-fallback.status}}"
+                # Only `implement`'s exit code: it always runs, whereas a
+                # Skipped implement-fallback has no outputs at all, so its
+                # exitCode could not be referenced on the happy path.
+                - name: primary_exit
+                  value: "{{=steps['implement'].exitCode ?? ''}}"
 
     # ── 1. Run implementer orchestrator ───────────────────────────────────
     # 1.20.0 makes GitHub authoritative, preserves every status field, and
@@ -344,7 +378,7 @@ spec:
         # window is dropped (gitops#2164). Hold the pod until the proxy
         # accepts a TCP connect, at most ~90s.
         - name: wait-egress-proxy
-          image: alpine:3.19
+          image: alpine:3.19@sha256:6baf43584bcb78f2e5847d1de515f23499913ac9f12bdf834811a3145eb11ca1 # alpine:3.19
           command: [sh, -c]
           args:
             - |
@@ -366,7 +400,7 @@ spec:
             requests: {cpu: 10m, memory: 8Mi}
             limits: {cpu: 50m, memory: 16Mi}
         - name: clone-gitops
-          image: alpine/git:2.43.0
+          image: alpine/git:2.43.0@sha256:76fdb7210689fc26c6ff101c4adacf9d12d3d25a919a7d8ff42ebaef5bedba65 # alpine/git:2.43.0
           env:
             - name: HTTPS_PROXY
               value: "http://agent-egress-proxy.mctl-agents-egress.svc.cluster.local:3128"
@@ -422,7 +456,22 @@ spec:
               GITHUB_HOST_KEYS
               chmod 600 ~/.ssh/known_hosts
               chmod 600 ~/.ssh/config
-              git clone --depth=1 git@github.com:mctlhq/mctl-gitops.git /workdir/mctl-gitops
+              # Bounded retry. On 2026-11-04 10:54-11:16Z GitHub dropped SSH
+              # sessions right after the handshake (proxy tunnels were 200), every
+              # clone exited 128 and each failed run fanned out into an incident.
+              # Same key and URL on every try; git prints its own stderr.
+              for attempt in 1 2 3; do
+                if git clone --depth=1 git@github.com:mctlhq/mctl-gitops.git /workdir/mctl-gitops; then
+                  break
+                fi
+                rm -rf /workdir/mctl-gitops
+                if [ "$attempt" = 3 ]; then
+                  echo "clone-gitops: git clone failed after 3 attempts" >&2
+                  exit 128
+                fi
+                echo "clone-gitops: attempt $attempt failed, retrying" >&2
+                sleep $((attempt * 15))
+              done
               mkdir -p /workdir/mctl-gitops/platform-gitops/agents-state
               # Scratch dir for run_implementer's `gh repo clone` targets. The
               # orchestrator picks up `tempfile.gettempdir()` which honors
@@ -514,8 +563,8 @@ spec:
             # credential helper, which reads GITHUB_TOKEN from the env at
             # push time. Skip silently if no token (fail-closed at gh clone
             # already; this just keeps the path clean for offline smoke).
-            if [ -n "$GITHUB_TOKEN" ]; then
-              gh auth setup-git
+            if [ -s "$GITHUB_TOKEN_FILE" ]; then
+              GITHUB_TOKEN="$(cat "$GITHUB_TOKEN_FILE")" gh auth setup-git
             fi
             # Read params from env, NOT inline workflow.parameters interpolation
             # (Argo template syntax): a value like `; rm -rf /` would otherwise be
@@ -672,6 +721,11 @@ spec:
                         fh.write(rel + "\n")
                         print("handing off DELETION of %s" % rel)
 
+            # No-commits is deliberately NOT mapped to a distinct exit code.
+            # run_implementer does not inspect ResultMessage.is_error, so a
+            # 429 / usage-limit result also ends as needs-triage / no-commits
+            # with no commits; the two are indistinguishable here, and the
+            # account-2 retry exists for exactly the quota case.
             sys.exit(rc)
             COLLECT
         env:
@@ -729,6 +783,16 @@ spec:
           # dir; if it doesn't exist Python's mkstemp / mkdtemp will error.
           - name: TMPDIR
             value: /workdir/clones
+          # The lifecycle rollout stage (ADR-010 section 12, mctlhq/.github#57,
+          # mctl-gitops#1327). Same stage as the base worker. Unset, the module
+          # default is `off`: the claim client makes no HTTP call, the claim is
+          # never written, and every acquire logs `lifecycle-claim: rejected`
+          # with empty epoch/version/claim, which reads like a store refusal.
+          # At `observe` the claim is recorded but advisory: no answer vetoes a
+          # push below `enforce`, so this changes what the store sees, not what
+          # the run does. Roll back by deleting this entry.
+          - name: LIFECYCLE_ROLLOUT_MODE
+            value: observe
           # Auth: OAuth (Claude Pro/Max). Key is parameterized: primary uses
           # claude-code-oauth-token, the fallback step uses
           # claude-code-oauth-token-2. optional:true lets the fallback pod
@@ -749,19 +813,27 @@ spec:
           # implementer fails fast at clone-target step. Marked optional:
           # local smoke runs without GITHUB_TOKEN can still exercise the
           # discovery path (--dry-run).
-          - name: GITHUB_TOKEN
-            valueFrom:
-              secretKeyRef:
-                name: mctl-agents-secrets
-                key: github-token
-                optional: true
           # Path to the mounted Secret volume (see spec.volumes above).
           # refresh_github_token() re-reads GITHUB_TOKEN from this file
           # before every gh/git subprocess, so a run that outlives the
-          # token's ~60min TTL still authenticates correctly. GITHUB_TOKEN
-          # above only seeds the very first call before any refresh happens.
+          # token's ~60min TTL still authenticates correctly. There is no
+          # GITHUB_TOKEN env seed (#2288): the file is the only delivery.
           - name: GITHUB_TOKEN_FILE
             value: /var/run/gh/github-token
+          # Scoped run token (mctlhq/mctl-agents#717): off | observe | enforce.
+          # observe exchanges the projected token above (scope `implement`,
+          # bound to WORKFLOW_EXECUTION_ID) and revokes the result at once to
+          # prove the path, keeps every call on MCTL_TOKEN and names the scope
+          # in a shadow header that mctl-api only counts. Nothing changes for
+          # the run: a failed exchange is logged, not fatal. Needs mctl-api
+          # >= 4.154.0 and mctl-agents >= 1.117.0; an older image ignores it.
+          # Rollback: remove these two variables (mode off). Not set on the
+          # shepherd template: it runs run_implementer as a subprocess and
+          # stays off.
+          - name: MCTL_RUN_TOKEN_MODE
+            value: observe
+          - name: MCTL_RUN_TOKEN_SA_TOKEN_FILE
+            value: /var/run/secrets/mctl-api/token
           # Optional MCP token, same convention as run pipeline.
           - name: MCTL_TOKEN
             valueFrom:
@@ -889,6 +961,9 @@ spec:
           - name: github-token-file
             mountPath: /var/run/gh
             readOnly: true
+          - name: mctl-api-run-token
+            mountPath: /var/run/secrets/mctl-api
+            readOnly: true
 
     # ── 2. Commit & push back to mctl-gitops ──────────────────────────────
     # Only .status.yaml files should change in agents-state/ (run_implementer
@@ -926,7 +1001,7 @@ spec:
         # window is dropped (gitops#2164). Hold the pod until the proxy
         # accepts a TCP connect, at most ~90s.
         - name: wait-egress-proxy
-          image: alpine:3.19
+          image: alpine:3.19@sha256:6baf43584bcb78f2e5847d1de515f23499913ac9f12bdf834811a3145eb11ca1 # alpine:3.19
           command: [sh, -c]
           args:
             - |
@@ -948,7 +1023,7 @@ spec:
             requests: {cpu: 10m, memory: 8Mi}
             limits: {cpu: 50m, memory: 16Mi}
         - name: clone-gitops
-          image: alpine/git:2.43.0
+          image: alpine/git:2.43.0@sha256:76fdb7210689fc26c6ff101c4adacf9d12d3d25a919a7d8ff42ebaef5bedba65 # alpine/git:2.43.0
           env:
             - name: HTTPS_PROXY
               value: "http://agent-egress-proxy.mctl-agents-egress.svc.cluster.local:3128"
@@ -993,7 +1068,22 @@ spec:
               GITHUB_HOST_KEYS
               chmod 600 ~/.ssh/known_hosts
               chmod 600 ~/.ssh/config
-              git clone --depth=1 git@github.com:mctlhq/mctl-gitops.git /workdir/mctl-gitops
+              # Bounded retry. On 2026-11-04 10:54-11:16Z GitHub dropped SSH
+              # sessions right after the handshake (proxy tunnels were 200), every
+              # clone exited 128 and each failed run fanned out into an incident.
+              # Same key and URL on every try; git prints its own stderr.
+              for attempt in 1 2 3; do
+                if git clone --depth=1 git@github.com:mctlhq/mctl-gitops.git /workdir/mctl-gitops; then
+                  break
+                fi
+                rm -rf /workdir/mctl-gitops
+                if [ "$attempt" = 3 ]; then
+                  echo "clone-gitops: git clone failed after 3 attempts" >&2
+                  exit 128
+                fi
+                echo "clone-gitops: attempt $attempt failed, retrying" >&2
+                sleep $((attempt * 15))
+              done
               mkdir -p /workdir/mctl-gitops/platform-gitops/agents-state
               echo "✓ gitops cloned (fresh checkout, never touched by the agent)"
           resources:
@@ -1030,7 +1120,7 @@ spec:
           factor: "2"
           maxDuration: "5m"
       script:
-        image: alpine/git:2.43.0
+        image: alpine/git:2.43.0@sha256:76fdb7210689fc26c6ff101c4adacf9d12d3d25a919a7d8ff42ebaef5bedba65 # alpine/git:2.43.0
         command: [sh]
         env:
           - name: HTTPS_PROXY
@@ -1228,14 +1318,18 @@ spec:
         parameters:
           - name: primary
           - name: fallback
+          - name: primary_exit
+            value: ""
       script:
-        image: alpine:3.19
+        image: alpine:3.19@sha256:6baf43584bcb78f2e5847d1de515f23499913ac9f12bdf834811a3145eb11ca1 # alpine:3.19
         command: [sh]
         env:
           - name: PARAM_PRIMARY
             value: "{{inputs.parameters.primary}}"
           - name: PARAM_FALLBACK
             value: "{{inputs.parameters.fallback}}"
+          - name: PARAM_PRIMARY_EXIT
+            value: "{{inputs.parameters.primary_exit}}"
         source: |
           PRIMARY="$PARAM_PRIMARY"
           FALLBACK="$PARAM_FALLBACK"
@@ -1244,6 +1338,12 @@ spec:
             echo "✓ An attempt succeeded — workflow status reflects real work."
             exit 0
           fi
+          case "$PARAM_PRIMARY_EXIT" in
+            45)
+              echo "❌ Nothing was implemented: every accepted proposal is blocked on a missing approval (exit 45, not a quota failure)." >&2
+              echo "   Look for the blocked marker in the proposal's .status.yaml and approve it; the fallback was skipped on purpose." >&2
+              exit 1 ;;
+          esac
           echo "❌ Neither the primary attempt nor the account-2 fallback succeeded; inspect the durable needs-triage reason." >&2
           echo "   Most often the Claude five_hour/seven_day usage limit / HTTP 429 on both accounts, or token-2 unset." >&2
           exit 1
@@ -1251,13 +1351,16 @@ spec:
     # ── 3. Telegram notification (onExit) ──────────────────────────────────
     # Same pattern as cwft-mctl-agents-run / cwft-mctl-agents-shepherd.
     - name: notify-telegram
+      # A hung Telegram call must not pin the workflow (#568); the egress
+      # wait is ~90s, the send itself is seconds.
+      activeDeadlineSeconds: 300
       initContainers:
         # kube-router admits a new pod's IP into the proxy's ingress ipset a
         # few seconds after the pod starts; a first connection inside that
         # window is dropped (gitops#2164). Hold the pod until the proxy
         # accepts a TCP connect, at most ~90s.
         - name: wait-egress-proxy
-          image: alpine:3.19
+          image: alpine:3.19@sha256:6baf43584bcb78f2e5847d1de515f23499913ac9f12bdf834811a3145eb11ca1 # alpine:3.19
           command: [sh, -c]
           args:
             - |
@@ -1296,7 +1399,7 @@ spec:
             s3:
               key: "{{workflow.name}}/onexit-activity.tgz"
       script:
-        image: alpine:3.19
+        image: alpine:3.19@sha256:6baf43584bcb78f2e5847d1de515f23499913ac9f12bdf834811a3145eb11ca1 # alpine:3.19
         command: [sh]
         env:
           - name: HTTPS_PROXY

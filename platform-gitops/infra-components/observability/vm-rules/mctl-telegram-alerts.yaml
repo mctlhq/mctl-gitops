@@ -62,7 +62,7 @@ spec:
           # "resolved" 07:19, and the canary was still failing at 20:30.
           # [15m] always covers at least one full canary period.
           #
-          # sum without(tool, status) on BOTH sides is what makes this a
+          # sum without(tool, status, traffic) on BOTH sides is what makes this a
           # ratio at all. Without it the division matches series on every
           # shared label — including `status` — so each error series was
           # divided by itself and the expression evaluated to exactly 1
@@ -77,6 +77,23 @@ spec:
           # caller_error calls are requests refused as the caller's mistake,
           # which say nothing about the service's health either way.
           #
+          # `traffic` (mctl-telegram#974: "canary" or "user") is aggregated
+          # away too, so this alert keeps reading all traffic as one ratio as
+          # it did before the label existed. Without it the ratio would split
+          # per traffic class once the label ships, and a canary outage alone
+          # would read as 100%.
+          #
+          # Reading canary traffic here at all is a deliberate choice (#2284),
+          # unlike the SLO and MctlTelegramCallerErrorShareHigh, which filter
+          # traffic!="canary". The rule has no volume floor of its own, and the
+          # canary's steady calls (12 an hour, 3 per window) act as one: drop
+          # them and one or two user errors in a quiet 15m would page. The
+          # cost is dilution — while the canary is about a third of all
+          # calls, user errors must pass about 15% before this reads 10% —
+          # and a canary-only failure fires this next to
+          # MctlTelegramCanaryFailing. Excluding the canary needs an explicit
+          # floor sized from user traffic first (#2294).
+          #
           # Aggregating away `tool` (not by tool) is deliberate: the
           # threshold is about the service's overall health, and a single
           # rarely-used tool failing twice should not read as "10% of tool
@@ -84,11 +101,11 @@ spec:
           # deployment's soak traffic stays a separate series and cannot
           # drag production over the threshold.
           expr: |
-            sum without(tool, status) (
+            sum without(tool, status, traffic) (
               rate(mctl_tool_invocations_total{status="error"}[15m])
             )
             /
-            sum without(tool, status) (
+            sum without(tool, status, traffic) (
               rate(mctl_tool_invocations_total{status=~"ok|error"}[15m])
             ) > 0.1
           for: 5m
@@ -127,19 +144,28 @@ spec:
           # refused calls would never reach the floor. (Preview exports no
           # mctl_tool_* series at all: its VMServiceScrape keeps only
           # mctl_agent_.*.)
+          #
+          # traffic!="canary" on every selector (#2294) makes this the same
+          # population as the SLI it guards. The canary's calls are all ok
+          # when healthy, so counting them diluted a partial regression: a
+          # client looping on 15 refused calls an hour next to 5 good ones
+          # reads 75% on its own and 47% with the canary's 12 ok calls added.
+          # They also counted toward the >= 20 floor, which is about user
+          # volume. Series without the label (before mctl-telegram#974) match
+          # traffic!="canary" too, so nothing goes blind during a rollout.
           expr: |
             (
               sum by (job, namespace) (
-                increase(mctl_tool_invocations_total{status="caller_error"}[1h])
+                increase(mctl_tool_invocations_total{status="caller_error",traffic!="canary"}[1h])
               )
               /
               sum by (job, namespace) (
-                increase(mctl_tool_invocations_total{status=~"ok|error|caller_error"}[1h])
+                increase(mctl_tool_invocations_total{status=~"ok|error|caller_error",traffic!="canary"}[1h])
               )
             ) > 0.5
             and
             sum by (job, namespace) (
-              increase(mctl_tool_invocations_total{status=~"ok|error|caller_error"}[1h])
+              increase(mctl_tool_invocations_total{status=~"ok|error|caller_error",traffic!="canary"}[1h])
             ) >= 20
           for: 15m
           labels:
@@ -154,16 +180,84 @@ spec:
               every call and the SLI cannot see it.
             runbook_url: "https://github.com/mctlhq/mctl-telegram/blob/main/docs/runbook.md#mctltelegramcallererrorsharehigh"
 
+        # The original rule was histogram_quantile over an unaggregated 5m rate:
+        # one p95 per pod and tool, from a handful of calls. get_messages runs
+        # about 12 times an hour, so two slow calls on one pod were a "p95".
+        # It fired four times in a week (2026-10-24..31), always on
+        # get_messages, and every slow call it saw was a Telegram FLOOD_WAIT
+        # that borrowWithRetry sleeps through by design (up to 3 x 60s).
+        #
+        # Now, per job and tool over the last hour, the rule counts calls that
+        # took longer than 5s (count minus the le="5" bucket) and subtracts
+        # the FLOOD_WAIT events on that tool. It fires only when more than 5%
+        # of at least 20 calls are slow for a reason other than flood waits.
+        # Flood waits keep their own signal: MctlTelegramFloodWaitSpike in
+        # mctl-telegram-ops.yaml, and since mctl-telegram 0.110.0 the
+        # mctl_telegram_flood_wait_seconds{method} histogram and the
+        # "telegram flood wait" log line.
+        #
+        # One flood event is subtracted per slow call even though a call can
+        # retry up to three times, and a 1s wait is not slow. Both errors only
+        # reduce the count, so a busy flood hour can hide a real slowdown.
+        # That is the side to err on: flood waits page through the ops rule.
+        #
+        # The flood counter is a labelled counter with no series before its
+        # first increment, so it falls back to zero ("or 0 * count").
+        # Otherwise the subtraction would match nothing and the rule could
+        # never fire for a tool that never flood-waited.
+        #
+        # Every term counts only pods that were already up an hour ago
+        # ("and on (job, pod) (up offset 1h)"). VictoriaMetrics' increase()
+        # treats a new series' first sample as growth, and after a restart
+        # it does not do so the same way for every bucket series: the hour
+        # after each restart read like "12 of 20 calls over 10s" when logs
+        # showed 2 slow calls, both flood waits. The same trap is described
+        # in mctl-alice-alerts.yaml. The cost is that a pod is not judged for
+        # its first hour.
+        #
+        # Backtest on 2026-10-24..31: the old rule gave 47 points across 16
+        # pod/tool series and fired 4 times. This rule gives one 5m point
+        # (30.10 13:45Z, 8%). That point is a window edge: a flood event
+        # counts when the wait starts, and the slow call counts when it ends
+        # 30s later. It cannot last the 15m "for", so the rule would not have
+        # fired.
+        #
+        # `namespace` is kept in every aggregation. mctl-agent reads the
+        # tenant and the service from the alert's namespace and pod labels;
+        # with neither, it filed the 2026-11-23 firing as
+        # "platform/HighToolLatency" and looked for logs in the wrong
+        # tenant. The job name already differs per deployment, so this does
+        # not split any series that was one before.
         - alert: HighToolLatency
-          expr: histogram_quantile(0.95, rate(mctl_tool_invocation_duration_seconds_bucket[5m])) > 5
-          for: 5m
+          expr: |
+            (
+              (
+                sum by (job, namespace, tool) (increase(mctl_tool_invocation_duration_seconds_count[1h]) and on (job, pod) (up offset 1h))
+                - sum by (job, namespace, tool) (increase(mctl_tool_invocation_duration_seconds_bucket{le="5"}[1h]) and on (job, pod) (up offset 1h))
+                - (
+                    sum by (job, namespace, tool) (increase(mctl_telegram_flood_wait_events_total[1h]) and on (job, pod) (up offset 1h))
+                    or
+                    0 * sum by (job, namespace, tool) (increase(mctl_tool_invocation_duration_seconds_count[1h]) and on (job, pod) (up offset 1h))
+                  )
+              )
+              / sum by (job, namespace, tool) (increase(mctl_tool_invocation_duration_seconds_count[1h]) and on (job, pod) (up offset 1h))
+            ) > 0.05
+            and on (job, namespace, tool)
+            sum by (job, namespace, tool) (increase(mctl_tool_invocation_duration_seconds_count[1h]) and on (job, pod) (up offset 1h)) >= 20
+          for: 15m
           labels:
             severity: warning
           annotations:
-            summary: "mctl-telegram: p95 tool invocation latency > 5s"
+            summary: "mctl-telegram: {{ $labels.tool }} calls are slow without a flood wait"
             description: >-
-              The 95th percentile tool invocation latency has exceeded 5 seconds
-              for 5 minutes. Telegram MTProto round-trips may be degraded.
+              Over the last hour, {{ $value | humanizePercentage }} of
+              {{ $labels.tool }} calls took longer than 5 seconds, after
+              subtracting the calls explained by Telegram FLOOD_WAIT. This
+              holds over at least 20 calls. Slowdowns that flood waits do not
+              explain point at MTProto round-trips, DC migration or
+              reconnects, or the server itself. Compare with
+              mctl_telegram_flood_wait_seconds and the "telegram flood wait"
+              log line.
 
         - alert: RateLimitSpike
           expr: rate(mctl_rate_limit_events_total[5m]) > 1
@@ -237,3 +331,124 @@ spec:
               The 95th-percentile connect + SendCode latency is approaching the
               90s enableSendCodeWait ceiling. Logins are degrading and will
               start timing out if this rises further.
+
+        # Connector login funnel (mctl-telegram 0.109.0+, mctl-telegram#960,
+        # epic mctlhq/.github#279). Every series these rules read is primed at
+        # 0 when the server starts, so increase() sees the first occurrence
+        # and no absent() companion is needed (an absent rule shipped next to
+        # its producer is what fired falsely in mctl-gitops#2277).
+        #
+        # `sum by (job, ...)` drops pod and instance, which change on every
+        # rollout, and keeps job, so the preview deployment stays a separate
+        # series from production. Volume is low (a handful of grants a day),
+        # so the thresholds are absolute counts rather than rates alone.
+        - alert: MctlTelegramConnectorNoFirstCall
+          # The 2026-10-30 "action discovery failed" shape: a connector
+          # completes OAuth and then never makes a successful MCP call, e.g.
+          # because it is configured with the wrong URL. The server counts
+          # connection attempts and gives each an hour: a re-authorization
+          # while one is open joins it, and a working client need not call
+          # right after it connects (mctl-telegram#1657). At least two such
+          # attempts for one client in 6h, and at least half of that client's
+          # decided ones, so a single user who connects and walks away does
+          # not page. `unknown` outcomes are left out of both sides: they are
+          # the funnel being blind, covered by
+          # MctlTelegramConnectFunnelStoreErrors below. portal and local_agent
+          # are left out too: the portal grants on a user's behalf and a local
+          # agent connects on a schedule, so neither has to call within the
+          # window (mctl-telegram#1165).
+          expr: |
+            (
+              sum by (job, client) (increase(mctl_connect_first_call_total{outcome="none_within_window",client!~"portal|local_agent"}[6h]))
+              /
+              sum by (job, client) (increase(mctl_connect_first_call_total{outcome=~"ok|none_within_window",client!~"portal|local_agent"}[6h]))
+            ) >= 0.5
+            and
+            sum by (job, client) (increase(mctl_connect_first_call_total{outcome="none_within_window",client!~"portal|local_agent"}[6h])) > 1
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "mctl-telegram: {{ $labels.client }} connectors get tokens but never make a call"
+            description: >-
+              At least half of the {{ $labels.client }} authorization_code
+              connection attempts in the last 6h were followed by no successful
+              MCP call within an hour. The connector is authenticating and then
+              failing on its first request: check the connector URL (it must
+              end in /mcp), mctl_root_mcp_requests_total, and the
+              connect_first_call table.
+            runbook_url: "https://github.com/mctlhq/mctl-telegram/blob/main/docs/runbook.md#connectfirstcall"
+
+        - alert: MctlTelegramConnectFunnelStoreErrors
+          # The funnel records `unknown` instead of guessing when its store
+          # fails; a sustained error rate means the alert above is blind.
+          expr: sum by (job, op) (increase(mctl_connect_first_call_errors_total[1h])) > 2
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "mctl-telegram: connect funnel store errors ({{ $labels.op }})"
+            description: >-
+              The connect first-call funnel hit more than two store errors
+              on op {{ $labels.op }} in the last hour. Grant outcomes are
+              being recorded as unknown, so MctlTelegramConnectorNoFirstCall
+              cannot see a broken connector. Check the server logs for
+              "connect funnel:" warnings and the database.
+            runbook_url: "https://github.com/mctlhq/mctl-telegram/blob/main/docs/runbook.md#connectfirstcall"
+
+        - alert: MctlTelegramLoginExchangeFailing
+          # Of the callback rejection reasons only exchange_failed is ours:
+          # the server-side code-for-token exchange with Telegram (or the
+          # id_token verification) failed after the user did everything
+          # right. The others are user or client behaviour (cancel, reused
+          # link, prefetch) and the canary adds one unknown_state per run,
+          # so they are left to the runbook queries
+          # (mctl-telegram docs/runbook.md#loginpathsignals), not paged on.
+          expr: sum by (job) (increase(mctl_login_callback_rejected_total{reason="exchange_failed"}[30m])) > 1
+          for: 0m
+          labels:
+            severity: warning
+          annotations:
+            summary: "mctl-telegram: Telegram sign-in token exchange is failing"
+            description: >-
+              Two or more Telegram OIDC returns in the last 30 minutes failed
+              at the server-side token exchange (route label on
+              mctl_login_callback_rejected_total says which flow). Users
+              finish the Telegram step and still cannot sign in. Check the
+              "telegram OIDC token exchange failed" and "connect: request
+              rejected" log lines for the error, and Telegram's token
+              endpoint and JWKS reachability.
+            runbook_url: "https://github.com/mctlhq/mctl-telegram/blob/main/docs/runbook.md#loginpathsignals"
+
+        - alert: MctlTelegramOAuthClientRejected
+          # An MCP client tried to register (RFC 7591 DCR) with a redirect_uri
+          # host that is not in OAUTH_ALLOWED_IMPLICIT_HOSTS. The client's UI
+          # only says "problem connecting to this MCP server" (Grok, 2026-11-21),
+          # and nothing on our side noticed: the rejection was an INFO audit
+          # line. The remedy is a values edit by a human (add the host to
+          # OAUTH_ALLOWED_IMPLICIT_HOSTS and, for a browser client, to
+          # ALLOWED_ORIGINS), so this is routed to Telegram only.
+          # Only redirect_host_not_allowed: the other rejection reasons are
+          # malformed or hostile requests, not a client we would want to admit.
+          # The counter has no host label (closed label set, by design), so the
+          # host is read from the log line named below.
+          expr: |
+            sum by (job) (
+              increase(mctl_oauth_client_registrations_total{outcome="rejected",reason="redirect_host_not_allowed"}[15m])
+            ) > 0
+          for: 0m
+          labels:
+            severity: warning
+          annotations:
+            summary: "mctl-telegram: an MCP client was refused at registration (redirect host not allowed)"
+            description: >-
+              Someone tried to add https://tg.mctl.ai/mcp in an MCP client whose
+              redirect_uri host is not allowlisted, so registration was
+              rejected with redirect_host_not_allowed. Find the host in the
+              labs/mctl-telegram logs: the line "oauth: client_registration
+              audit" with outcome=rejected carries client_name and
+              redirect_host. If the client should be admitted, add the host to
+              OAUTH_ALLOWED_IMPLICIT_HOSTS (and its origin to ALLOWED_ORIGINS
+              if it connects from a browser) in
+              platform-gitops/services/labs/mctl-telegram/values.yaml. If not,
+              ignore.

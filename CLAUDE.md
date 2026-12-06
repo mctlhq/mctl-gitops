@@ -57,6 +57,25 @@ wiring, or ApplicationSet/Application specs — still goes through a feature
 branch and a PR, reviewed by `claude-review.yml` and validated by
 `validate-manifests.yml`, same as any other repo.
 
+## Merging PRs — merge queue
+
+`main` merges through a merge queue (ruleset `main-protection`, since
+2026-11-15, mctlhq/.github#351). Required checks no longer need the PR
+branch to be up to date with `main`, so do not "update branch" to chase
+BEHIND. Once the PR is approved and green, enqueue it with the GraphQL
+`enqueuePullRequest` mutation, passing the PR node id
+(`gh pr view <N> --json id`) and `expectedHeadOid` set to the reviewed head.
+`gh pr merge` does not work here: on a queued branch it goes through
+auto-merge, which this repository has turned off (`allow_auto_merge: false`).
+The queue always merges with a merge commit; never use `--admin`.
+
+The queue builds `gh-readonly-queue/main/pr-<N>-<sha>` and runs the
+required checks on that commit: `validate`, `reserved-hosts` and
+`cloudflare-plan`, through their `merge_group` triggers. A queue entry whose
+checks do not report within 120 minutes is removed from the queue.
+`agy-formal-review` stopped being a required check on 2026-11-29
+(mctlhq/mctl-gitops#3096).
+
 ## Common Operations
 
 ### Deploy a new image tag
@@ -96,11 +115,18 @@ For which repos/workflows can read the `mctl-agents` GitHub App's raw
 signing key (`AGENTS_APP_PRIVATE_KEY`), see
 `docs/runbooks/agents-app-secret-exposure.md`.
 
+For how agent pods receive credentials (the `github-token` file delivery,
+the inventory and its CI validator, and rollback), see
+`docs/runbooks/agent-credential-delivery.md`.
+
 For which mctl-agents surfaces run under the ADR 014 policy checkpoint and
 which are known gaps, see `docs/runbooks/policy-checkpoint-coverage.md`.
 
 For the agent egress proxy and its staged rollout, see
 `docs/runbooks/mctl-agents-egress.md`.
+
+For the agent compute ResourceQuota in `argo-workflows` (enforcement pending
+#2299), see `docs/runbooks/agent-compute-quota.md`.
 
 For the GitHub Code Scanning webhook receiver (SecurityFinding ingestion),
 its secret, rotation and rollback, see
@@ -111,6 +137,16 @@ reviewed content digest, see `docs/runbooks/proposal-approval-content-digest.md`
 
 For which control-plane failure paths (etcd, apiserver, admission) are
 monitored and which are gaps, see `docs/runbooks/control-plane-failure-paths.md`.
+
+For RedLoop Gate 4 (Rules of Engagement, stop conditions, kill-switch order,
+the DAST edge-exception proposal) see `docs/runbooks/redloop-gate4-roe.md`,
+and for the one-shot egress proof see `docs/runbooks/redloop-egress-probe.md`.
+
+For the inert Glovo M1 staging package, its P1/P2 gates, kill switch and
+rollback, see `docs/runbooks/glovo-m1.md`.
+
+For the C2 cutover plan of the Glovo hosted service (flip order, ingress and
+edge, capacity, the owner's Vault steps), see `docs/runbooks/glovo-c2-cutover.md`.
 
 ## Terraform (k3s-preview cluster)
 

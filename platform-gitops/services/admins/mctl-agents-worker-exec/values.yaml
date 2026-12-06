@@ -31,7 +31,7 @@
 replicaCount: 1
 image:
   repository: ghcr.io/mctlhq/mctl-agents
-  tag: "1.112.1"
+  tag: "1.117.5"
 imagePullSecrets:
   - name: ghcr-credentials
 command: ["python", "-m", "orchestrator.temporal.worker", "--role", "execution"]
@@ -78,6 +78,12 @@ env:
   TEMPORAL_ADDRESS: temporal-frontend.temporal.svc.cluster.local:7233
   TEMPORAL_NAMESPACE: mctl-agents
   LOG_LEVEL: info
+  # The lifecycle rollout stage (ADR-010 section 12, mctlhq/.github#57),
+  # matching mctl-agents-worker so every surface running this image reports
+  # one stage (mctl-gitops#1327). Unset means the module default `off`. This
+  # role runs only submit_and_wait, so today nothing here consults the store;
+  # the value keeps the stage uniform rather than enrolling a new writer.
+  LIFECYCLE_ROLLOUT_MODE: observe
   # Execution traces, DevLoop only (mctl-agents#195; ADR 0001 "Producer
   # amendment: DevLoop traces", mctl-gitops#1280). otel.enabled below renders
   # the OTLP endpoint. MCTL_TRACE_WORKFLOW_TYPES gives every other workflow

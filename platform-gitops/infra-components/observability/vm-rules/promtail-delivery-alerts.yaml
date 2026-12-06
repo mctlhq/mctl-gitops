@@ -1,0 +1,66 @@
+# Promtail delivery to Loki. A batch that keeps failing is dropped after its
+# retries run out (promtail 2.9.3 defaults: no earlier than 255 s after the
+# first failed send), and nothing else here notices. These rules shorten an
+# outage; they do not guarantee that a person acts before lines are lost.
+#
+# Telegram only, never mctl-agent: a restart of a failing promtail pod loses
+# lines. The warnings get there through the mctl_agent_self route. The critical
+# one also needs its name in the exclusion of the severity="critical" routes in
+# bootstrap/templates/observability/monitoring.yaml, which come first.
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMRule
+metadata:
+  name: promtail-delivery-alerts
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: mctl-platform
+spec:
+  groups:
+    - name: mctl.promtail-delivery
+      interval: 30s
+      rules:
+        - alert: PromtailNotDelivering
+          # Retries AND no successful entry: a retry alone is normal, an idle
+          # promtail without retries is not a delivery failure. No `for:`, the
+          # 90 s window is the hold. The retry window is longer because the
+          # waits between retries grow to 128-256 s.
+          expr: |
+            (sum by (pod) (rate(promtail_sent_entries_total{namespace="monitoring"}[90s])) == 0)
+            and on (pod)
+            (sum by (pod) (increase(promtail_batch_retries_total{namespace="monitoring"}[5m])) > 0)
+          labels:
+            severity: critical
+            mctl_agent_self: "true"
+          annotations:
+            summary: "{{ $labels.pod }} is retrying and delivering nothing to Loki"
+            description: >-
+              No entry accepted for 90 seconds while batches are retried. Lines
+              start to be dropped a few minutes after the first failed send. Do
+              not restart the pod: lines it has read but not delivered are lost.
+        - alert: PromtailDroppedEntries
+          expr: |
+            sum by (pod) (increase(promtail_dropped_entries_total{namespace="monitoring"}[5m])) > 0
+          labels:
+            severity: warning
+            mctl_agent_self: "true"
+          annotations:
+            summary: "{{ $labels.pod }} dropped {{ $value | humanize }} log entries in 5 minutes"
+            description: >-
+              These lines are lost. Check the send error status in the pod log:
+              status=400 is a rejection by Loki, status=-1 is no connection.
+        - alert: PromtailDeliveryUnobserved
+          # Could not observe is not observed healthy: a node without a promtail
+          # series, or no series at all, leaves the two rules above blind.
+          expr: |
+            absent(promtail_sent_entries_total{namespace="monitoring"})
+            or
+            (count(count by (pod) (promtail_sent_entries_total{namespace="monitoring"})) < count(kube_node_info))
+          for: 10m
+          labels:
+            severity: warning
+            mctl_agent_self: "true"
+          annotations:
+            summary: "Promtail delivery is not observed on every node"
+            description: >-
+              Fewer promtail pods report metrics than there are nodes. Delivery
+              from the missing ones is unknown.
