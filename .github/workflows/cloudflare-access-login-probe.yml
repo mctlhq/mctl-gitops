@@ -115,7 +115,7 @@ jobs:
       - name: Notify Telegram
         id: notify
         if: failure() && github.event_name == 'schedule' && steps.cache.outputs.cache-hit != 'true'
-        uses: appleboy/telegram-action@68ac04bda0e0f4755e24649161566b4b6732cc83 # master 2026-05
+        uses: docker://ghcr.io/appleboy/telegram-action@sha256:64d32cc2b1fe4c7792c849fa84d42f959cc95041d73d605ff92585fda8ddb2b0 # appleboy/telegram-action v1.1.2 (68ac04bd), image tag 1.1.2
         with:
           to: ${{ secrets.TELEGRAM_CHAT_ID }}
           token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
