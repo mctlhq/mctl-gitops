@@ -1,5 +1,5 @@
 status: implemented
-updated_at: '2026-12-06T18:38:18Z'
+updated_at: '2026-12-06T19:25:41Z'
 updated_by: mctl-agents[bot]
 execution:
   context_id: ex-4e4d03e6db559caa
@@ -47,3 +47,6 @@ completion:
       required_total: 4
       optional_total: 2
   primary_observed: true
+ci_blockers_head: af91126fef1072de85e424e0ff4478a55739e66c
+ci_blockers:
+- Validate Manifests / validate
