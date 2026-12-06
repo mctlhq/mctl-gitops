@@ -143,156 +143,52 @@ through a supported mechanism. Claude.ai and ChatGPT web are
 
 ### Verdicts (proposed, owner decides)
 
-- **API: `EXTEND_COMPATIBLY`.** Keep `work_item_surface_refs` and
-  `SurfaceRef` as the only binding store. The current shape lacks five things
-  that routing needs: a binding principal, revocation, routable consent,
-  host-specific normalization, and any read or resolve path. Each can be
-  added as a nullable or defaulted column or a new route without changing
-  current writers. A plain `REUSE_SURFACEREF` would force either routing to
-  every row or overloading `actor_external_id`. That column already carries
-  `sil_` delegation semantics, so it must not be reused for routing.
-- **Browser: `DEFER_BROWSER`.** No supported, terms-cleared mechanism to
-  inject a turn into an existing ChatGPT or Claude.ai web conversation was
-  found. The fallback is an informational notification through an existing
-  surface such as Telegram. #432 stays the only path to native ChatGPT push,
-  and its scope is unchanged.
+API: **EXTEND_COMPATIBLY**. Reuse WorkItem and SurfaceRef as correlation; routing authority is a separate logical enrollment with immutable owner and device/session proof, preference, revision, expiry and revocation. Prefer existing storage only if it can preserve legacy writers and sil_ authorization without coupling their lifecycles; a related routing-enrollment/delivery table in the same PostgreSQL store is acceptable and not a second WorkItem database. No runtime changes in #457.
 
-### Sequence (target design, implemented only in the child issues)
+Browser: **DEFER_BROWSER** for delivery implementation, not abandonment of #194. Keep a separate feasibility research question (official supported interfaces and service terms; Playwright against a local mock only). Existing web Chat conversation ID may be stored as owner-consented correlation, never a routable target absent a supported and separately approved mechanism. Notification/deep-link with user action is fallback. No live account, browser send, scraping or bypass. Native Events #432 remains independent.
 
-```
-1. bind   : user's Claude Code / Codex adapter (local, same uid)
-            --(user's own OAuth)--> POST /work-items/{wi}/surface-refs
-            {surface:"claude_code", external_id:<uuid>, routable:true}
-            mctl-api records bound_by_principal from auth.
-2. event  : mctl-api WorkItem transition commits -> outbox row -> relay ->
-            XADD mctl:events:workitem  envelope{type:"workitem.item.changed",
-            subject:{kind:"mctl.work_item", work_item_id, state_version,
-            event_ref}}   (no session ids, no text)
-3. resolve: each adapter holding a bound session reads the stream (one
-            consumer group per session), then
-            GET /work-items/{wi}/surface-refs/target?surface=..&external_id=..
-            &event_id=..  -> {target:true|false, state_version_current}
-4. deliver: only target:true delivers one escaped informational notice
-            "wi_... changed to <state> (v<n>); re-read with mctl_get_work_item".
-            ack_event -> XACK. Duplicate id -> no second wake.
-5. act    : any action the session then takes goes through the existing
-            authenticated MCP tools and grants. The notice authorizes nothing.
-```
+### Target sequence (future child scope)
 
-### Minimal API and schema diff (for mctl-api#1234)
+1. Owner explicitly selects WorkItem and destination. Trusted local adapter observes exact host/account/device/session and epoch using supported interfaces. Server issues expiring single-use challenge scoped to tenant, principal, WorkItem and adapter key. Adapter signs/proves challenge using enrolled device identity and checks local session control; server validates both owner consent and proof. Enrollment is a separate security design gate, not an assertion that hooks alone prove ownership. If absent, stay non-routable.
+2. Canonical WorkItem mutation and outbox record commit atomically; relay publishes stable reference-only event to Valkey. Producer ownership mctl-api #1234, mock consumer/adapter #194; actual producer and ACL activation split into separately approved work. Use string version and source event ref under mctl.events/v1; verify schema and consumer parser, no session identifiers in envelope.
+3. Router resolves canonical event and current WorkItem/authority, under a transaction and unique delivery key (tenant, wi_id, event_id). Persist exact selected binding_id, revision, session epoch and origin evidence; only one explicit owner-designated preferred target. Heartbeats cannot change preference; retries never reselect. Unknown origin, unsupported or ambiguous target, stale/future/malformed version, revoked/expired or missing authority -> refuse/suppress. No automatic wake for binding, heartbeat, ack or wake-caused mutations.
+4. Reserve a one-use dispatch permit scoped to the persisted target, revision, epoch, event, expiry and attempt. Revalidate tenant, principal, current binding revision, consent, live adapter and version at admission, atomically with claim state; adapter serializes local clear/rotation and handoff, checks exact target and epoch again immediately before handoff. Revoke and admission share a fence: revoke before admission refuses; already admitted/in-flight may complete and is reported separately. If a host cannot enforce the exact target or boundary, no automatic dispatch. No false guarantee of retracting an accepted external turn.
+5. Send a fixed reference-only notice, never an approval or authorization. Ledger states claimed, dispatching, acknowledged, refused, unknown; atomically record receipt when supported. Crash after permit consumption or external call before durable ack is ambiguous: mark unknown, reconcile using supported exact receipt or operator decision, never blindly retry/reselect. XACK is transport acknowledgment, not proof of host execution. Persist dedup/tombstone over configured replay horizon; after horizon reject old events. Reconcile pending entries on restart. Exactly-once host turn is not promised.
+6. All subsequent actions use canonical MCTL identity and existing grants/MFA; no session identifier, adapter proof or notification widens privilege. Raw transcripts and credentials remain local.
 
-Additive, in the existing `ApplySchema` block of `internal/workitems/store.go`:
+### Minimal contract and data model (for #1234, not executable DDL)
 
-```sql
-ALTER TABLE work_item_surface_refs
-  ADD COLUMN IF NOT EXISTS bound_by_principal TEXT NOT NULL DEFAULT '',
-  ADD COLUMN IF NOT EXISTS routable           BOOLEAN NOT NULL DEFAULT false,
-  ADD COLUMN IF NOT EXISTS revoked_at         TIMESTAMPTZ,
-  ADD COLUMN IF NOT EXISTS revoked_by         TEXT NOT NULL DEFAULT '';
-CREATE INDEX IF NOT EXISTS work_item_surface_refs_routable
-  ON work_item_surface_refs (work_item_id)
-  WHERE routable AND revoked_at IS NULL;
-```
+- Keep existing work_item_surface_refs tuple, actor_external_id and legacy LinkSurface behavior for correlation; never let legacy upsert update routing enrollment, ownership, consent or heartbeat. Restrict new host normalization to new routing enrollment so legacy URL-shaped references do not regress.
+- Routing enrollment needs opaque binding_id, wi_id, tenant, immutable canonical owner principal, host, provider account/device enrollment ref, opaque normalized session ID, epoch, binding revision, consent revision, preferred flag, verified_at, heartbeat_at, expires_at, revoked_at/by. Choose a related table if existing PK cannot safely distinguish device/account/owner or keep legacy behavior. Unverified refs and web fallback remain non-routable. Ownership conflicts refuse; refresh requires same enrolled adapter and expected revision/epoch. Explicit re-enrollment after revocation creates a new revision/identity, never silently revives a tombstone.
+- Define dedicated authenticated bind/confirm/list/revoke/prefer/heartbeat operations with no raw external IDs in URLs/query strings; adapter delivery operations accept opaque binding/event references. Principal from canonical authenticated identity, not request body; live membership and visibility on each call. List minimal metadata; raw IDs only for owner or explicitly authorized human admin, no global digest oracle. API schema, rate limits, audit and retention plan are child deliverables.
+- Preserve sil_ authorization separately from routing consent: routing revoke/expiry is not a delegation revoke. If future change couples them, require separate decision, all-reader revocation fences and rollback-safe migration before activation. Old code ignoring revoked_at must not be reintroduced after delegation revocations. Existing delegatedActorIsSubject checks remain untouched.
+- Durable routing claim can be a small related PostgreSQL record keyed by tenant/wi/event, with binding revision/epoch, attempt state, permit expiry and receipt reference. Define transactional selection/admission, lease and uncertain outcome semantics; keep events for bounded replay horizon, retain tombstones until old events cannot be admitted. No new database, scheduler or executor.
+- Explicit expiry independent of cleanup: stale/expired rows cannot route. Define deletion, purge/minimal tombstone, rotation, adapter revoke and preference reset, and test against legacy clients.
 
-- `SurfaceRef` gains `BoundByPrincipal`, `Routable`, `RevokedAt` with
-  `omitempty`, so `workitem/v1` stays additive. Existing rows read as
-  non-routable and unrevoked, so current behaviour is unchanged.
-- Host subtype is carried in the existing `surface` label, which fits
-  `surfacePattern`: `claude_code`, `codex`, `claude_ai`, `chatgpt_web`. No
-  new column is needed. `SurfaceRefInput.validate` gains a per-surface
-  normalizer: UUID for `claude_code`, the app-server thread id format for
-  `codex`, and opaque ids only for `claude_ai` / `chatgpt_web` with `://`
-  refused. `chatgpt_web` and `claude_ai` may never set `routable: true`.
-- `SurfaceRefBound` adds `AND revoked_at IS NULL`. This only narrows a
-  delegation scope and never widens one, and it needs its own negative test.
-- Routes. All join the existing work-items authorization and the write
-  rate-limit group for mutations:
-  - `POST /api/v1/work-items/{id}/surface-refs`: unchanged, plus an optional
-    `routable` field. `bound_by_principal` comes from `mutationFor`'s
-    principal.
-  - `GET /api/v1/work-items/{id}/surface-refs`: list. The external id is in
-    clear for the binding principal and human admins, and `external_id_sha256`
-    for everyone else.
-  - `POST /api/v1/work-items/{id}/surface-refs/revoke` with body `{surface,
-    external_id}`: by the binding principal or a human admin. It is an UPDATE
-    (no new DELETE grant) and appends `surface_unlinked`.
-  - `GET /api/v1/work-items/{id}/surface-refs/target?surface=&external_id=`:
-    answers `target` only if the caller is `bound_by_principal` of that row
-    and it is the single selected binding. Selection: routable, unrevoked,
-    `last_seen_at` within the per-surface freshness window, newest first,
-    then `(surface, external_id)` ascending. The response carries
-    `state_version` so the adapter can judge staleness.
-- Audit: `work_item.surface_linked`, `work_item.surface_unlinked`; surface
-  only, never external ids. This matches the existing `auditWorkItem` rule.
+### Threat model and failure cases
 
-### Event routing (for mctl-claude-remote#194, mocks first)
-
-- New stream `mctl:events:workitem` and type `workitem.item.changed`, produced
-  by mctl-api's existing `internal/events` outbox and relay pattern. The
-  stream ACL user is a gitops change under its own GO. The envelope schema
-  itself needs no change. `events/README.md` gains a row and a hydration line
-  (`mctl.work_item` -> `mctl_get_work_item`).
-- The adapter decides delivery only through `.../target`. A 503, 404 or
-  `target:false` means no delivery. Loop guard: no delivery when the
-  originating mutation's surface and external id equal the target's. The
-  adapter compares the envelope `state_version` with the current one, and a
-  lower value gives an informational notice only.
-- The notice is a fixed template with only `wi_` id, state and version
-  substituted, each validated against its pattern. No free text from another
-  client enters the session (prompt-injection guard).
-- The #66 lesson applies: an acknowledgement counts only through the real
-  `ack_event` tool path, never through model-written files. Tests assert on
-  the XACK.
-
-### Threat model (summary; full table goes in the report)
-
-| Threat | Mitigation |
+| Threat | Required mitigation |
 | --- | --- |
-| Someone who learned a session id or URL binds it to receive events | Binding requires an authenticated principal with write role. Delivery requires `bound_by_principal == caller`. Possessing an id grants nothing |
-| A binding row widens a `sil_` delegation | Routing never reads `actor_external_id`; a revoked row stops binding a `sil_` grant |
-| Duplicate fan-out to several sessions | Single deterministic target; per-session consumer group; dedupe by envelope `id` |
-| Stale or replayed event triggers action | The notice is informational only; `state_version` comparison; actions go through existing grants and MFA |
-| Cross-client prompt injection | Fixed template; no free text from other surfaces |
-| Session id rotation (`/clear`, 20 MB rotate) | The adapter re-binds from the hook state file; the old row ages out of the freshness window or is revoked |
-| Local uid can drive any Codex thread | Documented operator boundary; delivery only to the thread named by the user's own binding |
-| Leakage of ids or URLs in logs | External ids never in audit, events or logs; digest in listings for non-owners |
+| Stolen or guessed session ID; same tuple registered by different principal | Trusted enrolled adapter challenge + owner consent; immutable owner, conflict denial, no caller-supplied identity |
+| Two consumers, changing last_seen/preference, replay | Transactional immutable target per event, unique durable claim, heartbeat never changes preference |
+| Revoke or /clear between resolve and send | Revision/epoch fence at admission and local gate; in-flight semantics; refuse unsupported hosts |
+| Crash after external handoff | Unknown, reconcile, no blind retry or reroute |
+| Missing origin or feedback loop | Authenticated server-side origin reference, suppress unknown/self/causal wake, bounded eligible event classes |
+| Legacy rollback resurrects sil_ grant | Separate routing and delegation; separately gated monotonic migration if coupled |
+| Cross-tenant reference leak | Tenant/owner membership and adapter scope on each operation, reference-only envelopes, no raw IDs in logs or URLs |
+| Expired binding or long replay | Explicit expiry, retained dedup/tombstone, bounded event age, deny old replay |
 
-### Cost and operations (estimated, not measured)
+### Cost and operations
 
-No live measurement was authorized. Estimates: one indexed SELECT per event
-per bound adapter, four columns per row, and one stream with
-`MAXLEN ~ 10000`. Measuring is a task in #194 (mock and fixture runs only).
+No live measurement. Evaluate indexed claim transactions, bounded retention, relay lag, consumer-group growth, ACL scope and recovery in fixtures; measure before live pilot. Do not expose all tenants' work-item event references to every adapter: prefer server-side authorized routing or scoped delivery; prove isolation before selecting stream topology. Existing Valkey/outbox are reuse candidates, not permission to expose a new shared stream.
 
 ## Alternatives
 
-1. **New `session_bindings` table or service.** Rejected. It duplicates
-   `work_item_surface_refs`, splits retention and the `sil_` scoping logic,
-   and contradicts the issue's "without defaulting to a new database".
-2. **Put session ids in the event envelope and fan out to every adapter.**
-   Rejected. It leaks external ids into Valkey and the audit stream, against
-   the `events/README.md` "references only" rule. It also makes every adapter
-   a possible duplicate deliverer.
-3. **Browser automation of ChatGPT / Claude.ai web as the delivery channel.**
-   Deferred (`DEFER_BROWSER`). There is no supported control mechanism, it
-   carries terms-of-service and anti-bot risk, and it needs credential
-   proximity. #432's native-Events study is the supported path.
-4. **`REUSE_SURFACEREF` with no schema change.** Rejected. There is no
-   revocation, no consent flag and no binding principal, and overloading
-   `actor_external_id` would collide with delegation semantics.
+1. New independent chat store/service or runtime: rejected. A related routing enrollment/claim table within the existing WorkItem database is acceptable if required for security.
+2. Broadcast IDs or event content to all sessions: rejected. Reference-only envelopes and authorized server-side selection.
+3. Browser automation: deferred for live implementation; retain #194 feasibility, local mocks and supported notification fallback, without changing #432.
+4. Unmodified SurfaceRef and latest heartbeat winner: rejected; ownership, consent, revocation, selection and delivery claims must be explicit.
 
 ## Platform impact
 
-- This proposal: documentation, a proposed spike manifest and a stdlib
-  reference model in mctlhq/.github. There is no runtime, migration, resource
-  or permission change, and no epic manifest is activated.
-- The future mctl-api slice has additive `ADD COLUMN IF NOT EXISTS` only and
-  is backward compatible: existing writers and readers are unaffected and
-  existing rows are non-routable. Risk: the `SurfaceRefBound` narrowing could
-  break a live `sil_` grant bound by a row someone later revokes. That is
-  the intended behaviour, but it is covered by a test and the release note.
-- The future routing slice adds a new stream and ACL user, which is gitops
-  and a separate GO. `labs/claude-remote` is currently scaled to 0, so live
-  proof depends on the account question.
-- Retention: routable bindings would be swept only once the planned
-  `WORKITEM_SURFACE_RETENTION_DAYS` sweeper exists. Until then the freshness
-  window bounds selection, and revocation bounds use.
+#457 is documentation/reference model only; no runtime, schema, permissions, merge/deploy or roadmap activation. Future #1234 owns binding contract and transactional outbox design; #194 owns mock routing/adapter and browser feasibility. Real producer/stream/ACL and activation require explicit separate reviewed GO. Use a routing-only kill switch and fail closed on rollback; preserve durable claims/revocations across rollback. Do not roll back to a delegation reader ignoring revocation if that behavior is ever introduced. Deployed mctl-api configuration remains unobserved; labs/claude-remote is paused. Verify runtime and pin actual GitOps commit before any live proof; the original mounted checkout was not pinned. No claim of live E2E or measured cost.
