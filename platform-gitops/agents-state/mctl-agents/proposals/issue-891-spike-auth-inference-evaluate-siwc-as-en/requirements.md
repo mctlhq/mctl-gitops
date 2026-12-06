@@ -32,7 +32,11 @@ Automatic invocation requires a dated OpenAI source or written answer that permi
 - Phase 3 starts off and requires separate approval for observe. Use a manually invoked local pull with one job per invocation, one concurrent job, three jobs per day, a 300-second deadline, zero quota retries and no fallback. Quota exhaustion is UNOBSERVABLE.
 - Phase 4 activation is HOLD. Switching the pre-approval gate to enforce must satisfy #908, include the Phase 2 results, at least three owner-labelled observe reviews and zero false PASS results on mutation fixtures, and receive separate approval. Required GitHub merge gating stays on HOLD; the pre-approval gate is not a GitHub merge gate.
 
-Report and decision
+## Report and decision
+
+The deployment shapes and use cases referred to below are the ones listed in mctlhq/mctl-agents#891.
+
+- WHEN the spike completes THE SYSTEM SHALL report `bridge_incremental_value: YES | NO | UNPROVEN` separately from the outcome token, with evidence.
 - WHEN the spike completes THE SYSTEM SHALL provide `docs/spikes/891-siwc-byos.md` with a current-state map of `cli/mctl` auth, config and credential ownership; the end-user journey from `mctl auth login` to the first SIWC-backed inference; the policy matrix; the measurements table; and a `## Decision` section with exactly one token from the Outcomes list.
 - WHEN the policy matrix is written THE SYSTEM SHALL give each of the 10 deployment shapes in the issue exactly one of `ALLOWED`, `NOT_ALLOWED` or `NEEDS_OPENAI_HOSTED/COMMERCIAL_ACCESS`, with a source URL, the date it was read and the architectural consequence.
 - IF a policy rule cannot be found in a current OpenAI source THEN THE SYSTEM SHALL classify the shape conservatively (`NOT_ALLOWED` or `NEEDS_OPENAI_HOSTED/COMMERCIAL_ACCESS`), mark the evidence as `UNSOURCED`, and never as `ALLOWED`.
