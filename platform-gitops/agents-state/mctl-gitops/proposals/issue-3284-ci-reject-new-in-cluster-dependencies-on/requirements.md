@@ -105,7 +105,7 @@ The owner's GO came with amendments (issue comment of 2026-12-06T12:07Z). They a
 
 ## Open questions
 
-- (Resolved by the amendment.) Script bodies, `command` and `args` of Argo Workflows templates are scanned. They hold known hairpins: #3279 row M5, the exit-handler curls. Leaving them out would hide a known caller. The variable names are `script`, `command[i]` and `args[i]`.
+- (Resolved by the amendment.) Script bodies, `command` and `args` of Argo Workflows templates are scanned. They hold known hairpins: #3279 row M5, the exit-handler curls. Leaving them out would hide a known caller. The variable names are scoped: `templates.<template>.script.source` and `templates.<template>.<script|container>.{env.<NAME>|command[i]|args[i]}`.
 - Which MCTL hostnames are *not* served by this cluster? This proposal fails closed: every MCTL hostname counts as in-cluster unless `externalHosts` lists that exact host with a reason and an owner. The issue's wording ("that point at workloads running in this cluster") would also allow deriving in-cluster hosts from rendered Ingresses only. That is weaker because an unknown host would pass.
 - Charts sourced from other repositories at a pinned commit (for example mctl-api `helm/` at `ddb6f57e...`) are not rendered. Only their inline values in the Application are scanned. Defaults hard-coded in those charts' own `values.yaml` are invisible to this check, the same limitation as application code.
 - The follow-up grep step for app repositories needs a tracking issue. The implementer should reference it in the runbook once it exists.

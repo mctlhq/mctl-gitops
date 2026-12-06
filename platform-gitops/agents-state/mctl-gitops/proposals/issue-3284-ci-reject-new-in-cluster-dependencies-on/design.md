@@ -78,25 +78,25 @@ The detector follows the shape of `validate-tenant-networkpolicy-allowlist.py`: 
   - VMProbe/Probe: `spec.targets.staticConfig.targets[]`; the variable is `probe.targets[i]`.
   - Argo CD Application: parse each `spec.source(s)[].helm.values` (a string) and `valuesObject` as YAML, then walk the tree. Leaves under any map key named `env`, `extraEnv` or `envVars` are scanned like env values. Any other string leaf is scanned for URLs only. The variable is `values.<dotted.path>` and the workload is `Application/<name>`. This is what covers mctl-api and mctl-portal, whose charts are not rendered here.
 - **Matching.**
+  - **Expansion first.** Kubernetes `$(VAR)` references in env values, `command[]` and `args[]` are expanded from the same container's env *before* tokenizing, so `URL=$(BASE_URL)/v1` is tokenized as the expanded URL.
   - **Candidates.** A tokenizer finds candidates:
     - anything shaped like `<scheme>://...` for any scheme (`http`, `https`, `ws`, `wss`, `grpc`, ...);
     - a schemeless `//host/...`;
     - in env-like values, `command[]`/`args[]` and `script.source`, a bare `host[:port]` as well.
-  - **Expansion.** Kubernetes `$(VAR)` references are expanded from the same container's env first.
   - **Parsing.** Each candidate is parsed with `urllib.parse.urlsplit`. A schemeless or bare `host[:port]` candidate is prefixed with `//` first, otherwise `urlsplit` reads `api.mctl.ai:8443` as a scheme. The host goes through `.lower()`, `.rstrip('.')` and IDNA, the default port is elided and userinfo is dropped. Literal-reference candidates (below) take a separate path.
   - **Domain test.** A host matches when it equals a configured domain or ends with `.` plus a domain. The test runs on the parsed host, never on the raw string.
   - **Lists.** Comma- or space-separated lists (for example `OAUTH_ALLOWED_REDIRECT_URIS`) produce one finding per destination, de-duplicated per (source, workload, variable, destination).
   - **Unresolvable references.**
     - Expansion follows the kubelet. It applies to `env[].value`, `command[]` and `args[]`, in one pass. A reference resolves only to a variable defined earlier in the same container, and `$$(VAR)` is a literal.
-    - **Literal-reference candidates.** A candidate whose host or port still contains `$(`, whatever the cause (unresolved reference, `$$` escape, shell substitution in `script.source`), takes the literal path. It never reaches IDNA:
+    - **Literal-reference candidates.** A candidate takes the literal path, and never reaches IDNA, when its host or port still contains `$(` (an unresolved reference, a `$$` escape, or shell substitution in `script.source`). In `script.source` the same applies to `${...}` and `$NAME`. As a last guard, any candidate whose host fails IDNA encoding also takes the literal path instead of being dropped. On that path:
       - userinfo is dropped first;
       - host and port are split from the netloc text, without `.port`;
       - the host is lower-cased outside `$(...)` segments;
       - the domain test runs on its labels;
       - a match is a finding with that candidate as destination.
-    - **Allowlisting a literal reference.** Only an exact entry with `literal_reference: true` covers it. The entry validator parses a `literal_reference` destination with the same literal-reference parser. It accepts the entry only if all of these hold: - `$(` appears in the parsed host or port; - the host's labels match a configured MCTL domain; - the string equals its own normalized form. Paths and `$(PORT)`-style ports are therefore allowed, and `https://evil.com/$(X)/mctl.ai` is rejected. No IDNA check is applied. Every other entry keeps the strict URL and host validation.
+    - **Allowlisting a literal reference.** Only an exact entry with `literal_reference: true` covers it. The entry validator parses a `literal_reference` destination with the same literal-reference parser. It accepts the entry only if `$(` appears in the parsed host or port, the host's labels match a configured MCTL domain, and the string equals its own normalized form. Paths and `$(PORT)`-style ports are therefore allowed, and `https://evil.com/$(X)/mctl.ai` is rejected. No IDNA check is applied. Every other entry keeps the strict URL and host validation.
     - **Independence.** Other candidates in the same value are handled independently.
-- **Argo Workflows script text.** `script.source`, `script.command[]`, `script.args[]`, `container.command[]` and `container.args[]` of every template are tokenized the same way, so the M5 exit-handler curls are visible. Comment lines (`#` after optional whitespace) are skipped only in `script.source` whose interpreter (`script.command[0]`) is a shell or Python, where `#` starts a comment. Any other interpreter is scanned in full (fail closed).
+- **Argo Workflows script text.** `script.source`, `script.command[]`, `script.args[]`, `container.command[]` and `container.args[]` of every template are tokenized the same way, so the M5 exit-handler curls are visible. Comment lines (`#` after optional whitespace) are skipped only in a `script.source` whose interpreter is a shell or Python, where `#` starts a comment. The interpreter is the basename of `script.command[0]`, or of `script.command[1]` when `[0]` is `env`, so `/bin/sh` and `/usr/bin/env python3` count. Any other interpreter is scanned in full (fail closed).
 - **Escapes.** A `$$(VAR)` escape is not expanded. Its literal `$(VAR)` is not reported as an *unresolved reference* in diagnostics, but it follows the literal-reference path, so it never reaches IDNA.
 - **Verdict:**
   - an unmatched finding is a violation, printed with a YAML stub;
