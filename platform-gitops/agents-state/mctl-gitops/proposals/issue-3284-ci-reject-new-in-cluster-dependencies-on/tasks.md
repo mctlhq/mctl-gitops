@@ -2,7 +2,7 @@
 
 - [ ] 1. Write `scripts/validate-public-endpoint-dependencies.py`.
   - **Sources.** It extracts findings from:
-    - pod-template env, command and args of every container and initContainer, in workloads and Argo Workflows templates, after `$(VAR)` expansion;
+    - pod-template env, command and args of every container and initContainer, and of every Argo Workflows template's `container`, `script`, `initContainers[]`, `sidecars[]` and `containerSet.containers[]`, after `$(VAR)` expansion;
     - ConfigMap `data`, and `binaryData` after base64 decoding;
     - VMProbe/Probe static targets;
     - Argo CD Application inline Helm values (the `helm.values` string and `valuesObject`);
@@ -94,9 +94,11 @@
 - [ ] T12. Script text.
   - A ClusterWorkflowTemplate whose `script.source` runs `curl -fsS https://api.mctl.ai/api/v1/x` yields a finding with variable `templates.<t>.script.source`. A shell `$(date)` elsewhere in that script does not turn the script into one literal destination.
   - Scoping: allowlisting `templates.a.script.source` -> `https://api.mctl.ai/api/v1/x` does not cover the same call added to `templates.b.script.source`, nor to a second container's `args[0]`.
-  - The same URL on a `#` comment line does not.
+  - In a shell `script.source`, the same URL on a `#` comment line yields no finding. On a `#` line inside a heredoc body, or inside a Python triple-quoted string, it does. An unterminated heredoc makes the rest of the script scanned in full.
   - `args: ["--url=https://tg.mctl.ai"]` yields `templates.<t>.container.args[0]` under a `container` template and `templates.<t>.script.args[0]` under a `script` template.
   - A `script` with `command: [node]` is scanned in full: a URL on a `#` line is still a finding.
+  - A URL in `env`, `command` or `args` of a template's `initContainers`, `sidecars` or `containerSet.containers` yields a finding scoped to that container, for example `templates.<t>.sidecars.<c>.env.URL`.
+  - `https://api.mctl.ai/v1/$(ID)` and `https://$(USER)@api.mctl.ai/v1` are ordinary findings, not literal-reference ones.
   - In `script.source`, `curl https://${SUB}.mctl.ai/x` and `curl https://$SUB.mctl.ai/x` yield literal-reference findings with `${SUB}` and `$SUB` kept in their case. Each is covered by a `literal_reference: true` entry for exactly that destination.
   - A host that fails IDNA encoding but names an MCTL domain is a literal-reference finding, not dropped, and can be allowlisted only as such. Use a host that fails under both the stdlib codec and the `idna` package: an empty label (`https://api..mctl.ai/x`) or a label over 63 characters. The stdlib codec accepts `$`, `{` and `_`, which is why `${...}` and `$NAME` are routed explicitly rather than through this fallback.
   - Outside `script.source`, `${SUB}` is not a reference segment.

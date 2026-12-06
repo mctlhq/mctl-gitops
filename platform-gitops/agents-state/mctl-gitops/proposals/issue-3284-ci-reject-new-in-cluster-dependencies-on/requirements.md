@@ -65,19 +65,20 @@ The owner's GO came with amendments (issue comment of 2026-12-06T12:07Z). They a
     - `<containers|initContainers>.<container>.env.<NAME>`, `...<container>.command[i]`, `...<container>.args[i]`;
     - `templates.<template>.script.source`, `templates.<template>.script.env.<NAME>`, `templates.<template>.script.command[i]`, `templates.<template>.script.args[i]`;
     - `templates.<template>.container.env.<NAME>`, `...container.command[i]`, `...container.args[i]`;
+    - `templates.<template>.<initContainers|sidecars|containerSet>.<container>.env.<NAME>`, `...command[i]`, `...args[i]`;
     - `configmap.<key>`, `probe.targets[i]`, `values.<dotted.path>` as before.
   - **Scanned fields:**
     - container `env[].value`, `command[]` and `args[]`, for `containers` and `initContainers` of every pod-template workload (Deployment, StatefulSet, DaemonSet, Job, CronJob, Argo Rollout);
     - `ConfigMap` `data` values, and `binaryData` values after base64 decoding, read as text with undecodable bytes replaced (fail closed: a URL in binary data is still found);
     - `VMProbe`/`Probe` static targets;
     - the env-like keys and URL-valued leaves of an Argo CD Application's inline Helm values;
-    - for Argo Workflows templates: `script.source`, and `env[].value`, `command` and `args` of both `script` and `container`.
+    - for Argo Workflows templates: `script.source`, and `env[].value`, `command` and `args` of `container`, `script`, `initContainers[]`, `sidecars[]` and `containerSet.containers[]`.
   - **Destination:** the URL after parsing and normalization, without query or fragment:
     - scheme and host lower-cased;
     - a trailing dot on the host removed;
     - IDNA applied;
     - userinfo dropped;
-    - the default port for the scheme elided, any other port kept;
+    - the default port for the scheme elided, any other port kept. Default ports: `http` and `ws` 80, `https` and `wss` 443. Every other scheme (`grpc`, ...) has no default here, so its port is kept as written;
     - the path kept, except that an empty path and a lone `/` both normalize to no path: `https://api.mctl.ai/` and `https://api.mctl.ai` are the same destination, `https://api.mctl.ai`. Any other path, including its trailing slash, is kept exactly.
     - A bare `host[:port]` in an env-like value, in `command[]`/`args[]` or in `script.source` has the host and port as its destination. Bare hosts are not matched in other fields, such as ConfigMap data or Helm values outside env-like keys.
   - **Domain matching** works on the parsed host, never on a substring. `api.mctl.ai.example.com` and `notmctl.ai` do not match.
@@ -112,7 +113,7 @@ The owner's GO came with amendments (issue comment of 2026-12-06T12:07Z). They a
 
 ## Open questions
 
-- (Resolved by the amendment.) Script bodies, `command` and `args` of Argo Workflows templates are scanned. They hold known hairpins: #3279 row M5, the exit-handler curls. Leaving them out would hide a known caller. The variable names are scoped: `templates.<template>.script.source` and `templates.<template>.<script|container>.{env.<NAME>|command[i]|args[i]}`.
+- (Resolved by the amendment.) Script bodies, `command` and `args` of Argo Workflows templates are scanned. They hold known hairpins: #3279 row M5, the exit-handler curls. Leaving them out would hide a known caller. The variable names are scoped: `templates.<template>.script.source`, `templates.<template>.<script|container>.{env.<NAME>|command[i]|args[i]}` and `templates.<template>.<initContainers|sidecars|containerSet>.<container>.{env.<NAME>|command[i]|args[i]}`.
 - Which MCTL hostnames are *not* served by this cluster? This proposal fails closed: every MCTL hostname counts as in-cluster unless `externalHosts` lists that exact host with a reason and an owner. The issue's wording ("that point at workloads running in this cluster") would also allow deriving in-cluster hosts from rendered Ingresses only. That is weaker because an unknown host would pass.
 - Charts sourced from other repositories at a pinned commit (for example mctl-api `helm/` at `ddb6f57e...`) are not rendered. Only their inline values in the Application are scanned. Defaults hard-coded in those charts' own `values.yaml` are invisible to this check, the same limitation as application code.
 - The follow-up grep step for app repositories needs a tracking issue. The implementer should reference it in the runbook once it exists.
