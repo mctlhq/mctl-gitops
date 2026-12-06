@@ -1,5 +1,36 @@
 # FDE-1: Forward-Deployed AI Engineer course definition, objective blueprint and evidence source onboarding plan
 
+## Proposed AMEND: independent track and first-publication gates
+
+This block replaces conflicting requirements below (especially the
+title-equals-certification convention and replenishment after publication).
+It is a proposal for owner review, not an approval. The current grant must
+not be approved. The epic's 39 objectives, eight domains, weights, mock
+size and 80-item MVP target remain unchanged.
+
+- The new course SHALL declare `track: independent` and omit `prepares_for`.
+  Existing courses with no explicit track SHALL retain certification
+  semantics, including their required certification label and current
+  vendor detection, an invariant covered by negative tests.
+- An explicit non-certification notice SHALL appear in the allowlisted
+  public summary for this course, visible in the web and MCP catalog and
+  tested in the served `/llms.txt`. Do not expose raw description,
+  disclaimer structures or certification metadata in the public bundle.
+- FDE-1 delivers a definition and evidence map only, with no published
+  question, source capture, new allowlist entry, prod flag or deployment.
+  Coming-soon visibility remains a separate owner decision.
+- Before the first published FDE question, enforce scoped-only replenish
+  intake. Unscoped scheduled runs MUST NOT acquire this course merely
+  because a published item exists; explicitly scoped runs retain the
+  normal evidence, authoring and approval gates.
+- Existing held rows stay held. Before full FDE-2 MVP readiness, bind a
+  separately reviewed FDE-1b research/evidence work item for D1/D5/D8:
+  evaluate primary/appropriately licensed sources, evidence coverage and
+  retention/licensing, document OCR/routing/provenance/confidence and
+  permission-aware retrieval. Existing evidence can support early
+  batches, not silently substitute for missing objectives. No automatic
+  capture or publication is authorized.
+
 ## Context
 
 Issue #758 (parent epic #757) asks for a research-only, implementation-ready
