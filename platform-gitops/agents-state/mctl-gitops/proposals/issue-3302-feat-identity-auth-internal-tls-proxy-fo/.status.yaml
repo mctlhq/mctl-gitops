@@ -1,5 +1,5 @@
 status: implemented
-updated_at: '2026-12-06T19:25:41Z'
+updated_at: '2026-12-06T20:47:12Z'
 updated_by: mctl-agents[bot]
 execution:
   context_id: ex-4e4d03e6db559caa
@@ -50,3 +50,7 @@ completion:
 ci_blockers_head: af91126fef1072de85e424e0ff4478a55739e66c
 ci_blockers:
 - Validate Manifests / validate
+github:
+  state: open
+  head_sha: af91126fef1072de85e424e0ff4478a55739e66c
+  observed_at: '2026-12-06T20:47:12Z'
