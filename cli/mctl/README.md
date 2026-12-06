@@ -158,3 +158,33 @@ mctl auth status
 | `mctl logs` | (read) | GET /api/v1/logs |
 
 Authentication: see [Signing in](#signing-in).
+
+### Experimental Personal ChatGPT sign-in
+
+On a separate user-controlled Mac, check your plan usage and app limits in
+[ChatGPT settings](https://chatgpt.com/settings/usage) before testing. The
+one-shot smoke opens the browser for Personal workspace consent, checks the
+account's catalog, makes one synthetic request for the selected model, and
+attempts to revoke the temporary session. It prints the requested and
+provider-reported model and uses no saved OpenAI credential.
+
+```sh
+go run . openai smoke --model gpt-6.2-sol
+```
+
+A separate manual invocation can test `gpt-6.2-astra`. The smoke sends no
+repository content. OpenAI registers the client separately, but eligible
+inference can draw on the same ChatGPT plan quota as other apps.
+
+For persistent local sign-in, build with cgo on macOS. The CLI uses its own
+macOS Keychain item. These commands operate on that one Personal registration.
+
+```sh
+go run . auth openai login
+go run . auth openai status
+go run . openai models
+go run . auth openai logout
+```
+
+If remote revocation could not be confirmed, disconnect the registration in
+ChatGPT settings. Local SIWC availability does not grant DevLoop enrollment.
