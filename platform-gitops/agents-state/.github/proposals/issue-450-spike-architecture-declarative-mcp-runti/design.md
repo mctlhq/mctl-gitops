@@ -1,376 +1,871 @@
 # Design: issue-450-spike-architecture-declarative-mcp-runti
 
 Spike report for mctlhq/.github#450 (parent #393). Research and design only.
-Evidence tags: `[CODE]` read-only source inspection at the pinned SHA, `[GITOPS]`
-read of the mctl-gitops checkout, `[LIVE-READ]` read-only mctl MCP tool call,
-`[DOC]` issue/plan text, `NOT_RUN` a claim not exercised by this run,
-`not observed` a source this run could not read. No code was executed, no
-endpoint was called other than read-only mctl MCP tools, and nothing outside
-`$PROPOSAL_DIR` was written. Security-sensitive details are kept at the level
-of architecture (which control exists, where), not exploit-level findings.
+
+Evidence tags:
+
+- `[CODE]` read-only source inspection at the pinned SHA.
+- `[GITOPS]` read of the mctl-gitops tree.
+- `[LIVE-READ]` a read-only mctl MCP tool call (2026-12-01 run only).
+- `[DOC]` issue or plan text.
+- `[EXT]` public external documentation or release metadata. Documentation
+  only; nothing was run.
+- `NOT_RUN` a claim not exercised.
+- `not observed` a source that could not be read.
+
+Review status per evidence row comes from the independent review of 2026-12-06
+(Codex read sources at the pins; Antigravity checked consistency only) and
+from this revision's own spot-checks on 2026-12-07:
+
+- `CONFIRMED`: the source says what the row claims.
+- `CORRECTED`: the source contradicts part of the original claim, and the row
+  now states what the source says.
+
+No code was executed and no endpoint was called by this revision.
+Security-sensitive details stay at the level of architecture: which control
+exists and where, not exploit-level findings.
 
 ## Current state
 
-### Evidence pins (read 2026-12-01)
+### Evidence pins (read 2026-12-01; deltas to current main recorded 2026-12-07)
 
-| Repository | SHA read | Used for |
-| --- | --- | --- |
-| mctlhq/.github | `3818e531a2a733b11f5f12f3c3b39ce2d1e7a228` | `docs/plans/mcp-gateway.md`, `docs/spikes/mcp-gateway-g0.md`, `roadmap/epics/mcp-gateway.yaml`, `AGENTS.md` |
-| mctlhq/mctl-api | `6655fe204903aa05ebf74a99b83889161240c3c5` (issue pin) | `internal/mcp/server.go`, `internal/auth/cimd/*`, `internal/auth/oauth_resource.go`, `internal/auth/oauth_downstream.go`, `internal/openapi/*`, `go.mod` |
-| mctlhq/mctl-telegram | `e8dd948e35938ba0a44c1bc82818b6d906065e03` (issue pin) | `internal/mcp/{server.go,descriptors.go}`, `internal/oauth/{cimd/,cimd_client.go}`, `internal/netsafe/netsafe.go`, `internal/pa/{egress,catalog,connector,linking}`, `internal/mcpprobe`, `go.mod` |
-| mctlhq/portfolio | `c6a44ff5e5fbfa93a6ad870eae995fadb469abf4` | `src/data/metrics.json`, `src/data/stack-evidence.json`, `nginx.conf` |
-| mctlhq/mctl-web | `e5d77fc36cc209551ee5f88493614ad491e2b384` | `app/pages/` tree, `nuxt.config.ts` |
-| mctlhq/mctl-mcp | `dee1edf00123cbf7a5f97d8f420066c18cb3720c` | archived JS stdio/SSE server; README link to `https://mctl.ai/mcp` |
-| mctlhq/newton-mcp-gateway | `03d19c2038ce61a4e5d17e4aaeb0be186aaef012` | Python `mcp>=2.2,<3` client-side bridge; patterns only |
-| mctlhq/projects-mcp | `4ee1c4f733b109b69c59d496e11229cf3c44ab33` (HEAD) | TypeScript `@modelcontextprotocol/server` ^2 |
-| mctlhq/mctl-coolify-mcp | `cc4b3562be15be477d3520a2b1ffecb3876767b0` (HEAD) | TypeScript `@modelcontextprotocol/server` ^2 |
-| mctlhq/mctl-alice | `02197e684d6c18c99f05c7757cfc358432e36da3` (HEAD) | TypeScript `@modelcontextprotocol/sdk` ^1.32 |
-| mctlhq/seerrsense | `da0c5a3a47952ba6eb3e358e1bebd60b5db14f81` (HEAD) | TypeScript `@modelcontextprotocol/server` ^2 |
-| mctl-gitops checkout | `6f6bd09c8cfc9fdd1e06602c0efbc136e2646352` (`platform-gitops/`) | issue pin was `786907d`; the checkout is newer and the delta is not observed |
+| Repository | SHA read | Main on 2026-12-07 | Change since the pin in the cited paths | Used for |
+| --- | --- | --- | --- | --- |
+| mctlhq/.github | `3818e531a2a733b11f5f12f3c3b39ce2d1e7a228` | `a73d539d` | `AGENTS.md` only: two lines indexing an unrelated spike | `docs/plans/mcp-gateway.md`, `docs/spikes/mcp-gateway-g0.md`, `roadmap/epics/mcp-gateway.yaml`, `AGENTS.md` |
+| mctlhq/mctl-api | `6655fe204903aa05ebf74a99b83889161240c3c5` (issue pin) | `9e8bc2ba` | `internal/mcp/server.go` adds an isolated Connect registry; `internal/auth/oauth_resource.go` admits the Connect resource; `go.mod` bumps, with mcp-go still v1.0.0. Cited rows otherwise unchanged; line numbers below are at the pin. | `internal/mcp/*`, `internal/auth/{cimd/,oauth_resource.go,oauth_downstream.go}`, `internal/api/oauth_handlers.go`, `internal/openapi/*`, `go.mod` |
+| mctlhq/mctl-telegram | `e8dd948e35938ba0a44c1bc82818b6d906065e03` (issue pin) | `fe763053` | `cmd/server/pa_tools.go` removed; `internal/oauth/cimd/` gains stale-if-error; `go.mod` bumps, with mcp-go still v1.4.0. `internal/netsafe`, `internal/pa/{egress,catalog}`, `internal/mcp/record.go` and `internal/mcp/descriptors.go` unchanged. | `internal/mcp/*`, `internal/oauth/cimd/`, `internal/netsafe/`, `internal/pa/*`, `internal/mcpprobe/`, `go.mod` |
+| mctlhq/portfolio | `c6a44ff5e5fbfa93a6ad870eae995fadb469abf4` | `409fda2` | `src/data/metrics.json` regenerated (snapshot data; expected) | `src/data/metrics.json`, `src/data/stack-evidence.json`, `nginx.conf` |
+| mctlhq/mctl-web | `e5d77fc36cc209551ee5f88493614ad491e2b384` | `18dc184` | `nuxt.config.ts` adds one CSP host; no new page | `app/pages/`, `nuxt.config.ts` |
+| mctlhq/mctl-mcp | `dee1edf00123cbf7a5f97d8f420066c18cb3720c` | archived | n/a | archived JS stdio/SSE server; README link to `https://mctl.ai/mcp` |
+| mctlhq/newton-mcp-gateway | `03d19c2038ce61a4e5d17e4aaeb0be186aaef012` | not re-read | n/a | Python `mcp>=2.2,<3`; patterns only |
+| mctlhq/projects-mcp | `4ee1c4f733b109b69c59d496e11229cf3c44ab33` | not re-read | n/a | TypeScript `@modelcontextprotocol/server` ^2 |
+| mctlhq/mctl-coolify-mcp | `cc4b3562be15be477d3520a2b1ffecb3876767b0` | not re-read | n/a | TypeScript `@modelcontextprotocol/server` ^2 |
+| mctlhq/mctl-alice | `02197e684d6c18c99f05c7757cfc358432e36da3` | not re-read | n/a | TypeScript `@modelcontextprotocol/sdk` ^1.32 |
+| mctlhq/seerrsense | `da0c5a3a47952ba6eb3e358e1bebd60b5db14f81` | not re-read | n/a | TypeScript `@modelcontextprotocol/server` ^2 |
+| mctl-gitops | `6f6bd09c8cfc9fdd1e06602c0efbc136e2646352` (issue pin `786907d`) | `9cefa57c` | `786907d..6f6bd09` under `platform-gitops/`: one unrelated file (`services/admins/mctl-design/values.yaml`). `6f6bd09..9cefa57c` in cited files: `tenants/labs/values.yaml` (Service quota 25 to 50) and `services/labs/portfolio/values.yaml` (image tag). | base-service and tenant charts, tenant and service values, runbooks |
 
-Not read: Glovo and Academy MCP sources (`not observed`); external benchmark
-documents (AWS AgentCore Gateway, MCP CIMD blog posts, FastMCP OpenAPI, IBM
-Context Forge, Azure APIM MCP, official Go SDK releases): `NOT_RUN`. The G0
-spike recorded `modelcontextprotocol/go-sdk v1.8.0` and `mcp-go v1.3.0` as the
-latest at 2026-10-25 (`docs/spikes/mcp-gateway-g0.md`, evidence pins). Those
-versions were not re-checked.
+Not read: Academy MCP sources and the standalone hosted-service MCP sources
+(`not observed`). All rows are desired state in git or source at a SHA. The
+only live state is the `[LIVE-READ]` lines below, taken on 2026-12-01.
 
-Deployed state checked:
+Deployed state checked (2026-12-01):
 
 - `[LIVE-READ] mctl_get_service_status(labs, portfolio)`: Synced/Healthy, image `0.1.61`.
 - `[LIVE-READ] mctl_get_service_status(admins, mctl-web)`: Synced/Healthy, image `7.25.1`.
-- `[LIVE-READ] mctl_get_resource_usage(labs)`: services 25/25 used (quota is full); memory requests 5184Mi of 7Gi.
+- `[LIVE-READ] mctl_get_resource_usage(labs)`: services 25/25 used; memory requests 5184Mi of 7Gi.
+  - Since then the desired quota is 50: `[GITOPS] platform-gitops/tenants/labs/values.yaml:96-104` at `9cefa57c`.
+  - Live usage after that change: `not observed`.
 - `[LIVE-READ] mctl_get_resource_usage(admins)`: services 9/10 used; memory requests 2032Mi of 3Gi.
+
+Desired state in gitops:
+
 - `[GITOPS] services/labs/portfolio/values.yaml`: nginx on 8080. The ingress serves hosts `labs-portfolio.mctl.ai` and `dmitriimashkov.com`, the latter with TLS secret `portfolio-custom-tls`.
 - `[GITOPS] services/admins/mctl-web/values.yaml`: nginx. The ingress serves hosts `mctl.ai` and `mctl.ru` with TLS secret `mctl-web-tls`, path `/`.
-- `[GITOPS] helm-charts/base-service/templates/ingress.yaml`: `extraIngresses[]` takes its own `hosts`, `path` (default `/`), `pathType` (default `Prefix`) and `tls`, routed to the release's Service. `templates/deployment.yaml:49` has a `checksum/config-maps` annotation over `.Values.configMaps`, so a definition change in a ConfigMap rolls the pod.
-- `[GITOPS] helm-charts/base-service/templates/extra-objects.yaml:47-61`: a release cannot add a NetworkPolicy.
-- `[GITOPS] tenants/labs/values.yaml:108-111` and `tenants/admins/values.yaml:~90`: `allowClusterEgress: true` and `allowInternetEgress: true`. Network policy alone therefore does not stop an in-cluster or metadata SSRF from these namespaces, so SSRF defence must live in the application.
-- `[GITOPS] services/labs/projects-mcp/values.yaml`: a single-replica static-corpus MCP server whose content is baked into the image, behind Cloudflare Access.
-- `[GITOPS] services/labs/coolify-mcp/values.yaml`: a separate per-product MCP deployment with its own authorization server.
-- mctl-api deployed config (`OAUTH_MCP_RESOURCES`, JWKS, signing mode): `not observed`. mctl-api is not a catalogue service in this checkout.
-- Cloudflare Portal configuration: `not observed` (outside `platform-gitops/`).
+- mctl-api deployed config (`OAUTH_MCP_RESOURCES`, JWKS, signing mode): `not observed`.
+- Cloudflare Portal configuration: `not observed`.
 
 ### Evidence matrix
 
-| Capability | Where it exists today | Coupling | Reuse mode | Security invariants carried | Migration cost |
+Paths are relative to the named repository at the pinned SHA from the table
+above; for mctl-gitops, to `platform-gitops/` at `6f6bd09` unless stated.
+
+| Capability | Evidence | Tests | Review status | Reuse mode | Security invariant carried / caveat |
 | --- | --- | --- | --- | --- | --- |
-| Stateless Streamable HTTP transport | `[CODE]` mctl-api `internal/mcp/server.go:239-258`. `server.WithStateLess(true)` mints no session id (mctl-api#276). | mcp-go v1.0.0 | Existing dependency (mcp-go). Copy the 20-line builder pattern. | No session affinity; auth context is passed through `WithHTTPContextFunc`. | Low. Upgrading to mcp-go v1.4.x to match telegram needs re-verifying that the stateless option is still present (`NOT_RUN`). |
-| Middleware chain: tool filter, tracing, scope, panic recovery, redaction | `[CODE]` mctl-api `server.go:276-320`. `WithToolFilter` is applied on both `tools/list` and `tools/call`. `recoverToolPanic` (`:260`). `redactToolErrors` (`:203`) is innermost. | Methods on mctl-api `*Server`; `redactErrorText` knows `apiURL` | Extract the pattern: a generic redactor that takes a set of upstream base URLs, plus panic recovery, as free functions. | Every error result is redacted; panic values never reach the caller. | Low to medium. mctl-api keeps its own copy until it chooses to adopt. |
-| Tool declaration | `[CODE]` mctl-api: imperative `toolX()` functions (about 85). telegram `internal/mcp/tools.go` (about 183 KB) is imperative too, with `descriptors.go` snapshotting `ListTools()` into committed `docs/tool-descriptors*.json`, checked in CI. | Repo-internal | Pattern only. The descriptor-snapshot-as-release-evidence idea maps onto the definition digest. | The snapshot detects unreviewed tool drift. | None. Neither is declarative. |
-| Declarative pinned catalog | `[CODE]` telegram `internal/pa/catalog`: committed `pin.json` with allowed tools, schema hash, description hash and annotations per upstream. `Pin.Observe` denies drifted tools, and a failed `tools/list` is an error, not an empty set. | telegram `internal/` | Extract: the closest existing model for `MCPServerDefinition` and drift behaviour. | Drift fails closed; no I/O at runtime. | Medium. It is client-side today and must be inverted to the serving side. |
-| CIMD client fetch and validation | `[CODE]` mctl-api `internal/auth/cimd/cimd.go` (633 lines). telegram `internal/oauth/cimd/cimd.go` (829 lines) says it is "ported from mctl-api" and has diverged: path-scoped allowlist entries, a public-suffix guard, a known-client reserve. | Duplicated, `internal/` in both repos | Not needed for S1/S2. For S3 the protected endpoint is a resource server and the authorization server stays mctl-api, so no third CIMD copy is created. | https only, host allowlist, 64 KiB, 10 s, no redirects, cache 30 s to 24 h. | None for this work. Converging the two copies is a separate hygiene item, not in scope. |
-| Outbound safe HTTP (SSRF) | `[CODE]` telegram `internal/netsafe/netsafe.go`: public unicast only, IPv4-mapped and NAT64 unwrapped, resolve once then dial the IP literal, socket-control re-check, proxy env ignored, no redirects. telegram `internal/pa/egress/egress.go` (561 lines): https:443 only, required host allowlist, no IP literals, per-purpose timeout and body cap with a hard ceiling (overrides above the ceiling are refused). mctl-api has an older `internal/netsafe`. | `internal/` in both | Extract telegram's netsafe and egress into the shared module. This is the main reuse for the S2 adapter. | DNS-rebinding defence, redirect refusal, size and time caps. | Medium: about 1.2k lines plus tests. The egress doc comment saying "nothing constructs these yet" may be stale. Verify before extracting (`NOT_RUN`). |
-| Protected-resource audience and token issuance | `[CODE]` mctl-api `oauth_downstream.go`: `DownstreamResource{Resource, AdminOnly}` parsed from `OAUTH_MCP_RESOURCES`, https only, no collisions, asymmetric signing. Downstreams verify offline through JWKS (line I, `docs/plans/mcp-gateway.md` "Line I: two doors"). `oauth_resource.go` resolves the RFC 8707 resource, else `invalid_target`. | mctl-api authorization server | Existing service. S3 registers one more resource; no new authorization server. | Audience equals the endpoint resource; mctl-api never accepts a downstream token; principal required. | Low, but gated on mctl-api#805/#1062 being live (`not observed`). |
-| RFC 9728 protected-resource metadata on a downstream | Line I requires it per downstream (`docs/plans/mcp-gateway.md`). The telegram implementation was not traced in this run. | per server | Small handler in the shared module. | The authorization server listed first stays first (two-door rule). | Low. |
-| OpenAPI description | `[CODE]` mctl-api `internal/openapi/embed.go` embeds `openapi.yaml` (OpenAPI 3.0.3, 7774 lines, 142 paths, 80 GET). It is a REST description, not a converter. | mctl-api | Fixture source only: a realistic 3.0.x document for schema-subset tests. Not a target in S2, which uses a synthetic spec. | n/a | None. |
-| Compatibility probing | `[CODE]` telegram `internal/mcpprobe`: modern-vs-legacy MCP probe with no silent downgrade. It invokes only tools annotated read-only, and its report type cannot hold secrets. | telegram | Pattern for future acceptance (S1 protocol checks). | No tool output in reports. | Low. |
-| Audit, tracing, metrics | `[CODE]` mctl-api `tracingMiddleware`. telegram `recordToolCall` handles audit and metrics. | per repo | Reuse the existing OTel conventions (#411). No new telemetry plane. | Spans carry the tool name and outcome, never arguments or content. | Low. |
-| GitOps provisioning | `[GITOPS]` base-service chart: one release per service, `configMaps` with a checksum roll, `extraIngresses` with a path, non-root, NetworkPolicy refused. | platform chart | Existing. One release per endpoint, with the definition in a ConfigMap. | Read-only root FS; pinned image digest; Argo CD sync and rollback by git revert. | Low. Tenant Service quota is the constraint (labs is full). |
-| Static content sources | `[CODE]` portfolio `src/data/metrics.json` (generated snapshot with provenance) and `src/data/stack-evidence.json`. mctl-web has only `index.vue` and `privacy/index.vue`, so no product catalog data file was found. | site repos | Snapshot input, copied by digest into the definition bundle. | Public, owner-approved content only. | Low for portfolio. For mctl.ai the catalog content source must come from #349 (`not observed`). |
+| Stateless Streamable HTTP | `[CODE]` mctl-api `internal/mcp/server.go:239-259` (`server.WithStateLess(true)`, mctl-api#276; `:259` at main). mcp-go v1.4.0 keeps the option: mctl-telegram `internal/glovo/facade/facade.go:106`. | mctl-api `internal/mcp/stateless_test.go:17` | CONFIRMED | Existing dependency (an SDK option) | No session affinity. Parity in mcp-go v1.7.0 and the official Go SDK v1.9.0: `NOT_RUN` (S1a compares both). |
+| Tool filter, middleware order, panic recovery | `[CODE]` mctl-api `internal/mcp/server.go:276-320`: `WithToolFilter` (`:288`) applies to `tools/list` and `tools/call`; `recoverToolPanic` (`:260-264`); `redactToolErrors` (`:203`) innermost. | mctl-api `internal/mcp/owner_tools_test.go:124` | CONFIRMED (filter, order, recovery) | Pattern only | A hidden tool is also not callable. |
+| Error redaction | `[CODE]` mctl-api `internal/mcp/server.go:203` rewrites handler errors and textual error content. `:264` logs the recovered panic value with `fmt.Sprint(r)` (`:277` at main). mctl-telegram `internal/mcp/record.go:259-272` logs the panic value (`:267`) and a stack. It keeps both out of the client response and the audit row. | none cited | CORRECTED: redaction is not universal, and panic values reach the process log | Pattern only; do not copy the panic logging | The new runtime needs typed errors, and allowlisted metadata in every sink other than a successful result (Redaction section). |
+| Tool declaration and schema validation | `[CODE]` mctl-api: imperative registration (`internal/mcp/server.go:597`, about 85 tools). mctl-telegram: imperative, with `internal/mcp/descriptors.go:36` snapshotting `ListTools()` into committed descriptor files. A JSON Schema compiler is already in use in mctl-api: `internal/automation/contract/schema.go:149`. | mctl-telegram CI `.github/workflows/build.yml:84` checks the snapshot | CONFIRMED; the validator candidate was missing from the original | Pattern; candidate validator dependency | The snapshot detects unreviewed tool drift. |
+| Declarative pinned catalog | `[CODE]` mctl-telegram `internal/pa/catalog/surface.go:104`: allowed tools, schema and description hashes per upstream; drifted tools denied. A failed `tools/list` is an error, not an empty set (`internal/pa/connector/mcpclient.go:177`). | not cited | CONFIRMED: a pure comparison after the caller's fetch | Pattern for the definition digest and drift handling | Drift fails closed; no I/O in the comparison. |
+| CIMD client fetch and validation | `[CODE]` mctl-api `internal/auth/cimd/cimd.go:57`. mctl-telegram `internal/oauth/cimd/cimd.go:62,240,305,580`: ported from mctl-api and diverged (path-scoped allowlist, public-suffix guard, known-client reserve); changed again after the pin. | not cited | CONFIRMED | Not needed: client registration stays in the authorization server | No third CIMD copy. |
+| Outbound safe HTTP (application layer) | `[CODE]` mctl-telegram `internal/netsafe/netsafe.go:164`: public unicast only, IPv4-mapped and NAT64 unwrapped, resolve once and dial the checked IP literal. `internal/pa/egress/egress.go`: https:443 only, required host allowlist, per-purpose time and body caps with ceilings (`:219`), checked dial (`:373`). | not cited | CORRECTED in two places (see caveat) | Extract or wrap for MP2b, as defence in depth only | Redirects: discovery follows up to `MaxDiscoveryHops` hops, each re-checked (`egress.go:34-36`); every other purpose refuses them. The package comment at `egress.go:48` ("nothing in the runtime constructs these") is stale: runtime callers at the pin include `cmd/server/pa_tools.go:57`, `internal/pa/connector/mcpclient.go:94`, `internal/pa/linking/oauthclient.go:75,81` and `internal/pa/output/sender.go:129`. This is not a network boundary. |
+| Network enforcement point | `[GITOPS]` CNI is flannel with kube-router; NetworkPolicy matches by IP only (`docs/runbooks/mctl-agents-egress.md:3-6` at `9cefa57c`). Tenant egress rules: `helm-charts/tenant/templates/networkpolicy.yaml:55-151`. A base-service release cannot add a NetworkPolicy, and platform-owned policies belong in the bootstrap chart (`helm-charts/base-service/templates/extra-objects.yaml:47-61`). Hostname-allowlist precedent: the Squid forward proxy `agent-egress-proxy` in namespace `mctl-agents-egress` (mctl-gitops#2159/#2161, mctl-agents#807 gap G1). Its allowlist and enforcement stages have not started (`mctl-agents-egress.md:15-18`). | none | added 2026-12-07 | Reuse the pattern (platform policy plus proxy) | Tenant policies are additive. A namespace that renders `allowClusterEgress` or `allowInternetEgress` (labs: `tenants/labs/values.yaml:110-111`; admins: `tenants/admins/values.yaml:90-91`) cannot be narrowed by another policy. An egress-controlled runtime therefore cannot live there. |
+| Protected-resource audience and token issuance | `[CODE]` mctl-api `internal/auth/oauth_downstream.go:75,135`: `DownstreamResource{Resource, AdminOnly}` from `OAUTH_MCP_RESOURCES`, https only, no collisions, asymmetric signing. `internal/auth/oauth_resource.go:47` resolves the RFC 8707 resource, else `invalid_target`. | `internal/auth/oauth_downstream_test.go:224` (mctl-api refuses a downstream token) | CONFIRMED | Existing service: one registry entry per protected endpoint | Registry state: I0 slice 1 (mctl-api#1064) shipped in 4.161.0 with an empty registry, and the epic is paused (`.github` `roadmap/epics/mcp-gateway.yaml:16-18`). Deployed registry: `not observed`. |
+| Authorization server identity and scopes | `[CODE]` mctl-api `internal/api/oauth_handlers.go:63-64`: `oauthScope = "mctl"` is the only scope issued or advertised. `:77-79`: `issuer` is `OAuthServer.BaseURL`. `:83`: RFC 7009 revocation endpoint. No introspection endpoint was found at the pin. ZITADEL's OIDC issuer is `https://auth.mctl.ai` (`[GITOPS] docs/runbooks/zitadel.md:39`). | not cited | added 2026-12-07 | Existing service | Two different issuers. Protected MCP endpoints accept only the MCTL authorization server's issuer. |
+| RFC 9728 protected-resource metadata | `[DOC]` `.github` `docs/plans/mcp-gateway.md:392` (line I requires it per downstream). `[CODE]` mctl-telegram `cmd/server/main.go:1584` (`protectedResource` handler). | not cited | CONFIRMED | Small handler | The authorization server listed first stays first (two-door rule). |
+| OpenAPI description | `[CODE]` mctl-api `internal/openapi/embed.go:19` embeds `internal/openapi/openapi.yaml` (OpenAPI 3.0.3, 142 paths, 80 GET). It is a REST description, not a converter. | n/a | CONFIRMED | Fixture source only | n/a |
+| Compatibility probing | `[CODE]` mctl-telegram `internal/mcpprobe/run.go:44` (explicit modes, no silent downgrade), `readonly.go:52` (only tools annotated read-only are invoked), `report.go:62-70`. | `report_test.go` reflection guard (`report.go:65`) | CORRECTED: the report type has no field for raw bodies, but twelve fields carry server-chosen text, so "cannot hold secrets" was too strong | Pattern for protocol acceptance checks | Shape guarantee, not a content guarantee. |
+| Audit, tracing, metrics | `[CODE]` mctl-api `internal/mcp/tracing.go:56` (typed spans). mctl-telegram `internal/mcp/record.go:248-272` (`recordToolCall`, audit and metrics). | not cited | CONFIRMED / CORRECTED (raw panic logging, see Error redaction) | Reuse OTel conventions (#411); no new telemetry plane | Spans carry tool name and outcome. |
+| GitOps provisioning | `[GITOPS]` base-service: `templates/deployment.yaml:49` (`checksum/config-maps`), `templates/ingress.yaml:58` (`extraIngresses` with own hosts, path, pathType and TLS), `templates/extra-objects.yaml:47-61` (NetworkPolicy refused), `values.yaml:9-10` (tag required, digest optional). | chart render in CI (`validate`) | CONFIRMED | Existing, for S1b only | Read-only root FS. Rollback by git revert. |
+| Static content sources | `[CODE]` portfolio `src/data/metrics.json:2` (generated snapshot with provenance), `src/data/stack-evidence.json:3`, `nginx.conf:56`. mctl-web `nuxt.config.ts:9`, pages `index.vue` and `privacy/index.vue` only. mctl-mcp `README.md:11` links `https://mctl.ai/mcp`. | n/a | CONFIRMED; live route and content approval unobservable | Snapshot input, copied by digest | Public, owner-approved content only. The product catalog source must come from #349 (`not observed`). |
+| Fleet languages | `[CODE]` TypeScript: projects-mcp `package.json:18` (corpus baked into the image, `Dockerfile:26`), mctl-coolify-mcp `package.json:78`, mctl-alice `package.json:35`, seerrsense `package.json:28`. Python: newton-mcp-gateway `pyproject.toml:9`, which also serves MCP (`src/newton_mcp/server.py:55`). | n/a | CONFIRMED / CORRECTED (newton serves MCP; it is not only a client-side bridge) | n/a | A Go SDK helps only Go servers. |
 
-Stack reality check: the MCP servers in the fleet are not language-homogeneous.
-Go with mcp-go: mctl-api v1.0.0, telegram v1.4.0. TypeScript SDK v2:
-projects, coolify, seerrsense. TypeScript SDK v1: alice. Python: newton. The
-archived mctl-mcp is JS. A Go SDK therefore helps only Go servers; this
-proposal does not assume the TypeScript servers would migrate.
+Stack reality check. The fleet's MCP servers are not language-homogeneous:
 
-Routing reality check: both candidate hosts are static nginx sites with no
-`/mcp` location (`[CODE]` portfolio `nginx.conf`, mctl-web `app/pages/`). Adding
-MCP inside them would put a server runtime into a static image. The archived
-mctl-mcp README links to `https://mctl.ai/mcp`, which serves nothing today. A
-public catalog there would change what that legacy link returns, so it is an
-onboarding-collision risk to resolve (requirements.md, Open questions).
+- Go with mcp-go: mctl-api (v1.0.0) and mctl-telegram (v1.4.0). Both are
+  unchanged at current main. The latest release is v1.7.0.
+- TypeScript SDK v2: projects, coolify, seerrsense.
+- TypeScript SDK v1: alice.
+- Python: newton.
+- JS: the archived mctl-mcp.
 
-### Relationship to existing decisions in this repo
+This proposal does not assume the TypeScript or Python servers would migrate.
 
-- `docs/plans/mcp-gateway.md` D6 (2026-11-15): the aggregation gateway is
-  deferred. Line I ("two doors") makes each server verify mctl-api tokens for
-  its own audience. This design adds endpoints that follow line I and does not
-  touch G1-G5 or the trigger to resume them.
-- `roadmap/epics/mcp-gateway.yaml`: `i0-resource-registry` (mctl-api#1062) is
-  the dependency for any S3 protected endpoint.
+Routing reality check. Both candidate hosts are static nginx sites with no
+`/mcp` location. A Go server cannot be embedded in those images.
+
+The archived mctl-mcp README links `https://mctl.ai/mcp`, which serves nothing
+today. A public catalog there would change what that legacy link returns. This
+is an onboarding-collision risk for the owner to resolve (requirements.md,
+Open questions).
+
+### Relationship to existing decisions
+
+- `docs/plans/mcp-gateway.md` D6 (2026-11-15) defers the aggregation gateway.
+  Line I ("two doors") makes each server verify mctl-api tokens for its own
+  audience. This design adds endpoints that follow line I. It does not touch
+  G1-G5, I1-I5, or the triggers that resume them.
+- `roadmap/epics/mcp-gateway.yaml`: `i0-resource-registry` (mctl-api#1062) is a
+  dependency of MP3a, and mctl-api#805 is a protected-stage dependency.
 - #393 owns the Cloudflare Portal at `mcp.mctl.ai` as enterprise routing. The
-  endpoints proposed here are independent of it and are not added to the
-  Portal by this work.
+  endpoints here are independent of it and are not added to it.
+- #451 (owner, 2026-12-01) sets the destination: a shared multi-tenant
+  runtime, reached through MP1-MP5. The MP0 addendum on #450 sets the binding
+  invariants. This revision adopts both. Its earlier conclusions are withdrawn:
+  "no new epic" and "pooled runtime dropped".
+- The Edge Independence rule (workspace `AGENTS.md`, mctl-gitops#3284) and
+  `docs/runbooks/in-cluster-service-discovery.md` cover internal calls. An
+  in-cluster dependency is reached at
+  `http://<svc>.<ns>.svc.cluster.local[:port]`, for example
+  `mctl-api.mctl-api:8080`. The address comes from a gitops value, never from
+  the public URL.
 
 ## Proposed solution
 
-### Decision: `SHARED_SDK` (with one thin catalog binary as its first consumer)
+### Decision: `SHARED_SDK`, provisional and revised (2026-12-07)
 
-Recommend a small shared Go module, `mcpdecl`. It loads a versioned
-`MCPServerDefinition`, validates it, builds a stateless mcp-go server that
-exposes exactly the declared tools, and (from S2) calls fixed upstreams through
-an extracted netsafe/egress client. A thin `cmd/mcp-catalog` main in the same
-module is the first consumer. It is deployed once per endpoint through the
-existing base-service chart, with the definition and snapshot in a ConfigMap.
+Both independent reviewers returned "revise". The decision now means the
+following.
 
-Why `SHARED_SDK` and not the alternatives:
+- **The reusable unit is a contract.** It is a versioned `MCPServerDefinition`
+  (v1alpha1) plus a validator and compiler that check it and link it to its
+  inputs by digest. It is not yet a Go package that other services import.
+- **S1a builds a local fixture runner over that contract.** It chooses neither
+  the long-term runtime, nor the Go MCP SDK, nor the repository. It runs
+  identical fixtures against mcp-go v1.7.0 and the official Go SDK v1.9.0, and
+  measures the cost of a separately routed site handler for comparison.
+- **The destination is #451's shared, multi-tenant, stateless runtime (option
+  C), entered through MP2a.**
+  - Per-endpoint deployments stay as the S1b preview vehicle.
+  - Later they serve only dedicated, regulated or custom-code workloads.
+  - S1b uses the same definition contract, so moving an endpoint to the
+    MP2a runtime is a re-publish, not a rewrite.
+- **Extraction needs a second consumer.** A shared Go package extracted from
+  mctl-telegram or mctl-api is justified only when a second real Go consumer
+  shows the duplication savings and compatible ownership.
+- **The SDK and the S1a host repository are owner decisions after S1a** (task
+  5). The MP2a core's repository is a separate decision. Forgejo placement is
+  conditional on mctl-agents#1169.
 
-- `REUSE_SITE_HANDLERS` fails on evidence. Both sites are static nginx images,
-  and the Go primitives that would be needed live in `internal/` packages that
-  cannot be imported across repositories.
-- `BOUNDED_TARGET_RUNTIME` (a configurable target-serving binary as a product)
-  is premature. Nothing in this run proved the OpenAPI adapter (S2 is
-  `NOT_RUN`), and only two static endpoints are in demand. The binary exists
-  only as the SDK's reference consumer. It is promoted to a "runtime" only if
-  S2 acceptance passes and a third endpoint appears.
-- `DEFER` is not warranted. S1 is small, uses only existing deployment
-  machinery, and is the cheapest way to get the real protocol evidence that
-  this spike lacks.
+What would change this decision:
+
+- To `BOUNDED_TARGET_RUNTIME`: MP2a acceptance, including the egress gate.
+  The runtime is then the product, and the contract library is internal to it.
+- To `REUSE_SITE_HANDLERS`: S1a shows that a separately routed handler for one
+  site is cheaper and carries the same controls.
+- To `DEFER`: evidence that the egress code or the SDK cannot be reused, or
+  that an external product in the comparison table meets the invariants at
+  lower cost and with acceptable placement of hosting and identity.
 
 Counterarguments recorded:
 
-1. A new module is a new ownership surface. Mitigation: host it in an existing
-   repository. The preferred host is mctl-telegram, which holds the newest
-   netsafe/egress/catalog code and mcp-go v1.4.0, as a public `pkg/mcpdecl`
-   plus `cmd/mcp-catalog`. The alternative is mctl-api `pkg/`. Neither adds a
-   repository. The owner chooses (requirements.md, Open questions).
-2. Two static catalogs could be served by a 50-line handler each. True, but
-   each copy would re-implement tool allowlisting, redaction and limits.
-   Option A's duplication cost appears exactly when S2 arrives.
-3. The TypeScript servers gain nothing. Accepted: this work makes no claim
-   about them.
+1. A contract and compiler are a new ownership surface. Mitigation: keep them
+   small and versioned. They live in a repository chosen by the owner, and no
+   repository is created by this proposal.
+2. Two static catalogs could each be served by a 50-line handler. True, but
+   each copy would re-implement tool allowlisting, limits and redaction.
+   Option A's duplication cost appears exactly when MP2b arrives. S1a measures
+   this rather than assuming it.
+3. The TypeScript and Python servers gain nothing. Accepted: this work makes no
+   claim about them.
+4. A shared runtime has a cross-tenant blast radius. Accepted as the main risk
+   of #451's destination. MP2a and MP5 gates address it with isolation proofs
+   before any external tenant (MP4).
 
-### Architecture
+### Stage sequence (binding; owner MP0 addendum and #451)
+
+#451 MP1 corresponds to S1a plus S1b here. The earlier S2 corresponds to MP2b
+and MP2c, S3 to MP3a, and S4 to the MP4/MP5 assessment.
+
+| Stage | Scope | Entry gate | Exit evidence | Explicitly not in the stage |
+| --- | --- | --- | --- | --- |
+| S1a | Contract v1alpha1, validator, typed static resolver, local runner serving two disjoint fixture catalogs in one process | Task 1 review of this revision; owner GO; S1a host repo chosen (task 3); its own implementation proposal | S1a-T1..T10 | Deployment, OAuth, OpenAPI, network, live content, new repository |
+| S1b-1 | Portfolio preview | S1a accepted; routing, quota, TLS and content approval decided; owner GO | Preview reachable; rollback by revert verified | Publication |
+| S1b-2 | Portfolio publication | Content approval; owner GO | Live route matches the definition digest | Second catalog |
+| S1b-3 | Second catalog (MCTL product) | #349 content; path and legacy-link decision; owner GO | Same as S1b-2 | n/a |
+| MP2a | Shared stateless core for two synthetic tenants; Tenant Revision Store; route binding; tenant-keyed caches; quotas and concurrency; typed tenant audit; **controlled-egress gate** | Owner GO; core placement decided (task 5); #1169 only if Forgejo is chosen | MP2a-T1..T13, including both directions of the network-bypass proof and the ordered flag/policy sequence | External users, network target adapters |
+| MP2b | OpenAPI subset and explicit HTTP action adapters on one dispatcher | MP2a accepted, including the egress gate | MP2b-T1..T9 | Response projection beyond baseline bounds |
+| MP2c | Deterministic response shaping | MP2b accepted | MP2c-T1..T3 | Arbitrary code, model calls |
+| MP3a | Protected endpoints; scoped service credentials with a credential isolation mechanism | MP2a accepted; grant-check mechanism and registry entries agreed with mctl-api | MP3a-T1..T9 | Per-user downstream OAuth |
+| MP3b | Per-user delegated downstream OAuth | MP3a proven | MP3b outline | Shared grants |
+| MP4 | Closed external pilot | Owner GO with tenant and cost cap | #451 MP4 criteria | Customer GitOps access |
+| MP5 | Scale, hardening, measured TCO | MP4 evidence | #451 MP5 criteria | Rewrite of earlier stages |
+
+MP6 (broader targets, distribution) and #236 aggregation stay on their own
+gates. None of this is a first-revenue dependency.
+
+### Architecture (target, MP2a onward)
 
 ```
-                 (no Cloudflare Portal; Cloudflare DNS/TLS/WAF optional)
- MCP client ──HTTPS──> Traefik ingress
-                         │ host dmitriimashkov.com, path /mcp (extraIngresses, Prefix)
-                         │ host mctl.ai,           path /mcp (pending routing decision)
-                         ▼
-          ┌─────────── per-endpoint Deployment (base-service, 1 replica) ───────────┐
-          │ cmd/mcp-catalog                                                         │
-          │  ├ load /etc/mcpdecl/definition.yaml  (ConfigMap, checksum-rolled)       │
-          │  ├ verify contentDigest / spec digest  ── mismatch => refuse to start    │
-          │  ├ mcp-go StreamableHTTP, WithStateLess(true)                            │
-          │  ├ middleware: host check → tool allowlist filter → tracing → limits     │
-          │  │            → panic recovery → redaction (innermost)                  │
-          │  ├ S1: static resolver over pinned snapshot (no egress)                  │
-          │  ├ S2: openapi target adapter → egress client (netsafe, allowlist,       │
-          │  │      no redirects, size/time caps) → fixed upstream base URL           │
-          │  └ S3: bearer verifier (mctl-api JWKS, iss, aud == own resource, scope)  │
-          └─────────────────────────────────────────────────────────────────────────┘
- Existing site Deployments (portfolio nginx, mctl-web nginx) keep path "/" unchanged.
- mctl-api: authorization server and resource registry (S3 only, OAUTH_MCP_RESOURCES).
+ MCP client ──HTTPS──> Cloudflare (optional DNS/TLS/WAF; not the MCP Portal)
+                        ──> Traefik ingress
+                             │ route (host + path) -> canonical endpoint id,
+                             │ set by the route; a client-supplied copy is stripped
+                             ▼
+ ┌──────────── shared stateless runtime (N replicas, platform-owned namespace) ──────────┐
+ │ tracing + typed-error recovery wrap everything below                                  │
+ │ endpoint id -> active revision (cache keyed by tenant/endpoint/revision)              │
+ │   unknown, deleted, revoked or stale beyond bound -> refuse                           │
+ │ request-size bound: min(endpoint bound, global cap), before parsing                   │
+ │ MP3a: iss, aud == canonical resource, scope, principal/tenant/client, current grant   │
+ │ input schema -> quota and concurrency (tenant, endpoint)                              │
+ │ dispatcher: static resolver | OpenAPI / HTTP action adapter (MP2b, after egress gate) │
+ │ output schema + response bound; projection (MP2c)                                     │
+ │ typed outcome -> redacted tenant audit + OTel (allowlisted fields only)               │
+ └──────┬──────────────────────────┬────────────────────────────┬──────────────────────────┘
+        │ session connection       │ the only way out           │ credentialed targets (MP3a)
+        ▼                          ▼                            ▼
+  Tenant Revision Store      egress proxy: hostname allowlist   per-tenant worker or broker
+  (PostgreSQL candidate)     per tenant/target; resolved-address  (own identity) -> Vault
+                             checks
+   NetworkPolicy (bootstrap chart): runtime pods default-deny egress, except
+   DNS, egress proxy, revision store, authorization server Service, OTel collector
+   (and the worker or broker from MP3a). No Vault for the shared runtime.
+   networkTargetsEnabled (runtime values in gitops): gates every MP2b target.
+
+ Control plane (MP4): validate -> compile -> publish (CAS) -> audit.
+ Platform GitOps owns the runtime release, the namespace and its network policy.
 ```
 
-Traefik routes the longer `/mcp` prefix to the catalog release, and every other
-path keeps hitting the site. Whether the extra ingress may reference the
-existing TLS secret without a second cert-manager order is `NOT_RUN`. The
-safe default is no cert-manager annotation on the extra ingress, with the same
-`secretName` in the same namespace.
+S1a has no network path: an in-process runner, two fixture definitions, and a
+test route table. S1b is one base-service release per endpoint in a tenant
+namespace, with the definition and snapshot in a ConfigMap. S1b makes no
+outbound call. That is enforced only by the application having no outbound
+code, and it is the reason S1b allows no network target.
 
-### MCPServerDefinition (v1alpha1, sample)
+### Tenant Revision Store (MP2a)
+
+- **Store.** PostgreSQL is the candidate, provisioned through the existing
+  database path. Platform GitOps owns the runtime release and network policy.
+  The store owns tenant server, target and tool configuration. Tenant edits are
+  not git commits and do not trigger Argo CD syncs.
+- **Revisions.** A revision is immutable and content-addressed: its digest is
+  SHA-256 over the canonical bytes of the definition and its snapshot.
+  Database permissions refuse updates and deletes of revision rows. Snapshots
+  hold credential references, never secret values.
+- **Active pointer.** One row per (tenant, endpoint) holds the active digest
+  and a version. Publish and rollback set the digest by compare-and-swap on
+  the expected version, so a conflicting writer gets a conflict, not a lost
+  update. Every publish, rollback and delete writes an audit row in the same
+  transaction.
+- **Runtime reads.**
+  - On startup the runtime does a full load.
+  - `LISTEN/NOTIFY` is only an invalidation hint, on a dedicated session
+    connection, because transaction pooling drops `LISTEN`. The actual pooler
+    mode must be verified (`NOT_RUN`).
+  - After a reconnect, and every `R` seconds, the runtime fully reconciles.
+  - An endpoint that has not reconciled successfully within the staleness
+    bound `S` fails closed, as does an unknown, deleted or revoked one.
+- **No extra broker by default.**
+- **Bounds.** `R` and `S` are design parameters. The 200 ms publish-to-serve
+  figure is a benchmark hypothesis, not an SLA.
+
+### Controlled egress (MP2a gate, before any MP2b adapter)
+
+Current state (evidence matrix, "Network enforcement point"):
+
+- Tenant namespaces allow cluster and internet egress.
+- NetworkPolicies are additive.
+- A release cannot add a policy.
+- The CNI matches policies by IP only.
+
+The tenant rules isolate tenants. They are not a destination allowlist, so an
+SSRF boundary for a runtime that calls tenant-chosen upstreams needs its own
+enforcement. Design:
+
+1. The runtime runs in a platform-owned namespace that renders no permissive
+   tenant policy. A default-deny egress NetworkPolicy from the bootstrap chart
+   allows only:
+   - cluster DNS;
+   - the egress proxy Service;
+   - the revision store;
+   - the authorization server's Service (MP3a);
+   - the OTel collector;
+   - from MP3a, the per-tenant workers or the credential broker.
+
+   The shared runtime gets no route to Vault. Only the per-tenant workers or
+   the broker reach Vault, under their own identities and policies.
+
+   The MP3a per-tenant workers and the broker get the same default-deny
+   policy and the same proxy path. Their one extra destination is Vault.
+2. Upstream calls leave only through a forward egress proxy. **The proxy owns
+   the IP-level checks.**
+   - It enforces the hostname allowlist of each tenant's targets.
+   - It resolves the name, refuses the address classes in step 4, and connects
+     to the address it checked. That pin is the DNS-rebinding defence.
+   - It follows the agents egress-proxy pattern. Sharing that instance or
+     running a separate one is an MP2a decision. A separate one is likely,
+     because the allowlist owner and the per-tenant attribution differ.
+   - MP2a must show that the chosen proxy really does post-resolution refusal
+     and address pinning. Squid's behaviour here is not verified (`NOT_RUN`).
+     The alternative is a small proxy whose dialer is mctl-telegram's
+     `netsafe` (resolve once, check, dial the checked literal).
+3. Application checks stay as defence in depth, limited to what the
+   application can see. Through a forward proxy (`CONNECT host:443`) its
+   socket ends at the proxy, so it cannot verify the upstream's connected
+   address. Passing an IP literal instead would break the proxy's hostname
+   allowlist and TLS SNI. The guarded client therefore:
+   - dials only the proxy;
+   - checks each target URL against the revision: host, https, port 443, no
+     IP literal;
+   - refuses redirects (the discovery-hop exception in mctl-telegram's egress
+     package does not apply);
+   - enforces per-tenant time, size and concurrency bounds.
+
+   Arguments never carry URLs, and specs are never fetched at runtime.
+4. Refused address classes, enforced by the proxy after resolution:
+   - loopback, unspecified and multicast;
+   - RFC 1918;
+   - link-local, including metadata addresses;
+   - CGNAT `100.64.0.0/10`;
+   - cluster pod and Service ranges, and node addresses;
+   - IPv6 loopback, link-local and ULA;
+   - IPv4-mapped and NAT64 forms of any of the above.
+
+   An answer that mixes allowed and refused addresses is refused.
+5. A runtime flag in gitops gates every network target, in a fixed order.
+   - `networkTargetsEnabled` lives in the runtime's release values and
+     defaults to `false`. While it is `false` the runtime refuses to load or
+     call any MP2b target, whatever the tenant revisions in the store say.
+     Each replica exports its effective value as a metric.
+   - Tenant targets live in the revision store, outside git, so reverting the
+     egress policy alone cannot disable them.
+   - One commit does not order the two. The policy (bootstrap chart, root app)
+     and the runtime release sync as independent Argo CD applications, and
+     running replicas keep the old flag until their rollout completes. The
+     order is therefore a sequence of separate changes, each gated on observed
+     state:
+     - **Enable:**
+       1. Deploy the policy and the proxy.
+       2. Run the bypass proof (step 6) on the live namespace and see it green.
+       3. Only then, in a separate change, set the flag to `true`.
+     - **Disable or roll back:**
+       1. Set the flag to `false`.
+       2. Confirm that every serving replica reports it disabled.
+       3. Wait until in-flight network calls have drained; `callTimeout`
+          bounds the wait.
+       4. Only then, in a separate change, remove or relax the policy.
+   - Candidate for MP2a, to be decided there: a startup self-check that dials
+     a known refused address directly and keeps targets disabled if the dial
+     succeeds.
+6. The gate is proven in both directions (workspace detector rule):
+   - From a runtime pod with application checks disabled, a direct dial to
+     each of these fails at the network layer: a pod IP, a Service IP, a node
+     address, a metadata address, an IPv6 address and a public address that is
+     not allowlisted.
+   - An allowlisted target succeeds through the proxy.
+   - Then the policy is removed in a test namespace, and the same test must go
+     red.
+
+### MCPServerDefinition (v1alpha1, revised sample)
 
 ```yaml
-apiVersion: mcpdecl.mctl.ai/v1alpha1   # versioned schema, not a CRD; a file in a ConfigMap
+apiVersion: mcpdecl.mctl.ai/v1alpha1   # versioned schema, not a CRD
 kind: MCPServerDefinition
 metadata:
-  name: portfolio-catalog
-  owner: labs                           # tenant that owns the release
-  revision: 3                           # monotonically increasing; rollback = git revert
+  tenant: labs                          # owning tenant
+  endpoint: portfolio-catalog           # stable id within the tenant
+  # The revision id is the store-computed digest of the canonical bytes; it is not written here.
 spec:
   endpoint:
-    resource: https://dmitriimashkov.com/mcp   # identity; for S3 also the token audience
-    hosts: [dmitriimashkov.com]                # any other Host header => 404, no tool list
+    resource: https://dmitriimashkov.com/mcp   # canonical resource; the audience when protected
+    aliases: []                                # every alias is bound explicitly to this resource
   auth:
-    mode: anonymous                     # anonymous | mctl-bearer (S3)
-    # mctl-bearer: { issuer: https://api.mctl.ai, requiredScopes: [catalog:read] }
+    mode: anonymous                     # anonymous | mctl-oauth (MP3a)
+    # mctl-oauth:
+    #   issuer: https://api.mctl.ai     # MCTL MCP authorization server (OAuthServer.BaseURL); not the ZITADEL issuer
+    #   scope: mctl                     # the only scope that server issues today
+    #   grant: current                  # current grant checked at call time; mechanism decided in MP3a
   content:
-    snapshot: snapshot.json             # file in the same ConfigMap
-    digest: sha256:<64 hex>             # must match at load; mismatch => refuse to start
+    snapshot: snapshot.json
+    digest: sha256:<64 hex>             # must match at load; mismatch => refuse
     approvedBy: <owner principal>       # provenance, checked in review, not at runtime
     sourceRef: mctlhq/portfolio@c6a44ff5:src/data/metrics.json
   limits:
-    maxResponseBytes: 262144
-    maxItemsPerPage: 50
+    maxRequestBytes: 16384              # checked before JSON parsing
+    maxConcurrentCalls: 4               # per endpoint; tenant quota applies on top (MP2a)
     callTimeout: 5s
+    maxResponseBytes: 262144
+    onOversize: refuse                  # the only allowed value before MP2c
+    maxItemsPerPage: 50
   tools:
     - id: portfolio_list_projects       # stable name; renaming is a new tool
-      effect: read                      # read only in S1/S2; GET or annotations alone are not authorization
+      effect: read                      # read only; GET or annotations alone are not authorization
       description: List public projects with their evidence links.
-      inputSchema:                      # JSON Schema subset: object, string, integer, enum, maxLength
+      inputSchema:                      # documented JSON Schema subset
         type: object
         properties:
           cursor: { type: string, maxLength: 128 }
         additionalProperties: false
-      source: { kind: static, select: "$.repos" }
+      outputSchema:
+        type: object
+        required: [items]
+        properties:
+          items:
+            type: array
+            maxItems: 50
+            items:
+              type: object
+              required: [name, title]
+              properties:
+                name: { type: string, maxLength: 64 }
+                title: { type: string, maxLength: 200 }
+                links: { type: array, maxItems: 10, items: { type: string, maxLength: 512 } }
+              additionalProperties: false
+          nextCursor: { type: string, maxLength: 128 }
+        additionalProperties: false
+      source: { kind: static, collection: projects, op: list, fields: [name, title, links] }
     - id: portfolio_get_project
       effect: read
+      description: Get one public project by its name.
       inputSchema:
         type: object
         required: [name]
         properties: { name: { type: string, pattern: "^[a-z0-9-]{1,64}$" } }
         additionalProperties: false
-      source: { kind: static, select: "$.repos[?(@.name==$name)]" }
-  # S2 only:
+      outputSchema:
+        type: object
+        required: [name, title]
+        properties:
+          name: { type: string, maxLength: 64 }
+          title: { type: string, maxLength: 200 }
+          summary: { type: string, maxLength: 2000 }
+          links: { type: array, maxItems: 10, items: { type: string, maxLength: 512 } }
+        additionalProperties: false
+      source: { kind: static, collection: projects, op: getByKey, key: name, arg: name, fields: [name, title, summary, links] }
+  # MP2b only, after the MP2a egress gate:
   targets:
     - ref: synthetic-catalog-api
       baseURL: https://catalog.example.invalid     # fixed; https:443; no IP literal
       spec: { digest: "sha256:<64 hex>", openapi: "3.0.3", version: "1.2.0" }
-      operations: [listItems, getItem]             # explicit allowlist of operationIds
-      outboundAuth: { kind: none }                 # or { kind: secretRef, name: ..., header: ... }; never the inbound token
+      outboundAuth: { kind: none }                 # or { kind: vaultRef, ref: <tenant/endpoint/target-scoped path> } (MP3a); never the inbound token
+  # An MP2b tool binds exactly one allowlisted operation:
+  #   source: { kind: openapi, target: synthetic-catalog-api, operationId: listItems }
 provenance:
-  generatedBy: mcpdecl-lower@<sha>      # S2: lowering tool that froze operations into tools
-  reviewedIn: mctlhq/mctl-gitops#<pr>
+  compiler: mcpdecl-compile@<sha>       # the tool that validated and lowered this revision
+  compilerInputDigest: sha256:<64 hex>  # pinned spec and definition source; mismatch at load => refuse
+  reviewedIn: <review reference>
 ```
+
+Selector semantics:
+
+- Selectors are a closed set that is validated at load. There is no expression
+  language.
+- `kind: static` names a top-level array of the snapshot in `collection`.
+- `op: list` returns the projected items, paginated with an opaque cursor.
+- `op: getByKey` returns the one item whose `key` field equals the named
+  argument, by exact string comparison. Otherwise it returns a typed
+  `not_found`.
+- `fields` is a projection allowlist. A field missing from an item stays
+  missing; null is never invented.
+- A selector that names a missing collection or field fails at load.
 
 Rules:
 
-- Tools are explicit: each has an id, an effect, an `inputSchema` drawn from a
-  documented JSON Schema subset, and a `source`.
+- Tools are explicit. Each has an id, an effect, an `inputSchema` and an
+  `outputSchema` from a documented JSON Schema subset, and a `source`.
 - There is no dynamic target URL, no caller-supplied host, header or path, and
   no unreviewed code.
-- `effect` other than `read` is refused by the S1/S2 loader.
+- The loader refuses an `effect` other than `read` until a separate
+  effect-class decision.
+- Per-tool authorization:
+  - Anonymous endpoints have none.
+  - On protected endpoints, a per-tool policy over principal and grant is
+    endpoint-local.
+  - Token scopes other than `mctl` need an mctl-api change (requirements.md,
+    Open questions).
+- One oversize rule per stage. Until MP2c, an oversize result is refused with
+  `response_too_large` and nothing partial is sent. From MP2c it may be
+  truncated with an explicit marker.
+- Compiler linkage. The runtime loads a revision only if its content, spec and
+  compiler-input digests verify.
 
-### OpenAPI handling (S2): lower at review time, interpret nothing at runtime
+### OpenAPI handling (MP2b): lower at review time, interpret nothing at runtime
 
 | Approach | Verdict |
 | --- | --- |
 | Compile-time code generation into Go | Rejected. It needs a build per spec change and makes the image the policy. |
 | Runtime interpretation of an arbitrary OpenAPI document | Rejected. The attack surface is the full spec grammar (`$ref`, polymorphism, serialization styles), and drift is silent. |
-| **Reviewed lowering plus a bounded adapter** (recommended) | An offline `mcpdecl lower` step reads a pinned spec and emits explicit `tools[]` entries for the allowlisted `operationId`s into the definition, which is reviewed in a gitops PR. At runtime the adapter only maps declared parameters to path/query, calls the fixed base URL, and maps the JSON response to structured content. This is the serving-side mirror of telegram's `pa/catalog` pin. |
+| **Reviewed lowering plus a bounded adapter** (recommended) | An offline compile step reads a pinned spec. For each allowlisted `operationId` it emits an explicit tool with input and output schemas, recorded in the revision with the compiler-input digest. At runtime the adapter only maps declared parameters to path and query, calls the fixed base URL through the egress path, and maps the JSON response to structured content. This is the serving-side mirror of mctl-telegram's catalog pin. |
 
-Supported subset in S2:
+Supported subset in MP2b. It is narrower than AWS AgentCore Gateway's (see
+"External comparison"):
 
 - OpenAPI 3.0.x and 3.1.x documents, GET only.
-- Parameters: `in: path|query` with `style: form|simple` and `explode` default; primitive `string`, `integer`, `boolean`; `enum`.
-- Responses: a single `200` `application/json` response.
+- Every allowlisted operation has an `operationId`. Servers are https.
+- Parameters: `in: path|query`, with `style: form|simple` and the default
+  `explode`; primitive `string`, `integer` and `boolean`; `enum`.
+- Responses: a single `200` `application/json` response. Every other status is
+  a typed upstream error carrying only its status class.
 - Local `#/components/schemas` `$ref`s, resolved at lowering time.
 
-Unsupported, and refused at lowering:
+Refused at lowering, each with a named reason:
 
-- Remote `$ref`s.
-- Header, cookie or body parameters.
-- `deepObject` and `pipeDelimited` styles.
-- `oneOf`/`anyOf` in parameters.
-- Callbacks and webhooks.
-- Non-JSON media.
-- Security schemes other than none or a static API key from a secretRef.
+- remote `$ref`s;
+- header, cookie or body parameters;
+- the `deepObject` and `pipeDelimited` styles;
+- `oneOf`, `anyOf` and `allOf` in parameters;
+- callbacks and webhooks;
+- non-JSON media;
+- security schemes other than none or a Vault-referenced static key.
+
+HTTP actions, for APIs without OpenAPI, declare method, path, arguments and
+result mapping explicitly. They run on the same dispatcher and egress path;
+there is no second HTTP executor. They stay GET-only until a separate
+effect-class decision.
 
 Schema drift:
 
 - The runtime never fetches the spec.
-- If the upstream returns a body that fails the declared response subset, the call fails with a redacted error.
-- Re-lowering against a new spec digest is a new gitops PR.
+- A response that fails the declared output schema fails the call with a
+  typed, redacted error.
+- Re-lowering against a new spec digest produces a new revision.
+- Drift that still matches the schema is not detectable offline. This is a
+  stated limitation.
 
-### Identity (S3)
+### Response shaping (MP2c)
+
+MP2c adds:
+
+- bounded field projection, rename and filter;
+- array limits;
+- pagination;
+- explicit truncation (`truncated: true`).
+  - `nextCursor` already exists from S1a for paginated tools.
+  - MP2c adds only `truncated` (boolean). For every tool that allows
+    truncation, the compiler adds it to the tool's `outputSchema`, and adds
+    `nextCursor` where the tool does not have one yet, so `structuredContent`
+    still validates.
+  - Before MP2c, `truncated` does not exist and oversize is refused.
+  - How one cursor format resumes both a page and a truncated response,
+    without gaps or duplicates, is an open question (requirements.md).
+- `structuredContent` validated against `outputSchema`;
+- safe normalization of errors.
+
+Null, missing and error stay distinct. Baseline response bounds already apply
+in S1a, MP2a and MP2b. MP2c enriches projection; it is not a security control.
+It adds no arbitrary code and no model call.
+
+### Identity and credentials (MP3a, MP3b)
 
 - An anonymous public catalog needs no OAuth.
-- A protected endpoint is a resource server only. mctl-api remains the authorization server. mctl-api already serves CIMD (mctl-api#375) and DCR, so CIMD-first is inherited from the authorization server; the compatibility fallback is mctl-api's existing DCR. This proposal adds no decision beyond that.
-- The endpoint publishes RFC 9728 metadata naming `https://api.mctl.ai`. It verifies tokens offline through JWKS with exact issuer, `aud ==` its own resource, and the scope intersection.
-- It is registered as one more `OAUTH_MCP_RESOURCES` entry (`oauth_downstream.go`).
-- CIMD identifies the client and is not authorization.
-- Outbound credentials come only from a Vault/ExternalSecret `secretRef`. The inbound token is never forwarded.
+- **Authorization server.** It is the MCTL MCP authorization server in mctl-api,
+  whose `issuer` is `OAuthServer.BaseURL`, `https://api.mctl.ai`
+  (`oauth_handlers.go:77-79`). ZITADEL's OIDC issuer `https://auth.mctl.ai` is
+  a different issuer. MCP endpoints do not accept it, and nothing here changes
+  it.
+- **Resource binding.**
+  - The canonical resource comes from the trusted route binding.
+  - Each endpoint publishes RFC 9728 metadata for that resource, naming the
+    MCTL authorization server.
+  - The resource is registered in mctl-api's registry (`OAUTH_MCP_RESOURCES`,
+    `oauth_downstream.go`).
+  - Issuance requires the exact RFC 8707 resource, and every call requires
+    `aud` equal to it. There is no wildcard.
+  - An alias works only if the revision store maps it to the same canonical
+    resource.
+  - A token minted for tenant A's endpoint is refused at tenant B's.
+- **Checks on every call:**
+  - signature against JWKS with a pinned `alg`, plus `iss`, `aud`, `exp` and
+    `nbf`;
+  - scope `mctl`;
+  - principal present, and tenant and client consistent with the grant;
+  - current grant status.
 
-### Hosting assessment (S4)
+  Offline JWT validation cannot see revocation. MP3a therefore picks one of two
+  mechanisms with mctl-api: an internal grant-status check, cached for at most
+  a stated bound and failing closed when unavailable, or a short access-token
+  lifetime with a documented revocation delay. RFC 7009 revocation exists
+  (`oauth_handlers.go:83`); no introspection endpoint does.
+- **Internal fetches.**
+  - JWKS and any grant check go to mctl-api's in-cluster Service
+    (`http://mctl-api.mctl-api.svc.cluster.local:8080`), read from
+    `MCTL_API_INTERNAL_URL`.
+  - The keys are cached for a bounded time. An unknown `kid` triggers one
+    rate-limited refetch.
+  - During an outage, cached keys are used until their bound and then the call
+    fails closed.
+  - The issuer string and the metadata URLs stay public identifiers, with
+    allowlist entries (mctl-gitops#3284).
+  - No public entrypoint is added for these paths, and origin mTLS is
+    unchanged.
+- **Client registration.** It happens only at the authorization server:
+  CIMD-first (mctl-api#375), with DCR as the compatibility fallback. Whether
+  DCR stays enabled for these resources is an explicit MP3a decision. CIMD
+  identifies the client; it grants no authority.
+- **No token passthrough.** The inbound token never reaches an upstream, a
+  log or an error.
+- **MP3a outbound credentials.**
+  - Vault service-credential references are scoped to (tenant, endpoint,
+    target).
+  - **The shared runtime's identity reads no tenant credential.** All tenants
+    share the runtime's pods and Kubernetes identity. An identity that can read
+    several tenants' credential paths is a broad reader, and is not allowed.
+  - MP3a chooses one isolation mechanism, with evidence:
+    1. **Per-tenant credentialed workers.** A tenant's credentialed targets are
+       dispatched to a worker with its own ServiceAccount and a Vault policy
+       limited to that tenant's paths. The shared runtime keeps routing,
+       validation and uncredentialed targets.
+    2. **A credential-injecting broker on the egress path.** A separate
+       component injects the credential. It binds the tenant and target from
+       an authenticated, per-request assertion issued by the runtime's routing
+       layer, so the runtime itself never holds a secret. The broker's own
+       read scope and confused-deputy behaviour are part of its acceptance: a
+       request asserting tenant A must not obtain tenant B's credential.
+  - Until one mechanism is accepted, the shared runtime serves only targets
+    with `outboundAuth: none`.
+  - Rotation is picked up within a stated bound, without a redeploy.
+  - Removing a credential makes calls fail closed.
+- **MP3b: per-user delegated downstream OAuth.** It covers token custody,
+  refresh and revocation, consent, and user/tenant/resource binding, with no
+  shared grants. It is not a prerequisite for an MP4 pilot that uses service
+  credentials.
 
-Workload assumptions (all `NOT_RUN`):
+### Redaction, telemetry and tenant audit
 
-- Fewer than 10 requests per minute per endpoint.
-- Snapshot under 1 MiB.
-- One replica at 25m CPU / 48Mi requests and 200m / 128Mi limits.
-- The cluster is reported at 60-73 % memory with no new nodes (`docs/plans/mcp-gateway.md`).
+- **Typed outcomes.** Every result carries one outcome from a closed set:
+  - `ok`, `invalid_input`, `not_found`;
+  - `unauthorized`, `forbidden`, `quota_exceeded`;
+  - `timeout`, `upstream_error` (with its status class), `egress_denied`;
+  - `response_too_large`, `schema_violation`, `internal`.
+- **Two channels, two rules.**
+  - A **successful tool response** returns the tool's result. The result must
+    be authorized, must validate against the tool's `outputSchema`, and must
+    hold only the fields that schema declares. That is the only place where
+    result data leaves the runtime.
+  - **Every other sink** carries only allowlisted metadata. These sinks are
+    error responses, logs, traces, metrics and audit. The allowlist:
+    - tenant, endpoint, revision, tool, correlation id;
+    - outcome, duration, bounded size and count;
+    - upstream status class, policy decision.
+- **Never in any sink.** These appear in no sink, successful responses
+  included:
+  - tokens and credentials, and credential-bearing URLs;
+  - inbound and upstream headers;
+  - panic values;
+  - upstream body fields that the output schema does not declare.
 
-| Slice | What | Incremental engineer-days | Infra per endpoint/month | Main dependency | Uncertainty / support |
-| --- | --- | --- | --- | --- | --- |
-| S1 static | `mcpdecl` loader + validator, static resolver, stateless server, middleware, `cmd/mcp-catalog`, two gitops releases | 6-9 | about 48Mi of shared node memory, marginal (< 1 USD equivalent, `NOT_RUN`) | Service quota: labs is full; content approval; mctl.ai routing | Low |
-| S2 adapter | Extract netsafe/egress, `mcpdecl lower`, adapter, synthetic fixtures | 8-12 | Same, plus upstream cost of the target | Extraction from telegram `internal/` | Medium (schema subset edge cases) |
-| S3 protected | JWKS verifier, RFC 9728 metadata, resource registration | 5-8 | Same | mctl-api#805, #1062 live (`not observed`) | Medium |
-| S4 managed (operator-provisioned) | Template a release per request through the existing deploy path; runbook for domain, TLS, rollback, deletion | 3-5 once, then about 0.5 per endpoint | Same | Quota per tenant | Low to medium; operator support only |
-| S4 self-service | Tenant-authored definitions with validation admission, domain-ownership proof, abuse handling, quotas/metering, deletion, support | 25-45 | Same plus abuse-handling overhead | #412 identity, commerce epics, domain verification | High. Not justified now. |
-| Pooled runtime (optional) | One multi-tenant deployment serving many definitions | 15-25 beyond S2 | Lower per endpoint | Cross-tenant cache/resource isolation proofs | High: the blast radius crosses tenants |
+  Arguments and result data never appear in telemetry, audit or error
+  responses.
+- **Panic recovery.** It records `internal` with the tool and correlation id.
+  The existing wrappers in mctl-api and mctl-telegram log the raw panic value
+  (evidence matrix), so they are not copied. Changing those repositories is out
+  of scope here.
+- **Tenant audit (from MP2a).** Redacted metadata rows, readable only by the
+  owning tenant (the MP4 console), with a retention bound. It reuses the OTel
+  conventions (#411) and adds no new audit authority. It distinguishes
+  timeout, egress refusal, upstream authentication, schema or projection
+  failure, and unknown failure.
+- **Secret sentinels.** Tests plant sentinels in the places that must not
+  leak, and assert where each may and may not appear:
+  - credentials, tokens, inbound and upstream headers, and panic values must
+    appear in no sink;
+  - upstream body fields outside the output schema must appear in no sink;
+  - arguments and declared result fields must appear in no error response,
+    log, span, metric or audit row.
 
-Rollout and rollback:
+  A declared result field in a successful response is expected data, not a
+  leak.
 
-- Each endpoint is one base-service release.
-- A definition change is a ConfigMap change, which changes the checksum and rolls the pod.
+### Effort, cost and hosting (design estimates, `NOT_RUN`)
+
+Assumptions:
+
+- **Staffing.** One engineer-equivalent: implementation through DevLoop by an
+  agent, with owner review. Figures are engineer-days of implementation and
+  test. They exclude waits for review, approval and release.
+- **Accuracy.** About ±50 %. These are the author's estimates for review, not
+  measurements.
+- **Workload.** S1: under 10 requests per minute per endpoint and a snapshot
+  under 1 MiB. MP5: synthetic 10, 100 and 1000 endpoints are candidate
+  benchmark scales, not an SLA.
+- **Capacity.** The cluster was reported at 60-73 % memory, with no new nodes
+  (`docs/plans/mcp-gateway.md`).
+
+| Stage | Engineer-days | Main dependencies | Uncertainty | Cost model |
+| --- | --- | --- | --- | --- |
+| S1a | 4-7 | Task 1 (review of this revision); task 3 (host repo) | Low to medium | None: local only |
+| S1b | 2-4 for the portfolio; +1-2 for the second catalog | Content approval; #349; path decision; TLS | Low | Dedicated pod: (memory request ÷ node allocatable memory) × node monthly price, plus an ingress/TLS share. Requests 25m CPU / 48Mi; limits 200m / 128Mi. |
+| MP2a | 25-40 | Core placement (#1169 if Forgejo); database provisioning; platform network-policy owner; proxy decision | High | Fixed: runtime replicas + database + proxy. Per endpoint: revision storage + cache memory. |
+| MP2b | 10-15 | MP2a egress gate accepted; external table (task 2) | Medium | Plus upstream cost, borne by the tenant's target |
+| MP2c | 5-8 | MP2b | Low to medium | None extra |
+| MP3a | 15-25 | mctl-api grant-check mechanism; registry (#1062); Vault policy layout; credential isolation mechanism (per-tenant workers or broker) | Medium to high | Vault and ExternalSecret objects per target; per-tenant workers or a broker |
+| MP3b | 15-25 | MP3a proven; custody and consent design | High | Token storage |
+| MP4 | 30-50 | MP2a-c and MP3a; custom-domain choice (Cloudflare for SaaS Custom Hostnames vs a wildcard platform domain); owner GO with a tenant and cost cap | High | Plus custom-hostname fees if Cloudflare for SaaS is chosen (pricing not read) |
+| MP5 | 20-40 | MP4 evidence | High | Measured by MP5 itself |
+
+No prices are filled in. Node prices and allocatable memory were not read
+(`NOT_RUN`). The earlier "< 1 USD per endpoint" figure is withdrawn as
+unmeasured.
+
+Hosting modes:
+
+- **Managed, operator-provisioned.** S1b releases now. Later, operator publish
+  to the MP2a runtime. It needs runbooks for domain, TLS, rollback, deletion
+  and support.
+- **External self-service (MP4).** It needs:
+  - tenant-authored definitions with validation;
+  - verified domain ownership and takeover safety;
+  - quotas and metering;
+  - abuse handling;
+  - deletion;
+  - support.
+
+  It is not justified before MP2a and MP3a pass.
+
+S1b rollout and rollback:
+
+- Each endpoint is one base-service release, and the image is pinned by
+  digest.
+- A definition change is a ConfigMap change, which rolls the pod.
 - Rollback is a git revert, which Argo CD syncs.
-- Removal deletes the release; the site's `/` route is untouched.
-- The image is pinned by digest as other services are.
+- Removal deletes the release. The site's `/` route is untouched.
 
-### Exact minimal next slice (needs a separate owner GO)
+### Exact minimal next slice: S1a (separate owner GO, its own implementation proposal)
 
-S1a is fixtures only:
+S1a is local fixtures only:
 
-- `mcpdecl` with the v1alpha1 schema, the loader/validator and the static resolver.
-- `cmd/mcp-catalog`.
-- Two local fixture definitions (portfolio, mctl-product) exercised by in-process protocol tests.
+- The v1alpha1 schema with a loader and validator. The validator checks
+  digests, the tool allowlist, `effect: read`, the JSON Schema subset for
+  input and output, and the selector closure.
+- The typed static resolver.
+- A runner that serves two disjoint fixture definitions in one process. A test
+  route table binds them; the `Host` header never selects.
+- Pipeline order:
+  1. Tracing, the outermost layer.
+  2. Typed-error recovery.
+  3. Endpoint binding from the request line and headers only. An unbound
+     route is answered 404 before any body is read, so its body size never
+     matters.
+  4. Body read for a bound endpoint, capped at the smaller of the endpoint's
+     `maxRequestBytes` and a fixed global listener cap. Over the cap: 413,
+     before JSON parsing.
+  5. Tool allowlist.
+  6. Input validation.
+  7. Concurrency.
+  8. Resolver.
+  9. Output validation and the response bound.
 
-S1a deploys nothing. S1b (gitops releases) is a separate GO after the routing,
-quota and content questions are answered.
-
-Is a new platform epic justified? No. S1a is one issue under #393. An epic is
-reconsidered only after S2 acceptance passes and at least a third endpoint is
-requested. S5 (gateway) stays with #236 under its existing resume trigger.
+  Every rejection and panic is therefore traced and typed.
+- The same fixtures against mcp-go v1.7.0 and the official Go SDK v1.9.0,
+  unless task 3 fixes one.
+- One or two tools per catalog.
+- No deployment, OAuth, OpenAPI, network or live content, and no new
+  repository.
 
 ## Alternatives
 
-- **A. Site-specific handlers with shared content contracts.** Dropped. Both
-  sites are static nginx images, and the reusable Go controls are `internal/`
-  in two repos. Each site would duplicate allowlisting, limits and redaction.
-  It remains viable for a site that already runs an MCP server.
-- **C. Pooled multi-tenant runtime.** Dropped for now. It saves pods but needs
-  cross-tenant cache, resource and host isolation proofs, and one bug exposes
-  every tenant. The cost and risk matrix shows a self-service market that does
-  not exist yet.
-- **D. Extend the #236 aggregation gateway.** Dropped. D6 defers it, and the
-  issue asks for no aggregation; adding endpoints there would re-open G1-G5
-  without its trigger.
-- **Adopt an external OpenAPI-to-MCP product** (FastMCP OpenAPI, IBM Context
-  Forge, Azure APIM MCP, AWS AgentCore Gateway). Not selected, and not
-  rejected on evidence either: their schema subsets, licences and outbound
-  credential models were `NOT_RUN` in this run. Task 2 in tasks.md pins them before
-  S2 starts. FastMCP is Python and the in-house fleet's Go controls would not
-  carry over. Managed gateways move hosting and identity off the platform.
+- **A. Site-specific handlers with shared content contracts.** Embedding a
+  server in the static nginx images is not viable. A separately routed handler
+  per site is viable, and S1a measures its cost for comparison. Each copy
+  would carry its own allowlisting, limits and redaction.
+- **C. Pooled multi-tenant runtime.** This is no longer dropped. It is #451's
+  destination, entered through MP2a with isolation proofs before any external
+  tenant. The cross-tenant blast radius is addressed by the MP2a and MP5 gates,
+  not avoided by staying per-endpoint.
+- **D. Extend the #236 aggregation gateway.** Dropped. D6 defers it, and this
+  work adds no aggregation.
+- **Adopt an external OpenAPI-to-MCP product.** None is adopted, and none is
+  rejected on runtime evidence; see "External comparison".
+  - The managed gateways (AWS, Azure) move hosting and identity off the
+    platform.
+  - FastMCP is a Python library. Its defaults expose all operations and
+    forward some client headers, so it would need configuration to meet the
+    allowlist and no-passthrough invariants.
+  - Context Forge is a self-hosted gateway with its own identity plane, and
+    would be a new service.
+
+## External comparison (documentation only, `NOT_RUN`)
+
+Filled from the 2026-12-06 reviews. On 2026-12-07 the four open-source rows'
+release tags, dates and licences were re-checked against GitHub release
+metadata. Rows marked "reviewer" were not re-read by this revision. Schema
+parity and runtime behaviour are unobservable without running the products.
+
+| Product | Release and licence | OpenAPI subset | Inbound auth | Outbound credentials | Deployment | Sources |
+| --- | --- | --- | --- | --- | --- | --- |
+| AWS AgentCore Gateway | Managed service, rolling documentation | 3.0 and 3.1. `operationId` required, https servers, JSON only. `oneOf`/`anyOf`/`allOf` and custom serializers rejected (reviewer). | JWT (OAuth) or IAM | None, IAM SigV4, API key, or OAuth 2.0 through AgentCore Identity (reviewer) | AWS managed | https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-schema-openapi.html ; https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-inbound-auth.html ; https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-outbound-auth.html |
+| FastMCP | v4.2.7 (2026-12-04), Apache-2.0 | 3.0 and 3.1 through `from_openapi`. Full keyword parity unobservable. | Configurable | HTTP client headers and hooks. Defaults expose all operations and forward some client headers (reviewer). | Python library or server, self-hosted | https://github.com/PrefectHQ/fastmcp/blob/v4.2.7/docs/integrations/openapi.mdx |
+| IBM MCP Context Forge | v1.1.2 (2026-11-25), Apache-2.0 | Import subset unobservable | Bearer / JWT (reviewer) | Per-tool REST credentials, including SigV4 (reviewer) | Self-hosted gateway | https://github.com/IBM/mcp-context-forge/releases/tag/v1.1.2 |
+| Azure API Management MCP | Managed service | Exports selected REST operations as tools. OpenAPI 3.1 has import restrictions. No resources or prompts for managed REST APIs (reviewer). | Entra ID OAuth or subscription keys | APIM policies, managed identity, keys | Azure managed | https://learn.microsoft.com/en-us/azure/api-management/export-rest-mcp-server ; https://learn.microsoft.com/en-us/azure/api-management/api-management-api-import-restrictions |
+| mark3labs/mcp-go | v1.7.0 (2026-11-30), MIT | n/a | n/a | n/a | Go library. The fleet pins v1.0.0 (mctl-api) and v1.4.0 (mctl-telegram). | https://github.com/mark3labs/mcp-go/releases/tag/v1.7.0 |
+| modelcontextprotocol/go-sdk | v1.9.0 (2026-11-30). Apache-2.0 for new contributions, with MIT retained for earlier ones (reviewer; GitHub reports `NOASSERTION`). | n/a | n/a | n/a | Official Go library | https://github.com/modelcontextprotocol/go-sdk/releases/tag/v1.9.0 |
+
+The FastMCP "3.0 GA" line in the Antigravity review is superseded by the tagged
+v4.2.7 release.
 
 ## Platform impact
 
-- Migrations: none in this run. S1 adds new releases and changes no existing
-  service; the site releases keep path `/`.
-- Backward compatibility:
+- **Migrations.** None in this proposal. S1b adds releases and changes no
+  existing service; the site releases keep path `/`. MP2a adds:
+  - a platform-owned namespace with its own NetworkPolicy;
+  - a database;
+  - an egress proxy, or a share of the existing one.
+
+  It adds no nodes.
+- **Backward compatibility.**
   - `api.mctl.ai/mcp`, the Cloudflare Portal at `mcp.mctl.ai` and the line I
     downstream doors are unchanged.
-  - `mctl.ai/mcp` currently serves nothing, but a legacy README points there.
-    That collision is to be resolved before S1b.
-- Resource impact:
-  - About 48Mi of requests per endpoint.
-  - labs Service quota is 25/25, so S1b needs a quota change or another tenant.
-  - admins has one free Service slot.
-- Risks and mitigations:
-  - SSRF from a namespace with cluster egress: no egress in S1. S2 allows the
-    extracted netsafe client only, and the loader refuses a definition without
-    an allowlisted https host.
-  - Content leak:
-    - The snapshot is digest-pinned and owner-approved.
+  - `mctl.ai/mcp` serves nothing today, but a legacy README points there. That
+    collision is resolved before S1b-3.
+- **Resource impact.**
+  - S1b: about 48Mi of requests per endpoint. The labs desired Service quota is
+    now 50.
+  - MP2a: fixed runtime, database and proxy footprint, sized in MP2a
+    (`NOT_RUN`).
+- **Risks and mitigations.**
+  - **SSRF.** S1 has no egress. MP2b is blocked until the network-layer gate
+    is proven in both directions. Application checks are defence in depth.
+  - **Cross-tenant exposure.**
+    - Endpoints are selected only by trusted route binding.
+    - Caches and audit are keyed by tenant.
+    - Tokens are bound to the audience and the current grant.
+    - The MP2a tests use two synthetic tenants with colliding names.
+  - **Content leak.**
+    - The snapshot is pinned by digest and approved by its owner.
     - There are no private GitHub reads at runtime.
-    - The snapshot is reviewed in a gitops PR.
-  - Divergent copies: the shared module is the single copy of the extracted
-    netsafe/egress code. Migrating telegram and mctl-api onto it is optional
-    and not in this scope.
-  - Drift between the spec and the upstream: the run fails closed with redacted
-    errors.
-  - TLS secret sharing between two ingresses: verify in S1b (`NOT_RUN`).
-  - Abuse of public endpoints: Cloudflare WAF and rate limiting are optional.
-    The server enforces response-size caps, pagination limits, no fan-out and
-    zero model calls.
+    - Snapshots are reviewed before publish.
+  - **Stale or lost configuration.** CAS on the active pointer, authoritative
+    reconciliation, and fail-closed beyond the staleness bound.
+  - **Secret leakage through logs.** Typed errors, allowlisted metadata in
+    every sink other than a successful result, and sentinel tests. Panic
+    values are never recorded.
+  - **Cross-tenant credential reads.** The shared runtime's identity reads no
+    tenant credential. Per-tenant workers or a broker hold them (MP3a).
+  - **Divergent copies.** No code is extracted until a second Go consumer
+    justifies it.
+  - **TLS secret sharing between two ingresses.** Verified in S1b
+    (`NOT_RUN`).
+  - **Abuse of public endpoints.** Cloudflare WAF and rate limiting are
+    optional. The server enforces request and response caps, concurrency
+    limits, pagination, no fan-out and zero model calls.
 
-## Amendment for independent review (2026-12-02) — revised candidate and MP0 invariants
+## Revision history
 
-This delta supersedes the report's earlier rejection of a new epic and the per-endpoint-only long-term recommendation. #451 is planning-only; SHARED_SDK remains a candidate, not a settled dependency or source-location choice. Two local catalog processes for S1a do not prove tenancy or authorize the shared platform.
+- **2026-12-01.** Investigator run: evidence matrix, options, sample
+  definition, acceptance plan, estimates, and decision `SHARED_SDK`.
+- **2026-12-02 (mctl-gitops#3149).** Appended an amendment for independent
+  review that reconciled the proposal with the MP0 addendum and #451.
+- **2026-12-07 (this revision).** Folds that amendment and the 2026-12-06
+  independent review into the body. The appended amendment section is
+  removed. The changes:
+  - stage order MP1 -> MP2a -> MP2b -> MP2c -> MP3a -> MP3b -> MP4 -> MP5;
+  - the egress gate at the network layer;
+  - trusted route binding, current-grant checks and issuer naming;
+  - typed selectors, output schemas, limits and one oversize rule;
+  - typed redaction;
+  - per-stage estimates and a cost model;
+  - the external table;
+  - exact evidence lines, with deltas to current main;
+  - the corrections recorded in the evidence matrix.
 
-| Slice | Revised boundary | Evidence / estimate |
-| --- | --- | --- |
-| S1a / MP1 | Minimal static resolver with explicit typed selectors, no general JSONPath expression language; two disjoint synthetic snapshots, 1–2 tools per catalog, protocol tests, no network egress or model calls. | NOT_RUN; original S1 6–9 days included deployment and is not an S1a estimate. |
-| S1b | Separate approved portfolio preview, then second catalog only after verified routing, quotas, TLS, snapshot/disclosure review. | NOT_RUN |
-| MP2a | Thin shared stateless core for two synthetic tenants; trusted ingress route binding to tenant/endpoint/revision, tenant-keyed caches, baseline quotas, concurrency, immutable PostgreSQL revision candidates and atomic CAS. LISTEN/NOTIFY is a hint, with authoritative reconciliation, bounded staleness and tested pooler behavior. Establish independent default-deny egress boundary before HTTP adapters. | NOT_RUN; re-estimate separately |
-| MP2b | Only after MP2a: fixed approved upstream, post-DNS and connected IPv4/IPv6 verification, redirect deny, private/cluster/node/link-local/CGNAT deny, time/size/concurrency bounds, explicit operation IDs. | NOT_RUN; re-estimate separately |
-| MP2c | Deterministic bounded output projection, structuredContent/outputSchema, null/missing/incomplete semantics and safe errors. | NOT_RUN; re-estimate separately |
-| MP3a / MP3b | Existing AS, exact canonical resource/audience and issuer validation; principal, tenant, client, scope and current grant/revocation enforced separately; no inbound token forwarded. Separate Vault service credentials from per-user downstream OAuth. | NOT_RUN; verify actual identity/egress controls, re-estimate separately |
-| MP5 | Hardening, scaling and measured TCO, not a multi-tenant rewrite. | NOT_RUN; re-estimate separately |
-
-Application-level netsafe is not a substitute for the independent network boundary. Inspect actual k3s CNI and PA egress and compare proxy vs equivalent verified enforcement. Tenant-scoped redacted debug/audit starts at MP2a; no raw payloads or credential-bearing URLs. Forgejo vs private GitHub remains a candidate subject to #1169 evidence. No source migration or production changes.
-
-Independent review must re-pin current source revisions and verify evidence matrix rows, compare simpler site handlers and existing Go SDKs, verify external release/licence/schema/credential claims with sources, and provide explicit scoped estimates/counterarguments. The original NOT_RUN values remain; no benchmark or live probe was performed by this amendment. Do not treat the unverified cost numbers as measured capacity.
+  Original `NOT_RUN` and `not observed` tags are kept.

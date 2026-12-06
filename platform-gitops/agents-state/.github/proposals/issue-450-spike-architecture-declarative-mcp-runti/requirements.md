@@ -2,37 +2,63 @@
 
 ## Context
 
-mctlhq/.github#450 (parent #393, Agent-Native Architecture, P1) asks whether MCTL
-can expose declarative, independently scoped MCP endpoints over approved data
-and read-only APIs by reusing existing code and the existing GitOps deployment
-path, instead of building a new gateway or hosting platform. The first two
-candidate endpoints are a personal portfolio catalog (`dmitriimashkov.com/mcp`)
-and the MCTL product catalog (`mctl.ai/mcp`). A later slice would add a bounded
-OpenAPI read-only target adapter comparable to an AWS AgentCore Gateway OpenAPI
-target, not a general MCP aggregation gateway (that remains #236 / decision D6
-in `docs/plans/mcp-gateway.md`). No LLM is involved at runtime.
+mctlhq/.github#450 (parent #393, Agent-Native Architecture, P1) asks whether
+MCTL can expose declarative, independently scoped MCP endpoints over approved
+data and read-only APIs by reusing existing code and the existing GitOps path,
+instead of building a new gateway or hosting platform from scratch. The first
+two candidate endpoints are a personal portfolio catalog
+(`dmitriimashkov.com/mcp`) and the MCTL product catalog (`mctl.ai/mcp`, path
+still to be decided). Later stages add bounded target adapters (an OpenAPI
+subset and explicit HTTP actions), comparable to an AWS AgentCore Gateway
+OpenAPI target. They do not add a general MCP aggregation gateway, which stays
+with #236 (decision D6 in `docs/plans/mcp-gateway.md`). No LLM is involved at
+runtime.
 
-This proposal is the canonical spike output of one Investigator run. It is
-research and design only: it records an evidence matrix, compares options,
-defines a minimal versioned `MCPServerDefinition` contract, a future acceptance
-plan, a hosting assessment and a decision. It stops at `proposed` for
-independent review; implementation of any slice needs a separate owner GO.
-Every claim that was not exercised is marked `NOT_RUN`; every source that
-could not be read is marked `not observed`.
+Two owner inputs bind this proposal. They supersede its original
+per-endpoint-only conclusion:
+
+- the MP0 SaaS architecture addendum on #450 (2026-12-01);
+- the planning epic mctlhq/.github#451 (stages MP0-MP6). Its destination is
+  external self-service MCP hosting on a multi-tenant, shared, stateless
+  runtime.
+
+#451 is planning only. Neither #451 nor this proposal authorizes
+implementation, a new repository, a new service or a deployment.
+
+History of this proposal:
+
+- 2026-12-01: written by one Investigator run.
+- 2026-12-02: amended through mctl-gitops#3149 after an advisory review.
+- 2026-12-07: this revision, after the independent Codex and Antigravity
+  review of 2026-12-06
+  (https://github.com/mctlhq/.github/issues/450#issuecomment-7466650228). It
+  folds the earlier amendment and the review findings into the main text,
+  instead of appending deltas that contradict it.
+
+It is research and design only, and it stops at `proposed`. Every claim that
+was not exercised is marked `NOT_RUN`. Every source that could not be read is
+marked `not observed`. This revision ran no code, no benchmark and no live
+probe.
 
 ## User stories
 
-- AS the platform owner I WANT a sourced build-vs-reuse decision for declarative
-  MCP endpoints SO THAT I can approve or refuse a minimal next slice without
-  starting a new gateway, repository or service by default.
-- AS a reviewer I WANT every reuse claim pinned to repo, path and SHA, and every
-  unverified claim tagged `NOT_RUN` SO THAT I can check the evidence
-  independently.
+- AS the platform owner I WANT a sourced build-vs-reuse decision for
+  declarative MCP endpoints SO THAT I can approve or refuse a minimal next slice
+  without starting a new gateway, repository or service by default.
+- AS the platform owner I WANT the stages ordered so that no network target
+  adapter exists before the shared tenant core and an enforced egress boundary
+  SO THAT the first HTTP adapter is neither throwaway work nor an SSRF path.
+- AS a reviewer I WANT every reuse claim pinned to repo, path, line and SHA,
+  every change since the pin recorded, and every unverified claim tagged
+  `NOT_RUN` SO THAT I can check the evidence independently.
 - AS an MCP client user I WANT to discover a public, read-only catalog at a
   stable URL without OAuth SO THAT I can query approved public content.
-- AS a security reviewer I WANT inbound identity, outbound credentials, SSRF
-  defence and schema-drift behaviour specified before any code exists SO THAT a
-  later implementation cannot weaken existing controls.
+- AS a future tenant (MP4) I WANT my endpoint, revisions, caches, quotas,
+  credentials and audit isolated from every other tenant SO THAT another
+  tenant's traffic, bug or token cannot reach my data.
+- AS a security reviewer I WANT endpoint identity, inbound authorization,
+  outbound credentials, egress and redaction specified before any code exists
+  SO THAT a later implementation cannot weaken existing controls.
 - AS the #236 owner I WANT this work to stay independent of the Cloudflare MCP
   Portal and of the deferred aggregation gateway SO THAT D6 is unchanged.
 
@@ -41,99 +67,228 @@ could not be read is marked `not observed`.
 Spike deliverables (this proposal):
 
 - WHEN the proposal is reviewed THE SYSTEM SHALL provide an evidence matrix
-  covering transport/registration/filtering, schema validation, CIMD and
-  protected-resource metadata, outbound egress client, error redaction,
-  auditing/tracing, GitOps provisioning and policy, each with repo, path, SHA,
-  coupling, reuse mode (extract / wrap / existing dependency / not reusable)
-  and migration cost.
-- WHEN the proposal is reviewed THE SYSTEM SHALL compare options A (site
-  handlers + shared content contract), B (shared SDK + one configurable binary,
-  one deployment per endpoint), C (pooled multi-tenant runtime) and D (#236
-  aggregation), and compile-time OpenAPI generation vs runtime interpretation vs
-  reusable upstream adapter, and SHALL state one decision from
-  `REUSE_SITE_HANDLERS | SHARED_SDK | BOUNDED_TARGET_RUNTIME | DEFER`.
+  that covers:
+  - transport, registration and filtering;
+  - schema validation;
+  - CIMD and protected-resource metadata;
+  - the outbound egress client and the network enforcement point;
+  - error redaction;
+  - auditing and tracing;
+  - GitOps provisioning and policy.
+
+  Each row SHALL give repo, path, line range and SHA, plus test evidence where
+  it exists. Each row SHALL state its review status, its reuse mode
+  (extract / wrap / existing dependency / pattern only / not reusable), any
+  coupling as part of its caveat, and the change since the pin in the cited
+  paths.
+- WHEN the proposal is reviewed THE SYSTEM SHALL compare:
+  - options A (site handlers with a shared content contract), B (shared SDK
+    with one configurable binary per endpoint), C (pooled multi-tenant runtime)
+    and D (#236 aggregation);
+  - compile-time OpenAPI generation, runtime interpretation and a reusable
+    upstream adapter.
+
+  It SHALL state one decision from
+  `REUSE_SITE_HANDLERS | SHARED_SDK | BOUNDED_TARGET_RUNTIME | DEFER` and say
+  what evidence would change it.
 - WHEN the proposal is reviewed THE SYSTEM SHALL contain a sample versioned
-  `MCPServerDefinition` with endpoint identity, owner, content/spec digest,
-  explicit tool ids and schemas, target refs, effect class, resource/authority,
-  limits and provenance.
+  `MCPServerDefinition`. It SHALL carry:
+  - the canonical endpoint identity and explicit aliases;
+  - the owning tenant;
+  - the content or spec digest;
+  - explicit tool ids, each with an input schema and an output schema;
+  - typed selectors, with no general expression language;
+  - target references, the effect class and authorization;
+  - inbound request, concurrency and response limits, with one oversize rule;
+  - provenance, linked to the compiler output.
 - WHEN the proposal is reviewed THE SYSTEM SHALL contain a future acceptance
-  plan with test oracle, fixtures and stop conditions, explicitly not executed.
-- WHEN the proposal is reviewed THE SYSTEM SHALL contain an S4 hosting and
-  effort/cost/risk matrix for S1-S4 (managed and self-service) and the optional
-  pooled model, with stated workload assumptions.
+  plan per stage, with test oracle, fixtures and stop conditions. None of it
+  is executed.
+- WHEN the proposal is reviewed THE SYSTEM SHALL contain separate effort
+  estimates for S1a, S1b, MP2a, MP2b, MP2c, MP3a, MP3b, MP4 and MP5. Each SHALL
+  state its assumptions, staffing, dependencies and cost model. No figure
+  SHALL be presented as measured.
+
+Stage order (owner MP0 addendum and #451; binding for every later slice):
+
+- THE SYSTEM SHALL NOT enable any network target adapter (OpenAPI or HTTP
+  action) until MP2a is accepted, and MP2a includes the controlled-egress gate.
+- THE SYSTEM SHALL build MP2c only after MP2b, and MP3b only after MP3a is
+  proven.
+- S1a SHALL be local fixtures only. The S1b steps (portfolio preview,
+  publication and the second catalog) SHALL each need their own owner GO.
 
 Invariants for any later implementation (design constraints recorded here):
 
 - WHILE an endpoint is anonymous and public THE SYSTEM SHALL serve only content
-  from an explicitly approved snapshot whose digest is pinned in the definition,
-  with no write tools, no admin surface, no lead writes and no private GitHub
-  data.
-- WHILE an endpoint serves a definition THE SYSTEM SHALL expose exactly the tool
-  ids listed in that definition and SHALL refuse `tools/call` for any other name.
-- IF a definition references an upstream target THEN THE SYSTEM SHALL call only
-  the fixed base URL and pinned spec digest in the definition, only the
-  allowlisted `operationId`s, and SHALL refuse any caller-supplied URL, host,
-  header or path segment outside the declared parameters.
-- IF an upstream response exceeds the declared size or time limit, redirects,
-  or resolves to a loopback, link-local, private or cluster address THEN THE
-  SYSTEM SHALL fail the call with a redacted error and make no further request.
-- IF the upstream spec digest observed at load differs from the pinned digest
-  THEN THE SYSTEM SHALL refuse to start (or keep the last good revision) rather
-  than serve drifted tools.
-- WHILE an endpoint is protected THE SYSTEM SHALL validate issuer, audience
-  equal to its own resource identifier, and scopes on every request, and SHALL
-  never forward the inbound token to an upstream (no token passthrough).
-- WHILE handling any request THE SYSTEM SHALL make zero model calls.
-- IF a request arrives for an unknown host or a resource belonging to another
-  endpoint THEN THE SYSTEM SHALL refuse it without revealing the other
+  from an explicitly approved snapshot whose digest is pinned in the definition.
+  It SHALL have no write tools, no admin surface, no lead writes and no private
+  GitHub data.
+- WHILE serving a request THE SYSTEM SHALL take the endpoint from a trusted
+  route binding to one canonical tenant, endpoint and revision: an ingress
+  route or a configured listener. A caller-supplied `Host` or header SHALL
+  never select it. An alias SHALL be served only if it is explicitly mapped to
+  the same canonical resource.
+- WHILE an endpoint serves a revision THE SYSTEM SHALL expose exactly the tool
+  ids listed in that revision and SHALL refuse `tools/call` for any other name.
+- IF a request arrives for an unknown endpoint, or for a tool or resource of
+  another endpoint, THEN THE SYSTEM SHALL refuse it without revealing the other
   endpoint's tools or content.
+- WHEN a call arrives THE SYSTEM SHALL bind the endpoint from the route
+  without reading the body. It SHALL then check the endpoint's request-size
+  bound before parsing, and validate the arguments against the declared input
+  schema, all before any resolver or upstream call. Binding SHALL use only
+  the request line and headers, and an unbound route SHALL be answered before
+  any body is read. Every body that is read SHALL also be bounded by a fixed
+  global cap. The system SHALL bound concurrency per endpoint and per tenant.
+  Tracing and typed-error recovery SHALL wrap the whole pipeline.
+- IF a result fails its declared output schema, or exceeds `maxResponseBytes`,
+  THEN THE SYSTEM SHALL refuse it with a typed error. Truncation with an
+  explicit marker is allowed only from MP2c.
+- IF a definition references an upstream target THEN THE SYSTEM SHALL call
+  only the fixed base URL and the pinned spec digest in the definition, and
+  only the allowlisted `operationId`s. It SHALL refuse any caller-supplied URL,
+  host, header or path segment outside the declared parameters.
+- WHILE any network target exists THE SYSTEM SHALL send outbound traffic only
+  through two layers. The first is a default-deny network boundary, enforced
+  independently of the application. It covers the shared runtime and the MP3a
+  workers or broker. The second is a guarded egress proxy, which SHALL:
+  - check the resolved address and the address it actually connects to, for
+    IPv4, IPv6 and IPv4-mapped forms;
+  - pin the connection to the checked address, so DNS rebinding cannot
+    switch it;
+  - refuse loopback, private, link-local, CGNAT, cluster, node and metadata
+    addresses.
+
+  The application keeps defence-in-depth checks it can actually make: the
+  target against the revision, URL shape, no redirects, and bounds. Through a
+  forward proxy it cannot see the connected address. Application checks alone
+  SHALL NOT satisfy this invariant.
+- WHILE tenant targets exist THE SYSTEM SHALL gate every network target with a
+  runtime flag managed in gitops, because tenant targets live outside git. The
+  flag SHALL be enabled only after the boundary is verified in place. It SHALL
+  be disabled, with every serving replica confirmed disabled and drained,
+  before the boundary is removed or relaxed. This is an ordered sequence of
+  changes, not one commit.
+- IF a definition's content, spec or compiler-input digest differs from the
+  pinned value THEN THE SYSTEM SHALL refuse to load it, and SHALL keep the last
+  good revision. An upstream response that fails the declared schema SHALL fail
+  closed. Drift that still matches the schema cannot be detected offline; this
+  is a stated limitation, not a guarantee.
+- WHILE an endpoint is protected THE SYSTEM SHALL validate, on every call:
+  - the exact issuer of the MCTL MCP authorization server;
+  - an audience equal to the endpoint's canonical resource;
+  - the scope;
+  - principal, tenant and client;
+  - the current grant and revocation status.
+
+  It SHALL never accept a wildcard audience. It SHALL never forward the
+  inbound token to an upstream.
+- WHILE an endpoint calls an upstream with credentials THE SYSTEM SHALL use
+  only Vault service-credential references bound to the tenant, endpoint and
+  target, with narrow read access. The shared runtime's own identity SHALL
+  NOT be able to read any tenant credential. Isolation comes from per-tenant
+  credentialed workers or from a credential-injecting broker (design.md,
+  "Identity and credentials"). Until one is accepted, the shared runtime SHALL
+  serve only targets without outbound credentials. Per-user delegated OAuth
+  SHALL exist only from MP3b.
+- WHILE handling any request THE SYSTEM SHALL return typed errors only.
+  - A successful tool response SHALL carry only the authorized result that
+    validates against the tool's output schema.
+  - Error responses, logs, traces, metrics and audit SHALL carry only
+    allowlisted metadata, and never arguments or result data.
+  - Panic recovery SHALL record a fixed outcome class and never the panic
+    value.
+  - No secret, token, header, credential-bearing URL or undeclared upstream
+    field SHALL reach any sink.
+- WHILE calling an in-cluster dependency THE SYSTEM SHALL use its in-cluster
+  Service URL from a dedicated `<DEP>_INTERNAL_URL` value, never the public
+  hostname. Such dependencies include the authorization server's JWKS or
+  grant check, the revision store, the egress proxy, and (for the MP3a
+  workers or broker only, never the shared runtime) Vault. Public
+  identifiers stay public and need an allowlist entry (mctl-gitops#3284): the
+  issuer string and the RFC 9728 metadata URLs. No publicly reachable
+  entrypoint SHALL be added for an internal path.
+- WHILE handling any request THE SYSTEM SHALL make zero model calls.
+- From MP2a, WHILE serving tenant revisions THE SYSTEM SHALL keep published
+  revisions immutable and content-addressed, and change the active pointer
+  only by compare-and-swap. A notification SHALL be treated only as a hint,
+  with authoritative reconciliation at startup, after reconnect and
+  periodically. THE SYSTEM SHALL fail closed for an endpoint that is unknown,
+  deleted, revoked, or stale beyond the declared bound.
+- From MP2a, WHILE recording calls THE SYSTEM SHALL write tenant-scoped,
+  redacted audit metadata that only the owning tenant can read.
 
 ## Out of scope
 
 - Any implementation, code execution, benchmark, external MCP or OAuth call,
   live target, production change, new repository, new service, new CRD,
-  credential, or public endpoint in this run.
-- Changes to the Cloudflare MCP Portal (#35/#44), the deferred aggregation
-  gateway (#236, D6), #412 identity/EMA, #430 App Builder, #416 Workspace,
-  #436 local connectors, #405 Tasks, #409, #411, #376/#396, #349, #425,
-  #427/#428 commercialization and first-revenue scope.
+  credential or public endpoint in this proposal.
+- Changes to the following: the Cloudflare MCP Portal (#35/#44), the deferred
+  aggregation gateway (#236, D6), #412 identity/EMA, #430 App Builder, #416
+  Workspace, #436 local connectors, #405 Tasks, #409, #411, #376/#396, #349,
+  #425, #427/#428 commercialization and the first-revenue scope.
 - Pricing or billing implementation; creating follow-up issues; the
   `agents:intake` label.
 - A new auth, policy, registry, agent-definition or telemetry plane.
+- Changes to mctl-api or mctl-telegram code, including their panic logging.
+  This proposal records that state as evidence only.
+- Using this proposal's DevLoop grant as an architecture decision. The
+  proposal has no implementer work (tasks.md, preamble).
 
 ## Open questions
 
-- External benchmark documents (AWS AgentCore Gateway OpenAPI target/outbound
-  auth, MCP CIMD posts, FastMCP OpenAPI, IBM Context Forge, Azure APIM MCP) were
-  not fetched in this run: their schema subsets, licences and releases are
-  `NOT_RUN` and must be pinned before any dependency choice.
-- Whether `mctl.ai/mcp` is the right public path: mctl-web routing at
-  `e5d77fc` must be confirmed to have no `/mcp` page or onboarding link that
-  would collide; `api.mctl.ai/mcp` is the existing authenticated platform
-  endpoint and must not be confused with a public catalog.
-- Which tenant hosts S1: `labs` is at its Service quota (25/25 used, observed
-  2026-12-01), so a new Service there needs a quota change or placement in
-  another tenant (`admins` has 9/10).
-- Content owner sign-off for "approved public snapshot" of portfolio content and
-  of the MCTL product catalog (#349 owns the public catalog content).
-- Which existing repository hosts the shared `mcpdecl` module and
-  `cmd/mcp-catalog`. This proposal prefers mctl-telegram, which holds the
-  newest netsafe/egress/catalog code and mcp-go v1.4.0, as public `pkg/`. The
-  alternative is mctl-api `pkg/` (mcp-go v1.0.0). No new repository is
-  recommended until a second consumer exists.
-- `https://mctl.ai/mcp` is linked from the archived mctl-mcp README as the
-  platform MCP onboarding URL. Serving a public catalog there changes what that
-  link returns, so the owner should decide between `mctl.ai/mcp` and another
-  path, and whether to update the legacy link.
-- Whether the `/mcp` extra ingress may reuse the site's existing TLS secret
+- External comparison. The 2026-12-06 reviewers pinned it from public
+  documentation and release metadata (design.md, "External comparison"). This
+  revision re-checked the four open-source release tags and licences on
+  2026-12-07. It is documentation only: no product was run (`NOT_RUN`), and
+  schema-subset parity is unobservable.
+- Whether `mctl.ai/mcp` is the right public path. mctl-web at `e5d77fc`, and at
+  current main `18dc184`, has only `app/pages/index.vue` and
+  `app/pages/privacy/index.vue`. `api.mctl.ai/mcp` is the existing
+  authenticated platform endpoint and must not be confused with a public
+  catalog. The archived mctl-mcp README links `https://mctl.ai/mcp` as the
+  platform onboarding URL, so the owner decides between that path and another
+  one, and whether to update the legacy link.
+- Which tenant hosts S1b. The `labs` Service quota was observed full (25/25)
+  on 2026-12-01. It was raised to 50 in gitops on 2026-12-03/04
+  (`platform-gitops/tenants/labs/values.yaml:96-104` at `9cefa57c`), so the
+  quota no longer blocks the desired state. Live usage after the change is
+  `not observed`. The tenant is still an owner decision.
+- Content-owner sign-off for the approved public snapshots: portfolio content,
+  and the MCTL product catalog (#349 owns the public catalog content).
+- The S1a host repository and the Go MCP SDK. Both stay open until S1a has run
+  identical fixtures against mcp-go and the official Go SDK (tasks.md, task 5).
+  Where the MP2a core lives is a separate decision; Forgejo placement is
+  conditional on mctl-agents#1169.
+- Whether the S1b `/mcp` extra ingress may reuse the site's existing TLS secret
   without a second cert-manager order (`NOT_RUN`).
+- How MP3a checks the current grant. At the pin mctl-api serves RFC 7009
+  revocation (`/oauth/revoke`) but no introspection endpoint. MP3a needs one of
+  two things: an internal grant-status check, or a short access-token lifetime
+  with a stated revocation delay. This is an owner and mctl-api decision.
+- Per-tool scopes. The MCTL authorization server issues only the scope `mctl`
+  (`mctl-api@6655fe2:internal/api/oauth_handlers.go:63-64`). Per-tool scopes
+  would need an mctl-api change. Otherwise per-tool authorization is
+  endpoint-local policy over the principal and the grant.
+- The end state of this proposal's DevLoop: accept it without implementation,
+  abandon it, or keep it open until S1a has its own proposal. This is an owner
+  decision.
 
-## Amendment for independent review (2026-12-02)
+Raised in the review of mctl-gitops#3322, left for the task 1 review and for
+MP2a/MP2c design (owner, 2026-12-07):
 
-This section supersedes conflicting earlier recommendations, not the original evidence or NOT_RUN labels. Owner's MP0 addendum on #450 and planning epic #451 are authoritative for candidate architecture constraints. The decision SHARED_SDK is provisional until independent review; a platform roadmap already exists, with no implementation authorization.
+- How the egress proxy tells tenants apart. Several tenants share the
+  runtime's pods and identity and connect out through `CONNECT host:443`. A
+  proxy that cannot tell which tenant sent a request can enforce only the
+  union of all tenants' allowlists, so tenant A could reach a host that only
+  tenant B allowlisted. MP2a must choose one of these:
+  - an authenticated per-request tenant and endpoint assertion that the proxy
+    verifies, similar to the MP3a broker;
+  - a proxy instance per tenant;
+  - another mechanism with equal isolation.
 
-- S1a: two disjoint synthetic public-catalog fixtures, one or two explicit read-only tools each; local only, fixed reviewed JSON data, no OAuth, OpenAPI, outbound/model calls, deployment, new repository or live content. Test real MCP initialize/list/call, schema/digest mismatch, unknown host and cross-catalog/cache denial, bounded request/response/concurrency and zero outbound connections.
-- MP2a must prove tenant-bound routing and isolation, immutable content-addressed revision snapshots, atomic CAS active-pointer publish, authoritative reconciliation after reconnect/startup/periodic checks (LISTEN/NOTIFY only an invalidation hint), tenant quotas and controlled default-deny network egress BEFORE MP2b HTTP targets. MP2c handles bounded deterministic projection. No extra broker by default.
-- For protected resources, require canonical verified endpoint identity (not caller-controlled Host), exact issuer/audience/resource, principal/tenant/client/current scope and grant/revocation checks, no token passthrough. Test aliases, key changes and stale grants.
-- Before selecting SDK, repository or adapter, independently verify pinned evidence, current versions/licences, external comparators, and simpler alternatives; report gaps honestly. Update effort/risk by MP2a/b/c, MP3a/b and MP5. Forgejo placement remains contingent on #1169, not a blocker to S1a. Existing D6 and first-revenue gates unchanged.
-- S1b remains separately approved: portfolio preview first; resolve path/legacy link, quota, TLS, public disclosure and content approval before publication. No grant decision or change of status follows from this amendment.
+  MP2a-T12 must then gain a cross-tenant refusal case.
+- One cursor format for page cursors and resumption after truncation, so that
+  a tool with both pagination and MP2c truncation resumes without gaps or
+  duplicates.
