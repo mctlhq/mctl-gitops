@@ -108,8 +108,8 @@ extraContainers: []
 # ConfigMap data and the image line: Helm evaluates them (see the observability loki.yaml note).
 oauthOps:
   list: "false"
-  createDryRun: "true"
-  create: "false"
+  createDryRun: "false"
+  create: "true"
   disable: "false"
 # Argo CD runs a PostSync hook only inside a sync, and a change that touches only
 # hook resources never makes the app OutOfSync, so flipping a flag alone starts
