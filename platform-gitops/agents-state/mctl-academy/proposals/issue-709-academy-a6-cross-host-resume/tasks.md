@@ -36,11 +36,26 @@ is #747.
   - T6 clear history and account deletion from another device: `not_found`, no
     recreated row; sign-out and account switch show nothing of the other owner.
   - T7 unreadable store and network failure never render finished or zero.
+    A6-D5: with the flag on, a failed session API (network failure, 5xx,
+    unreadable body) shows an error with a retry control; no local queue is
+    started and no practice answer is posted to `/api/attempts`.
   - T8 flag off equals base; guest never calls session routes.
   - T9 domain and course isolation; quota behaviour per A4 D12.
+    A6-D2: the web starts a "remaining" session of 50 items (A4 `remaining`,
+    never-attempted first); "start next" is a plain `remaining` start of 50: a
+    question answered correctly in the finished session does not reappear;
+    fewer than 50 remaining gives a smaller session; when nothing remains the
+    start answers `no_eligible_questions` and the web shows that state, not an
+    empty session.
+    A6-D8: starting another filter or domain while a practice session is
+    active shows a replace notice that says the active session ends and that
+    parallel per-filter and per-domain queues are no longer kept; confirming
+    replaces it, cancelling leaves the active session and its position
+    unchanged.
   - T10 browser e2e: reload and second context resume the same position and
     option order, keyboard and phone width.
-- T1, T2, T3 and T6 are shown to fail with their control reverted.
+- T1, T2, T3 and T6, the no-fallback assertion of T7 and the D8 replace-notice
+  assertion of T9 are shown to fail with their control reverted.
 
 ## Not authorized
 

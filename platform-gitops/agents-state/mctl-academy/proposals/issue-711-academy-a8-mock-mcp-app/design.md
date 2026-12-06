@@ -25,7 +25,13 @@ snapshot `serverNow`, `items:[{position, answered, flagged, withdrawn, selectedO
 `currentItem.selectedOptionId`; `counts` of an active mock without `correct` or `skipped`; results
 with no outcome or score while active and the A7 `summary` with domains once finalized. An MCP read
 never finalizes (A7-D3): `expired:true, finalizationPending:true`. A mock row on a pod without the
-A7 policy answers `mode_not_available`. Annotations and scopes are those of the #746 design; no
+A7 policy answers `mode_not_available`. So does a mock row on a pod that has the A7 policy
+while `ACADEMY_MCP_SESSION_READ` is on and `ACADEMY_MCP_MOCK_READ` or `ACADEMY_MOCK_SESSIONS`
+is not `on`: a #746 read that names the mock row (by `sessionId`, or by course with
+`mode:"mock_exam"`) answers `mode_not_available`, no snapshot, no item, no score and no write,
+and never applies the practice projections (the rule of A4 `design.md`, "Required before PR1
+merges (for A7 rollback)", extended to a flag that hides mocks). A get by course without `mode`
+stays a practice lookup (A4 AM-5). Annotations and scopes are those of the #746 design; no
 mutation tool. Flag `ACADEMY_MCP_MOCK_READ`, exactly `on`, requires `ACADEMY_MCP_SESSION_READ`;
 off leaves #746 results byte for byte.
 

@@ -27,8 +27,16 @@ account action is authorized by this file.
     item no longer eligible, and an absent, empty or unreadable allowlist return
     no stem, option, explanation or excerpt; a fully listed eligible fixture is
     served. Must go red with the filter removed.
+  - R5 with `ACADEMY_MCP_SESSION_READ` on: (1) `ACADEMY_MCP_MOCK_READ` off and
+    `ACADEMY_MOCK_SESSIONS` on; (2)
+    `ACADEMY_MCP_MOCK_READ` on and `ACADEMY_MOCK_SESSIONS` off. In both, every read
+    that names a seeded mock row (by `sessionId`, or by course with
+    `mode:"mock_exam"`) answers `mode_not_available`, no snapshot, item, score or
+    excerpt, and writes nothing; a practice row is served as before. (3) Both on:
+    the same reads return the mock snapshot, with no bank payload unless the R4
+    allowlist covers it.
 
-R1, R2 and R4 are shown to fail with their control reverted.
+R1, R2, R4 and R5 are shown to fail with their control reverted.
 
 ## PR2: A8a mock screens and local harness (test-only)
 
