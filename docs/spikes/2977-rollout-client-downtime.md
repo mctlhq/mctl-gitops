@@ -219,7 +219,10 @@ stdlib-only and offline.
 Choices made where the proposal was silent: several subject vantages are never
 merged into one blackout figure; a successful sample must show `DYNAMIC` or
 `BYPASS`; edge denials are left out of the failure envelope; attempts name a
-vantage described once in the metadata.
+vantage described once in the metadata; every described vantage is evaluated,
+so one that recorded no subject attempt reports `no_subject_attempts` instead of
+dropping out; only vantages whose own status is known can contradict another
+vantage's blackout.
 
 Tests: `python3 tests/test_rollout_outage_estimator.py` (T1-T18 from
 `tasks.md` plus guards), with a socket and name-resolution guard for the whole

@@ -232,6 +232,39 @@ def check_types(record, where):
         raise InputError(f"{where}: redirect_count must be a non-negative integer")
 
 
+def optional_dict(value, where):
+    if value is not None and not isinstance(value, dict):
+        raise InputError(f"{where} must be an object")
+    return value or {}
+
+
+def check_meta(meta):
+    """Refuse metadata of the wrong shape before any report reads it."""
+    if not isinstance(meta, dict):
+        raise InputError("window metadata must be an object")
+    for key in ("window", "probe", "vantages"):
+        if not isinstance(meta.get(key), dict):
+            raise InputError(f"window metadata: {key} must be an object")
+    if not isinstance(meta.get("run_id"), str):
+        raise InputError("window metadata: run_id must be a string")
+    for name, described in meta["vantages"].items():
+        if not isinstance(described, dict):
+            raise InputError(f"vantages.{name} must be an object")
+    for key in ("clock", "identity", "single_contiguous_blackout_assumption"):
+        optional_dict(meta.get(key), key)
+    for name, item in optional_dict(meta.get("telemetry"), "telemetry").items():
+        optional_dict(item, f"telemetry.{name}")
+    lifecycle = optional_dict(meta.get("lifecycle"), "lifecycle")
+    query = optional_dict(lifecycle.get("loki_query"), "lifecycle.loki_query")
+    for key in ("line_limit", "lines_returned"):
+        if key in query and (not is_int(query[key]) or query[key] < 0):
+            raise InputError(f"lifecycle.loki_query.{key} must be a non-negative integer")
+    days = query.get("configured_retention_days")
+    # timedelta() raises OverflowError or ValueError on huge or non-finite days.
+    if days is not None and (not is_number(days) or not 0 < days <= 3650):
+        raise InputError("lifecycle.loki_query.configured_retention_days must be 0 < days <= 3650")
+
+
 def coverage_gap(stream, start, end, max_gap):
     """True if the stream cannot be said to cover the window."""
     if not stream:
@@ -447,6 +480,7 @@ def evidence_report(meta):
 
 
 def estimate(attempts, meta):
+    check_meta(meta)
     try:
         start = parse_time(meta["window"]["start"], "window.start")
         end = parse_time(meta["window"]["end"], "window.end")
@@ -472,7 +506,10 @@ def estimate(attempts, meta):
         raise InputError("one report covers one subject target")
 
     ordered = sorted(attempts, key=lambda a: (a["_sent"], a["seq"]))
-    names = sorted({a["vantage"] for a in ordered if a["role"] == "subject"})
+    # Every declared vantage is evaluated, also one that recorded no subject
+    # attempt: it then reports no_subject_attempts and makes the status unknown,
+    # instead of dropping out and leaving the others to speak for the window.
+    names = sorted(vantages)
     per_vantage = {}
     blackouts = {}
     traces = {}
@@ -500,12 +537,15 @@ def estimate(attempts, meta):
         overall = next(iter(blackouts.values()))
     else:
         contradicted = False
-        for key, (usable, failures) in traces.items():
+        # A vantage whose own observations are unknown (a cached answer, a gap)
+        # cannot contradict another vantage, nor be contradicted.
+        known = {k: t for k, t in traces.items() if per_vantage[k]["status"] != "unknown"}
+        for key, (usable, failures) in known.items():
             if not failures:
                 continue
             first = usable[failures[0]]["_sent"]
             last = usable[failures[-1]]["_sent"]
-            for other, (theirs, _) in traces.items():
+            for other, (theirs, _) in known.items():
                 if other != key and any(
                     a["outcome"] == "ok" and first <= a["_sent"] <= last for a in theirs
                 ):

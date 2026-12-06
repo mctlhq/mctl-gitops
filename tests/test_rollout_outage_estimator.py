@@ -319,6 +319,51 @@ class Estimator(unittest.TestCase):
         self.assertEqual(result["continuous_blackout"]["reason"], "intermittent_success")
         self.assertEqual(result["continuous_blackout"]["per_vantage"]["a"]["status"], "conditional")
 
+    def test_a_declared_vantage_without_subject_records_is_unknown_not_absent(self):
+        two = {"a": {}, "b": {}}
+        only_control = [r for r in series([200] * len(OUTAGE), vantage="b") if r["role"] == "control"]
+        for extra in (only_control, []):
+            records = series(OUTAGE, vantage="a") + extra
+            result = report(records, meta(len(OUTAGE), assume=True, vantages=two))
+            self.assertIn("no_subject_attempts", vantage(result, "b")["reasons"])
+            self.assertEqual(result["http_observations"]["status"], "unknown")
+            self.assertEqual(result["continuous_blackout"]["status"], "unknown")
+
+    def test_a_vantage_with_unknown_status_does_not_contradict_a_blackout(self):
+        cached = [{"status": 200, "cf_cache_status": "HIT"}] * len(OUTAGE)
+        records = series(OUTAGE, vantage="a") + series(cached, vantage="b")
+        result = report(records, meta(len(OUTAGE), assume=True, vantages={"a": {}, "b": {}}))
+        self.assertIn("edge_cache_served", vantage(result, "b")["reasons"])
+        self.assertEqual(result["continuous_blackout"]["reason"], "multiple_vantages_not_merged")
+
+    def test_malformed_metadata_is_an_input_error(self):
+        query = {
+            "requested_start": "2000-01-01T00:00:00Z",
+            "earliest_returned_at": "2000-01-01T09:30:00Z",
+            "queried_at": "2000-01-01T23:00:00Z",
+            "line_limit": 1000,
+            "lines_returned": 10,
+            "configured_retention_days": 14,
+        }
+        changes = (
+            {"vantages": ["v1"]},
+            {"vantages": {"v1": "external"}},
+            {"run_id": 7},
+            {"clock": "trusted"},
+            {"identity": ["image_digest"]},
+            {"telemetry": {"loki": "configured"}},
+            {"lifecycle": "observed"},
+            {"lifecycle": {"loki_query": dict(query, lines_returned="1000")}},
+            {"lifecycle": {"loki_query": dict(query, line_limit=True)}},
+            {"lifecycle": {"loki_query": dict(query, configured_retention_days="14")}},
+            {"lifecycle": {"loki_query": dict(query, configured_retention_days=float("inf"))}},
+            {"lifecycle": {"loki_query": dict(query, configured_retention_days=10**9)}},
+        )
+        for change in changes:
+            with self.subTest(change=change), self.assertRaises(est.InputError):
+                report(series([200] * 5), meta(5, **change))
+        report(series([200] * 5), meta(5, lifecycle={"loki_query": query}))
+
     def test_t18_unobserved_is_not_absent_and_truncated_is_not_expired(self):
         query = {
             "line_limit": 1000,
