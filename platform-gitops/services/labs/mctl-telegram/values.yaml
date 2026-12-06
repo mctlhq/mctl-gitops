@@ -578,7 +578,12 @@ workContext:
   tenant: mctl
   tokenVaultKey: platform/mctl-api/surface-tokens
   tokenVaultProperty: telegram-token
-  apiBaseUrl: ""
+  # Internal transport only (#3279 PR F, runbook rows M7/M8): the work-context
+  # poll and the assistant registry reach mctl-api through its Service, not
+  # api.mctl.ai. The surface:telegram token is unchanged. Keep this set: an
+  # empty value omits MCTL_API_BASE_URL and mctl-telegram falls back to its
+  # public default https://api.mctl.ai.
+  apiBaseUrl: http://mctl-api.mctl-api.svc.cluster.local:8080
 extraContainers: []
 dbSecret:
   vaultPath: "teams/labs/mctl-telegram/database"
