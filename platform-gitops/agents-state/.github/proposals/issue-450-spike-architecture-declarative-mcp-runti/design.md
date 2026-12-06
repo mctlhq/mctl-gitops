@@ -215,20 +215,22 @@ gates. None of this is a first-revenue dependency.
  │ tracing + typed-error recovery wrap everything below                                  │
  │ endpoint id -> active revision (cache keyed by tenant/endpoint/revision)              │
  │   unknown, deleted, revoked or stale beyond bound -> refuse                           │
- │ endpoint's request-size bound (before parsing; global cap at the listener)            │
+ │ request-size bound: min(endpoint bound, global cap), before parsing                   │
  │ MP3a: iss, aud == canonical resource, scope, principal/tenant/client, current grant   │
  │ input schema -> quota and concurrency (tenant, endpoint)                              │
  │ dispatcher: static resolver | OpenAPI / HTTP action adapter (MP2b, after egress gate) │
  │ output schema + response bound; projection (MP2c)                                     │
  │ typed outcome -> redacted tenant audit + OTel (allowlisted fields only)               │
  └──────┬──────────────────────────┬────────────────────────────┬──────────────────────────┘
-        │ session connection       │ the only way out           │ scoped references (MP3a)
+        │ session connection       │ the only way out           │ credentialed targets (MP3a)
         ▼                          ▼                            ▼
-  Tenant Revision Store      egress proxy: hostname allowlist   Vault
-  (PostgreSQL candidate)     per tenant/target; resolved-address checks
-                             ▲
+  Tenant Revision Store      egress proxy: hostname allowlist   per-tenant worker or broker
+  (PostgreSQL candidate)     per tenant/target; resolved-address  (own identity) -> Vault
+                             checks
    NetworkPolicy (bootstrap chart): runtime pods default-deny egress, except
-   DNS, egress proxy, revision store, authorization server Service, Vault, OTel collector
+   DNS, egress proxy, revision store, authorization server Service, OTel collector
+   (and the worker or broker from MP3a). No Vault for the shared runtime.
+   networkTargetsEnabled (runtime values in gitops): gates every MP2b target.
 
  Control plane (MP4): validate -> compile -> publish (CAS) -> audit.
  Platform GitOps owns the runtime release, the namespace and its network policy.
@@ -287,8 +289,11 @@ enforcement. Design:
    - the egress proxy Service;
    - the revision store;
    - the authorization server's Service (MP3a);
-   - Vault (MP3a);
-   - the OTel collector.
+   - the OTel collector;
+   - from MP3a, the per-tenant workers or the credential broker.
+
+   The shared runtime gets no route to Vault. Only the per-tenant workers or
+   the broker reach Vault, under their own identities and policies.
 2. Upstream calls leave only through a forward egress proxy. The proxy
    enforces the hostname allowlist of each tenant's targets and refuses a
    resolved address outside public unicast. It follows the agents egress-proxy
@@ -310,7 +315,19 @@ enforcement. Design:
    - IPv4-mapped and NAT64 forms of any of the above.
 
    An answer that mixes allowed and refused addresses is refused.
-5. The gate is proven in both directions (workspace detector rule):
+5. A runtime flag in gitops gates every network target.
+   - `networkTargetsEnabled` lives in the runtime's release values and
+     defaults to `false`. While it is `false` the runtime refuses to load or
+     call any MP2b target, whatever the tenant revisions in the store say.
+   - Tenant targets live in the revision store, outside git. A gitops revert of
+     the egress policy alone therefore cannot disable them. The flag and the
+     policy change together in one gitops change: enabling targets needs the
+     policy in place, and reverting the policy sets the flag to `false` in the
+     same change.
+   - Candidate for MP2a, to be decided there: a startup self-check that dials
+     a known refused address directly and keeps targets disabled if the dial
+     succeeds.
+6. The gate is proven in both directions (workspace detector rule):
    - From a runtime pod with application checks disabled, a direct dial to
      each of these fails at the network layer: a pod IP, a Service IP, a node
      address, a metadata address, an IPv6 address and a public address that is
@@ -688,11 +705,12 @@ S1a is local fixtures only:
 - Pipeline order:
   1. Tracing, the outermost layer.
   2. Typed-error recovery.
-  3. Endpoint binding from the route, without reading the body. An unbound
-     route gets 404 whatever its size.
-  4. The endpoint's `maxRequestBytes` check, before JSON parsing. The listener
-     also has a fixed global body cap, so an unbound route cannot stream an
-     unbounded body.
+  3. Endpoint binding from the request line and headers only. An unbound
+     route is answered 404 before any body is read, so its body size never
+     matters.
+  4. Body read for a bound endpoint, capped at the smaller of the endpoint's
+     `maxRequestBytes` and a fixed global listener cap. Over the cap: 413,
+     before JSON parsing.
   5. Tool allowlist.
   6. Input validation.
   7. Concurrency.

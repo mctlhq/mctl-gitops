@@ -105,6 +105,9 @@ Neighbouring gates also stay independent:
   - A platform-owned namespace with a default-deny egress NetworkPolicy from
     the bootstrap chart, plus a guarded egress proxy. The address classes are
     those of design.md ("Controlled egress").
+  - The shared runtime has no route to Vault.
+  - The `networkTargetsEnabled` runtime flag in gitops defaults to `false`,
+    and changes together with the policy.
   - Tests MP2a-T1..T12 pass, including the network-bypass proof in both
     directions.
   - Two synthetic tenants only. No external users and no network target
@@ -215,9 +218,10 @@ Oracle and stop conditions:
   - an over-long string;
   - a pattern violation.
 
-  A body over the endpoint's `maxRequestBytes` gets HTTP 413 before JSON
-  parsing. An unbound route gets 404 whatever the body size. A body over the
-  global listener cap is cut off before binding completes.
+  An unbound route is answered 404 before any body is read, whatever the
+  body size. For a bound endpoint, a body over the smaller of its
+  `maxRequestBytes` and the global listener cap gets HTTP 413 before JSON
+  parsing.
 - [ ] S1a-T6. Response size and pagination:
   - A result of exactly `maxResponseBytes` passes. One byte more returns
     `response_too_large`, and nothing partial is sent.
@@ -281,6 +285,8 @@ Oracle and stop conditions:
   - Only the proxy and the named dependencies are reachable.
   - Mutation: with the NetworkPolicy removed in a test namespace, the same
     test must fail.
+  - With `networkTargetsEnabled: false`, a revision holding an MP2b target is
+    refused at load and at call time, and no request reaches the proxy.
 - [ ] MP2a-T12. Proxy policy:
   - An allowlisted host through the proxy succeeds.
   - A host that is not allowlisted is refused.
@@ -409,6 +415,10 @@ For future slices:
   to an earlier immutable revision by CAS, with an audit row. Nothing is
   rebuilt or redeployed.
 - **MP2a onward, runtime, namespace and network policy.** They roll back by a
-  gitops revert. A revert of the egress policy must disable the MP2b targets
-  in the same change. Network targets are never left enabled without the
-  policy.
+  gitops revert.
+  - Tenant targets live in the revision store, so a policy revert alone cannot
+    disable them.
+  - The same gitops change sets `networkTargetsEnabled: false` in the runtime
+    values. The runtime then refuses every MP2b target, whatever the store
+    holds.
+  - Network targets are never left enabled without the policy.

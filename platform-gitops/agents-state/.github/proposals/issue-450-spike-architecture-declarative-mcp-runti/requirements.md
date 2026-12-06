@@ -136,9 +136,10 @@ Invariants for any later implementation (design constraints recorded here):
 - WHEN a call arrives THE SYSTEM SHALL bind the endpoint from the route
   without reading the body. It SHALL then check the endpoint's request-size
   bound before parsing, and validate the arguments against the declared input
-  schema, all before any resolver or upstream call. A fixed global body cap
-  SHALL apply before binding. The system SHALL bound concurrency per endpoint
-  and per tenant. Tracing and typed-error recovery SHALL wrap the whole
+  schema, all before any resolver or upstream call. Binding SHALL use only
+  the request line and headers, and an unbound route SHALL be answered before
+  any body is read. Every body that is read SHALL also be bounded by a fixed
+  global cap. The system SHALL bound concurrency per endpoint and per tenant. Tracing and typed-error recovery SHALL wrap the whole
   pipeline.
 - IF a result fails its declared output schema, or exceeds `maxResponseBytes`,
   THEN THE SYSTEM SHALL refuse it with a typed error. Truncation with an
@@ -157,7 +158,9 @@ Invariants for any later implementation (design constraints recorded here):
     metadata addresses;
   - no redirects unless every hop is revalidated.
 
-  Application checks alone SHALL NOT satisfy this invariant.
+  Application checks alone SHALL NOT satisfy this invariant. A runtime flag
+  managed in gitops SHALL gate every network target and SHALL change together
+  with the egress policy, because tenant targets live outside git.
 - IF a definition's content, spec or compiler-input digest differs from the
   pinned value THEN THE SYSTEM SHALL refuse to load it, and SHALL keep the last
   good revision. An upstream response that fails the declared schema SHALL fail
@@ -192,7 +195,8 @@ Invariants for any later implementation (design constraints recorded here):
 - WHILE calling an in-cluster dependency THE SYSTEM SHALL use its in-cluster
   Service URL from a dedicated `<DEP>_INTERNAL_URL` value, never the public
   hostname. Such dependencies include the authorization server's JWKS or
-  grant check, the revision store, Vault and the egress proxy. Public
+  grant check, the revision store, the egress proxy, and (for the MP3a
+  workers or broker only, never the shared runtime) Vault. Public
   identifiers stay public and need an allowlist entry (mctl-gitops#3284): the
   issuer string and the RFC 9728 metadata URLs. No publicly reachable
   entrypoint SHALL be added for an internal path.
