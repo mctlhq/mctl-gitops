@@ -639,6 +639,20 @@ entries:
     owner: platform
     reason: Blackbox probe on purpose measures academy.mctl.ai from outside through the public edge; it is an outside-in check, not a service dependency.
   - source: platform-gitops/infra-components/observability/blackbox/vmprobes.yaml
+    workload: VMProbe/cf-edge-colo
+    variable: probe.targets[0]
+    destination: https://mctl.ai/cdn-cgi/trace
+    class: outside-in-probe
+    owner: platform
+    reason: Reads the Cloudflare edge's own trace endpoint to learn which colo serves the cluster (#3280); the edge answers it without reaching the origin, so it classifies edge steering and is not a service dependency.
+  - source: platform-gitops/infra-components/observability/blackbox/vmprobes.yaml
+    workload: VMProbe/cf-edge-trace
+    variable: probe.targets[0]
+    destination: https://mctl.ai/cdn-cgi/trace
+    class: outside-in-probe
+    owner: platform
+    reason: Validates the Cloudflare edge trace answer (well-formed colo= line) for the edge classification of #3280; the edge answers it without reaching the origin, so it is an outside-in check, not a service dependency.
+  - source: platform-gitops/infra-components/observability/blackbox/vmprobes.yaml
     workload: VMProbe/forgejo-healthz
     variable: probe.targets[0]
     destination: https://git.mctl.ai/api/healthz
