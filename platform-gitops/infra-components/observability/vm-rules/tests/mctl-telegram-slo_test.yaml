@@ -458,6 +458,24 @@ tests:
           - labels: 'mctl_telegram:oauth_availability:ratio_rate28d{job="mctl-telegram",namespace="labs"}'
             value: 1
 
+  # Extreme skew: exclusions ahead of the TOTAL. valid is clamped at 0, so
+  # the ratios are NaN (no sample passes a comparison), never a false 1 from
+  # a negative divided by a negative.
+  - interval: 1m
+    name: oauth ratios are NaN, not 100%, when exclusions exceed the total
+    input_series:
+      - series: 'mctl_http_requests_total{job="mctl-telegram",namespace="labs",route="/oauth/token",status_code="503"}'
+        values: "0+5x120"
+      - series: 'mctl_oauth_cimd_unavailable_total{job="mctl-telegram",namespace="labs",route="/oauth/token",reason="document_fetch"}'
+        values: "0+10x120"
+    promql_expr_test:
+      - expr: mctl_telegram:oauth_availability:ratio_rate28d >= 0
+        eval_time: 120m
+        exp_samples: []
+      - expr: mctl_telegram:oauth_5xx:ratio_rate1h >= 0
+        eval_time: 120m
+        exp_samples: []
+
   # An older release (no counter series) is the unadjusted definition, not
   # "zero exclusions applied silently".
   - interval: 1m

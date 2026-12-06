@@ -157,8 +157,10 @@ spec:
         # count more errors against us, never hide one. The release exports
         # every label combination at zero from startup, so absence never means
         # "no refusals". oauth_cimd_exclusion:applied shows which definition
-        # is in force. valid = 0 gives NaN, which fires nothing, as an empty
-        # window did before.
+        # is in force. valid is clamped at 0 too: scrape skew can put the
+        # exclusions ahead of the total, and an unclamped negative valid would
+        # turn into a ratio of 1 (false 100%). valid = 0 gives NaN, which
+        # fires nothing, as an empty window did before.
         - record: mctl_telegram:oauth_cimd_exclusion:applied
           expr: |
             (
@@ -184,12 +186,15 @@ spec:
             )
             /
             (
-              sum by (job, namespace) (rate(mctl_http_requests_total{route=~"/oauth/token|/oauth/telegram/callback"}[1h]))
-              -
-              (
-                sum by (job, namespace) (rate(mctl_oauth_cimd_unavailable_total{route="/oauth/token",reason=~"document_fetch|jwks_fetch"}[1h]))
-                or
-                0 * sum by (job, namespace) (rate(mctl_http_requests_total{route=~"/oauth/token|/oauth/telegram/callback"}[1h]))
+              clamp_min(
+                sum by (job, namespace) (rate(mctl_http_requests_total{route=~"/oauth/token|/oauth/telegram/callback"}[1h]))
+                -
+                (
+                  sum by (job, namespace) (rate(mctl_oauth_cimd_unavailable_total{route="/oauth/token",reason=~"document_fetch|jwks_fetch"}[1h]))
+                  or
+                  0 * sum by (job, namespace) (rate(mctl_http_requests_total{route=~"/oauth/token|/oauth/telegram/callback"}[1h]))
+                ),
+                0
               )
             )
         - record: mctl_telegram:oauth_5xx:ratio_rate6h
@@ -210,12 +215,15 @@ spec:
             )
             /
             (
-              sum by (job, namespace) (rate(mctl_http_requests_total{route=~"/oauth/token|/oauth/telegram/callback"}[6h]))
-              -
-              (
-                sum by (job, namespace) (rate(mctl_oauth_cimd_unavailable_total{route="/oauth/token",reason=~"document_fetch|jwks_fetch"}[6h]))
-                or
-                0 * sum by (job, namespace) (rate(mctl_http_requests_total{route=~"/oauth/token|/oauth/telegram/callback"}[6h]))
+              clamp_min(
+                sum by (job, namespace) (rate(mctl_http_requests_total{route=~"/oauth/token|/oauth/telegram/callback"}[6h]))
+                -
+                (
+                  sum by (job, namespace) (rate(mctl_oauth_cimd_unavailable_total{route="/oauth/token",reason=~"document_fetch|jwks_fetch"}[6h]))
+                  or
+                  0 * sum by (job, namespace) (rate(mctl_http_requests_total{route=~"/oauth/token|/oauth/telegram/callback"}[6h]))
+                ),
+                0
               )
             )
 
@@ -288,12 +296,15 @@ spec:
         - record: mctl_telegram:oauth_availability:ratio_rate28d
           expr: |
             (
-              sum by (job, namespace) (rate(mctl_http_requests_total{route=~"/oauth/token|/oauth/telegram/callback"}[28d]))
-              -
-              (
-                sum by (job, namespace) (rate(mctl_oauth_cimd_unavailable_total{route="/oauth/token",reason=~"document_fetch|jwks_fetch"}[28d]))
-                or
-                0 * sum by (job, namespace) (rate(mctl_http_requests_total{route=~"/oauth/token|/oauth/telegram/callback"}[28d]))
+              clamp_min(
+                sum by (job, namespace) (rate(mctl_http_requests_total{route=~"/oauth/token|/oauth/telegram/callback"}[28d]))
+                -
+                (
+                  sum by (job, namespace) (rate(mctl_oauth_cimd_unavailable_total{route="/oauth/token",reason=~"document_fetch|jwks_fetch"}[28d]))
+                  or
+                  0 * sum by (job, namespace) (rate(mctl_http_requests_total{route=~"/oauth/token|/oauth/telegram/callback"}[28d]))
+                ),
+                0
               )
               -
               clamp_min(
@@ -313,12 +324,15 @@ spec:
             )
             /
             (
-              sum by (job, namespace) (rate(mctl_http_requests_total{route=~"/oauth/token|/oauth/telegram/callback"}[28d]))
-              -
-              (
-                sum by (job, namespace) (rate(mctl_oauth_cimd_unavailable_total{route="/oauth/token",reason=~"document_fetch|jwks_fetch"}[28d]))
-                or
-                0 * sum by (job, namespace) (rate(mctl_http_requests_total{route=~"/oauth/token|/oauth/telegram/callback"}[28d]))
+              clamp_min(
+                sum by (job, namespace) (rate(mctl_http_requests_total{route=~"/oauth/token|/oauth/telegram/callback"}[28d]))
+                -
+                (
+                  sum by (job, namespace) (rate(mctl_oauth_cimd_unavailable_total{route="/oauth/token",reason=~"document_fetch|jwks_fetch"}[28d]))
+                  or
+                  0 * sum by (job, namespace) (rate(mctl_http_requests_total{route=~"/oauth/token|/oauth/telegram/callback"}[28d]))
+                ),
+                0
               )
             )
         - record: mctl_telegram:session_borrow_success:ratio_rate28d
