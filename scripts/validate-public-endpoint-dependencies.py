@@ -80,13 +80,17 @@ class CheckError(Exception):
 
 # ---------------------------------------------------------------- parsing
 
-REF = re.compile(r"\$\([^()]*\)")
-REF_SHELL = re.compile(r"\$\([^()]*\)|\$\{[^{}]*\}|\$[A-Za-z_][A-Za-z0-9_]*")
-_UNIT = r"(?:\$\([^()\s]*\)|\$\{[^{}\s]*\}|[^\s\"'<>\\,;`()|{}])"
+# Argo and Helm double-brace expressions ({{inputs.parameters.x}},
+# {{ .Values.x }}) are reference segments like $(VAR): the host they produce
+# is only known at run time, so a destination holding one is literal.
+BRACE = r"\{\{[^{}\n]*\}\}"
+REF = re.compile(rf"\$\([^()]*\)|{BRACE}")
+REF_SHELL = re.compile(rf"\$\([^()]*\)|{BRACE}|\$\{{[^{{}}]*\}}|\$[A-Za-z_][A-Za-z0-9_]*")
+_UNIT = rf"(?:\$\([^()\s]*\)|\$\{{[^{{}}\s]*\}}|{BRACE}|[^\s\"'<>\\,;`()|{{}}])"
 SCHEME_URL = re.compile(rf"(?<![A-Za-z0-9+.\-])[A-Za-z][A-Za-z0-9+.\-]*://{_UNIT}*")
 SLASH_URL = re.compile(rf"(?<![A-Za-z0-9:/.\-])//{_UNIT}+")
-_LABEL = r"(?:\$\([^()\s]*\)|\$\{[^{}\s]*\}|[A-Za-z0-9_$\-])+"
-_PORT = r"(?:\d+|\$\([^()\s]*\)|\$\{[^{}\s]*\}|\$\w+)"
+_LABEL = rf"(?:\$\([^()\s]*\)|\$\{{[^{{}}\s]*\}}|{BRACE}|[A-Za-z0-9_$\-])+"
+_PORT = rf"(?:\d+|\$\([^()\s]*\)|\$\{{[^{{}}\s]*\}}|{BRACE}|\$\w+)"
 BARE_HOST = re.compile(
     rf"(?<![A-Za-z0-9_.$@/:\-]){_LABEL}(?:\.{_LABEL})+(?::{_PORT})?"
 )
@@ -949,6 +953,38 @@ def selftest() -> int:
             fails.append("missing render must raise CheckError")
         except CheckError:
             pass
+
+    # T14 Argo/Helm double-brace expressions are reference segments, like $(VAR).
+    for src, want in (
+        ("curl https://{{inputs.parameters.sub}}.mctl.ai/x", "https://{{inputs.parameters.sub}}.mctl.ai/x"),
+        ("curl https://{{ workflow.parameters.sub }}.mctl.ai/x", "https://{{ workflow.parameters.sub }}.mctl.ai/x"),
+        ("curl https://api.mctl.ai:{{inputs.parameters.port}}/v1", "https://api.mctl.ai:{{inputs.parameters.port}}/v1"),
+    ):
+        fs = _scan(cwft(src, ["sh"]))
+        ok(len(fs) == 1 and fs[0].destination == want and fs[0].literal, f"T14 script {src}: {fs}")
+    d = {
+        "kind": "ClusterWorkflowTemplate",
+        "metadata": {"name": "w"},
+        "spec": {"templates": [{"name": "t", "container": {
+            "image": "x",
+            "args": ["--url=https://{{inputs.parameters.Sub}}.MCTL.ai/x"],
+            "env": [{"name": "HOST", "value": "{{inputs.parameters.sub}}.mctl.ai"}],
+        }}]},
+    }
+    got = {f.variable: (f.destination, f.literal) for f in _scan(d)}
+    ok(got.get("templates.t.container.args[0]") == ("https://{{inputs.parameters.Sub}}.mctl.ai/x", True), f"T14 args {got}")
+    ok(got.get("templates.t.container.env.HOST") == ("{{inputs.parameters.sub}}.mctl.ai", True), f"T14 bare host {got}")
+    ok(_dests(cwft("curl https://api.mctl.ai/v1/{{inputs.parameters.id}}", ["sh"])) == ["https://api.mctl.ai/v1/{{inputs.parameters.id}}"], "T14 path ref")
+    ok(not _scan(cwft("curl https://api.mctl.ai/v1/{{inputs.parameters.id}}", ["sh"]))[0].literal, "T14 path ref is not literal")
+    ok(_dests(cwft("curl https://{{inputs.parameters.host}}/x", ["sh"])) == [], "T14 whole host is unknowable")
+    ok(_dests(cwft("curl https://{{x}}.notmctl.ai/x", ["sh"])) == [], "T14 notmctl")
+    lit2 = "https://{{inputs.parameters.sub}}.mctl.ai/x"
+    accepted([_entry("templates.t.container.args[0]", lit2, literal_reference=True)], "T14 literal entry")
+    accepted([_entry("templates.t.script.source", lit2, literal_reference=True)], "T14 literal script entry")
+    rejected([_entry("templates.t.container.args[0]", lit2)], "T14 literal without flag")
+    f = _scan(cwft("curl " + lit2, ["sh"]))
+    new, stale, prob = evaluate(f, _allow([_entry("templates.t.script.source", lit2, workload="ClusterWorkflowTemplate/w", literal_reference=True)]))
+    ok(not (new or stale or prob), "T14 literal covers finding")
 
     # binaryData.
     cm = {"kind": "ConfigMap", "metadata": {"name": "c"}, "binaryData": {"k": base64.b64encode(b"x https://api.mctl.ai").decode()}}

@@ -99,9 +99,9 @@ The failure message prints a ready stub. Classes:
 
 An issuer that is also the base of discovery, JWKS, token, introspection or
 userinfo fetches is a fetch, never `oidc-issuer`. Every entry needs `owner` and
-`reason`. A destination with a `$(VAR)` (or, in `script.source`, `${VAR}` /
-`$VAR`) in its host or port needs `literal_reference: true` and the exact
-literal text. An entry that matches no finding is stale and fails CI: delete it
+`reason`. A destination with a `$(VAR)`, an Argo or Helm `{{ ... }}`
+expression (or, in `script.source`, `${VAR}` / `$VAR`) in its host or port
+needs `literal_reference: true` and the exact literal text. An entry that matches no finding is stale and fails CI: delete it
 in the PR that moves the caller. Do not add entries to silence a real new
 hairpin; use `pending-migration` with `tracked_by`. `externalHosts` lists exact
 MCTL hosts that are not served by this cluster (`host`, `reason`, `owner`); no
