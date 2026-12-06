@@ -342,11 +342,12 @@ locals {
     # Its two routes live on the non-IaC zone and are owner-managed, not part
     # of the deploy. The API nests the script under the account
     # (`com.cloudflare.edge.worker.script.<tag> = *`); the provider cannot
-    # represent a nested resource map and returns `resources = null`, so this
-    # entry declares null and the single-Worker scope is NOT verified here:
-    # only the name, status and permission group are. A per-Worker scope is
-    # nested by nature, so unlike `Edit zone DNS` below it cannot be re-issued
-    # flat; check.tf reports it as unverified on every run.
+    # represent a nested resource map (5.24.0 returned another token's R2
+    # bucket for this one), so this entry declares `resources = null`, which
+    # check.tf reads as "scope not observable". The single-Worker scope is NOT
+    # verified here: only the name, status and permission group are. A
+    # per-Worker scope is nested by nature, so unlike `Edit zone DNS` below it
+    # cannot be re-issued flat; check.tf reports it as unverified on every run.
     {
       name = "portfolio-mcp-deploy (portfolio #231)"
       policies = [{
