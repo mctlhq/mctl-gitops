@@ -75,13 +75,13 @@ The detector follows the shape of `validate-tenant-networkpolicy-allowlist.py`: 
 - **Extraction** (per document):
   - Pod templates. For Deployment, StatefulSet, DaemonSet, Job, CronJob and Argo Rollout, read `env[].value`, `command[]` and `args[]` of every container and initContainer; the variable is `<containers|initContainers>.<name>.env.<NAME>` (or `.command[i]`, `.args[i]`). For Workflow, WorkflowTemplate, ClusterWorkflowTemplate and CronWorkflow, read every template's `container` and `script` env, command and args, and `script.source`; the variable is prefixed with `templates.<template>.`. Scoping the variable stops one allowlisted call from covering a new call to the same destination in another container or template.
   - ConfigMap: each `data` value, and each `binaryData` value after base64 decoding (read as text, undecodable bytes replaced); the variable is `configmap.<key>`.
-  - VMProbe/Probe: `spec.targets.staticConfig.targets[]`; the variable is `probe.targets`.
+  - VMProbe/Probe: `spec.targets.staticConfig.targets[]`; the variable is `probe.targets[i]`.
   - Argo CD Application: parse each `spec.source(s)[].helm.values` (a string) and `valuesObject` as YAML, then walk the tree. Leaves under any map key named `env`, `extraEnv` or `envVars` are scanned like env values. Any other string leaf is scanned for URLs only. The variable is `values.<dotted.path>` and the workload is `Application/<name>`. This is what covers mctl-api and mctl-portal, whose charts are not rendered here.
 - **Matching.**
   - **Candidates.** A tokenizer finds candidates:
     - anything shaped like `<scheme>://...` for any scheme (`http`, `https`, `ws`, `wss`, `grpc`, ...);
     - a schemeless `//host/...`;
-    - in env-like values and script text, a bare `host[:port]` as well.
+    - in env-like values, `command[]`/`args[]` and `script.source`, a bare `host[:port]` as well.
   - **Expansion.** Kubernetes `$(VAR)` references are expanded from the same container's env first.
   - **Parsing.** Each candidate is parsed with `urllib.parse.urlsplit`. A schemeless or bare `host[:port]` candidate is prefixed with `//` first, otherwise `urlsplit` reads `api.mctl.ai:8443` as a scheme. The host goes through `.lower()`, `.rstrip('.')` and IDNA, the default port is elided and userinfo is dropped. Literal-reference candidates (below) take a separate path.
   - **Domain test.** A host matches when it equals a configured domain or ends with `.` plus a domain. The test runs on the parsed host, never on the raw string.
@@ -94,7 +94,7 @@ The detector follows the shape of `validate-tenant-networkpolicy-allowlist.py`: 
       - the host is lower-cased outside `$(...)` segments;
       - the domain test runs on its labels;
       - a match is a finding with that candidate as destination.
-    - **Allowlisting a literal reference.** Only an exact entry with `literal_reference: true` covers it. The entry validator checks such a destination as an exact string that contains `$(` and ends in an MCTL domain; all other entries keep strict URL and host validation.
+    - **Allowlisting a literal reference.** Only an exact entry with `literal_reference: true` covers it. The entry validator parses a `literal_reference` destination with the same literal-reference parser. It accepts the entry only if all of these hold: - `$(` appears in the parsed host or port; - the host's labels match a configured MCTL domain; - the string equals its own normalized form. Paths and `$(PORT)`-style ports are therefore allowed, and `https://evil.com/$(X)/mctl.ai` is rejected. No IDNA check is applied. Every other entry keeps the strict URL and host validation.
     - **Independence.** Other candidates in the same value are handled independently.
 - **Argo Workflows script text.** `script.source`, `script.command[]`, `script.args[]`, `container.command[]` and `container.args[]` of every template are tokenized the same way, so the M5 exit-handler curls are visible. Comment lines (`#` after optional whitespace) are skipped only in `script.source` whose interpreter (`script.command[0]`) is a shell or Python, where `#` starts a comment. Any other interpreter is scanned in full (fail closed).
 - **Escapes.** A `$$(VAR)` escape is not expanded. Its literal `$(VAR)` is not reported as an *unresolved reference* in diagnostics, but it follows the literal-reference path, so it never reaches IDNA.

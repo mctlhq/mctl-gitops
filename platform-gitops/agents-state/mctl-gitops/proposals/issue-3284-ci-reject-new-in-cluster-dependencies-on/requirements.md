@@ -45,7 +45,11 @@ The owner's GO came with amendments (issue comment of 2026-12-06T12:07Z). They a
   - **Finding.** IF the host matches an MCTL domain THEN THE SYSTEM SHALL record a finding whose destination is that candidate alone, never the surrounding value.
   - **Allowlisting.**
     - Such a finding can be allowlisted only by an entry that repeats that exact destination and sets `literal_reference: true`.
-    - The entry validator checks a `literal_reference` destination as an exact string. It must contain `$(` and end in an MCTL domain, with no IDNA or host-syntax check. Every other entry keeps the strict URL and host validation.
+    - The entry validator parses a `literal_reference` destination with the same literal-reference parser. It accepts the entry only if all of these hold:
+      - `$(` appears in the parsed host or port;
+      - the host's labels match a configured MCTL domain;
+      - the string equals its own normalized form.
+      Paths and `$(PORT)`-style ports are therefore allowed, and `https://evil.com/$(X)/mctl.ai` is rejected. No IDNA check is applied. Every other entry keeps the strict URL and host validation.
   - It never passes silently.
 - Kubelet expansion applies to container `env[].value`, `command[]` and `args[]`, including Argo `container` and `script` env, command and args, which become pod containers. It does **not** apply to `script.source`, where `$(...)` is shell command substitution.
 - WHEN `validate-manifests.yml` runs on a pull request, a push to `main` or a merge group THE SYSTEM SHALL render the base-service chart for every `platform-gitops/services/*/*/values.yaml`, the bootstrap chart with `platform-gitops/bootstrap/values.yaml`, the tenant chart for every `platform-gitops/tenants/*/values.yaml` and the argocd chart. It SHALL then run `scripts/validate-public-endpoint-dependencies.py` over those renders plus the raw YAML under `platform-gitops/infra-components/` and `platform-gitops/argo-workflows/`.
@@ -68,7 +72,7 @@ The owner's GO came with amendments (issue comment of 2026-12-06T12:07Z). They a
     - userinfo dropped;
     - the default port for the scheme elided, any other port kept;
     - the path kept, except that an empty path and a lone `/` both normalize to no path: `https://api.mctl.ai/` and `https://api.mctl.ai` are the same destination, `https://api.mctl.ai`. Any other path, including its trailing slash, is kept exactly.
-    - A bare `host[:port]` in an env-like value has the host and port as its destination.
+    - A bare `host[:port]` in an env-like value, in `command[]`/`args[]` or in `script.source` has the host and port as its destination. Bare hosts are not matched in other fields, such as ConfigMap data or Helm values outside env-like keys.
   - **Domain matching** works on the parsed host, never on a substring. `api.mctl.ai.example.com` and `notmctl.ai` do not match.
 - IF a match has no allowlist entry with the same (source, workload, variable, destination) THEN THE SYSTEM SHALL fail with a GitHub `::error::` annotation that names the source file, the workload, the variable and the destination, and SHALL print a ready-to-fill allowlist stub.
 - IF an allowlist entry is invalid THEN THE SYSTEM SHALL fail, whether or not the entry matches anything. An entry is invalid when:

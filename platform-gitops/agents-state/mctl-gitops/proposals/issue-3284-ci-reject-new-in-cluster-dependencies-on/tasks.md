@@ -78,6 +78,11 @@
     - is a finding with the literal destination;
     - does not crash IDNA;
     - is covered only by an exact entry with `literal_reference: true`, which the entry validator accepts without IDNA.
+  - The `literal_reference` entries `https://$(SUB).mctl.ai/v1` and `https://api.mctl.ai:$(PORT)/v1` are valid and cover their findings.
+  - These `literal_reference` entries are rejected:
+    - `https://evil.com/$(X)/mctl.ai` (the host is not MCTL);
+    - `https://api.mctl.ai/v1` (no `$(` in the host or port);
+    - `HTTPS://$(SUB).MCTL.AI/v1` (not in normalized form).
 - [ ] T11. Allowlist strictness. Each of these is rejected as an invalid entry:
   - an entry without `owner`;
   - an entry whose `destination` is `*.mctl.ai` or a regex;
