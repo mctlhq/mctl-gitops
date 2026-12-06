@@ -55,7 +55,7 @@ Neighbouring gates also stay independent:
   - content approval for both snapshots, with #349 for the product catalog;
   - the end state of this proposal's DevLoop (accept without implementation,
     abandon, or keep open until S1a has its own proposal).
-- [ ] 4. S1a local fixtures (depends on 3 and a separate owner GO; its own implementation proposal in the host repository) — DoD:
+- [ ] 4. S1a local fixtures (depends on 1, 3 and a separate owner GO; its own implementation proposal in the host repository) — DoD:
   - The `MCPServerDefinition` v1alpha1 schema, with a loader and validator.
     The validator checks the content digest, the tool allowlist,
     `effect: read`, the input and output JSON Schema subset, and the selector
@@ -132,7 +132,10 @@ Neighbouring gates also stay independent:
   - JWKS and grant checks over the in-cluster Service URL.
   - Vault service-credential references scoped to tenant, endpoint and target,
     with rotation and revocation.
-  - Tests MP3a-T1..T8 pass against a local authorization-server fixture.
+  - One credential isolation mechanism is accepted, from design.md: per-tenant
+    credentialed workers, or a credential-injecting broker. The shared
+    runtime's identity reads no tenant credential.
+  - Tests MP3a-T1..T9 pass against a local authorization-server fixture.
 - [ ] 11. MP3b per-user delegated downstream OAuth (depends on 10 proven and owner GO) — DoD:
   - Token custody, refresh and revocation, consent, and user/tenant/resource
     binding are designed and tested.
@@ -169,9 +172,14 @@ Oracle and stop conditions:
   assumed.
 - **Fixtures.** Local and in-process only. There are no real users, live
   targets, OAuth providers or production calls.
-- **Stop condition.** The run fails immediately on any of: an unexpected
-  outbound request, a model call, or a planted secret sentinel appearing in a
-  response, log, span, metric or audit row.
+- **Stop condition.** The run fails immediately on any of these:
+  - an unexpected outbound request;
+  - a model call;
+  - a planted sentinel appearing where design.md ("Redaction, telemetry and
+    tenant audit") forbids it.
+
+  A declared result field in a successful response is expected data, not a
+  leak.
 
 ### S1a
 
@@ -207,7 +215,9 @@ Oracle and stop conditions:
   - an over-long string;
   - a pattern violation.
 
-  A body over `maxRequestBytes` gets HTTP 413 before JSON parsing.
+  A body over the endpoint's `maxRequestBytes` gets HTTP 413 before JSON
+  parsing. An unbound route gets 404 whatever the body size. A body over the
+  global listener cap is cut off before binding completes.
 - [ ] S1a-T6. Response size and pagination:
   - A result of exactly `maxResponseBytes` passes. One byte more returns
     `response_too_large`, and nothing partial is sent.
@@ -258,11 +268,11 @@ Oracle and stop conditions:
   for tenant B within B's quota. Per-tenant concurrency bounds hold.
 - [ ] MP2a-T9. Audit isolation:
   - A query by tenant A never returns tenant B's rows.
-  - Rows hold only allowlisted fields.
-  - Sentinels are absent.
+  - Rows hold only allowlisted metadata.
+  - Argument, result and secret sentinels are absent.
 - [ ] MP2a-T10. Typed outcomes. Each outcome class in design.md is produced by
-  a fixture and recorded with the right class. Nothing outside the allowlist
-  reaches any sink.
+  a fixture and recorded with the right class. Error responses, logs, spans,
+  metrics and audit carry nothing outside the metadata allowlist.
 - [ ] MP2a-T11. Network bypass proof:
   - Application checks are disabled in a runtime pod. Direct dials then fail
     at the network layer to each of these: a pod IP, a Service IP, a node
@@ -300,11 +310,12 @@ Oracle and stop conditions:
   - A response failing `outputSchema` returns `schema_violation`.
   - A new spec digest requires re-lowering.
   - Drift that still matches the schema is documented as undetected.
-- [ ] MP2b-T7. Credential isolation:
-  - Outbound credentials come only from the tenant and target reference.
+- [ ] MP2b-T7. No credentials before MP3a:
+  - MP2b targets use `outboundAuth: none`.
+  - A revision with a credential reference is refused at load until MP3a's
+    isolation mechanism is accepted.
   - The inbound `Authorization` header is never forwarded.
-  - Tenant A's call path cannot read tenant B's reference.
-  - Sentinels are absent from every sink.
+  - Header and token sentinels are absent from every sink.
 - [ ] MP2b-T8. Lowering refuses every unsupported construct listed in
   design.md, each with its named reason.
 - [ ] MP2b-T9. HTTP actions use the same dispatcher and egress path. The
@@ -358,7 +369,13 @@ Oracle and stop conditions:
   - They are scoped to tenant, endpoint and target.
   - A rotation is picked up within its bound.
   - A revoked credential makes calls fail closed.
-  - The runtime identity cannot read another tenant's path.
+- [ ] MP3a-T9. Credential isolation in the shared runtime:
+  - The shared runtime's ServiceAccount cannot read any tenant credential path
+    in Vault.
+  - With per-tenant workers: tenant A's worker cannot read tenant B's path.
+  - With a broker: a request asserting tenant A cannot obtain tenant B's
+    credential, and an unauthenticated assertion is refused.
+  - Credential sentinels are absent from every sink.
 
 ### MP3b, MP4, MP5
 

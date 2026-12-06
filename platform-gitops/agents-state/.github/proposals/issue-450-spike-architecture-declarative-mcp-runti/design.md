@@ -73,7 +73,7 @@ above; for mctl-gitops, to `platform-gitops/` at `6f6bd09` unless stated.
 | --- | --- | --- | --- | --- | --- |
 | Stateless Streamable HTTP | `[CODE]` mctl-api `internal/mcp/server.go:239-259` (`server.WithStateLess(true)`, mctl-api#276; `:259` at main). mcp-go v1.4.0 keeps the option: mctl-telegram `internal/glovo/facade/facade.go:106`. | mctl-api `internal/mcp/stateless_test.go:17` | CONFIRMED | Existing dependency (an SDK option) | No session affinity. Parity in mcp-go v1.7.0 and the official Go SDK v1.9.0: `NOT_RUN` (S1a compares both). |
 | Tool filter, middleware order, panic recovery | `[CODE]` mctl-api `internal/mcp/server.go:276-320`: `WithToolFilter` (`:288`) applies to `tools/list` and `tools/call`; `recoverToolPanic` (`:260-264`); `redactToolErrors` (`:203`) innermost. | mctl-api `internal/mcp/owner_tools_test.go:124` | CONFIRMED (filter, order, recovery) | Pattern only | A hidden tool is also not callable. |
-| Error redaction | `[CODE]` mctl-api `internal/mcp/server.go:203` rewrites handler errors and textual error content. `:264` logs the recovered panic value with `fmt.Sprint(r)` (`:277` at main). mctl-telegram `internal/mcp/record.go:259-272` logs the panic value (`:267`) and a stack. It keeps both out of the client response and the audit row. | none cited | CORRECTED: redaction is not universal, and panic values reach the process log | Pattern only; do not copy the panic logging | The new runtime needs typed errors and allowlisted fields in every sink (Redaction section). |
+| Error redaction | `[CODE]` mctl-api `internal/mcp/server.go:203` rewrites handler errors and textual error content. `:264` logs the recovered panic value with `fmt.Sprint(r)` (`:277` at main). mctl-telegram `internal/mcp/record.go:259-272` logs the panic value (`:267`) and a stack. It keeps both out of the client response and the audit row. | none cited | CORRECTED: redaction is not universal, and panic values reach the process log | Pattern only; do not copy the panic logging | The new runtime needs typed errors, and allowlisted metadata in every sink other than a successful result (Redaction section). |
 | Tool declaration and schema validation | `[CODE]` mctl-api: imperative registration (`internal/mcp/server.go:597`, about 85 tools). mctl-telegram: imperative, with `internal/mcp/descriptors.go:36` snapshotting `ListTools()` into committed descriptor files. A JSON Schema compiler is already in use in mctl-api: `internal/automation/contract/schema.go:149`. | mctl-telegram CI `.github/workflows/build.yml:84` checks the snapshot | CONFIRMED; the validator candidate was missing from the original | Pattern; candidate validator dependency | The snapshot detects unreviewed tool drift. |
 | Declarative pinned catalog | `[CODE]` mctl-telegram `internal/pa/catalog/surface.go:104`: allowed tools, schema and description hashes per upstream; drifted tools denied. A failed `tools/list` is an error, not an empty set (`internal/pa/connector/mcpclient.go:177`). | not cited | CONFIRMED: a pure comparison after the caller's fetch | Pattern for the definition digest and drift handling | Drift fails closed; no I/O in the comparison. |
 | CIMD client fetch and validation | `[CODE]` mctl-api `internal/auth/cimd/cimd.go:57`. mctl-telegram `internal/oauth/cimd/cimd.go:62,240,305,580`: ported from mctl-api and diverged (path-scoped allowlist, public-suffix guard, known-client reserve); changed again after the pin. | not cited | CONFIRMED | Not needed: client registration stays in the authorization server | No third CIMD copy. |
@@ -188,14 +188,14 @@ and MP2c, S3 to MP3a, and S4 to the MP4/MP5 assessment.
 
 | Stage | Scope | Entry gate | Exit evidence | Explicitly not in the stage |
 | --- | --- | --- | --- | --- |
-| S1a | Contract v1alpha1, validator, typed static resolver, local runner serving two disjoint fixture catalogs in one process | Owner GO; S1a host repo chosen (task 3); its own implementation proposal | S1a-T1..T10 | Deployment, OAuth, OpenAPI, network, live content, new repository |
+| S1a | Contract v1alpha1, validator, typed static resolver, local runner serving two disjoint fixture catalogs in one process | Task 1 review of this revision; owner GO; S1a host repo chosen (task 3); its own implementation proposal | S1a-T1..T10 | Deployment, OAuth, OpenAPI, network, live content, new repository |
 | S1b-1 | Portfolio preview | S1a accepted; routing, quota, TLS and content approval decided; owner GO | Preview reachable; rollback by revert verified | Publication |
 | S1b-2 | Portfolio publication | Content approval; owner GO | Live route matches the definition digest | Second catalog |
 | S1b-3 | Second catalog (MCTL product) | #349 content; path and legacy-link decision; owner GO | Same as S1b-2 | n/a |
 | MP2a | Shared stateless core for two synthetic tenants; Tenant Revision Store; route binding; tenant-keyed caches; quotas and concurrency; typed tenant audit; **controlled-egress gate** | Owner GO; core placement decided (task 5); #1169 only if Forgejo is chosen | MP2a-T1..T12, including both directions of the network-bypass proof | External users, network target adapters |
 | MP2b | OpenAPI subset and explicit HTTP action adapters on one dispatcher | MP2a accepted, including the egress gate | MP2b-T1..T9 | Response projection beyond baseline bounds |
 | MP2c | Deterministic response shaping | MP2b accepted | MP2c-T1..T3 | Arbitrary code, model calls |
-| MP3a | Protected endpoints; scoped service credentials | MP2a accepted; grant-check mechanism and registry entries agreed with mctl-api | MP3a-T1..T8 | Per-user downstream OAuth |
+| MP3a | Protected endpoints; scoped service credentials with a credential isolation mechanism | MP2a accepted; grant-check mechanism and registry entries agreed with mctl-api | MP3a-T1..T9 | Per-user downstream OAuth |
 | MP3b | Per-user delegated downstream OAuth | MP3a proven | MP3b outline | Shared grants |
 | MP4 | Closed external pilot | Owner GO with tenant and cost cap | #451 MP4 criteria | Customer GitOps access |
 | MP5 | Scale, hardening, measured TCO | MP4 evidence | #451 MP5 criteria | Rewrite of earlier stages |
@@ -212,10 +212,12 @@ gates. None of this is a first-revenue dependency.
                              │ set by the route; a client-supplied copy is stripped
                              ▼
  ┌──────────── shared stateless runtime (N replicas, platform-owned namespace) ──────────┐
+ │ tracing + typed-error recovery wrap everything below                                  │
  │ endpoint id -> active revision (cache keyed by tenant/endpoint/revision)              │
  │   unknown, deleted, revoked or stale beyond bound -> refuse                           │
+ │ endpoint's request-size bound (before parsing; global cap at the listener)            │
  │ MP3a: iss, aud == canonical resource, scope, principal/tenant/client, current grant   │
- │ request size -> input schema -> quota and concurrency (tenant, endpoint)              │
+ │ input schema -> quota and concurrency (tenant, endpoint)                              │
  │ dispatcher: static resolver | OpenAPI / HTTP action adapter (MP2b, after egress gate) │
  │ output schema + response bound; projection (MP2c)                                     │
  │ typed outcome -> redacted tenant audit + OTel (allowlisted fields only)               │
@@ -549,8 +551,23 @@ It adds no arbitrary code and no model call.
   log or an error.
 - **MP3a outbound credentials.**
   - Vault service-credential references are scoped to (tenant, endpoint,
-    target), with a Vault policy or ExternalSecret limited to that path; there
-    is no broad reader.
+    target).
+  - **The shared runtime's identity reads no tenant credential.** All tenants
+    share the runtime's pods and Kubernetes identity. An identity that can read
+    several tenants' credential paths is a broad reader, and is not allowed.
+  - MP3a chooses one isolation mechanism, with evidence:
+    1. **Per-tenant credentialed workers.** A tenant's credentialed targets are
+       dispatched to a worker with its own ServiceAccount and a Vault policy
+       limited to that tenant's paths. The shared runtime keeps routing,
+       validation and uncredentialed targets.
+    2. **A credential-injecting broker on the egress path.** A separate
+       component injects the credential. It binds the tenant and target from
+       an authenticated, per-request assertion issued by the runtime's routing
+       layer, so the runtime itself never holds a secret. The broker's own
+       read scope and confused-deputy behaviour are part of its acceptance: a
+       request asserting tenant A must not obtain tenant B's credential.
+  - Until one mechanism is accepted, the shared runtime serves only targets
+    with `outboundAuth: none`.
   - Rotation is picked up within a stated bound, without a redeploy.
   - Removing a credential makes calls fail closed.
 - **MP3b: per-user delegated downstream OAuth.** It covers token custody,
@@ -565,14 +582,25 @@ It adds no arbitrary code and no model call.
   - `unauthorized`, `forbidden`, `quota_exceeded`;
   - `timeout`, `upstream_error` (with its status class), `egress_denied`;
   - `response_too_large`, `schema_violation`, `internal`.
-- **Allowlisted fields.** The same allowlist applies to responses, logs,
-  traces, metrics and audit:
-  - tenant, endpoint, revision, tool, correlation id;
-  - outcome, duration, bounded size and count;
-  - upstream status class, policy decision.
+- **Two channels, two rules.**
+  - A **successful tool response** returns the tool's result. The result must
+    be authorized, must validate against the tool's `outputSchema`, and must
+    hold only the fields that schema declares. That is the only place where
+    result data leaves the runtime.
+  - **Every other sink** carries only allowlisted metadata. These sinks are
+    error responses, logs, traces, metrics and audit. The allowlist:
+    - tenant, endpoint, revision, tool, correlation id;
+    - outcome, duration, bounded size and count;
+    - upstream status class, policy decision.
+- **Never in any sink.** These appear in no sink, successful responses
+  included:
+  - tokens and credentials, and credential-bearing URLs;
+  - inbound and upstream headers;
+  - panic values;
+  - upstream body fields that the output schema does not declare.
 
-  These never appear in any sink: arguments, results, headers, tokens,
-  credential-bearing URLs, upstream bodies, panic values.
+  Arguments and result data never appear in telemetry, audit or error
+  responses.
 - **Panic recovery.** It records `internal` with the tool and correlation id.
   The existing wrappers in mctl-api and mctl-telegram log the raw panic value
   (evidence matrix), so they are not copied. Changing those repositories is out
@@ -582,9 +610,16 @@ It adds no arbitrary code and no model call.
   conventions (#411) and adds no new audit authority. It distinguishes
   timeout, egress refusal, upstream authentication, schema or projection
   failure, and unknown failure.
-- **Secret sentinels.** Tests plant a sentinel in arguments, upstream
-  responses, credentials and panic values, then assert its absence from every
-  sink.
+- **Secret sentinels.** Tests plant sentinels in the places that must not
+  leak, and assert where each may and may not appear:
+  - credentials, tokens, inbound and upstream headers, and panic values must
+    appear in no sink;
+  - upstream body fields outside the output schema must appear in no sink;
+  - arguments and declared result fields must appear in no error response,
+    log, span, metric or audit row.
+
+  A declared result field in a successful response is expected data, not a
+  leak.
 
 ### Effort, cost and hosting (design estimates, `NOT_RUN`)
 
@@ -603,12 +638,12 @@ Assumptions:
 
 | Stage | Engineer-days | Main dependencies | Uncertainty | Cost model |
 | --- | --- | --- | --- | --- |
-| S1a | 4-7 | Task 3 (host repo) | Low to medium | None: local only |
+| S1a | 4-7 | Task 1 (review of this revision); task 3 (host repo) | Low to medium | None: local only |
 | S1b | 2-4 for the portfolio; +1-2 for the second catalog | Content approval; #349; path decision; TLS | Low | Dedicated pod: (memory request ÷ node allocatable memory) × node monthly price, plus an ingress/TLS share. Requests 25m CPU / 48Mi; limits 200m / 128Mi. |
 | MP2a | 25-40 | Core placement (#1169 if Forgejo); database provisioning; platform network-policy owner; proxy decision | High | Fixed: runtime replicas + database + proxy. Per endpoint: revision storage + cache memory. |
 | MP2b | 10-15 | MP2a egress gate accepted; external table (task 2) | Medium | Plus upstream cost, borne by the tenant's target |
 | MP2c | 5-8 | MP2b | Low to medium | None extra |
-| MP3a | 12-20 | mctl-api grant-check mechanism; registry (#1062); Vault policy layout | Medium to high | Vault and ExternalSecret objects per target |
+| MP3a | 15-25 | mctl-api grant-check mechanism; registry (#1062); Vault policy layout; credential isolation mechanism (per-tenant workers or broker) | Medium to high | Vault and ExternalSecret objects per target; per-tenant workers or a broker |
 | MP3b | 15-25 | MP3a proven; custody and consent design | High | Token storage |
 | MP4 | 30-50 | MP2a-c and MP3a; custom-domain choice (Cloudflare for SaaS Custom Hostnames vs a wildcard platform domain); owner GO with a tenant and cost cap | High | Plus custom-hostname fees if Cloudflare for SaaS is chosen (pricing not read) |
 | MP5 | 20-40 | MP4 evidence | High | Measured by MP5 itself |
@@ -650,9 +685,21 @@ S1a is local fixtures only:
 - The typed static resolver.
 - A runner that serves two disjoint fixture definitions in one process. A test
   route table binds them; the `Host` header never selects.
-- Middleware in this order: request-size check, endpoint binding, tool
-  allowlist, input validation, concurrency, tracing, typed-error recovery,
-  output validation and response bound.
+- Pipeline order:
+  1. Tracing, the outermost layer.
+  2. Typed-error recovery.
+  3. Endpoint binding from the route, without reading the body. An unbound
+     route gets 404 whatever its size.
+  4. The endpoint's `maxRequestBytes` check, before JSON parsing. The listener
+     also has a fixed global body cap, so an unbound route cannot stream an
+     unbounded body.
+  5. Tool allowlist.
+  6. Input validation.
+  7. Concurrency.
+  8. Resolver.
+  9. Output validation and the response bound.
+
+  Every rejection and panic is therefore traced and typed.
 - The same fixtures against mcp-go v1.7.0 and the official Go SDK v1.9.0,
   unless task 3 fixes one.
 - One or two tools per catalog.
@@ -733,8 +780,11 @@ v4.2.7 release.
     - Snapshots are reviewed before publish.
   - **Stale or lost configuration.** CAS on the active pointer, authoritative
     reconciliation, and fail-closed beyond the staleness bound.
-  - **Secret leakage through logs.** Typed errors, allowlisted fields and
-    sentinel tests in every sink. Panic values are never recorded.
+  - **Secret leakage through logs.** Typed errors, allowlisted metadata in
+    every sink other than a successful result, and sentinel tests. Panic
+    values are never recorded.
+  - **Cross-tenant credential reads.** The shared runtime's identity reads no
+    tenant credential. Per-tenant workers or a broker hold them (MP3a).
   - **Divergent copies.** No code is extracted until a second Go consumer
     justifies it.
   - **TLS secret sharing between two ingresses.** Verified in S1b

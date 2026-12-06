@@ -133,9 +133,13 @@ Invariants for any later implementation (design constraints recorded here):
 - IF a request arrives for an unknown endpoint, or for a tool or resource of
   another endpoint, THEN THE SYSTEM SHALL refuse it without revealing the other
   endpoint's tools or content.
-- WHEN a call arrives THE SYSTEM SHALL check the request size first, then
-  validate the arguments against the declared input schema, before any resolver
-  or upstream call. It SHALL bound concurrency per endpoint and per tenant.
+- WHEN a call arrives THE SYSTEM SHALL bind the endpoint from the route
+  without reading the body. It SHALL then check the endpoint's request-size
+  bound before parsing, and validate the arguments against the declared input
+  schema, all before any resolver or upstream call. A fixed global body cap
+  SHALL apply before binding. The system SHALL bound concurrency per endpoint
+  and per tenant. Tracing and typed-error recovery SHALL wrap the whole
+  pipeline.
 - IF a result fails its declared output schema, or exceeds `maxResponseBytes`,
   THEN THE SYSTEM SHALL refuse it with a typed error. Truncation with an
   explicit marker is allowed only from MP2c.
@@ -170,12 +174,21 @@ Invariants for any later implementation (design constraints recorded here):
   inbound token to an upstream.
 - WHILE an endpoint calls an upstream with credentials THE SYSTEM SHALL use
   only Vault service-credential references bound to the tenant, endpoint and
-  target, with narrow read access. Per-user delegated OAuth SHALL exist only
-  from MP3b.
-- WHILE handling any request THE SYSTEM SHALL return typed errors only. It
-  SHALL emit only allowlisted fields to responses, logs, traces, metrics and
-  audit. Panic recovery SHALL record a fixed outcome class and never the panic
-  value. No raw payload, secret or credential-bearing URL SHALL reach any sink.
+  target, with narrow read access. The shared runtime's own identity SHALL
+  NOT be able to read any tenant credential. Isolation comes from per-tenant
+  credentialed workers or from a credential-injecting broker (design.md,
+  "Identity and credentials"). Until one is accepted, the shared runtime SHALL
+  serve only targets without outbound credentials. Per-user delegated OAuth
+  SHALL exist only from MP3b.
+- WHILE handling any request THE SYSTEM SHALL return typed errors only.
+  - A successful tool response SHALL carry only the authorized result that
+    validates against the tool's output schema.
+  - Error responses, logs, traces, metrics and audit SHALL carry only
+    allowlisted metadata, and never arguments or result data.
+  - Panic recovery SHALL record a fixed outcome class and never the panic
+    value.
+  - No secret, token, header, credential-bearing URL or undeclared upstream
+    field SHALL reach any sink.
 - WHILE calling an in-cluster dependency THE SYSTEM SHALL use its in-cluster
   Service URL from a dedicated `<DEP>_INTERNAL_URL` value, never the public
   hostname. Such dependencies include the authorization server's JWKS or
