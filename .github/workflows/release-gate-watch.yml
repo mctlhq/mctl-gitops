@@ -99,8 +99,9 @@ jobs:
 
       - name: Notify Telegram - gate violated
         if: failure() && github.event_name != 'pull_request' && steps.verify.outputs.state == 'violated'
-        uses: appleboy/telegram-action@68ac04bda0e0f4755e24649161566b4b6732cc83 # master 2026-05
+        uses: docker://ghcr.io/appleboy/telegram-action@sha256:64d32cc2b1fe4c7792c849fa84d42f959cc95041d73d605ff92585fda8ddb2b0 # appleboy/telegram-action v1.1.2 (68ac04bd), image tag 1.1.2
         with:
+          format: ""  # keep plain text, as when the action exported an empty INPUT_FORMAT
           to: ${{ secrets.TELEGRAM_CHAT_ID }}
           token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           message: |
@@ -118,8 +119,9 @@ jobs:
       # too, so the text must not call it fine either. It still pages.
       - name: Notify Telegram - gated content changed
         if: failure() && github.event_name != 'pull_request' && steps.diff.outputs.state == 'violated' && steps.verify.outcome == 'success'
-        uses: appleboy/telegram-action@68ac04bda0e0f4755e24649161566b4b6732cc83 # master 2026-05
+        uses: docker://ghcr.io/appleboy/telegram-action@sha256:64d32cc2b1fe4c7792c849fa84d42f959cc95041d73d605ff92585fda8ddb2b0 # appleboy/telegram-action v1.1.2 (68ac04bd), image tag 1.1.2
         with:
+          format: ""  # keep plain text, as when the action exported an empty INPUT_FORMAT
           to: ${{ secrets.TELEGRAM_CHAT_ID }}
           token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           message: |
@@ -131,8 +133,9 @@ jobs:
 
       - name: Notify Telegram - the check itself failed
         if: failure() && github.event_name != 'pull_request' && steps.verify.outputs.state != 'violated' && (steps.diff.outputs.state != 'violated' || steps.verify.outcome != 'success')
-        uses: appleboy/telegram-action@68ac04bda0e0f4755e24649161566b4b6732cc83 # master 2026-05
+        uses: docker://ghcr.io/appleboy/telegram-action@sha256:64d32cc2b1fe4c7792c849fa84d42f959cc95041d73d605ff92585fda8ddb2b0 # appleboy/telegram-action v1.1.2 (68ac04bd), image tag 1.1.2
         with:
+          format: ""  # keep plain text, as when the action exported an empty INPUT_FORMAT
           to: ${{ secrets.TELEGRAM_CHAT_ID }}
           token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           message: |
@@ -182,8 +185,9 @@ jobs:
 
       - name: Notify Telegram - ledger violated
         if: failure() && steps.ledger.outputs.state == 'violated'
-        uses: appleboy/telegram-action@68ac04bda0e0f4755e24649161566b4b6732cc83 # master 2026-05
+        uses: docker://ghcr.io/appleboy/telegram-action@sha256:64d32cc2b1fe4c7792c849fa84d42f959cc95041d73d605ff92585fda8ddb2b0 # appleboy/telegram-action v1.1.2 (68ac04bd), image tag 1.1.2
         with:
+          format: ""  # keep plain text, as when the action exported an empty INPUT_FORMAT
           to: ${{ secrets.TELEGRAM_CHAT_ID }}
           token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           message: |
@@ -194,8 +198,9 @@ jobs:
 
       - name: Notify Telegram - ledger check could not run
         if: failure() && steps.ledger.outputs.state != 'violated'
-        uses: appleboy/telegram-action@68ac04bda0e0f4755e24649161566b4b6732cc83 # master 2026-05
+        uses: docker://ghcr.io/appleboy/telegram-action@sha256:64d32cc2b1fe4c7792c849fa84d42f959cc95041d73d605ff92585fda8ddb2b0 # appleboy/telegram-action v1.1.2 (68ac04bd), image tag 1.1.2
         with:
+          format: ""  # keep plain text, as when the action exported an empty INPUT_FORMAT
           to: ${{ secrets.TELEGRAM_CHAT_ID }}
           token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           message: |
