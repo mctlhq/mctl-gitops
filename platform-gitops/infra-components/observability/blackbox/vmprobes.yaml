@@ -316,3 +316,68 @@ spec:
     staticConfig:
       targets:
         - https://academy.mctl.ai/.well-known/oauth-protected-resource/mcp/me
+---
+# Cloudflare edge location (#3280). One probe of the edge's own trace endpoint;
+# see module http_cf_trace_near for how off-region is derived. It classifies
+# slowness only and must never be used to suppress a failing-request alert.
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMProbe
+metadata:
+  name: cf-edge-colo
+  namespace: monitoring
+spec:
+  jobName: cf-edge-colo
+  interval: 60s
+  module: http_cf_trace_near
+  vmProberSpec:
+    url: blackbox-exporter.monitoring.svc.cluster.local:9115
+  targets:
+    staticConfig:
+      targets:
+        - https://mctl.ai/cdn-cgi/trace
+---
+# Origin-direct twin of the public probe for https://tg.mctl.ai/healthz: same path minus the
+# Cloudflare edge and Traefik (#3280). public_instance is the public probe's
+# exact `instance`, so rules can join the two. Not named `service`: the alerts
+# set their own service label. First wave only; mctl-web, mctl-docs and
+# mctl-api wait for Service names and NetworkPolicy to be verified.
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMProbe
+metadata:
+  name: origin-direct-mctl-telegram
+  namespace: monitoring
+spec:
+  jobName: origin-direct
+  interval: 60s
+  module: http_2xx
+  vmProberSpec:
+    url: blackbox-exporter.monitoring.svc.cluster.local:9115
+  targets:
+    staticConfig:
+      targets:
+        - http://labs-mctl-telegram-base-service.labs.svc.cluster.local:8080/healthz
+      labels:
+        public_instance: https://tg.mctl.ai/healthz
+---
+# Origin-direct twin of the public probe for https://alice.mctl.ai/healthz: same path minus the
+# Cloudflare edge and Traefik (#3280). public_instance is the public probe's
+# exact `instance`, so rules can join the two. Not named `service`: the alerts
+# set their own service label. First wave only; mctl-web, mctl-docs and
+# mctl-api wait for Service names and NetworkPolicy to be verified.
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMProbe
+metadata:
+  name: origin-direct-mctl-alice
+  namespace: monitoring
+spec:
+  jobName: origin-direct
+  interval: 60s
+  module: http_2xx
+  vmProberSpec:
+    url: blackbox-exporter.monitoring.svc.cluster.local:9115
+  targets:
+    staticConfig:
+      targets:
+        - http://labs-mctl-alice-base-service.labs.svc.cluster.local:8080/healthz
+      labels:
+        public_instance: https://alice.mctl.ai/healthz

@@ -1,0 +1,96 @@
+# Edge-versus-service classification (#3280, epic mctlhq/.github#462, #3144).
+#
+# Recurring probe degradation at HH:01-HH:08 matches Cloudflare steering our
+# Free-plan traffic from FRA to distant data centers. This file splits those
+# episodes from real outages with two signals: mctl:cf_edge_off_region (the
+# cf-edge-colo probe) and origin-direct probes that bypass the edge.
+#
+# HARD RULE (owner amendment on #3280). The steering signal classifies
+# slowness ONLY. It never suppresses, inhibits or downgrades PublicEndpointDown
+# or any alert on failing public requests, and it must not appear in the
+# expression of PublicAccessOutage. scripts/check-no-steering-inhibition.sh
+# enforces the routing side of this in CI.
+#
+# Classes: edge-degradation, public-access-outage, service-outage.
+# Reserved, not authored yet: class: external-dependency-outage, waiting on the
+# mctl-rules#7 storage signal. Unknown is BlackboxProbeMetricAbsent
+# (blackbox-alerts.yaml); the joins below use `and on(...)`, so a missing
+# series yields no classification plus that absent alert, never "healthy".
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMRule
+metadata:
+  name: mctl-edge-classification
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: mctl-platform
+    app.kubernetes.io/component: availability
+spec:
+  groups:
+    - name: mctl.edge.classify
+      interval: 60s
+      rules:
+        # 1 when the edge answered 200 from a non-near colo, 0 when it answered
+        # near or failed, absent when the probe is missing.
+        - record: mctl:cf_edge_off_region
+          expr: |
+            max without (instance) (
+              probe_failed_due_to_regex{job="cf-edge-colo"}
+              * on (job, instance) (probe_http_status_code{job="cf-edge-colo"} == bool 200)
+            )
+        # Origin-direct success keyed by the public probe's instance.
+        - record: mctl:origin_direct_success
+          expr: |
+            label_replace(probe_success{job="origin-direct"}, "instance", "$1", "public_instance", "(.+)")
+
+        - alert: EdgeDegradation
+          # Warning only, and routed to "null": a Cloudflare routing decision
+          # is not something to page for. Fires only for requests that still
+          # succeed, so it can never hide a failure.
+          expr: |
+            (probe_duration_seconds{job=~"platform-public|mctl-telegram-healthz|mctl-api-healthz|platform-web|mctl-alice-healthz"} > 2)
+            and on (job, instance) (probe_success{job=~"platform-public|mctl-telegram-healthz|mctl-api-healthz|platform-web|mctl-alice-healthz"} == 1)
+            and on (instance) (mctl:origin_direct_success == 1)
+            and on () (mctl:cf_edge_off_region == 1)
+          for: 3m
+          labels:
+            severity: warning
+            service: platform
+            class: edge-degradation
+          annotations:
+            summary: "{{ $labels.instance }} is slow while Cloudflare serves us off-region"
+            description: >-
+              {{ $labels.instance }} answers but slowly, the origin-direct probe
+              is healthy and cf-edge-colo reports a far data center. Likely
+              Cloudflare steering, not a service fault. See #3144 and #3280.
+
+        - alert: PublicAccessOutage
+          # Public path failing while the origin is healthy. The off-region
+          # value is deliberately NOT in this expression (hard rule above).
+          expr: |
+            (probe_success{job=~"platform-public|mctl-telegram-healthz|mctl-api-healthz|platform-web|mctl-alice-healthz"} == 0)
+            and on (instance) (mctl:origin_direct_success == 1)
+          for: 3m
+          labels:
+            severity: critical
+            service: platform
+            class: public-access-outage
+          annotations:
+            summary: "{{ $labels.instance }} is unreachable publicly while its origin is healthy"
+            description: >-
+              The public probe for {{ $labels.instance }} fails and the
+              origin-direct probe succeeds, so the edge, Traefik or DNS path is
+              at fault. Check mctl:cf_edge_off_region for context only.
+
+        - alert: ServiceOutage
+          expr: probe_success{job="origin-direct"} == 0
+          for: 3m
+          labels:
+            severity: critical
+            service: platform
+            class: service-outage
+          annotations:
+            summary: "{{ $labels.instance }} fails when probed directly, bypassing the edge"
+            description: >-
+              The origin-direct probe to {{ $labels.instance }} (public
+              counterpart {{ $labels.public_instance }}) has failed for 3
+              minutes. The service itself is down, whatever the edge is doing.
