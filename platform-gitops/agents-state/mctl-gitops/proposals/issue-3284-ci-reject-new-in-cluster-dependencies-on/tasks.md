@@ -46,7 +46,7 @@
 
 ## Tests
 
-- [ ] T1. Mutation: a fixture Deployment gains `env MCTL_API_URL=https://api.mctl.ai` and the allowlist has no entry. The check fails and names `env.MCTL_API_URL` and `api.mctl.ai`.
+- [ ] T1. Mutation: a fixture Deployment gains `env MCTL_API_URL=https://api.mctl.ai` and the allowlist has no entry. The check fails and names `env.MCTL_API_URL` and the destination `https://api.mctl.ai`.
 - [ ] T2. The same fixture with a valid entry (class and reason) passes.
 - [ ] T3. An allowlist entry without `reason`, with an unknown `class`, or a `pending-migration` entry without `tracked_by` each fails, even when it matches a finding.
 - [ ] T4. A stale allowlist entry that matches no finding fails.
@@ -64,8 +64,13 @@
   - `wss://tg.mctl.ai/ws`, `grpc://api.mctl.ai` and `//api.mctl.ai/x` are findings.
   - `https://api.mctl.ai.example.com` and `https://notmctl.ai` are not.
 - [ ] T10. Env expansion.
-  - A container with `HOST=api.mctl.ai` and `URL=https://$(HOST)/v1` yields a finding for `env.URL` with destination `https://api.mctl.ai/v1`.
-  - An unresolvable `$(X)` in `https://$(X).mctl.ai` is a finding, not a pass.
+  - A container with `HOST=api.mctl.ai` and `URL=https://$(HOST)/v1` yields a finding for `env.URL` with destination `https://api.mctl.ai/v1`. The same reference in `args[0]` yields `args[0]`.
+  - `URL` defined *before* `HOST` leaves `$(HOST)` unresolved, as the kubelet does.
+  - `$$(HOST)` is not expanded.
+  - An unresolved `https://$(X).mctl.ai`:
+    - is a finding with the literal destination;
+    - does not crash IDNA;
+    - is covered only by an exact-literal entry with `unresolved: true`.
 - [ ] T11. Allowlist strictness. Each of these is rejected as an invalid entry:
   - an entry without `owner`;
   - an entry whose `destination` is `*.mctl.ai`, `mctl.ai` (standing for subdomains) or a regex;
@@ -76,6 +81,13 @@
   - A ClusterWorkflowTemplate whose `script.source` runs `curl -fsS https://api.mctl.ai/api/v1/x` yields a finding with variable `script`.
   - The same URL on a `#` comment line does not.
   - `args: ["--url=https://tg.mctl.ai"]` yields `args[0]`.
+- [ ] T13. Verification mapping for the two amendment cases that rendered config cannot show. Both rows sit in the reconciliation table (task 8), each with a named test and an owner.
+  - **Hard-coded runtime fallback.** Owned by the source-code follow-up of task 7, which must include a test: an app whose env var is empty falls back to a public MCTL URL, and its CI step fails.
+  - **HTTP redirect to a public host.** Owned by #3283: its contained negative test, with public egress blocked, must include a caller whose internal URL answers with a redirect to a public MCTL host, and show that the call fails rather than leaving the cluster.
+  - **Config-level redirect URIs.** These *are* in this check, through T6 and the class `oauth-redirect`.
+  - **DoD:**
+    - both rows link their test or issue;
+    - #3283's spec or an issue comment there records the redirect case.
 
 ## Rollback
 

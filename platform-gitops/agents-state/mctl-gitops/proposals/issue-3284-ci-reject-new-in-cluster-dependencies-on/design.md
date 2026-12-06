@@ -85,7 +85,11 @@ The detector follows the shape of `validate-tenant-networkpolicy-allowlist.py`: 
   - **Parsing.** Each candidate is parsed with `urllib.parse.urlsplit`. The host goes through `.lower()`, `.rstrip('.')` and IDNA, the default port is elided and userinfo is dropped.
   - **Domain test.** A host matches when it equals a configured domain or ends with `.` plus a domain. The test runs on the parsed host, never on the raw string.
   - **Lists.** Comma- or space-separated lists (for example `OAUTH_ALLOWED_REDIRECT_URIS`) produce one finding per destination, de-duplicated per (source, workload, variable, destination).
-  - **Unresolvable references.** A `$(VAR)` that cannot be resolved, in a value that names an MCTL domain, is a finding with the literal text as its destination.
+  - **Unresolvable references.**
+    - Expansion follows the kubelet. It applies to `env[].value`, `command[]` and `args[]`, in one pass. A reference resolves only to a variable defined earlier in the same container, and `$$(VAR)` is a literal.
+    - An unresolved `$(...)` in a value that names an MCTL domain is a finding whose destination is the lower-cased literal text.
+    - That destination skips URL parsing and IDNA, so it cannot crash the parser.
+    - It can only be allowlisted by an exact-literal entry with `unresolved: true`.
 - **Argo Workflows script text.** `script.source`, `container.command[]` and `container.args[]` of every template are tokenized the same way, so the M5 exit-handler curls are visible. Comment lines (`#` after optional whitespace) in shell sources are skipped.
 - **Verdict:**
   - an unmatched finding is a violation, printed with a YAML stub;

@@ -20,6 +20,8 @@ The owner's GO came with amendments (issue comment of 2026-12-06T12:07Z). They a
   - case and a trailing dot;
   - redirects;
   - hard-coded runtime fallbacks.
+
+  The last two cannot be observed in rendered config. Each is still mapped to a named test with an owner (T13 in tasks.md), so the requirement does not silently drop out.
 - CI cannot prove on its own that no runtime egress happens. The result is reconciled with #3279's telemetry and #3283's negative tests.
 
 ## User stories
@@ -31,8 +33,14 @@ The owner's GO came with amendments (issue comment of 2026-12-06T12:07Z). They a
 
 ## Acceptance criteria (EARS)
 
-- WHEN a value contains a Kubernetes `$(VAR)` reference THE SYSTEM SHALL expand it from the same container's env before parsing.
-  - A reference it cannot resolve, in a value that also names an MCTL domain, is a finding with the unexpanded text as its destination. It never passes silently.
+- WHEN a container's `env[].value`, `command[]` or `args[]` contains a Kubernetes `$(VAR)` reference THE SYSTEM SHALL expand it the way the kubelet does, before parsing:
+  - **One pass, no recursion.** A reference resolves only to a variable defined *earlier* in the same container's `env`, so cycles cannot occur.
+  - **Escapes.** `$$(VAR)` is an escape that yields the literal `$(VAR)` and is not expanded.
+  - **Unresolved.** A reference that does not resolve stays as literal text.
+- IF a value still contains an unresolved `$(...)` after expansion and also names an MCTL domain THEN THE SYSTEM SHALL record a finding.
+  - Its destination is the literal text, lower-cased, without URL parsing or IDNA. Such a destination is never valid input to IDNA.
+  - It can be allowlisted only by an entry that repeats the exact literal and sets `unresolved: true`. The validator checks that entry as a literal, not as a URL.
+  - It never passes silently.
 - WHEN `validate-manifests.yml` runs on a pull request, a push to `main` or a merge group THE SYSTEM SHALL render the base-service chart for every `platform-gitops/services/*/*/values.yaml`, the bootstrap chart with `platform-gitops/bootstrap/values.yaml`, the tenant chart for every `platform-gitops/tenants/*/values.yaml` and the argocd chart. It SHALL then run `scripts/validate-public-endpoint-dependencies.py` over those renders plus the raw YAML under `platform-gitops/infra-components/` and `platform-gitops/argo-workflows/`.
 - WHEN the check finds a string in a scanned field whose host is `mctl.ai`, `mctl.me`, `mctl.ru` or any subdomain of them THE SYSTEM SHALL record a match identified by (source, workload, variable, destination).
   - **Scanned fields:**
@@ -50,7 +58,7 @@ The owner's GO came with amendments (issue comment of 2026-12-06T12:07Z). They a
     - the path kept.
     - A bare `host[:port]` in an env-like value has the host and port as its destination.
   - **Domain matching** works on the parsed host, never on a substring. `api.mctl.ai.example.com` and `notmctl.ai` do not match.
-- IF a match has no allowlist entry with the same (source, workload, variable, host) THEN THE SYSTEM SHALL fail with a GitHub `::error::` annotation that names the source file, the workload, the variable and the host, and SHALL print a ready-to-fill allowlist stub.
+- IF a match has no allowlist entry with the same (source, workload, variable, destination) THEN THE SYSTEM SHALL fail with a GitHub `::error::` annotation that names the source file, the workload, the variable and the destination, and SHALL print a ready-to-fill allowlist stub.
 - IF an allowlist entry is invalid THEN THE SYSTEM SHALL fail, whether or not the entry matches anything. An entry is invalid when:
   - `reason` or `owner` is empty or missing;
   - `class` is outside the closed set (`oidc-issuer`, `oauth-audience`, `oauth-redirect`, `link-generation`, `outside-in-probe`, `pending-migration`, `justified-exception`);
