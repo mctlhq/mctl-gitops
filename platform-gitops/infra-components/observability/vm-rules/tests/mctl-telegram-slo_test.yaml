@@ -435,8 +435,29 @@ tests:
           - labels: 'mctl_telegram:oauth_availability:ratio_rate28d{job="mctl-telegram",namespace="labs"}'
             value: 0.6
 
+  # The 6h window carries the same exclusion (rounded: 7h of samples leave
+  # float noise in the last digit).
+  - interval: 1m
+    name: oauth 6h ratio excludes client-host refusals and keeps own failures
+    input_series:
+      - series: 'mctl_http_requests_total{job="mctl-telegram",namespace="labs",route="/oauth/token",status_code="200"}'
+        values: "0+60x420"
+      - series: 'mctl_http_requests_total{job="mctl-telegram",namespace="labs",route="/oauth/token",status_code="503"}'
+        values: "0+50x420"
+      - series: 'mctl_oauth_cimd_unavailable_total{job="mctl-telegram",namespace="labs",route="/oauth/token",reason="jwks_fetch"}'
+        values: "0+10x420"
+      - series: 'mctl_oauth_cimd_unavailable_total{job="mctl-telegram",namespace="labs",route="/oauth/token",reason="jti_store"}'
+        values: "0x420"
+    promql_expr_test:
+      - expr: round(mctl_telegram:oauth_5xx:ratio_rate6h, 0.001)
+        eval_time: 420m
+        exp_samples:
+          - labels: '{job="mctl-telegram",namespace="labs"}'
+            value: 0.4
+
   # Scrape skew can make the counter run ahead of the 5xx it explains: bad is
   # clamped at 0, never negative.
+
   - interval: 1m
     name: oauth bad events are clamped at zero when exclusions run ahead
     input_series:
@@ -475,6 +496,22 @@ tests:
       - expr: mctl_telegram:oauth_5xx:ratio_rate1h >= 0
         eval_time: 120m
         exp_samples: []
+
+  # applied mirrors the exclusion's own selector: a counter exported only
+  # for our own reasons excludes nothing, so it must not read as applied.
+  - interval: 1m
+    name: oauth exclusion is not reported applied when only own reasons are exported
+    input_series:
+      - series: 'mctl_http_requests_total{job="mctl-telegram",namespace="labs",route="/oauth/token",status_code="200"}'
+        values: "0+90x120"
+      - series: 'mctl_oauth_cimd_unavailable_total{job="mctl-telegram",namespace="labs",route="/oauth/token",reason="jti_store"}'
+        values: "0x120"
+    promql_expr_test:
+      - expr: mctl_telegram:oauth_cimd_exclusion:applied
+        eval_time: 120m
+        exp_samples:
+          - labels: 'mctl_telegram:oauth_cimd_exclusion:applied{job="mctl-telegram",namespace="labs"}'
+            value: 0
 
   # An older release (no counter series) is the unadjusted definition, not
   # "zero exclusions applied silently".

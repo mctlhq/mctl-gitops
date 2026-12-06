@@ -164,10 +164,10 @@ spec:
         - record: mctl_telegram:oauth_cimd_exclusion:applied
           expr: |
             (
-              count by (job, namespace) (mctl_oauth_cimd_unavailable_total{route="/oauth/token"}) > bool 0
+              count by (job, namespace) (mctl_oauth_cimd_unavailable_total{route="/oauth/token",reason=~"document_fetch|jwks_fetch"}) > bool 0
             )
             or
-            0 * sum by (job, namespace) (rate(mctl_http_requests_total{route=~"/oauth/token|/oauth/telegram/callback"}[5m]))
+            0 * sum by (job, namespace) (rate(mctl_http_requests_total{route=~"/oauth/token|/oauth/telegram/callback"}[1h]))
         - record: mctl_telegram:oauth_5xx:ratio_rate1h
           expr: |
             clamp_min(
