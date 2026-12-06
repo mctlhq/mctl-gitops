@@ -94,7 +94,11 @@ add a small header-injecting reverse proxy, new manifests in
   - A namespaced `selfSigned` Issuer in `zitadel` signs a CA `Certificate` (`auth-internal-ca`).
   - A CA `Issuer` built from that CA signs the leaf `Certificate` `auth-internal-tls`, with the single DNS SAN `auth-internal.zitadel.svc.cluster.local`.
   - The CA signs nothing else.
-  - The leaf renews automatically, and NGINX reloads it. A CA rotation is a planned change: callers that read their trust store only at start need a restart, which the runbook lists.
+  - cert-manager renews the leaf automatically. NGINX does **not** reload a renewed certificate on its own, and no reloader runs in the cluster today. The proxy must therefore pick up a renewed leaf without manual action. The first PR chooses one of these and records why:
+    - a proxy that watches its certificate files natively, for example Envoy with file-based SDS;
+    - an in-pod sidecar that signals NGINX (`nginx -s reload`) when the mounted Secret changes, with `shareProcessNamespace: true`.
+  - In either case the probe in task 4 checks the served certificate's expiry and alerts at least 14 days ahead.
+  - A CA rotation is a planned change: callers that read their trust store only at start need a restart, which the runbook lists.
 - **CA distribution** to switched callers. Only the CA *certificate* is distributed; the CA key never leaves the `zitadel` namespace. Two options, to be decided in this proposal's first PR and recorded in the runbook:
   - a trust-manager `Bundle` that writes the CA certificate, together with the public roots, into a ConfigMap in each switched namespace;
   - a per-namespace ConfigMap kept in sync by a small reconcile.

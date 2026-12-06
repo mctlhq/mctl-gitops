@@ -55,15 +55,17 @@
   `--resolve` to the Service name, never `-k`) is empty; `/oauth/v2/authorize`,
   `/ui/v2/login` and `/debug/metrics` return 404 through the proxy; a plain
   HTTP connection to the Service is refused.
-- [ ] 4. Monitoring for the internal endpoint (depends on 3). Add a blackbox
-  probe of `https://auth-internal.zitadel.svc.cluster.local:8443/.well-known/openid-configuration`
-  (a module that verifies the certificate against the internal CA, with no
-  `insecure_skip_verify`, and checks the body for the public issuer) plus a
-  probe of the leaf certificate's expiry
-  next to `infra-components/observability/blackbox/vmprobes.yaml`, plus an
-  alert in `vm-rules/zitadel-alerts.yaml` with a unit test in
-  `vm-rules/tests/zitadel-alerts_test.yaml`. Admit the monitoring namespace
-  in `allow-auth-internal-ingress`. — DoD: probe up, alert test passes.
+- [ ] 4. Monitoring for the internal endpoint (depends on 3).
+  - **Probes**, next to `infra-components/observability/blackbox/vmprobes.yaml`:
+    - a blackbox probe of `https://auth-internal.zitadel.svc.cluster.local:8443/.well-known/openid-configuration`, through a module that verifies the certificate against the internal CA (no `insecure_skip_verify`) and checks the body for the public issuer;
+    - a probe of the served leaf certificate's expiry.
+  - **Alerts** in `vm-rules/zitadel-alerts.yaml`: endpoint down, and expiry less than 14 days away. Add unit tests in `vm-rules/tests/zitadel-alerts_test.yaml`.
+  - **CA for the probe.** The probe runs in `monitoring`, so this task also distributes the internal CA certificate to `monitoring`, with the same mechanism as for callers. Mount it into blackbox-exporter for that module only; the other modules keep the public roots. Admit `monitoring` in `allow-auth-internal-ingress`.
+  - **Reload test.** Force a renewal (`cmctl renew`, or a short duration on a test Certificate) and confirm that the proxy serves the new serial without a manual restart.
+  - **DoD:**
+    - the probe is up through verified TLS;
+    - the alert tests pass;
+    - a forced renewal is picked up without a restart.
 - [ ] 5. Switch C1, the mctl-glovo control JWKS (depends on 3, 4). First
   confirm in the mctl-glovo repo that the JWKS fetcher verifies TLS against a
   mounted combined bundle (public roots plus the internal CA) and passes T7.
