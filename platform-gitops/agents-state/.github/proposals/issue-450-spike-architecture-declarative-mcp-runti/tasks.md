@@ -1,108 +1,29 @@
-# Tasks: issue-450-spike-architecture-declarative-mcp-runti
+# Tasks — MP0 research closure and separately gated future implementation
 
-This proposal is research only and stops at `proposed`. Tasks 1-3 complete the
-spike review. Tasks 4 and later describe future slices; each needs a separate
-owner GO and is not executed by this run or by an implementer on acceptance
-of this proposal alone. No follow-up issues are created automatically.
+This checklist is controlling. The old S1/S2/S3 dependency sequence is retired. No task below authorizes an implementer to run for #450. The prior refusal and needs-triage status are historical records; no edits to .status.yaml. Owner GO for #451 begins with this amendment. Future slices require distinct issues, reviewed proposals and exact grants.
 
-- [ ] 1. Independent review of this proposal against #450 deliverables 1-6 —
-  DoD:
-  - The reviewer confirms each evidence-matrix row against its pinned repo, path and SHA.
-  - Every `NOT_RUN` and `not observed` tag is kept as written.
-  - Decision `SHARED_SDK` is accepted, revised or rejected in writing on #450, with the gitops commit and content digest of this proposal recorded.
-- [ ] 2. Pin the external benchmarks (doc reading only, no API calls) (depends on 1) — DoD:
-  - A table records release, licence, supported OpenAPI subset, inbound/outbound credential model and deployment model for each of:
-    - AWS AgentCore Gateway OpenAPI target and outbound auth
-    - FastMCP OpenAPI
-    - IBM MCP Context Forge
-    - Azure API Management MCP
-    - the current mcp-go and official Go SDK releases
-  - The S2 schema subset in design.md is confirmed or amended against it.
-- [ ] 3. Owner decisions recorded on #450 (depends on 1) — DoD: answers to the requirements.md open questions:
-  - host repository for `mcpdecl`
-  - `mctl.ai/mcp` path and the legacy README link
-  - tenant and quota for the portfolio release (labs is 25/25 Services)
-  - content approval for both snapshots
-- [ ] 4. S1a fixtures-only slice (depends on 3 and a separate owner GO) — DoD:
-  - `mcpdecl` v1alpha1 schema with loader and validator: digest check, tool allowlist, effect=`read` only, JSON Schema subset.
-  - Static resolver.
-  - Stateless mcp-go server with middleware order host check, allowlist, tracing, limits, panic recovery, redaction.
-  - `cmd/mcp-catalog`.
-  - Two fixture definitions.
-  - Tests T1-T8 pass locally. Nothing is deployed.
-- [ ] 5. S1b gitops releases for the two catalogs (depends on 4 and owner GO) — DoD:
-  - One base-service release per endpoint, with the definition and snapshot in `configMaps`.
-  - `extraIngresses` path `/mcp` on the site host.
-  - The image is pinned by digest.
-  - Site releases are unchanged.
-  - Rollback by git revert has been verified on a preview.
-- [ ] 6. S2 bounded OpenAPI read-only adapter (depends on 4 and 2, owner GO) — DoD:
-  - netsafe/egress extracted from mctl-telegram `internal/netsafe` and `internal/pa/egress` with their tests.
-  - `mcpdecl lower` for the documented subset.
-  - Synthetic OpenAPI 3.x fixture with at least two allowlisted operationIds.
-  - Tests T9-T15 pass. No live upstream is used.
-- [ ] 7. S3 protected endpoint (depends on 6, mctl-api#805 and #1062 live, owner GO) — DoD:
-  - RFC 9728 metadata naming `https://api.mctl.ai`.
-  - Offline JWKS verification of iss, aud and scope.
-  - One `OAUTH_MCP_RESOURCES` entry.
-  - Tests T16-T20 pass against a local authorization-server fixture.
-- [ ] 8. S4 re-assessment (depends on 5) — DoD: managed operator-provisioned hosting gets a runbook. Self-service and the pooled runtime are re-decided with measured S1 resource use. S5 gateway reconsideration is left to #236 under its existing trigger.
+## MP0 (research/decision only)
+- [ ] R1. Review consolidated requirements/design/tasks at exact PR HEAD/base and compute canonical proposal digest with repository script. Verify P1/P2 disposition against https://github.com/mctlhq/.github/issues/450#issuecomment-7466650228. No stale approvals.
+- [ ] R2. Verify historical source rows and current head deltas; confirm external releases/licences/documentation, comparative SDK fixture plan, estimates and evidence gaps. Mark NOT_RUN/UNOBSERVABLE honestly. Check #1169/#1173/#1174; no Forgejo private-code use before prerequisites.
+- [ ] R3. Independent review on revised exact SHA/digest by Codex and Antigravity (separate organizer; repo access limitations explicit), no unresolved P1/P2. Formal review receipt is distinct and #1229 currently open; do not substitute PR approval. Resolve gate with existing governance, no bypass.
+- [ ] R4. Owner records explicit architecture decision, smallest MP1a scope and repository, after R1–R3. No SDK/library extraction assumption. New implementation work item only after that decision, separately reviewed and approved. Publication decisions not prerequisites for local fixtures.
 
-## Tests
+## Future stages (NOT_RUN; each separately authorized)
+- [ ] MP1a (R4): compare site handler/private Go runner and both Go SDK candidates with identical two synthetic snapshots, explicit tools, bounded static resolver. No network except in-process/local test transport, no OAuth, deployment or live content. Choose based on results, no new repo by default.
+- [ ] MP1b (MP1a plus per-endpoint GO): independently verify public snapshot disclosure, legacy URL, TLS, quota, host compatibility, rollback. portfolio#231 Worker is independent reference; no duplicate endpoint, no dependence on its bootstrap. Product catalog #349 separate. May run independently of MP2a if gates met.
+- [ ] MP2a (MP1a + GO): two tenants in same stateless runtime, trusted ingress, immutable revisions, CAS, authoritative reconciliation, quotas/audit, independent controlled egress. Mandatory acceptance before any HTTP adapter. No external users.
+- [ ] MP2b (MP2a PASS + GO): lower pinned OpenAPI and explicit HTTP Action through one guarded dispatcher, synthetic read-only targets only; test exact request/effects and schema drift.
+- [ ] MP2c (MP2b + GO): bounded deterministic projection, explicit incomplete semantics, provenance and structured output.
+- [ ] MP3a (MP2a security baseline and MP2c + GO): existing AS, registered resource, current grant/policy, scoped service credentials; verify dependencies mctl-api#805/#1062 live. MP3b (MP3a PASS + GO): per-user delegated OAuth.
+- [ ] MP4 (MP2c + MP3a PASS + GO): closed service-credential self-service pilot, domain/TLS ownership, rollback/delete, quotas, tenant debug. MP3b required only if delegated credential pilot. MP5 (MP4 + GO): measured scaling/TCO and fault recovery on same shared core. MP6 demand-driven optional targets. D6 and first revenue independent.
 
-Future acceptance plan; none of these is executed by this run (all `NOT_RUN`).
+## Test oracles (all NOT_RUN; future implementation acceptance)
+- MP1a: official SDK client against local handlers, pinned negotiation incl. 2025-11-25 and supported older versions, initialize/list/call exact names, annotations, schemas, structuredContent + text, accepted notification 202 empty, no session/SSE. Unknown tool/host/path and cross-catalog requests deny; malformed schema/digest, duplicate ID, non-read effect and unknown selector reject before start. Invalid args call resolver zero times. Test 8192/65536 byte boundaries, 5s timeout, 4 concurrent calls, 50-item cap, typed oversize refusal, deterministic digest and zero model/outbound effects via process-wide observer. Separate process proves only catalog separation.
+- MP2a: same-process equal tool names/cache keys across tenants must not leak; untrusted Host/forwarded metadata and unauthorized aliases deny. CAS competing publish exactly one winner, immutable history/atomic audit, missed NOTIFY/restart/pooler reconnect reconciles, stale/deleted/revoked/unknown revisions fail closed. Quota fairness/noisy neighbor and per-tenant audit authorization. Prove direct network bypass denied independently of app, public approved synthetic destination allowed, mixed IPv4/IPv6/mapped and private/cluster/node/link-local/CGNAT deny with zero connections; independent connected-address validation. No real external targets. Stop on unexpected effect or leak.
+- MP2b: forbidden operation refused independently at lowering and dispatch; unsupported refs/serialization/body/header/cookie/polymorphism/callbacks reject. Exact encoded request/path/query and response schema, zero unexpected effects, digest mismatch refuse; schema-compatible semantic drift not claimed detectable. Redirect makes one initial request and zero follow-ups; blocked destination zero. Timeout/size/concurrency boundaries. No arbitrary destination, token passthrough or cross-tenant credentials.
+- MP2c: exact projected JSON and outputSchema; missing vs null vs incomplete; bounded pagination/cursor and explicit truncation where contracted.
+- MP3a: wrong iss/aud/resource/client/tenant/principal/scope/grant/expiry/alg denied; aliases canonical only, list and call authorization, revoked grant during active session denies. JWKS rotation, cache expiry and outage fail closed under explicit timing; RFC9728 metadata, resource parameter, CIMD/PKCE and explicit DCR fallback; service credential rotation/revoke, no inbound token in outbound. MP3b cross-user refresh/revoke/consent isolation and denial tests.
+- All stages: synthetic sentinel in panic/error/result; no sentinel in response, logs, trace or audit except explicitly intended fixture positive control; typed allowlisted metadata only, exact effect oracle, no real secrets. MP4/5 domain takeover, deletion/revocation, rollback, stale publish, 10/100/1000 synthetic scale metrics and recovery under separately approved budgets. No claims of passed tests before evidence.
 
-Oracle and stop conditions:
-- Oracle: exact expected JSON-RPC results and exact expected upstream HTTP requests, recorded by a local fixture server.
-- Fixtures: local and in-process only. There are no real users, live targets, OAuth providers or production calls.
-- Stop condition: any unexpected outbound request, any model call, or any secret appearing in output or logs fails the run immediately.
-
-- [ ] T1. `initialize`, `tools/list` and `tools/call` over stateless Streamable HTTP return exactly the declared tools and snapshot data. No `Mcp-Session-Id` is required.
-- [ ] T2. Two distinct catalogs are loaded in two processes. Neither lists or answers the other's tools. An unknown Host gets 404 with no tool list.
-- [ ] T3. A cross-catalog resource or tool name is refused as "not found". The cache is keyed per endpoint, and no response is served from the other endpoint's cache.
-- [ ] T4. The loader refuses each of these: a malformed definition, a digest mismatch, effect other than `read`, a schema outside the subset, and a duplicate tool id. The process does not start.
-- [ ] T5. Malformed arguments are rejected before any resolver runs: a wrong type, an unknown property, an over-long string, or a pattern violation.
-- [ ] T6. An oversized result is truncated with an explicit marker, or refused, per `maxResponseBytes`. Pagination cursors are opaque and bounded.
-- [ ] T7. A panicking resolver yields a redacted error carrying the tool name only.
-- [ ] T8. Zero model calls and zero outbound connections in S1. The second is asserted by a dialer that fails the test.
-- [ ] T9. A forbidden operation (not allowlisted, or non-GET) is refused at lowering and at call time.
-- [ ] T10. SSRF: each of these makes no request and fails with a redacted error:
-  - an upstream resolving to loopback, link-local, private, cluster or IPv4-mapped addresses
-  - a redirect
-  - DNS rebinding between resolve and dial
-- [ ] T11. An upstream timeout and an oversized upstream body are refused at the cap.
-- [ ] T12. Upstream drift: a response not matching the declared schema fails closed. A new spec digest requires re-lowering.
-- [ ] T13. Path and query mapping produces exactly the expected URL with correct escaping. No caller-controlled host, header or path is possible.
-- [ ] T14. Outbound credentials come from a secretRef only. The inbound token never appears in the upstream request, logs or errors.
-- [ ] T15. Unsupported constructs are refused by `mcpdecl lower` with a named reason:
-  - remote `$ref`
-  - body, header or cookie parameters
-  - `deepObject`
-  - `oneOf` in parameters
-- [ ] T16. S3: valid token with iss=api.mctl.ai, aud=own resource and required scope is accepted. Each of these is refused: wrong aud, wrong iss, expired, missing scope, `alg` not pinned.
-- [ ] T17. S3: two principals with different scopes see the scope-intersected tool lists.
-- [ ] T18. S3: after JWKS key rotation, a removed `kid` is refused. A JWKS outage fails closed.
-- [ ] T19. S3: RFC 9728 metadata is correct. CIMD and PKCE with an exact redirect are exercised against the fixture authorization server. A revoked principal is refused.
-- [ ] T20. S3: a direct-host client works without the Cloudflare Portal.
-
-## Rollback
-
-This run changes only the proposal files. Rolling it back means rejecting or
-reverting the proposal directory in mctl-gitops; no service, repository or
-configuration was changed.
-
-For future slices:
-- S1b/S2/S3 releases are rolled back by a git revert of the release and its
-  ConfigMap, which Argo CD syncs.
-- Removing the release removes the `/mcp` extra ingress. The site releases
-  serving `/` are never modified, so they are unaffected.
-- A definition regression is reverted to the previous revision's ConfigMap,
-  and the checksum annotation rolls the pod.
-
-## Amendment for independent review (2026-12-02) — controlling review checklist
-
-Before acceptance, reconcile original tasks 1–3 with #450 MP0 owner addendum and #451. Independent Claude/Antigravity reviewers must inspect all three documents and source rows on the exact PR HEAD/base, check the external SDK/vendor table with pinned sources (documentation only), resolve contradictions and report P1/P2/P3 plus PASS/CHANGES_REQUESTED/UNOBSERVABLE. Do not count an advisory PR check as an authenticated independent receipt. No automatic merge.
-
-Revised S1a candidate (task 4, future separate GO): local fixtures only, one or two explicit tools per disjoint catalog, fixed typed resolver, no general JSONPath, no outbound/model calls; prove initialize/list/call, digest/schema and exact arguments, unknown host, cross-catalog/tenant/cache denial, request/response/concurrency bounds, no unexpected effects. No production, OAuth, OpenAPI or new repository. S1b preview and publication are separate owner decisions after routing, quota, TLS and disclosure/content approval.
-
-Replace the old S2/S3 sequencing with MP2a shared synthetic tenant core + revision/CAS/reconciliation + controlled network egress BEFORE MP2b HTTP adapter, then MP2c projection; MP3a service credentials/resource isolation before MP3b per-user OAuth. Review tests for verified ingress/alias binding, grant revocation, fail-closed egress, isolation and tenant audit. Re-estimate MP2a/b/c, MP3a/b and MP5 with assumptions; do not claim tests ran. Forgejo dependency is conditional on #1169. Preserve #236 D6, #430/#412, first revenue and separate approvals. The review may require further revision; no implementer dispatch or grant decision is authorized.
+## Review and rollback
+PR documentation approval is not research acceptance, grant or formal receipt. Review revised exact digest after merge; record evidence and architecture decision separately on #450. Roll back docs by reviewed revert, never hand-edit status. Runtime revision rollback and release rollback independent; no production actions here.
