@@ -5,8 +5,8 @@
 
 image:
   repository: ghcr.io/mctlhq/portfolio
-  tag: "0.1.61"
-  digest: "sha256:bfbbab54dcf2ede78ff586b8fc67d03661ac48b6d890d6f7c9f24c5a663b5f8e"
+  tag: "0.1.62"
+  digest: "sha256:9840ccee432ddd82b4669369dfd4e58d93ecadf8b00022bb640b5b071a0d7301"
 imagePullSecrets:
   - name: ghcr-credentials
 service:

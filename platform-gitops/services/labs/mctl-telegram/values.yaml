@@ -12,8 +12,8 @@ strategy:
   rollingUpdate: null
 image:
   repository: ghcr.io/mctlhq/mctl-telegram
-  tag: "0.158.0"
-  digest: "sha256:d72a87822b0f27fd2a5ab5d51c146eb3d1289857506a0f8f505342567c2a6f4e"
+  tag: "0.162.8"
+  digest: "sha256:2596fe7676b5738e82eba81db66ae21072f6c35abc1245c3757b646ebef458d7"
 imagePullSecrets:
   - name: ghcr-credentials
 service:
@@ -418,6 +418,24 @@ env:
   # require_approval, worker failure, or unclaimed past
   # AGENT_UNCLAIMED_ROUTE_AFTER). Revert to "false" if the worker is retired.
   EVENTS_OPERATOR_ROUTING: "true"
+  # Managed runtime in PRODUCTION (mctlhq/mctl-telegram#1627, ADR 0008
+  # section 6, activation step A1). Owner decision 2026-12-04: prepare
+  # production without the 72 h soak of mctl-telegram#889. Single account.
+  # This step only mounts POST /api/agent/pool-token and lets one account
+  # switch to `managed`; no pool worker runs until the later steps.
+  # Pool names do not scope claim routes: while this is "true", the PA
+  # worker's pool token could also claim managed jobs and the reverse.
+  # Rollback order: account to runtime "own", worker replicaCount 0, revoke
+  # the pool jti, then this flag back to "false".
+  MANAGED_RUNTIME_ENABLED: "true"
+  MANAGED_RUNTIME_MAX_ACCOUNTS: "1"
+  MANAGED_BUDGET_USD_PER_ACCOUNT_DAY: "5.00"
+  MANAGED_BUDGET_USD_PER_ACCOUNT_MONTH: "30.00"
+  # The global day window sums the managed ledger AND pa_usage: PA day cap
+  # (PA_BUDGET_USD_DAY 20) plus the managed account cap above.
+  MANAGED_BUDGET_USD_GLOBAL_DAY: "25.00"
+  # Keep equal to AGENT_MAX_BUDGET_USD of labs/agent-worker-managed.
+  MANAGED_MAX_JOB_COST_USD: "0.25"
 # Downward-API identity for the mctl_telegram_replica_id info gauge. The
 # service resolves replica_id as REPLICA_ID > POD_NAME > "unknown"
 # (internal/config/config.go), so without this the gauge is published with
@@ -432,7 +450,15 @@ env:
   # ExternalSecret (envFrom below). The server never calls setWebhook: the
   # operator registers the webhook right before this lands.
   # Rollback: PA_ENABLED "false" (one Recreate restart); pa_* rows stay.
-  PA_ENABLED: "true"
+  #
+  # Since the pa-server cutover (2026-12-03) the PA loop, the webhook and the
+  # linking routes run in labs/pa-server and this server runs with the PA off.
+  # KEEP every PA_KEK_*, PA_SERVER_*_* and PA_EXTERNAL_TOOLS setting below:
+  # config.LoadPAConnections builds the connection manager from them whether
+  # or not PA_ENABLED is set, and account deletion revokes provider tokens
+  # through it. Dropping them refuses the deletion of any account that holds a
+  # PA connection. Revert to "true" only together with the pa-server rollback.
+  PA_ENABLED: "false"
   # Production wraps each connection DEK with the Vault transit key
   # pa-connections (threat model T3); a local KEK is refused outside preview.
   # http only to *.svc.cluster.local is the accepted F15 residual (owner,
@@ -451,6 +477,11 @@ env:
   PA_BUDGET_USD_JOB: "0.25"
   PA_BUDGET_USD_DAY: "20"
   PA_BUDGET_USD_MONTH: "200"
+  # Updates one principal may send per hour; commands and button presses
+  # count too (code default 20, owner 2026-12-01, mctlhq/mctl-telegram#1603).
+  # Global: it applies to every allowlisted principal. Spend stays bounded by
+  # the budgets above. Rollback: delete the line.
+  PA_RATE_MESSAGES: "100"
   PA_WEBHOOK_URL: https://tg.mctl.ai/pa/bot/webhook
   # On for the production read-only evals (stage E): the model may call the
   # pinned tg READ tools on the principal's linked account, each call executed

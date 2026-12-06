@@ -26,7 +26,7 @@ jobs:
       roots: ${{ steps.find.outputs.roots }}
       count: ${{ steps.find.outputs.count }}
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
       - id: find
         run: |
           set -euo pipefail
@@ -188,7 +188,7 @@ jobs:
       TF_VAR_email_routing_destination_obukhov: ${{ (matrix.root == 'infrastructure/cloudflare/zones/mctl-ai' || matrix.root == 'infrastructure/cloudflare/account') && secrets.CF_MCTL_AI_EMAIL_OBUKHOV || '' }}
       TF_VAR_email_routing_destination_moonqua: ${{ (matrix.root == 'infrastructure/cloudflare/zones/mctl-ai' || matrix.root == 'infrastructure/cloudflare/account') && secrets.CF_MCTL_AI_EMAIL_MOONQUA || '' }}
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
       # RUNNER_TEMP, exported here rather than declared in the job's env block:
       # the runner context does not exist at that level (only github, needs,
@@ -725,7 +725,7 @@ jobs:
 
       - name: Notify Telegram
         if: failure()
-        uses: appleboy/telegram-action@390cf7345777cd821dba28c72f436a78bce19cc5 # master 2026-05
+        uses: docker://ghcr.io/appleboy/telegram-action@sha256:64d32cc2b1fe4c7792c849fa84d42f959cc95041d73d605ff92585fda8ddb2b0 # appleboy/telegram-action v1.1.2 (68ac04bd), image tag 1.1.2
         with:
           to: ${{ secrets.TELEGRAM_CHAT_ID }}
           token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
@@ -790,7 +790,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
       - name: Download the catalogue result
         id: download
@@ -846,7 +846,7 @@ jobs:
 
       - name: Notify Telegram
         if: always() && !cancelled() && steps.decide.outputs.state != 'skip'
-        uses: appleboy/telegram-action@390cf7345777cd821dba28c72f436a78bce19cc5 # master 2026-05
+        uses: docker://ghcr.io/appleboy/telegram-action@sha256:64d32cc2b1fe4c7792c849fa84d42f959cc95041d73d605ff92585fda8ddb2b0 # appleboy/telegram-action v1.1.2 (68ac04bd), image tag 1.1.2
         with:
           to: ${{ secrets.TELEGRAM_CHAT_ID }}
           token: ${{ secrets.TELEGRAM_BOT_TOKEN }}

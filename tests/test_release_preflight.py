@@ -96,7 +96,7 @@ check("a worker group release passes when the gate has no pre-pull file", rc(pre
 check("newline-separated paths pass", rc(prepare=unpulled, **{**WORKER_RELEASE, "VALUES_PATH": "\n".join(WORKERS)}) == 0)
 
 # Every real caller's pair, read from each repository's default branch on 2026-11-06.
-CALLERS = [("mctl-telegram", "mctl-telegram"), ("mctl-telegram", "agent-worker"), ("mctl-telegram", "agent-worker-preview"),
+CALLERS = [("mctl-telegram", "mctl-telegram"), ("mctl-telegram", "agent-worker"), ("mctl-telegram", "agent-worker-preview"), ("mctl-telegram", "pa-server"),
            ("mctl-academy", "mctl-academy"), ("mctl-web", "mctl-web"), ("mctl-docs", "mctl-docs"),
            ("mctl-design", "mctl-design"), ("portfolio", "portfolio"), ("seerrsense", "seerrsense"),
            ("mctl-alice", "mctl-alice"), ("mctl-api", "mctl-api"), ("mctl-agents", "mctl-agents"),
