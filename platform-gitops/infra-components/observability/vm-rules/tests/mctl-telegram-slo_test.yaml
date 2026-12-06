@@ -481,6 +481,7 @@ tests:
     alert_rule_test:
       - eval_time: 90m
         alertname: MctlTelegramToolAvailabilityFastBurn
+        exp_alerts: []
 
   # --- Error-budget exhaustion (mctl-telegram#757) ----------------------
   # Each budget alert fires once its 28d ratio has been under the objective
