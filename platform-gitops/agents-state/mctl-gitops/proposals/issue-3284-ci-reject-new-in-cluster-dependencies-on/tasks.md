@@ -1,0 +1,24 @@
+# Tasks: issue-3284-ci-reject-new-in-cluster-dependencies-on
+
+- [ ] 1. Write `scripts/validate-public-endpoint-dependencies.py`. It extracts findings from pod-template env (workloads and Argo Workflows templates), ConfigMap data, VMProbe/Probe static targets and Argo CD Application inline Helm values (`helm.values` string and `valuesObject`), matches them against the `mctl.ai`/`mctl.me`/`mctl.ru` suffixes, and compares them with the allowlist. It needs a `CheckError` for unreadable input and the `--selftest` and `--print-baseline` modes. DoD: running it on local renders prints findings that name source, workload, variable and host; exit codes are 0 for pass, 1 for violation and 2 for an input error.
+- [ ] 2. Add fixtures under `tests/fixtures/public-endpoint-dependencies/` (Deployment render, ConfigMap, VMProbe, Application with inline values, and good, bad and stale allowlists) and wire them into `--selftest` (depends on 1). DoD: the selftest asserts every case in T1 to T6 and fails if any detector branch stops firing.
+- [ ] 3. Create `platform-gitops/governance/public-endpoint-dependencies.yaml` (schema `mctl-public-endpoint-dependencies/v1`) from `--print-baseline` output. Classify each entry by hand as `oidc-issuer`, `oauth-audience`, `oauth-redirect`, `link-generation`, `outside-in-probe` or `pending-migration`, the last with `tracked_by` set to mctlhq/mctl-gitops#3279 or #3282. Give each entry a specific reason (depends on 1). DoD: the check passes on the branch, no entry lacks a reason, and every live hairpin host from #3279's inventory (ops, api, tg, alice, tg-preview, secrets, auth) that appears in env or values is either `pending-migration` or has a class with a reason.
+- [ ] 4. Add the step "Public MCTL hostnames are not in-cluster dependencies (#3284)" to job `validate-2` in `.github/workflows/validate-manifests.yml`. The step renders base-service per service (release `<tenant>-<service>`), bootstrap, argocd (`--namespace argocd`) and the tenant chart per tenant into a tmpdir, installs pyyaml, then runs `--selftest` and the check with `--raw platform-gitops/infra-components --raw platform-gitops/argo-workflows` (depends on 1 to 3). DoD: the step is green on the PR, no job ids change, and `tests/test_required_check_job_ids.py` and `tests/test_validate_aggregator.py` still pass.
+- [ ] 5. Write `docs/runbooks/public-endpoint-dependencies.md`: scope and blind spots, how to fix a failure with an internal `<DEP>_INTERNAL_URL`, how to add an allowlist entry, and the app-repo grep follow-up. Add a pointer line to `CLAUDE.md`'s runbook list (depends on 3). DoD: the runbook is linked from the allowlist header and from `CLAUDE.md`.
+- [ ] 6. Run the mutation proof both ways on the PR branch (depends on 4). Add `MCTL_API_URL: https://api.mctl.ai` to a service's env with no entry: the check fails. Revert: it passes. Record both CI run links in the PR description. DoD: the PR description links one red run and one green run.
+- [ ] 7. Open a tracking issue for the app-repository grep step and reference it in the runbook (depends on 5). DoD: the issue exists and is linked.
+
+## Tests
+
+- [ ] T1. Mutation: a fixture Deployment gains `env MCTL_API_URL=https://api.mctl.ai` and the allowlist has no entry. The check fails and names `env.MCTL_API_URL` and `api.mctl.ai`.
+- [ ] T2. The same fixture with a valid entry (class and reason) passes.
+- [ ] T3. An allowlist entry without `reason`, with an unknown `class`, or a `pending-migration` entry without `tracked_by` each fails, even when it matches a finding.
+- [ ] T4. A stale allowlist entry that matches no finding fails.
+- [ ] T5. `http://mctl-api.admins.svc.cluster.local:8080` and a non-MCTL host such as `https://claude.ai/...` produce no finding. `https://foo.mctl.me` and the apex `https://mctl.ru` do.
+- [ ] T6. An Application whose inline `helm.values` string contains `env: {SELF_URL: https://api.mctl.ai}` yields the finding `values.env.SELF_URL`. A comma-separated `OAUTH_ALLOWED_REDIRECT_URIS` yields one finding per MCTL host. Unparseable inline values give exit 2, not a pass.
+- [ ] T7. Files named `catalog-info.yaml` and `*_test.yaml` under `--raw` are skipped, and comments containing MCTL URLs never match.
+- [ ] T8. The real check on the repository tree is green on the PR (and therefore on `main` after merge).
+
+## Rollback
+
+The change is CI-only and touches no cluster resource. To roll back, revert the PR: this removes the workflow step, the script, the fixtures, the governance file and the runbook. If only the check misbehaves (for example a false positive blocking an urgent change), a PR that removes the single step from `validate-2` restores the previous gate. The allowlist file can stay as documentation until the step is fixed. Do not edit the allowlist to silence a real new hairpin; add a `pending-migration` entry with `tracked_by` instead.
