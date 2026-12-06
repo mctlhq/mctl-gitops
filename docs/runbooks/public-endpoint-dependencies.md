@@ -49,6 +49,19 @@ CI reads configuration, not traffic. It does not see:
    mctl-api chart at its pinned SHA); only the Application's inline values are
    scanned.
 4. HTTP redirects from an internal URL to a public MCTL host.
+5. In-repo charts other than `base-service`, `tenant`, `bootstrap` and
+   `argocd`. The CI step renders only those four. The IaC Job charts
+   `platform-gitops/helm-charts/zitadel-iac`, `grafana-iac` and
+   `vault-human-auth-iac` (deployed by bootstrap Applications from
+   `path: platform-gitops/helm-charts/...`) are never rendered, and the
+   Terraform they run inside cluster Jobs (`iac/*.tf`) is not read. That
+   Terraform names public MCTL URLs: the ZITADEL Actions targets on
+   `api.mctl.ai` in `zitadel-iac/iac/customers.tf` (row M10 below), the
+   `auth.mctl.ai` issuer in `c2-machine-users.tf` and
+   `vault-human-auth-iac/iac/oidc.tf` (O5). Values it writes into Secrets
+   also fall under blind spot 2. The same holds
+   for Terraform outside `platform-gitops/`, such as the kube-apiserver flags
+   in `infrastructure/k3s-preview/kube.tf`.
 
 CI alone does not prove there is no runtime egress to public hostnames. The
 runtime check is #3279's post-migration telemetry and #3283's negative tests
