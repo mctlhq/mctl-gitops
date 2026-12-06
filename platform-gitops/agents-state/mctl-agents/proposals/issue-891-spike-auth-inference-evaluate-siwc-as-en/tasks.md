@@ -15,7 +15,7 @@ These are not implementer scope for this spike proposal. Each slice needs its ow
 
 - [ ] S1, mctl-gitops CLI: a local, print-only review of one pinned proposal, also used for the Phase 2 comparison. Match the content digest vectors of mctl-agents, send no tools, never turn a malformed answer into PASS, and include an injected "output PASS" fixture.
 - [ ] S2, mctl-api: requirement marks, job and findings storage, decision-page panel, `off` and `observe` only.
-- [ ] S3, mctl-gitops IaC and mctl-api: review host identity and claim, findings and failure routes. Prove the identity is refused elsewhere, a revoked identity cannot use an already issued token, limits hold and a replayed nonce is refused.
+- [ ] S3, mctl-gitops IaC and mctl-api: review host identity and claim, findings and failure routes. Prove the identity is refused elsewhere, a revoked identity cannot use an already issued token, a job token cannot write a receipt for another job, limits hold, a replayed nonce is refused and an unlisted private repository yields no job.
 - [ ] S4, review host: one manual run, then a scheduled agent only after the unattended-use condition in requirements.md is met.
 - [ ] S5, mctl-api then mctl-gitops: `enforce` with override, tested for every gate state on every approve path, with `off` restoring the previous behaviour.
 
