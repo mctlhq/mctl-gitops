@@ -2,7 +2,7 @@
 
 ## Scope and decision
 
-GO WITH AMENDMENTS authorizes local OAuth smoke and credential lifecycle development. The initial runtime is the existing Go CLI on a user-controlled Mac, with Personal Plus and direct Responses without tools. Business and the running Codex on Mac mini are outside the experiment. This replaces the earlier isolated Go module and Codex-first experiment. The proposal's workflow status stays proposed until the existing digest-bound owner decision is recorded.
+The reviewed direction is GO WITH AMENDMENTS, scoped to local OAuth smoke and credential lifecycle development. Merging this text grants no execution authority: only the digest-bound owner decision does. The initial runtime is the existing Go CLI on a user-controlled Mac, with Personal Plus and direct Responses without tools. Business and the running Codex on Mac mini are outside the experiment. This replaces the earlier isolated Go module and Codex-first experiment. The proposal's workflow status stays proposed until the existing digest-bound owner decision is recorded.
 
 Separate decisions govern release of real historical evidence, DevLoop observe, automated enforce and any required GitHub merge gate. OpenAI's local OSS authorization must apply to the actual deployment. A user connects their own ChatGPT plan and runs their own MCTL jobs. OpenAI credentials stay on the local host. Shared hosting, commercial service and multi-user dispatch need a separate policy decision. No credential sharing, account pooling, general-purpose proxy or paid fallback.
 
@@ -17,13 +17,16 @@ This records the target behaviour. It authorizes no server change, identity, fla
 - A pull worker on a dedicated user-controlled Mac reviews a proposal automatically before the human MFA decision. The SIWC credential stays on that host and the model gets no tools.
 - Without a PASS for the current content digest, approve is blocked. The owner may override with a written reason, which is audited. Reject is never blocked, and reviewer unavailability never hard-stops work.
 - Review is required for a proposal that matches a server-side allowlist or carries a marking label (either one is enough). Proposal text, PR text and model output are never inputs to that decision.
-- The allowlist is also the data-sharing boundary: issue text from a private repository goes to the provider only when that repository is listed explicitly.
+- The allowlist is also the data-sharing boundary: issue text from a private repository goes to the provider only when that repository is listed explicitly. A label on a private repository that is not listed still requires review, but nothing is sent to the provider: the gate is `unobservable` and only an override approves.
+- A PASS covers the proposal content digest and the issue text that was reviewed. A later issue edit makes it `stale`.
 
 Automatic invocation requires a dated OpenAI source or written answer that permits unattended use of this authorization. Without it the review stays manually invoked.
 
 ## Acceptance
 
-- Phase 0 uses dynamic client registration, verified ID token, issued client ID, stable host ID, loopback PKCE S256, state and nonce. Request all six documented scopes including offline_access. Run at most one synthetic inference per manual invocation, then revoke the in-memory session.
+- Phase 0 uses dynamic client registration, verified ID token, issued client ID, stable host ID, loopback PKCE S256, state and nonce. Request all six documented scopes: `openid`, `profile`, `email`, `offline_access`, `resource.invoke`, `chatgpt.tokens.use.direct`. Run at most one synthetic inference per manual invocation, then revoke the in-memory session.
+- No SIWC operation prints a token, passes it in argv, writes it to a CI artifact, or sends it to mctl-api, Vault, GitOps or GitHub Actions.
+- No code path is keyed on admin or owner identity. A test proves the flow completes for a non-admin MCTL user with no groups.
 - Phase 1 adds a dedicated macOS Keychain session, status, discovery, serialized refresh, revocation and fresh negative tests. Existing MCTL login and Codex credentials remain separate. All automated tests use fake credentials.
 - Phase 2 uses ten pinned historical proposals with adjudicated findings, identical approved inputs and separate hidden labels. Record discovered and missed P0/P1, false positives, latency, tokens and observed quota for Sol, Astra, Claude and Antigravity. Mark blocked models, incomplete results and unavailable measurements explicitly.
 - Phase 3 starts off and requires separate approval for observe. Use a manually invoked local pull with one job per invocation, one concurrent job, three jobs per day, a 300-second deadline, zero quota retries and no fallback. Quota exhaustion is UNOBSERVABLE.
