@@ -1,0 +1,46 @@
+# Scrape the production pa-server (the Personal Assistant's server half,
+# mctlhq/mctl-telegram cmd/pa-server; mctlhq/mctl-gitops services/labs/
+# pa-server). Gives `up` for MctlPAServerDown and the PA series the process
+# writes.
+#
+# Only mctl_pa_.* and the worker-token revocation family are kept. The
+# process serves the whole shared mctl-telegram metrics registry, so its
+# /metrics also carries zero-valued series of server and managed-runtime
+# families it never writes. Several alerts over mctl_agent_* in
+# infra-components/observability/vm-rules/mctl-telegram-ops.yaml have no
+# service selector, so this scrape must not feed them series that mean
+# nothing (same reason as mctl-telegram-pa-worker-monitor.yaml). Widen the
+# filter when the process starts writing a metric of its own. `up` and the
+# other synthetic series are added after metric relabeling and are
+# unaffected.
+#
+# mctl_worker_token_revocation_.* is kept on purpose:
+# MctlWorkerTokenRevocationRefreshFailing aggregates by job, so this
+# process's own revocation cache is watched like the server's.
+#
+# port: http is the only Service port; /metrics is on the app listener. While
+# the deployment is at 0 replicas there is no endpoint and nothing is scraped.
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMServiceScrape
+metadata:
+  name: mctl-telegram-pa-server
+  namespace: monitoring
+  labels:
+    release: monitoring
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: labs-pa-server
+      app.kubernetes.io/name: base-service
+  namespaceSelector:
+    matchNames:
+      - labs
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 30s
+      scrapeTimeout: 10s
+      metricRelabelConfigs:
+        - sourceLabels: [__name__]
+          regex: "mctl_pa_.*|mctl_worker_token_revocation_.*"
+          action: keep

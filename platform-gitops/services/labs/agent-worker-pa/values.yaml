@@ -6,8 +6,9 @@
 # (mctlhq/mctl-telegram#1539, stage C). A copy of agent-worker-pa-preview
 # with production URLs, started with AGENT_WORKER_PA=true, so it runs only
 # the PA loop: it claims PA jobs from /api/pa/v1/jobs/* on
-# labs-mctl-telegram and calls an OpenAI-compatible model in-process. Every
-# tool call is executed server-side by mctl-telegram, never in this pod.
+# labs-pa-server (labs-mctl-telegram before the 2026-12-03 cutover) and calls an
+# OpenAI-compatible model in-process. Every tool call is executed server-side
+# by the PA server (mctl-telegram code), never in this pod.
 #
 # Staged rollout. Stage C landed this inert (replicaCount 0, no credentials).
 # Stage D (owner GO) adds the three credentials and the first replica
@@ -26,8 +27,8 @@ replicaCount: 1
 # under repository: the bump matches the two adjacent lines.
 image:
   repository: ghcr.io/mctlhq/agent-worker
-  tag: "0.159.1"
-  digest: "sha256:819576dba9b741baa38409e83b2111e560d749ea90d10948816e1f02a6c62c16"
+  tag: "0.162.8"
+  digest: "sha256:d97664acc4ef3aeed159cdcd42108161251e6ac61be052c8ddbc766decb7e8f9"
 imagePullSecrets:
   - name: ghcr-credentials
 ingress:
@@ -85,39 +86,56 @@ env:
   AGENT_PA_STREAMING: "true"
   # paWorkerFromEnv refuses any runner but openai.
   AGENT_RUNNER: "openai"
-  # mctl-telegram origin, no path: the PA routes are absolute. Plain http is
+  # pa-server origin (since the 2026-12-03 cutover; it was mctl-telegram), no
+  # path: the PA routes are absolute. Plain http is
   # accepted only for a host ending in .svc or .svc.cluster.local (or
   # loopback), because the pool credential and every job token go to it, so
   # the short Service name alone would be refused at startup.
-  AGENT_PA_BASE_URL: "http://labs-mctl-telegram-base-service.labs.svc:8080"
+  AGENT_PA_BASE_URL: "http://labs-pa-server-base-service.labs.svc:8080"
   # Still required by run() before the PA branch; unused by the PA loop.
   AGENT_API_BASE_URL: "http://labs-mctl-telegram-base-service.labs.svc:8080/api/agent/v1"
   # Same gateway and output cap as agent-worker-managed-preview; see the
-  # reasons there. The model differs (owner decision 2026-11-29, PA
-  # acceptance mctlhq/mctl-telegram#1323): on a bench with the real PA write
-  # prompt and alice schemas, DeepSeek-V4.1-Flash passed 48/48 at a 2.5 s
-  # median (p90 2.8 s) against 47/48 at 3.6 s for GLM-5.3-Flash. It takes
-  # images too. The shadow prices are its Nebius list prices. PA mode
-  # refuses a zero price or an unset output cap: the worker checks the job
-  # cost limit (max_job_cost_usd, sent by the server with each claim)
-  # between model calls, and the cap bounds what one call adds past it.
-  AGENT_MODEL: "deepseek-ai/DeepSeek-V4.1-Flash-1017"
-  AGENT_OPENAI_BASE_URL: "https://gateway.ai.cloudflare.com/v1/6a09f637d20e1f66a8e9d45ebe778058/mctl-telegram/custom-nebius/v1"
+  # reasons there. The model is Claude Sonnet 5.5 (owner decision 2026-12-02,
+  # after the preview trial: A1-A7 and A12 passed on it; the same prompts ran
+  # on DeepSeek-V4.1-Flash-1017 on the same image, which stays the preview
+  # model). It goes through the same mctl-telegram AI Gateway, via its
+  # built-in Anthropic provider and the unified /compat endpoint, instead of
+  # DeepSeek via custom-nebius. Notes:
+  # - The runner appends /chat/completions to the base URL, so the base ends
+  #   at /compat. The model is "<provider>/<model>".
+  # - The Anthropic key goes in Authorization (AGENT_OPENAI_API_KEY); the
+  #   gateway token goes in cf-aig-authorization as before.
+  # - The runner sends tool_choice "auto", max_tokens and stream_options only;
+  #   forced tool_choice would 400 on this model.
+  # - Cost: about 6-9x DeepSeek per job on the trial prompts ($0.009-0.113 per
+  #   job, median about $0.03). The server-side caps PA_BUDGET_USD_JOB 0.25,
+  #   _DAY 20 and _MONTH 200 (mctl-telegram values) bound it.
+  # - Latency on the trial: 1.4-9.8 s of model time per job (DeepSeek 0.9-11.8 s
+  #   on the same prompts); no prompt caching on this route.
+  # PA mode refuses a zero price or an unset output cap: the worker checks the
+  # job cost limit (max_job_cost_usd, sent by the server with each claim)
+  # between model calls, and the cap bounds what one call adds past it. The
+  # prices are Sonnet 5.5 list prices.
+  # Rollback: restore the DeepSeek block (model deepseek-ai/DeepSeek-V4.1-Flash-1017,
+  # base .../custom-nebius/v1, $0.30 / $1.20, domain .../openai-nebius, key
+  # secret/data/platform/labs/agent-worker-pa/openai-nebius).
+  AGENT_MODEL: "anthropic/claude-sonnet-5-5"
+  AGENT_OPENAI_BASE_URL: "https://gateway.ai.cloudflare.com/v1/6a09f637d20e1f66a8e9d45ebe778058/mctl-telegram/compat"
   AGENT_OPENAI_MAX_OUTPUT_TOKENS: "16384"
-  MODEL_INPUT_USD_PER_MTOK: "0.30"
-  MODEL_OUTPUT_USD_PER_MTOK: "1.20"
+  MODEL_INPUT_USD_PER_MTOK: "2.00"
+  MODEL_OUTPUT_USD_PER_MTOK: "10.00"
   # Jobs run in parallel in this pod (1..10). The server holds at most one
   # claimed PA job per user, so this is the number of users served at once.
   AGENT_WORKER_CONCURRENCY: "5"
   # Non-secret quota-domain label on mctl_agent_credential_domain: the
   # production PA's own credential domain (#1539), never shared with preview.
-  AGENT_CREDENTIAL_DOMAIN_ID: "platform/labs/agent-worker-pa/openai-nebius"
+  AGENT_CREDENTIAL_DOMAIN_ID: "platform/labs/agent-worker-pa/anthropic"
   # Not set on purpose, although agent-worker-managed-preview sets them: the
   # PA path never reads AGENT_POOL_MODE, AGENT_MAX_TURNS,
   # AGENT_OPENAI_MIN_INTERVAL or AGENT_SYSTEM_PROMPT (all read only after the
   # PA branch returns), and AGENT_MAX_BUDGET_USD is parsed but never passed to
   # the PA worker; the per-job limit comes from the server's claim.
-# One ExternalSecret per credential. The pool token and the Nebius key are
+# One ExternalSecret per credential. The pool token and the Anthropic key are
 # production's own; only the AI Gateway token is shared with preview (owner
 # decision 2026-11-29).
 envFrom:
@@ -142,7 +160,11 @@ extraExternalSecrets:
       - secretKey: AGENT_API_TOKEN
         remoteKey: secret/data/platform/labs/agent-worker-pa/api
         property: token
-  # Production Nebius Token Factory key, sent through the gateway (byok).
+  # Production Anthropic API key (workspace telegram-worker, key "prod"), sent
+  # through the gateway in Authorization. Written to Vault by the owner on
+  # 2026-12-02. Until then this ExternalSecret pointed at the Nebius key
+  # secret/data/platform/labs/agent-worker-pa/openai-nebius, which stays in
+  # Vault for rollback.
   labs-agent-worker-pa-openai:
     store: vault-backend
     storeKind: ClusterSecretStore
@@ -150,7 +172,7 @@ extraExternalSecrets:
     targetSecret: labs-agent-worker-pa-openai
     data:
       - secretKey: AGENT_OPENAI_API_KEY
-        remoteKey: secret/data/platform/labs/agent-worker-pa/openai-nebius
+        remoteKey: secret/data/platform/labs/agent-worker-pa/anthropic
         property: token
   # cf-aig-authorization bearer for the mctl-telegram AI Gateway (run only).
   labs-agent-worker-pa-gateway:

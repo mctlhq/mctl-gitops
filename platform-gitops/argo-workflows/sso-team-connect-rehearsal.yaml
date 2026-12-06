@@ -1,0 +1,18 @@
+# SSO RBAC: team connect-rehearsal — scoped to team namespace only
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: sso-team-connect-rehearsal
+  namespace: argo-workflows
+  annotations:
+    workflows.argoproj.io/rbac-rule: "'connect-rehearsal' in groups"
+    workflows.argoproj.io/rbac-rule-precedence: "108"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: sso-team-connect-rehearsal.service-account-token
+  namespace: argo-workflows
+  annotations:
+    kubernetes.io/service-account.name: sso-team-connect-rehearsal
+type: kubernetes.io/service-account-token

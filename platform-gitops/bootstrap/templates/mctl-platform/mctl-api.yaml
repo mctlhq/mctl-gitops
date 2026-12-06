@@ -49,7 +49,7 @@ spec:
 
           image:
             repository: ghcr.io/mctlhq/mctl-api
-            tag: "4.184.2"
+            tag: "4.186.2"
 
           ingress:
             enabled: true
@@ -71,6 +71,27 @@ spec:
               - /release
             hosts:
               - host: api.mctl.ai
+              # Agent Connect (mctlhq/.github#453): the fixed Connect host. A
+              # host with its own paths routes exactly those and not the
+              # global list, so the main surface (/oauth, /devloop, /api,
+              # /identity, /docs, ...) is never reachable on this name: a
+              # second layer, because mctl-api itself already answers 404 for
+              # everything but these paths on the Connect host and 503
+              # connect_unavailable for all of them while COLLAB_ENABLED is
+              # not "true". Prefix matching is by path element, so /collab
+              # covers /collab/... and /api/v1/collab covers the REST routes.
+              # Routed LAST, only after the image, the store and the settings
+              # are verified on the pods (a host routed before the image has
+              # the Connect wrapper would reach the main router of an older
+              # image). Rollback: delete this entry (plain
+              # Traefik 404 returns); set the COLLAB_* switches back first if
+              # they were on, and remove this entry BEFORE reverting the image.
+              - host: connect.mctl.ai
+                paths:
+                  - /mcp
+                  - /.well-known/oauth-protected-resource
+                  - /api/v1/collab
+                  - /collab
 
           env:
             GITOPS_REPO_URL: https://github.com/mctlhq/mctl-gitops.git
@@ -88,7 +109,7 @@ spec:
             # (mctlhq/mctl-api#963, #973) that zitadel-iac writes into
             # MCTL_OIDC_PROVIDERS (mctl-gitops#2517); envFrom is read only at
             # container start.
-            ROLLOUT_MARKER: "2026-11-30-orchestrator-subject-audience"
+            ROLLOUT_MARKER: "2026-12-05-collab-stage9"
             ARGOCD_URL: https://ops.mctl.ai
             # Repositories the orchestrator DevLoop principal may start or
             # read a DevLoop for (mctlhq/mctl-api#963), exact and
@@ -266,7 +287,11 @@ spec:
             # user's own machine; www.cursor.com is Cursor's hosted agent
             # callback, the same class of entry as claude.ai and chatgpt.com.
             # Windsurf needs nothing here: it registers a loopback callback.
-            OAUTH_ALLOWED_REDIRECT_URIS: "https://claude.ai/api/mcp/auth_callback,https://claude.com/api/mcp/auth_callback,http://localhost:6274/oauth/callback,http://localhost:6274/oauth/callback/debug,https://chatgpt.com/connector/oauth/*,https://antigravity.google/*,https://mcp.mctl.ai/servers-callback,https://dash.cloudflare.com/6a09f637d20e1f66a8e9d45ebe778058/one/access-controls/ai-controls/mcp-server/oauth-callback/api,https://vscode.dev/redirect,https://insiders.vscode.dev/redirect,cursor://anysphere.cursor-mcp/oauth/callback,https://www.cursor.com/agents/mcp/oauth/callback,https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-*,https://oauth-redirect.googleusercontent.com/a/user_bound_custom-mcp-*,https://oauth-redirect-sandbox.googleusercontent.com/r/user_bound_custom-mcp-*,https://oauth-redirect-sandbox.googleusercontent.com/a/user_bound_custom-mcp-*,https://oauth-redirect-test.googleusercontent.com/r/user_bound_custom-mcp-*,https://oauth-redirect-test.googleusercontent.com/a/user_bound_custom-mcp-*"
+            #
+            # Grok (2026-12-03): grok.com custom connectors register via DCR
+            # with this one callback, read from the refused registration in the
+            # mctl-api log. Exact string, trailing slash included.
+            OAUTH_ALLOWED_REDIRECT_URIS: "https://claude.ai/api/mcp/auth_callback,https://claude.com/api/mcp/auth_callback,http://localhost:6274/oauth/callback,http://localhost:6274/oauth/callback/debug,https://chatgpt.com/connector/oauth/*,https://antigravity.google/*,https://mcp.mctl.ai/servers-callback,https://dash.cloudflare.com/6a09f637d20e1f66a8e9d45ebe778058/one/access-controls/ai-controls/mcp-server/oauth-callback/api,https://vscode.dev/redirect,https://insiders.vscode.dev/redirect,cursor://anysphere.cursor-mcp/oauth/callback,https://www.cursor.com/agents/mcp/oauth/callback,https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-*,https://oauth-redirect.googleusercontent.com/a/user_bound_custom-mcp-*,https://oauth-redirect-sandbox.googleusercontent.com/r/user_bound_custom-mcp-*,https://oauth-redirect-sandbox.googleusercontent.com/a/user_bound_custom-mcp-*,https://oauth-redirect-test.googleusercontent.com/r/user_bound_custom-mcp-*,https://oauth-redirect-test.googleusercontent.com/a/user_bound_custom-mcp-*,https://grok.com/connectors-oauth-exchange-code/"
             # No OAUTH_PREREGISTERED_CLIENTS: the portal's static client
             # `cloudflare-portal-mcp` (mctlhq/mctl-api#278) was retired on
             # 2026-09-26 after the `api` upstream moved to automatic (DCR)
@@ -437,6 +462,52 @@ spec:
             # read answers count: 0; a non-zero count means it is still
             # talking to mctl-api.
             LIFECYCLE_DB_URL: "postgresql://$(DB_USER):$(DB_PASSWORD)@shared-pg-rw.platform-db.svc:5432/mctl-lifecycle?sslmode=require"
+            # Agent Connect (mctlhq/.github#453, mctl-api 4.185.2: the first release
+            # that mounts the decide pages, mctlhq/mctl-api#1255). Stage 6 of
+            # docs/runbooks/agent-connect-dark-release.md: both switches are
+            # "true". COLLAB_ENABLED builds the collaboration store and opens
+            # the Connect host (routed since stage 5); COLLAB_UI_ENABLED mounts
+            # the decide pages at https://connect.mctl.ai/collab/..., which
+            # need COLLAB_UI_CLIENT_ID/SECRET from the mctl-api-collab-ui
+            # Secret below (written by zitadel-iac, stage 3). Exactly "true" is
+            # the only value that turns either on. Both are read at container
+            # start, hence the ROLLOUT_MARKER bump. Nothing opens a connection
+            # to COLLAB_DB_URL while COLLAB_ENABLED is not "true". Set
+            # explicitly rather than left to the chart default so git states
+            # the state. Rollback of the pages alone: COLLAB_UI_ENABLED back to
+            # "false" and a ROLLOUT_MARKER bump (pages unmount, 404); Connect
+            # keeps working. Rollback of everything: both "false" (the whole
+            # Connect host then answers 503 connect_unavailable).
+            COLLAB_ENABLED: "true"
+            COLLAB_UI_ENABLED: "true"
+            # Published snapshots (mctl-api#1231), on since 2026-12-05 with
+            # 4.186.2 (owner GO; stage 8 of
+            # docs/runbooks/agent-connect-dark-release.md). The two snapshot
+            # tables hold document text in mctl_collab until it is deleted.
+            # Rollback: "false" and a ROLLOUT_MARKER bump, after the owner has
+            # unshared anything published; stage 8 says what happens to stored
+            # content.
+            COLLAB_SNAPSHOTS_ENABLED: "true"
+            # Question inbox (mctl-api#1232), on since 2026-12-05 with 4.186.2
+            # (owner GO; stage 9 of the same runbook, snapshots already on).
+            # collab_requests holds the question, the draft and the reply in
+            # mctl_collab until they are deleted. Rollback: "false" and a
+            # ROLLOUT_MARKER bump, after the owner has unshared anything
+            # published; stage 9 has the rules for stored requests.
+            COLLAB_INBOX_ENABLED: "true"
+            # The collaboration store's OWN database `mctl_collab` and login
+            # (cnpg/shared, mctlhq/mctl-gitops: Database mctl-collab-db). Not
+            # the AUDIT_DB_URL fallback: that would create the five collab_*
+            # tables in mctl-api's database, next to the audit log (an image
+            # with mctl-api#1252 refuses to boot rather than fall back; one
+            # without it does fall back, so stage 4 needs that image). $(VAR)
+            # expands the keys of the optional mctl-api-collab-db Secret. Set
+            # in a LATER merge than the Database (the mctl-lifecycle rule:
+            # the Database goes Ready first). pool_max_conns=4 bounds the
+            # collab pool (default 8): the store is light, and shared-pg has
+            # 197 usable connections shared by 24 roles (runbook, "Connection
+            # budget"). The password in the Vault entry must be hex.
+            COLLAB_DB_URL: "postgresql://$(COLLAB_DB_USER):$(COLLAB_DB_PASSWORD)@shared-pg-rw.platform-db.svc:5432/mctl_collab?sslmode=require&pool_max_conns=4"
             # Traefik pod IPs (namespace traefik). X-Forwarded-For is trusted
             # for audit client IP only from these peers (SOC F20). Update if
             # Traefik replicas roll to new IPs.
@@ -622,6 +693,16 @@ spec:
             # ROLLOUT_MARKER.
             - mctl-api-glovo-runtime-db
             - mctl-api-workitems-db
+            # Agent Connect (mctlhq/.github#453). Optional, like the others: a
+            # pod that starts before ESO or the zitadel-iac Job has written
+            # them boots without them, and both stay unread while the
+            # COLLAB_* switches are "false". The DB login comes from Vault
+            # platform/mctl-api/collab-database; the page client from the
+            # zitadel-iac Job (mctl-api-collab.tf). The step that first turns a
+            # switch on bumps ROLLOUT_MARKER, since envFrom is read only at
+            # container start.
+            - mctl-api-collab-db
+            - mctl-api-collab-ui
             {{- if .Values.mctlGlovo.apiConsent }}
             # The consent reader identity (mctl-api-secrets.yaml). Optional
             # like its neighbours; with the switch on and the Secret missing
@@ -947,6 +1028,12 @@ spec:
         - /data
     - kind: ConfigMap
       name: mctl-api-orchestrator-devloop-ids
+      jsonPointers:
+        - /data
+    # Written by the zitadel-iac Job (mctl-api-collab.tf): the Agent Connect
+    # decide-page client (infra-components/mctl-platform/mctl-api/collab-ui.yaml).
+    - kind: Secret
+      name: mctl-api-collab-ui
       jsonPointers:
         - /data
     # Written by the zitadel-iac Job (c2-machine-users.tf): the ids of the C2

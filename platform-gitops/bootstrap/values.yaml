@@ -582,6 +582,14 @@ reservedPlatformHosts:
   sso.mctl.ai: [zitadel]
   accounts.mctl.ai: [zitadel]
   api.mctl.ai: [mctl-api]
+  # Agent Connect (mctlhq/.github#453): the fixed host of the Connect MCP
+  # endpoint, its REST and its decide pages. It is a constant in mctl-api
+  # (auth.ConnectHost), so the host must belong to mctl-api before anything
+  # routes it. Reserving it is protective on its own: until an Ingress entry
+  # exists nothing is rendered and no tenant can claim the name. The owner is
+  # mctl-api, like api.mctl.ai. Rollback: delete this line (only while no
+  # Ingress host entry for it exists).
+  connect.mctl.ai: [mctl-api]
   # Served outside the cluster through a Cloudflare tunnel since 2026-11-15.
   # The owner is the product's own namespace, so that its ingress switch can
   # render an Ingress; with that switch off nothing is created and no other

@@ -1,6 +1,6 @@
-status: proposed
-updated_at: '2026-12-01T21:41:09Z'
-updated_by: mctl-agents[bot]
+status: rejected
+updated_at: '2026-12-06T11:28:39Z'
+updated_by: mashkovd
 execution:
   context_id: ex-3a3a989af9bf8b86
   trace_id: 72c45c4ad8c91fabc27f417128cf53b8
@@ -18,3 +18,9 @@ context:
   content_hash: sha256:c59cd17b77b044f5c861b072103380bae1a0fd842d91a220eab42639d7abce8c
   strategy: deterministic-fixed-order
   strategy_version: 1.0.0
+notes: >-
+  Superseded. The proposal assumed a defect on worker-hnn; the #3144 root cause
+  (Cloudflare Traffic Manager steering Free-plan traffic to distant data
+  centers) refutes that premise. The work moved to the Edge Independence epic
+  (mctlhq/.github#462); the observability replacement is #3280. The
+  DevLoopWorkflow dev-loop-mctlhq-mctl-gitops-3144 was abandoned on 2026-12-06.
