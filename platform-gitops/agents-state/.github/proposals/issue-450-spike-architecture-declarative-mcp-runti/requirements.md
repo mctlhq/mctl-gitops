@@ -139,8 +139,8 @@ Invariants for any later implementation (design constraints recorded here):
   schema, all before any resolver or upstream call. Binding SHALL use only
   the request line and headers, and an unbound route SHALL be answered before
   any body is read. Every body that is read SHALL also be bounded by a fixed
-  global cap. The system SHALL bound concurrency per endpoint and per tenant. Tracing and typed-error recovery SHALL wrap the whole
-  pipeline.
+  global cap. The system SHALL bound concurrency per endpoint and per tenant.
+  Tracing and typed-error recovery SHALL wrap the whole pipeline.
 - IF a result fails its declared output schema, or exceeds `maxResponseBytes`,
   THEN THE SYSTEM SHALL refuse it with a typed error. Truncation with an
   explicit marker is allowed only from MP2c.
@@ -149,18 +149,26 @@ Invariants for any later implementation (design constraints recorded here):
   only the allowlisted `operationId`s. It SHALL refuse any caller-supplied URL,
   host, header or path segment outside the declared parameters.
 - WHILE any network target exists THE SYSTEM SHALL send outbound traffic only
-  through a default-deny network boundary that is enforced independently of
-  the application, plus a guarded egress path. Application checks SHALL be
-  kept as defence in depth:
-  - checks on the resolved address and on the connected address, for IPv4,
-    IPv6 and IPv4-mapped forms;
-  - refusal of loopback, private, link-local, CGNAT, cluster, node and
-    metadata addresses;
-  - no redirects unless every hop is revalidated.
+  through two layers. The first is a default-deny network boundary, enforced
+  independently of the application. It covers the shared runtime and the MP3a
+  workers or broker. The second is a guarded egress proxy, which SHALL:
+  - check the resolved address and the address it actually connects to, for
+    IPv4, IPv6 and IPv4-mapped forms;
+  - pin the connection to the checked address, so DNS rebinding cannot
+    switch it;
+  - refuse loopback, private, link-local, CGNAT, cluster, node and metadata
+    addresses.
 
-  Application checks alone SHALL NOT satisfy this invariant. A runtime flag
-  managed in gitops SHALL gate every network target and SHALL change together
-  with the egress policy, because tenant targets live outside git.
+  The application keeps defence-in-depth checks it can actually make: the
+  target against the revision, URL shape, no redirects, and bounds. Through a
+  forward proxy it cannot see the connected address. Application checks alone
+  SHALL NOT satisfy this invariant.
+- WHILE tenant targets exist THE SYSTEM SHALL gate every network target with a
+  runtime flag managed in gitops, because tenant targets live outside git. The
+  flag SHALL be enabled only after the boundary is verified in place. It SHALL
+  be disabled, with every serving replica confirmed disabled and drained,
+  before the boundary is removed or relaxed. This is an ordered sequence of
+  changes, not one commit.
 - IF a definition's content, spec or compiler-input digest differs from the
   pinned value THEN THE SYSTEM SHALL refuse to load it, and SHALL keep the last
   good revision. An upstream response that fails the declared schema SHALL fail

@@ -192,7 +192,7 @@ and MP2c, S3 to MP3a, and S4 to the MP4/MP5 assessment.
 | S1b-1 | Portfolio preview | S1a accepted; routing, quota, TLS and content approval decided; owner GO | Preview reachable; rollback by revert verified | Publication |
 | S1b-2 | Portfolio publication | Content approval; owner GO | Live route matches the definition digest | Second catalog |
 | S1b-3 | Second catalog (MCTL product) | #349 content; path and legacy-link decision; owner GO | Same as S1b-2 | n/a |
-| MP2a | Shared stateless core for two synthetic tenants; Tenant Revision Store; route binding; tenant-keyed caches; quotas and concurrency; typed tenant audit; **controlled-egress gate** | Owner GO; core placement decided (task 5); #1169 only if Forgejo is chosen | MP2a-T1..T12, including both directions of the network-bypass proof | External users, network target adapters |
+| MP2a | Shared stateless core for two synthetic tenants; Tenant Revision Store; route binding; tenant-keyed caches; quotas and concurrency; typed tenant audit; **controlled-egress gate** | Owner GO; core placement decided (task 5); #1169 only if Forgejo is chosen | MP2a-T1..T13, including both directions of the network-bypass proof and the ordered flag/policy sequence | External users, network target adapters |
 | MP2b | OpenAPI subset and explicit HTTP action adapters on one dispatcher | MP2a accepted, including the egress gate | MP2b-T1..T9 | Response projection beyond baseline bounds |
 | MP2c | Deterministic response shaping | MP2b accepted | MP2c-T1..T3 | Arbitrary code, model calls |
 | MP3a | Protected endpoints; scoped service credentials with a credential isolation mechanism | MP2a accepted; grant-check mechanism and registry entries agreed with mctl-api | MP3a-T1..T9 | Per-user downstream OAuth |
@@ -294,18 +294,35 @@ enforcement. Design:
 
    The shared runtime gets no route to Vault. Only the per-tenant workers or
    the broker reach Vault, under their own identities and policies.
-2. Upstream calls leave only through a forward egress proxy. The proxy
-   enforces the hostname allowlist of each tenant's targets and refuses a
-   resolved address outside public unicast. It follows the agents egress-proxy
-   pattern. Sharing that instance or running a separate one is an MP2a
-   decision. A separate one is likely, because the allowlist owner and the
-   per-tenant attribution differ.
-3. Application checks stay as defence in depth. The guarded client dials only
-   the proxy and checks each target against the revision. It refuses redirects:
-   the discovery-hop exception in mctl-telegram's egress package does not
-   apply. It enforces per-tenant time, size and concurrency bounds. Arguments
-   never carry URLs, and specs are never fetched at runtime.
-4. Refused address classes (proxy and application):
+
+   The MP3a per-tenant workers and the broker get the same default-deny
+   policy and the same proxy path. Their one extra destination is Vault.
+2. Upstream calls leave only through a forward egress proxy. **The proxy owns
+   the IP-level checks.**
+   - It enforces the hostname allowlist of each tenant's targets.
+   - It resolves the name, refuses the address classes in step 4, and connects
+     to the address it checked. That pin is the DNS-rebinding defence.
+   - It follows the agents egress-proxy pattern. Sharing that instance or
+     running a separate one is an MP2a decision. A separate one is likely,
+     because the allowlist owner and the per-tenant attribution differ.
+   - MP2a must show that the chosen proxy really does post-resolution refusal
+     and address pinning. Squid's behaviour here is not verified (`NOT_RUN`).
+     The alternative is a small proxy whose dialer is mctl-telegram's
+     `netsafe` (resolve once, check, dial the checked literal).
+3. Application checks stay as defence in depth, limited to what the
+   application can see. Through a forward proxy (`CONNECT host:443`) its
+   socket ends at the proxy, so it cannot verify the upstream's connected
+   address. Passing an IP literal instead would break the proxy's hostname
+   allowlist and TLS SNI. The guarded client therefore:
+   - dials only the proxy;
+   - checks each target URL against the revision: host, https, port 443, no
+     IP literal;
+   - refuses redirects (the discovery-hop exception in mctl-telegram's egress
+     package does not apply);
+   - enforces per-tenant time, size and concurrency bounds.
+
+   Arguments never carry URLs, and specs are never fetched at runtime.
+4. Refused address classes, enforced by the proxy after resolution:
    - loopback, unspecified and multicast;
    - RFC 1918;
    - link-local, including metadata addresses;
@@ -315,15 +332,28 @@ enforcement. Design:
    - IPv4-mapped and NAT64 forms of any of the above.
 
    An answer that mixes allowed and refused addresses is refused.
-5. A runtime flag in gitops gates every network target.
+5. A runtime flag in gitops gates every network target, in a fixed order.
    - `networkTargetsEnabled` lives in the runtime's release values and
      defaults to `false`. While it is `false` the runtime refuses to load or
      call any MP2b target, whatever the tenant revisions in the store say.
-   - Tenant targets live in the revision store, outside git. A gitops revert of
-     the egress policy alone therefore cannot disable them. The flag and the
-     policy change together in one gitops change: enabling targets needs the
-     policy in place, and reverting the policy sets the flag to `false` in the
-     same change.
+     Each replica exports its effective value as a metric.
+   - Tenant targets live in the revision store, outside git, so reverting the
+     egress policy alone cannot disable them.
+   - One commit does not order the two. The policy (bootstrap chart, root app)
+     and the runtime release sync as independent Argo CD applications, and
+     running replicas keep the old flag until their rollout completes. The
+     order is therefore a sequence of separate changes, each gated on observed
+     state:
+     - **Enable:**
+       1. Deploy the policy and the proxy.
+       2. Run the bypass proof (step 6) on the live namespace and see it green.
+       3. Only then, in a separate change, set the flag to `true`.
+     - **Disable or roll back:**
+       1. Set the flag to `false`.
+       2. Confirm that every serving replica reports it disabled.
+       3. Wait until in-flight network calls have drained; `callTimeout`
+          bounds the wait.
+       4. Only then, in a separate change, remove or relax the policy.
    - Candidate for MP2a, to be decided there: a startup self-check that dials
      a known refused address directly and keeps targets disabled if the dial
      succeeds.
@@ -509,7 +539,10 @@ MP2c adds:
 - bounded field projection, rename and filter;
 - array limits;
 - pagination;
-- explicit truncation (`truncated: true` with `nextCursor`);
+- explicit truncation (`truncated: true` with `nextCursor`). For every tool
+  that allows truncation, the compiler adds `truncated` (boolean) and
+  `nextCursor` to the tool's `outputSchema`, so `structuredContent` still
+  validates. Before MP2c neither field exists, and oversize is refused;
 - `structuredContent` validated against `outputSchema`;
 - safe normalization of errors.
 

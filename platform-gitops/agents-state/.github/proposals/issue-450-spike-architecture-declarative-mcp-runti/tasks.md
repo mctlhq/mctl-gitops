@@ -107,8 +107,11 @@ Neighbouring gates also stay independent:
     those of design.md ("Controlled egress").
   - The shared runtime has no route to Vault.
   - The `networkTargetsEnabled` runtime flag in gitops defaults to `false`,
-    and changes together with the policy.
-  - Tests MP2a-T1..T12 pass, including the network-bypass proof in both
+    and follows the enable and disable order of design.md ("Controlled
+    egress", step 5).
+  - The chosen proxy is shown to do post-resolution refusal and address
+    pinning.
+  - Tests MP2a-T1..T13 pass, including the network-bypass proof in both
     directions.
   - Two synthetic tenants only. No external users and no network target
     adapter.
@@ -287,6 +290,14 @@ Oracle and stop conditions:
     test must fail.
   - With `networkTargetsEnabled: false`, a revision holding an MP2b target is
     refused at load and at call time, and no request reaches the proxy.
+- [ ] MP2a-T13. Ordered flag and policy sequence:
+  - While any replica still reports the flag enabled, or a network call is
+    still in flight, the disable procedure refuses to continue to the policy
+    change.
+  - While the bypass proof is not green on the live namespace, enabling the
+    flag is refused.
+  - A deliberate mutation is caught. Removing the policy before the flag
+    reaches every replica makes the check fail.
 - [ ] MP2a-T12. Proxy policy:
   - An allowlisted host through the proxy succeeds.
   - A host that is not allowlisted is refused.
@@ -307,8 +318,10 @@ Oracle and stop conditions:
   requests: the fixture records none. A redirect produces exactly one request,
   the initial one. The call fails with a typed error, and the `Location` is
   never requested.
-- [ ] MP2b-T4. DNS rebinding between check and connect. The connection goes
-  to the checked address or fails. The rebound address receives nothing.
+- [ ] MP2b-T4. DNS rebinding between the proxy's check and its connect. The
+  proxy connects to the checked address or fails, and the rebound address
+  receives nothing. This is tested at the proxy, because the application
+  cannot see the connected address through it.
 - [ ] MP2b-T5. Caps:
   - The timeout fires at `callTimeout`, within the stated tolerance.
   - A body at the cap passes. One byte more is refused.
@@ -333,8 +346,8 @@ Oracle and stop conditions:
   fixtures. Missing stays missing, null stays null, and an upstream error
   stays an error.
 - [ ] MP2c-T2. An over-bound response returns `truncated: true` and a
-  `nextCursor`. Following the cursor yields every remaining item once, with no
-  duplicates or gaps.
+  `nextCursor`, both declared in the compiled `outputSchema`. Following the
+  cursor yields every remaining item once, with no duplicates or gaps.
 - [ ] MP2c-T3. `structuredContent` validates against `outputSchema`. A failure
   returns `schema_violation`.
 
@@ -418,7 +431,10 @@ For future slices:
   gitops revert.
   - Tenant targets live in the revision store, so a policy revert alone cannot
     disable them.
-  - The same gitops change sets `networkTargetsEnabled: false` in the runtime
-    values. The runtime then refuses every MP2b target, whatever the store
-    holds.
+  - Rollback follows the ordered disable sequence of design.md ("Controlled
+    egress", step 5):
+    1. Set `networkTargetsEnabled: false`.
+    2. Confirm every replica reports it disabled.
+    3. Wait until in-flight calls drain.
+    4. Only then remove or relax the policy, in a separate change.
   - Network targets are never left enabled without the policy.
