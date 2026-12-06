@@ -225,6 +225,8 @@ class Estimator(unittest.TestCase):
             result = report(series(states), meta(len(states)))
             self.assertEqual(result["http_observations"]["status"], "unknown", reason)
             self.assertIn(reason, vantage(result)["reasons"])
+            if reason == "redirect_followed":
+                self.assertNotIn("unclassified_outcome", vantage(result)["reasons"])
 
     def test_t12_lifecycle_never_becomes_downtime(self):
         lifecycle = {
@@ -346,6 +348,44 @@ class Guards(unittest.TestCase):
             est.load_attempts([json.dumps(record)])
         self.assertIn("client_ip", str(caught.exception))
         self.assertNotIn("192.0.2.7", str(caught.exception))
+
+    def test_wrong_types_are_input_errors_not_tracebacks(self):
+        cases = (
+            {"redirect_count": "1"},
+            {"redirect_count": -1},
+            {"redirect_count": True},
+            {"timeout": 0},
+            {"timeout": -2.0},
+            {"timeout": "2"},
+            {"timeout": True},
+            {"timeout": float("nan")},
+            {"timeout": float("inf")},
+            {"seq": 1.5},
+            {"seq": "0"},
+            {"seq": True},
+            {"seq": -1},
+            {"status": "200"},
+            {"status": True},
+            {"colo": 7},
+            {"vantage": ["v1"]},
+            {"target": 5},
+            {"role": ["subject"]},
+        )
+        for fields in cases:
+            with self.subTest(fields=fields), self.assertRaises(est.InputError):
+                est.load_attempts([json.dumps(make(0, **fields))])
+
+    def test_a_null_redirect_count_means_no_redirect(self):
+        states = [200] * 3 + [{"status": 200, "redirect_count": None}] + [200] * 3
+        result = report(series(states), meta(len(states)))
+        self.assertNotIn("redirect_followed", vantage(result)["reasons"])
+
+    def test_probe_settings_must_be_positive_numbers(self):
+        for value in (0, -1.0, True, "5", float("nan")):
+            data = meta(5)
+            data["probe"]["max_gap_s"] = value
+            with self.subTest(value=value), self.assertRaises(est.InputError):
+                report(series([200] * 5), data)
 
     def test_query_strings_are_refused(self):
         record = make(0, target="https://tg-preview.mctl.ai/readyz?code=x")

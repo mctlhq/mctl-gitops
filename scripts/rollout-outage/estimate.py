@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import sys
 from datetime import datetime, timedelta
@@ -66,6 +67,20 @@ ATTEMPT_KEYS = frozenset(
         "outcome",
     }
 )
+# Attempt fields that must be strings when present. A list or a number there
+# would otherwise reach a regex, a dict lookup or a comparison and end as a
+# TypeError traceback instead of an InputError.
+TEXT_KEYS = (
+    "run_id",
+    "target",
+    "role",
+    "vantage",
+    "transport_error",
+    "cf_cache_status",
+    "cf_mitigated",
+    "colo",
+    "outcome",
+)
 TARGET_RE = re.compile(r"^https://[a-z0-9.-]+(/[A-Za-z0-9._/-]*)?$")
 COLO_RE = re.compile(r"^[A-Z]{3}$")
 
@@ -91,6 +106,19 @@ CAVEATS = [
 
 class InputError(ValueError):
     """The input cannot be interpreted. Nothing is estimated."""
+
+
+def is_int(value):
+    # bool is a subclass of int; true and false are not counts.
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def is_number(value):
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    )
 
 
 def parse_time(value, where):
@@ -157,6 +185,7 @@ def load_attempts(lines):
         for key in ("run_id", "target", "role", "vantage", "seq", "sent_at", "timeout_s"):
             if record.get(key) is None:
                 raise InputError(f"{where}: missing {key}")
+        check_types(record, where)
         if record["role"] not in ROLES:
             raise InputError(f"{where}: role must be subject or control")
         if not TARGET_RE.match(record["target"]):
@@ -178,6 +207,31 @@ def load_attempts(lines):
     return attempts
 
 
+def check_types(record, where):
+    """Refuse values of the wrong type before anything compares them.
+
+    Normalises a null redirect_count to 0, the value an absent one means.
+    """
+    for key in TEXT_KEYS:
+        value = record.get(key)
+        if value is not None and not isinstance(value, str):
+            raise InputError(f"{where}: {key} must be a string")
+    if not is_int(record["seq"]) or record["seq"] < 0:
+        raise InputError(f"{where}: seq must be a non-negative integer")
+    # A zero or negative timeout would put the end of an unanswered attempt at
+    # or before its start and distort the failure envelope and the bounds.
+    if not is_number(record["timeout_s"]) or record["timeout_s"] <= 0:
+        raise InputError(f"{where}: timeout_s must be a positive number")
+    status = record.get("http_status")
+    if status is not None and not is_int(status):
+        raise InputError(f"{where}: http_status must be an integer")
+    redirects = record.get("redirect_count")
+    if redirects is None:
+        record["redirect_count"] = 0
+    elif not is_int(redirects) or redirects < 0:
+        raise InputError(f"{where}: redirect_count must be a non-negative integer")
+
+
 def coverage_gap(stream, start, end, max_gap):
     """True if the stream cannot be said to cover the window."""
     if not stream:
@@ -194,7 +248,7 @@ def clock_trusted(clock):
     if not clock or not clock.get("evidence"):
         return False
     values = [clock.get(k) for k in ("offset_s", "uncertainty_s", "max_error_s")]
-    if any(not isinstance(v, (int, float)) for v in values):
+    if any(not is_number(v) for v in values):
         return False
     offset, uncertainty, limit = values
     return uncertainty >= 0 and abs(offset) + uncertainty <= limit
@@ -257,11 +311,13 @@ def observe_vantage(subject, control, meta, start, end):
         elif a["outcome"] == "ok" and cache not in CACHE_BYPASSED:
             fail("cache_status_ambiguous")
         status = a.get("http_status")
-        if a.get("redirect_count", 0) > 0 or (status is not None and 300 <= status < 400):
+        redirected = a.get("redirect_count", 0) > 0 or (status is not None and 300 <= status < 400)
+        if redirected:
             fail("redirect_followed")
         if a["outcome"] in EDGE_DENIALS:
             fail("edge_denial")
-        elif a["outcome"] == "other":
+        elif a["outcome"] == "other" and not redirected:
+            # A redirect is already named above; "other" adds nothing to it.
             fail("unclassified_outcome")
 
     counts = {}
@@ -396,8 +452,8 @@ def estimate(attempts, meta):
         end = parse_time(meta["window"]["end"], "window.end")
         probe = meta["probe"]
         for key in ("max_gap_s", "precision_target_s"):
-            if not isinstance(probe[key], (int, float)):
-                raise InputError(f"probe.{key} must be a number")
+            if not is_number(probe[key]) or probe[key] <= 0:
+                raise InputError(f"probe.{key} must be a positive number")
         run_id = meta["run_id"]
         vantages = meta["vantages"]
     except (KeyError, TypeError) as exc:
