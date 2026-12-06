@@ -26,12 +26,12 @@
 replicaCount: 1
 image:
   repository: ghcr.io/mctlhq/agent-worker-preview
-  tag: "main-f41ec6e"
-  digest: "sha256:2c7db1698c76bcde549ca39344d2e3f669ce1e1fa89d66f0c9cf786816026d19"
-  # Built from mctl-telegram 5b8edb9 (carries pa_mode.go and the streaming path of #1459;
-  # agent-worker-managed-preview stays on its own tag). preview-deploy.yml does not bump this
-  # file yet; until it does, the tag is moved by hand alongside
-  # agent-worker-managed-preview.
+  tag: "main-f6eae91"
+  digest: "sha256:5d507a70bfca12f50c98de92035ddc2eedd28744f5e35647c881287fba6daeb2"
+  # Built from mctl-telegram by preview-deploy.yml, which dispatches release-deploy
+  # for this file on every main build (as it does for agent-worker-managed-preview).
+  # The tag carries pa_mode.go, the streaming path of #1459 and, from main-af85394,
+  # AGENT_OPENAI_EXTRA_BODY and the provider error excerpt (mctl-telegram#1613).
 imagePullSecrets:
   - name: ghcr-credentials
 ingress:
@@ -105,6 +105,11 @@ env:
   # refuses a zero price or an unset output cap: the worker checks the job
   # cost limit (max_job_cost_usd, sent by the server with each claim)
   # between model calls, and the cap bounds what one call adds past it.
+  # Back on DeepSeek (owner request 2026-12-02) for a like-for-like run
+  # against the Sonnet 5.5 trial (jobs 149-176 in the worker log): the same
+  # image as the Sonnet run (main-af85394), only the model differs. To try
+  # Sonnet again, revert this change (the Anthropic key is still in Vault at
+  # secret/platform/labs/agent-worker-pa-preview/anthropic).
   AGENT_MODEL: "deepseek-ai/DeepSeek-V4.1-Flash-1017"
   AGENT_OPENAI_BASE_URL: "https://gateway.ai.cloudflare.com/v1/6a09f637d20e1f66a8e9d45ebe778058/mctl-telegram/custom-nebius/v1"
   AGENT_OPENAI_MAX_OUTPUT_TOKENS: "16384"
@@ -112,16 +117,17 @@ env:
   MODEL_OUTPUT_USD_PER_MTOK: "1.20"
   AGENT_WORKER_CONCURRENCY: "1"
   # Non-secret quota-domain label on mctl_agent_credential_domain, its own
-  # value so PA spend is told apart from the managed pool. The key itself is
-  # the managed-preview Nebius key (see the ExternalSecrets below).
+  # value so PA spend is told apart from the managed pool and from the
+  # Nebius domain this worker used before.
   AGENT_CREDENTIAL_DOMAIN_ID: "platform/labs/agent-worker-pa-preview/openai-nebius"
   # Not set on purpose, although agent-worker-managed-preview sets them: the
   # PA path never reads AGENT_POOL_MODE, AGENT_MAX_TURNS,
   # AGENT_OPENAI_MIN_INTERVAL or AGENT_SYSTEM_PROMPT (all read only after the
   # PA branch returns), and AGENT_MAX_BUDGET_USD is parsed but never passed to
   # the PA worker; the per-job limit comes from the server's claim.
-# One ExternalSecret per credential. openai and gateway reuse the Vault paths
-# of agent-worker-managed-preview; the pool token is this worker's own.
+# One ExternalSecret per credential. The gateway token reuses the Vault path
+# of agent-worker-managed-preview, as does the Nebius key; only the pool token
+# is this worker's own.
 envFrom:
   - secretRef:
       name: labs-agent-worker-pa-preview-api
@@ -143,8 +149,9 @@ extraExternalSecrets:
       - secretKey: AGENT_API_TOKEN
         remoteKey: secret/data/platform/labs/agent-worker-pa-preview/api
         property: token
-  # Nebius Token Factory key, sent through the gateway (byok). Shared with
-  # agent-worker-managed-preview for the preview window.
+  # Nebius Token Factory key, sent through the gateway (byok); the same Vault
+  # path as agent-worker-managed-preview. For the Sonnet 5.5 trial this
+  # pointed at secret/data/platform/labs/agent-worker-pa-preview/anthropic.
   labs-agent-worker-pa-preview-openai:
     store: vault-backend
     storeKind: ClusterSecretStore

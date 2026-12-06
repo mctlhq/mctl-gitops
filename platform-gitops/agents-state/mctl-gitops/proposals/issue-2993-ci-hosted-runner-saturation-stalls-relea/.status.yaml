@@ -1,5 +1,5 @@
-status: review-stuck
-updated_at: '2026-11-24T00:52:16Z'
+status: merged
+updated_at: '2026-11-29T18:46:10Z'
 updated_by: mctl-agents[bot]
 execution:
   context_id: ex-dd82cb5075fbc7a4
@@ -50,8 +50,6 @@ completion:
 ci_blockers_head: a7db8b8ddb028b5dee635524acf38272bdf054d7
 ci_blockers:
 - Validate Manifests / validate
-refusals: 3
-refusals_head: a7db8b8ddb028b5dee635524acf38272bdf054d7
 notes: 'The implementer declined to act 3 time(s) and the findings still stand. review_attempts
   was never charged — the proposal is not at fault; a human must reconcile the review
   with the operator decision. Last reason: The validate gate failed only because every
@@ -59,3 +57,9 @@ notes: 'The implementer declined to act 3 time(s) and the findings still stand. 
   gate step checks all five are success). No shard ran a validation that failed, so
   nothing in the repo is wrong. This matches the issue topic of hosted-runner saturation
   cancelling jobs. Re-running the workflow is the fix, not a code change.'
+github:
+  state: merged
+  head_sha: a7db8b8ddb028b5dee635524acf38272bdf054d7
+  observed_at: '2026-11-29T18:46:10Z'
+merged_at: '2026-11-29T18:46:10Z'
+merge_commit: 6f55385ce3ec9c71b61fb163dc640e5af02b1e40

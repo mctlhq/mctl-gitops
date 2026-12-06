@@ -74,6 +74,11 @@ run "rendered_mctl_api_config_equals_the_fixture_the_validator_checks" {
     target = zitadel_project.mctl_api
     values = { id = "100000000000000006" }
   }
+  # The orchestrator DevLoop machine user, under subject_audiences.
+  override_resource {
+    target = zitadel_machine_user.orchestrator_devloop
+    values = { id = "100000000000000007" }
+  }
 
   assert {
     condition = (

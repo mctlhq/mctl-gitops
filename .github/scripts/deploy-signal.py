@@ -179,15 +179,44 @@ def services_on_disk():
     return sorted(out)
 
 
+SEMVER_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
+
+
+def pick_latest(releases):
+    """Highest-semver published release of a releases listing, or None.
+
+    The repository's "Latest" flag is not used: it is a manual setting that
+    drifts (mctl-agents kept it on 1.117.0 while 1.117.5 was released and
+    deployed, so this check reported a release "never reached the cluster"
+    that had). Drafts and prereleases are skipped, as /releases/latest skips
+    them. Releases that exist but none of whose tags is X.Y.Z are not "no
+    release": that is an error, so a tag scheme this check cannot order never
+    reads as nothing to deploy.
+    """
+    published = [r for r in releases if not r.get("draft") and not r.get("prerelease")]
+    if not published:
+        return None
+    best = None
+    for r in published:
+        m = SEMVER_RE.match(r["tag_name"])
+        if m and (best is None or tuple(map(int, m.groups())) > best[0]):
+            best = (tuple(map(int, m.groups())), r)
+    if best is None:
+        raise Drift("releases exist but none has an X.Y.Z tag, so the newest cannot be determined")
+    r = best[1]
+    return r["tag_name"], datetime.fromisoformat(r["published_at"].replace("Z", "+00:00"))
+
+
 def latest_release(repo, token):
-    """Latest published release of a repo, or None when it publishes none.
+    """Newest published release of a repo (see pick_latest), or None when it
+    publishes none.
 
     None is a fact about the repository, not a reason to pass: the caller
     reports it as a manifest error, because an entry claiming a release_repo
     that has no releases can never fire and would sit here looking like cover.
     """
     req = urllib.request.Request(
-        f"https://api.github.com/repos/{repo}/releases/latest",
+        f"https://api.github.com/repos/{repo}/releases?per_page=100",
         headers={
             "Accept": "application/vnd.github+json",
             "User-Agent": "deploy-signal",
@@ -199,21 +228,18 @@ def latest_release(repo, token):
             body = json.load(resp)
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
-            # /releases/latest is narrower than it looks: it answers only with a
-            # published, non-prerelease, non-draft release, so a 404 means
-            # either "no releases at all" or "only prereleases and drafts".
-            # The caller reports the difference, because a repository that
-            # releases only prereleases needs a different manifest entry, not
-            # the same "publishes no releases" note.
+            # A 404 on the listing is a missing or inaccessible repository,
+            # which the caller reports as "publishes no accessible releases".
             return None
-        raise Drift(f"{repo}: GitHub API returned {exc.code} for the latest release")
+        raise Drift(f"{repo}: GitHub API returned {exc.code} for the release list")
     except urllib.error.URLError as exc:
         # Fail, do not skip. An unreachable API means this run learned nothing
         # about whether the platform is deployed, and a check that reports
         # "fine" when it could not look is the same no-op as no check at all.
         raise Drift(f"{repo}: could not reach the GitHub API ({exc.reason})")
-    published = datetime.fromisoformat(body["published_at"].replace("Z", "+00:00"))
-    return body["tag_name"], published
+    if not isinstance(body, list):
+        raise Drift(f"{repo}: release list is not a list")
+    return pick_latest(body)
 
 
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
@@ -597,6 +623,29 @@ def self_test():
             return 1
     finally:
         urllib.request.urlopen = real_urlopen
+
+    rel = lambda t, ts, **k: {"tag_name": t, "published_at": ts, **k}
+    got = pick_latest([
+        rel("1.117.0", "2026-11-03T08:41:21Z"),
+        rel("1.117.5", "2026-11-29T20:09:51Z"),
+        rel("1.117.4", "2026-11-29T16:53:15Z"),
+        rel("1.118.0", "2026-12-01T00:00:00Z", prerelease=True),
+        rel("1.119.0", "2026-12-02T00:00:00Z", draft=True),
+    ])
+    if got is None or got[0] != "1.117.5":
+        print(f"SELF-TEST FAILED: newest release picked as {got!r}, want 1.117.5 (flag order, prereleases and drafts must not matter)")
+        return 1
+    if pick_latest([]) is not None or pick_latest([rel("2.0.0", "2026-01-01T00:00:00Z", draft=True)]) is not None:
+        print("SELF-TEST FAILED: no published release must be None")
+        return 1
+    try:
+        pick_latest([rel("main-abc123", "2026-01-01T00:00:00Z")])
+    except Drift:
+        pass
+    else:
+        print("SELF-TEST FAILED: releases with no X.Y.Z tag must be an error, not None")
+        return 1
+    print("  picks the highest semver, not the Latest flag")
 
     print("self-test passed")
     return 0

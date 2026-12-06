@@ -98,7 +98,7 @@ Deployed state checked:
    - `disableJwtPlugin: true`.
    - `allowDynamicClientRegistration: false`.
    - `storeTokens: "hashed"`, explicit.
-   - `scopes: ["academy:progress.read"]`.
+   - `scopes: ["academy:progress.read", "offline_access"]`. `offline_access` is required because 1.7.29 issues a refresh token only when it is granted (amendment 2026-11-29). It carries no identity claim.
    - The resource `config.resource`, as the RFC 8707 valid audience. The real 1.7.29 option name must be verified; if the plugin only has the `oauthResource` registry, tests seed the row.
    - `accessTokenExpiresIn: 900` and `refreshTokenExpiresIn: 2592000`.
    - Refresh rotation on every use. It is the plugin default (`rotatedAt`); if an option exists, it is set explicitly.
@@ -110,6 +110,7 @@ Deployed state checked:
    `mcpAuthPlugins(config, { oauthProvider })` keeps the seam and the file pure. It returns `[]` when `config` is undefined, and `[oauthProvider(mcpAuthProviderOptions(config))]` otherwise. The factory is injected, so `mcp-auth.mjs` still imports no better-auth.
 2. **`server/auth.mjs`.**
    - Add `import { oauthProvider } from "@better-auth/oauth-provider"` and call `...mcpAuthPlugins(mcpAuth.config, { oauthProvider })`.
+   - That import breaks the task-2 guard "T3 no provider import" in `tests/academy-mcp-auth.test.mjs`, which forbids `@better-auth/(oauth-provider|cimd)` anywhere under `server/`. The guard is narrowed, not removed: `@better-auth/oauth-provider` is allowed only in `server/auth.mjs`, the single wiring point, and `@better-auth/cimd` stays forbidden everywhere, since CIMD remains off. A silent deletion would lose the only static check that keeps the provider out of every other module (amendment by the operator review, 2026-11-29).
    - With the flag off, `mcpAuth.config` is undefined and the spread is empty, so `plugins` is identical to today.
    - Change the boot warning to `"[mcp-auth] ACADEMY_MCP_AUTH=on: OAuth provider registered (no client, no public route mounted)."`, still exactly one line.
 3. **Block HTTP client creation in `handleAuthRequest`.**
@@ -132,7 +133,7 @@ Deployed state checked:
   - Unknown resource and unknown scope rejected.
   - PKCE missing or `plain` rejected.
   - A non-exact redirect rejected.
-  - A full synthetic code flow with a client created through `auth.api` in the test: the token row hash differs from the bearer, and refresh rotation works.
+  - A full synthetic code flow with a client seeded server-side in the test (`oauthClient` plus the `oauthClientResource` link; without the link authorize returns `invalid_target`): the token row hash differs from the bearer. With `offline_access` the refresh token expires in 30 days, rotates on use, and the rotated one is refused.
   - Inserting a client with `contacts`, a secret or `client_secret_basic` fails on the CHECK constraints.
   - Account deletion through `DELETE /api/account` removes the live consent, access and refresh rows.
 
@@ -150,13 +151,12 @@ Deployed state checked:
 - **The migration runs at the next pod boot after a release.** The release-please release that contains this PR triggers it, at the first pod start with the new image after the maintainer's next routine `mctl_deploy_service` tag bump. Nothing in this PR deploys. On that boot, `initDb()` applies one migration in one transaction under the advisory lock. Other replicas wait and find nothing to do.
 - **Production impact:** seven new empty tables, fifteen indexes and three CHECK constraints on `oauthClient`. There are no rows, no change to any existing table, column, index or grant, and no new privilege for `academy_readonly`. Lock footprint: `CREATE TABLE` plus FKs referencing `"user"` and `"session"` take a brief `SHARE ROW EXCLUSIVE` lock on those two tables at creation. With empty new tables this lasts milliseconds, but it does block concurrent sign-in writes for that instant.
 - **Flag-off behaviour:** unchanged. `plugins` is byte-identical by fingerprint, and `/mcp`, `/mcp/me`, the root well-knowns and the `/api/auth/oauth2/*` paths keep today's statuses. Resource use does not change measurably. The only cost is one more module (`@better-auth/oauth-provider`) evaluated at boot.
-- **Rollback path, and an ordering trap.**
-  - The down migration is run deliberately, never at boot: `node scripts/migrate.mjs down` reverts exactly the newest migration, which is this one. It drops the seven tables without CASCADE, so an unexpected dependent object fails loudly.
-  - It must run **with this release's image, before** any image rollback to 0.1.103. node-pg-migrate's order check at boot compares `pgmigrations` against the files present. A 0.1.103 pod that finds `1755200000000_oauth-provider-schema` applied but has no file is expected to fail `initDb()` and crash-loop. The implementer must confirm this in a test against node-pg-migrate 9 and record the result in the revert matrix.
-  - If the down cannot be run, the safe rollback is to roll forward: revert the PR on main and leave the file in `migrations/`. The tables are inert with the flag off.
+- **Rollback path.** Corrected 2026-11-29: the original text expected a 0.1.103 boot to fail node-pg-migrate's order check on an applied migration with no file. It does not. This was verified with the real `initDb()` of 0.1.103 on a database that had the migration applied: it logs "No migrations to run!", boots, and leaves the seven tables empty.
+  - Rolling the image back to 0.1.103 is therefore enough.
+  - The down migration stays optional and deliberate, never run at boot: `node scripts/migrate.mjs down` reverts exactly the newest migration, which is this one. It drops the seven tables without CASCADE, so an unexpected dependent object fails loudly. It needs an image that contains the file, so run it before the image rollback if the schema must go.
 - **Revert matrix (to be recorded in the PR body, each cell verified):**
   1. Revert the code only (keep the migration file): flag off is unchanged, and the tables remain.
-  2. Revert the whole PR on a DB that already applied it: the boot order check fails. The down must run first.
+  2. Revert the whole PR on a DB that already applied it: boot succeeds with nothing to run, and the tables remain, empty and inert.
   3. `migrate.mjs down` then boot the new image again: the tables are re-created.
   4. `migrate.mjs down` then boot 0.1.103: it boots cleanly.
   5. Turning the flag off after it was on (tests only): the plugin is gone, the paths return to base, and the rows stay inert.

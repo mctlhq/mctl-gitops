@@ -1,97 +1,125 @@
-# Spike: revalidate push delivery of a completed Scout digest into an existing, voice-capable ChatGPT chat
+# Spike: live MCP Events compatibility in ChatGPT, standard Chat vs Work
 
 ## Context
 
-Issue mctlhq/.github#432 asks a fresh question, separate from the #300 Gate A
-verdict. #300 recorded `NOT_SUPPORTED_IN_STANDARD_CHAT` on 2026-11-02 for a Plus
-account, and its accepted artifact stays untouched. The question: can a
-completed MCTL Scout digest (mctlhq/mctl-agents#797, `orchestrator/run_scout.py`,
-CronWorkflow `mctl-agents-scout` at 06:40 UTC) arrive as a new message in an
-existing ChatGPT conversation, which the owner then opens on Android and
-discusses by voice? It must arrive without polling and without a time-based
-Automations or Scheduled slot. The ordinary existing standard chat is the
-primary requirement. A Work chat, a dot or a new task chat is a different
-destination that only the owner can choose.
+Issue mctlhq/.github#432 (revised 2026-11-27 and 2026-11-29) replaces its earlier research-only scope. The earlier proposal in `agents-state/.github/proposals/issue-432-*` is `status: proposed` and was never approved. The new scope is a live compatibility spike. It asks one question: can a server-generated MCP Event cause a new, visible assistant turn in the SAME existing, ordinary ChatGPT Chat conversation? The turn must arrive with no polling, no Scheduled or Automations slot, no user gesture at delivery time, and no switch to Work.
 
-The deliverable is research only:
-- a dated, source-backed capability matrix;
-- a minimal references-only `scout.digest.ready` event design, with an authorized
-  read of an immutable completed digest;
-- an architecture and ownership map;
-- a threat model and costs;
-- an offline reference model with tests;
-- a single proposed verdict with alternatives.
+A Work chat is a positive control, not a substitute. The answer must come from a real A/B test on the owner's account. The test uses an isolated, ephemeral MCP Events debug server that emits exactly one synthetic event type, `test.ping`. The #300 Gate A verdict (`NOT_SUPPORTED_IN_STANDARD_CHAT`, 2026-11-02, Plus account) stays as historical evidence. It is cited and never modified.
 
-It matters because Scout today delivers only to Telegram. A completed digest is
-never persisted, so nothing can be re-read or discussed in another surface.
-Earlier attempts also show how easily "notification", "new chat" and "message in
-my existing chat" get confused.
+This matters because every earlier conclusion was drawn from documentation. On 2026-11-27, the first-party page https://developers.openai.com/plugins/build/mcp-events named Work chats, desktop with Cloud, and dots as the surfaces, and it did not mention standard Chat. Nobody has yet observed a real subscription and webhook delivery from a server MCTL controls. A dated, reproducible observation decides whether future Scout or voice work (mctlhq/mctl-agents#797) can target ordinary Chat at all. That work is separate.
 
 ## User stories
 
-- AS the platform owner I WANT the completed Scout digest to appear in a ChatGPT conversation I already use SO THAT I can open it on Android and discuss it by voice without copying text.
-- AS the platform owner I WANT a clear, dated statement of what OpenAI supports today, for which surface and plan SO THAT I choose a destination on evidence, not on a remembered term such as "GRTC".
-- AS a reviewer I WANT every capability claim tagged `documented` (URL and retrieval date), `observed` (account check) or `inferred` SO THAT unsupported delivery claims cannot enter the decision.
-- AS an operator I WANT the digest event to be references-only, deduplicated by run ID and audited SO THAT retries never re-run news collection or analysis and a lost event costs nothing.
-- AS a security reviewer I WANT browser-automation or CDP bridges assessed against OpenAI terms and session-custody risk before anyone builds them SO THAT no credential extraction or private-API scraping is introduced.
+- AS the platform owner I WANT to subscribe an ordinary ChatGPT chat to a synthetic `test.ping` event and then see a new assistant turn appear in that same chat SO THAT I know from my own account whether native push into standard Chat works today.
+- AS the platform owner I WANT the same test run in a Work chat as a positive control SO THAT a Chat failure is not mistaken for missing support when the real cause is protocol, auth or rollout.
+- AS a security reviewer I WANT the debug server to be owner-only, ephemeral and fail-closed on callback security SO THAT it cannot become an SSRF relay, an anonymous subscription endpoint or a data leak.
+- AS a reviewer I WANT pinned protocol sources, sanitized wire fixtures and a deterministic verdict rule SO THAT the published verdict can be reproduced and is not an opinion.
+- AS an operator I WANT an exact enablement, emit and teardown runbook with a hard lifetime SO THAT nothing outlives the test and no subscription data remains.
 
 ## Acceptance criteria (EARS)
 
-Report and verdict
-- WHEN the spike report `docs/spikes/chatgpt-scout-push.md` is produced THE SYSTEM SHALL contain a capability matrix dated 2026-11-27 covering these mechanisms:
-  - MCP Events;
-  - MCP Apps `ui/message` / `sendFollowUpMessage`;
-  - native event-triggered tasks in Work;
-  - Scheduled tasks;
-  - dots;
-  - Work chats;
-  - ChatGPT Voice on Android;
-  - mobile notifications;
-  - the Responses API;
-  - a user-controlled browser extension or CDP bridge.
-- WHEN the matrix is produced THE SYSTEM SHALL give, for each mechanism, the surface, plan, host platform, delivery kind (notification, new message in existing chat, new assistant turn, new task chat, API conversation, background Work) and an evidence tag.
-- WHEN the matrix is produced THE SYSTEM SHALL record, per mechanism, whether a user gesture or an open app is required, or mark it `unknown`.
-- WHEN a capability is not stated in a first-party source and not observed in the owner's account THE SYSTEM SHALL record it as `unknown` or `not documented`, never as supported or as absent.
-- WHEN the report discusses the term "GRTC" THE SYSTEM SHALL state that no first-party OpenAI source defining it was found on 2026-11-27, list the candidate readings (CDP, WebRTC, gRPC, other) as hypotheses, and assert no equivalence.
-- WHEN the report states its verdict THE SYSTEM SHALL name exactly one outcome from `GO_STANDARD_CHAT | PROPOSE_OFFICIAL_WORK_VOICE_PILOT | PROPOSE_USER_CONTROLLED_BROWSER_BRIDGE | DEFER_UNSUPPORTED` and list the others as alternatives with reasons.
-- IF the only supported destination is a Work chat, a dot or a newly created conversation THEN THE SYSTEM SHALL label it as distinct from the owner's existing standard chat and SHALL require an explicit owner choice before any pilot.
+Artifacts and process
+- WHEN the implementer delivers this proposal THE SYSTEM SHALL add these artifacts to `mctlhq/.github`:
+  - the report `docs/spikes/chatgpt-mcp-events-live.md`;
+  - the SpikeDefinition `roadmap/spikes/chatgpt-mcp-events-live.yaml`, with `lifecycle: proposed`, issue `#432`, outcomes `PASS_SAME_CHAT_NATIVE_PUSH`, `NOT_OBSERVED_STANDARD_CHAT`, `INCONCLUSIVE_CONTROL_FAILED` and `BLOCKED_ACCOUNT_OR_SECURITY`, and no `decision` block;
+  - a stdlib Go debug server with tests under `docs/spikes/chatgpt-mcp-events-live/`;
+  - a step in `.github/workflows/workflow-tests.yml`;
+  - a Spikes index line in `AGENTS.md`.
+- WHILE this proposal is not approved through a fresh, digest-bound human decision on the DevLoop decide page THE SYSTEM SHALL NOT implement, build, deploy or run anything live. Neither the earlier research-only grant nor #300's approval SHALL be reused.
+- WHILE the implementer PR is open or merged THE SYSTEM SHALL NOT have deployed the debug server. Live enablement SHALL be a separate step: the owner records an explicit enablement decision on #432, then the operator executes the runbook.
+- THE SYSTEM SHALL NOT modify `docs/spikes/automation-control-plane.md`, the #300 proposal artifacts, `events/` schemas, streams or ACLs, mctl-api, Scout, Getmatch (`labs/mctl-getmatch`) or any existing consumer or watcher.
 
-Scout digest event and read
-- WHEN the design defines `scout.digest.ready` THE SYSTEM SHALL conform to `events/schemas/event-envelope.v1.schema.json`:
-  - `type` is `scout.digest.ready`;
-  - `id` is derived from the Argo workflow name (`WORKFLOW_NAME`, the `run_id` already used by `run_scout.py`), never random;
-  - `subject` holds references only (`kind: scout.digest`, `run_id`, `digest_sha256`);
-  - there is no digest text in the envelope.
-- WHEN a Scout run completes THE SYSTEM SHALL (as designed) persist the digest once as an immutable record keyed by `run_id` with a content hash, before the event is published.
-- WHILE a digest record exists THE SYSTEM SHALL serve it only through an authorized read (admin principal; tenant-bound reads refused) that returns the same bytes and hash on every read.
-- IF the same run is retried or the event is redelivered THEN THE SYSTEM SHALL produce no second digest record, no second ChatGPT delivery for the same `eventId`, and no new feed fetch or model scoring call.
-- WHILE the pilot design is in effect THE SYSTEM SHALL leave the existing Telegram `send_message` delivery, the `notify-telegram` onExit step and the existing event consumers (mctl-claude-remote, codex-watch) unchanged.
-- WHEN any delivery, read, retry, dedupe-drop or revocation occurs in the model THE SYSTEM SHALL write an audit record carrying `correlation_id = run_id`, with no secret material.
+Protocol and dialects
+- WHEN the debug server starts THE SYSTEM SHALL run exactly one Events profile, selected by `EVENTS_PROFILE`. `openai-webhook` is the primary profile. `sep3415` is optional and is used only after it negotiates a compatible revision. Each profile SHALL be pinned to a source URL, a retrieval date and a content SHA-256, all recorded in `docs/spikes/chatgpt-mcp-events-live/SOURCES.md`.
+- IF a request carries a field, method or capability key that belongs to the other profile THEN THE SYSTEM SHALL reject it with a protocol error and log the rejection. It SHALL NOT silently accept or translate the field.
+- WHILE any profile is active THE SYSTEM SHALL offer webhook delivery only. Poll and SSE Events delivery SHALL be neither advertised nor served.
+- WHEN a client initializes and discovers the server THE SYSTEM SHALL advertise exactly one event type, `test.ping`, and no tools that mutate state. At most one read-only tool, `debug_status`, may be advertised, and it returns redacted server state.
+- THE SYSTEM SHALL record the following stages as separate protocol-metadata log stages, so that discovery at plugin registration is distinguishable from subscription in a conversation:
+  - initialize;
+  - server/discover;
+  - `events/list`;
+  - subscribe;
+  - callback verification;
+  - each delivery attempt;
+  - unsubscribe.
 
-Delivery properties the test plan must prove
-- WHEN the synthetic test runs THE SYSTEM SHALL show that delivery is triggered by the event and not by `events/poll`, a timer, or a Scheduled/Automations task.
-- WHEN the operator proof is executed (only after separate approval) THE SYSTEM SHALL record the conversation identifier before and after delivery and prove they are equal for the chosen destination. It SHALL also record that Voice was started in that same conversation on Android.
-- IF the ChatGPT subscription is revoked or the MCP connector is disconnected THEN THE SYSTEM SHALL deliver nothing further and record the revocation in audit. Reconnect SHALL require a new subscription with a fresh client secret.
-- WHILE the discussion in ChatGPT continues THE SYSTEM SHALL grant no GitHub write authority from the delivery. Any issue change uses the existing authorized tools and gates, separately.
+Event content
+- WHEN the owner emits an event THE SYSTEM SHALL send a `test.ping` payload containing only `eventId` (random), `nonce` (128-bit random), `emittedAt` (RFC 3339) and `profile`. It SHALL contain no vacancy, digest, secret or user content.
 
-Process
-- WHILE this proposal is `proposed` THE SYSTEM SHALL perform no implementation, rollout, permission change, account linking, browser automation, live event delivery or GitHub write, and SHALL NOT apply `agents:intake`.
+Authentication and authorization
+- WHILE the server runs THE SYSTEM SHALL require an OAuth 2.1 bearer token on the MCP endpoint. Tokens SHALL come from the embedded single-owner authorization server: PKCE S256, an owner passphrase at `/authorize`, and a redirect URI matched against `OAUTH_REDIRECT_ALLOWLIST`. Anonymous subscription SHALL be impossible.
+- WHILE the server runs THE SYSTEM SHALL expose the emit control only on `/owner/*`, authenticated by a separate `OWNER_EMIT_TOKEN`. `/owner/*` SHALL NOT appear in MCP discovery or OAuth metadata, and an MCP OAuth token SHALL be refused there.
+
+Callback and delivery security
+- WHEN a subscribe request names a callback URL THE SYSTEM SHALL accept it only if all of these hold, and SHALL refuse it otherwise:
+  - the scheme is `https`;
+  - the port is 443;
+  - the host is in `CALLBACK_HOST_ALLOWLIST`;
+  - every resolved address is public unicast;
+  - the delivery connection dials the pinned resolved IP with TLS verification for the allowlisted name (DNS-rebinding protection).
+- IF `CALLBACK_HOST_ALLOWLIST` is empty THEN THE SYSTEM SHALL refuse every subscription (fail closed).
+- WHEN the server delivers or verifies a callback THE SYSTEM SHALL follow no redirects. It SHALL use a 5 s connect timeout and a 10 s total timeout, and read at most 4 KiB of the response body.
+- WHEN a subscription is created THE SYSTEM SHALL use the client-supplied secret for signing. It SHALL perform the profile's challenge verification before the subscription becomes active. Each delivery SHALL be signed as the profile requires.
+- IF secure callback verification or the auth flow cannot be completed with a given client THEN THE SYSTEM SHALL keep the subscription inactive, and the runbook SHALL classify that leg as `BLOCKED_ACCOUNT_OR_SECURITY`.
+- WHILE a subscription exists THE SYSTEM SHALL enforce these limits:
+  - TTL of at most 24 h, and never beyond the server's `EXPIRES_AT`;
+  - at most 4 active subscriptions;
+  - at most 10 emits per subscription;
+  - at most 3 retries, with backoff 1 s, 4 s and 16 s, and only on timeout or a 5xx response;
+  - one `eventId` per logical emit, reused across retries;
+  - deduplication of owner emits by `Idempotency-Key`.
+
+Lifetime, revocation and logging
+- WHEN unsubscribe or owner revocation completes THE SYSTEM SHALL start no new delivery attempt for that subscription. An attempt already in flight may finish, and its outcome SHALL be logged as `in_flight_at_revoke`.
+- WHEN the clock passes `EXPIRES_AT` (at most 24 h after start) THE SYSTEM SHALL answer every request except `/healthz` with 410 and SHALL drop all in-memory state.
+- WHILE the server runs THE SYSTEM SHALL keep all state in memory only. It SHALL NOT log any of the following:
+  - secrets, tokens or full callback URLs (only the scheme and host are logged);
+  - raw conversation identifiers;
+  - full nonces.
+  Subscription handles and nonces SHALL be logged as `HMAC-SHA256(LOG_KEY, value)[:12]`.
+
+Live test and verdict
+- WHEN the live test runs THE SYSTEM (via the runbook) SHALL use two legs:
+  - leg A: an ordinary Chat conversation, not Work and not a dot;
+  - leg B: a Work conversation.
+  Each leg SHALL have a distinct subscription and nonce. The runbook SHALL record the following for each leg:
+  - date;
+  - client surface;
+  - build, if observable;
+  - plan;
+  - plugin connection and approval settings;
+  - the conversation ID before and after, kept privately with only a hash in the repo;
+  - the last stage reached.
+- WHEN delivery evidence is evaluated THE SYSTEM SHALL count a leg as a pass only when all of these are observed:
+  - a new assistant turn containing the nonce;
+  - the same conversation ID before and after;
+  - no user message or gesture at arrival;
+  - no polling, timer or Scheduled slot.
+  A 2xx response alone, a notification, a new task chat, a Work chat used for leg A, a dot, or an API-only conversation SHALL NOT count as a standard-Chat pass.
+- IF the Work control leg fails THEN THE SYSTEM SHALL classify standard Chat as `INCONCLUSIVE_CONTROL_FAILED`, never as `NOT_OBSERVED_STANDARD_CHAT`, unless a security or account block applies.
+- WHEN the verdict is published THE SYSTEM SHALL give one standard-Chat verdict and a separate Work verdict, computed by the tested `verdict.Classify` rule. It SHALL scope both to the observed account, plan and date, and SHALL make no universal claim.
+- WHEN the live test ends THE SYSTEM SHALL have:
+  - unsubscribed every subscription;
+  - called `/owner/teardown`;
+  - retired the service;
+  - deleted its Vault secrets;
+  - recorded the teardown in the report.
 
 ## Out of scope
 
-- Any change to #300's accepted artifact, its approval, or its recorded verdict.
-- Implementation of the MCP Events adapter (#377, PR mctlhq/.github#386 still open) or of a production `scout.digest.ready` producer.
-- Changes to `cwft-mctl-agents-scout.yaml`, `cronworkflow-mctl-agents-scout.yaml`, Valkey ACLs, or the Scout code. Re-running news collection or scoring.
-- Building or running a browser extension, a CDP or WebRTC bridge, or any automation of chatgpt.com. Extracting cookies or tokens. Calling private ChatGPT endpoints.
-- Live ChatGPT account linking, subscription, or delivery, and spend beyond this investigator run. Each needs separate explicit owner approval.
-- Retiring Telegram delivery or any existing watcher.
+- Any Scout, Getmatch, mctl-api, event bus (`events/`, Valkey streams and ACLs), watcher or consumer change. Digest persistence. Real vacancy, digest or customer data.
+- New shared production infrastructure, custom domains, a database, or persistent volumes.
+- Browser automation, private ChatGPT APIs, credential or cookie extraction, and evasion of client controls.
+- Buying a new ChatGPT plan, or spending beyond the approved budget (no model spend; one small labs pod for at most 24 h).
+- Changing or re-deciding #300. Implementing the #377 or #407 production MCP Events adapter.
+- Any later integration into Scout, Getmatch or MCTL production. That needs a separate owner decision.
 
 ## Open questions
 
-- Destination choice: documented support covers Work chats, dots and event-triggered tasks, not an ordinary existing chat. Which does the owner accept for the pilot: one dedicated Work chat (proposed), a dot, or none (`DEFER_UNSUPPORTED`)?
-- Whether an MCP Events delivery into a Work chat appends to the same subscribed Work chat, or opens a new task run or chat per batch, is not documented ("ChatGPT receives the event in the subscribed chat"). The account proof must settle it.
-- Whether an MCP Events subscription or an event-triggered task counts against a Scheduled-task or Automations slot is not documented. The tasks appear under "Scheduled". Observe it; do not assume.
-- Plan: #300 recorded a Plus account. Work and event-triggered tasks are documented for eligible Plus and higher plans, but per-account rollout is unknown until observed.
-- Digest storage owner: Scout's pod has no `MCTL_TOKEN`, no gitops write and no Valkey user. Where the immutable digest lives (an mctl-api record is proposed) needs owner sign-off, because it adds one narrow write credential to Scout in a later slice.
-- ChatGPT's MCP Events dialect (`webhook-id = eventId`, capability key `events`, `CallbackEndpointError -32015`) diverges from the pinned spec. #377 deferred a compatibility mode to an owner ADR. A single-subscription pilot needs that ADR or an explicit exception.
-- "GRTC" is unresolved: no first-party source found. If the owner can recall where they saw it, that would refine the browser-bridge row.
+- Hosting identity: the recommended host is the auto domain `labs-mcp-events-debug.mctl.ai`, built from `mctlhq/.github` with `dockerfile_path`. Whether `mctlhq/.github` is buildable and bindable for the `labs` tenant was not observed: `mctl_get_repo_binding` was refused in this run. The fallback is a one-commit mirror into a new private repo, `mctlhq/mcp-events-debug`.
+- Callback hosts: the OpenAI hosts that send subscribe requests and receive callbacks were not observed in this run. The implementer pins them from the docs into `SOURCES.md`. If the docs do not name them, the owner supplies `CALLBACK_HOST_ALLOWLIST` at enablement, and an empty list fails closed.
+- OAuth redirect URI: whether ChatGPT plugin connections still use `https://chatgpt.com/connector/oauth/*` is unconfirmed. That pattern is in mctl-api's `OAUTH_ALLOWED_REDIRECT_URIS`, as read by the earlier #432 proposal, and is not re-read here.
+- Whether a ChatGPT plugin accepts this auth shape at all (DCR plus PKCE against an embedded authorization server) is unknown until the owner connects it. If it does not, the leg is `BLOCKED_ACCOUNT_OR_SECURITY`.
+- The Work verdict vocabulary is not defined by the issue. This proposal uses `PASS_WORK_NATIVE_PUSH | NOT_OBSERVED_WORK | BLOCKED_ACCOUNT_OR_SECURITY`.
+- The owner's current plan and rollout state (#300 recorded Plus), and whether Work or MCP Events is enabled on that account, are unknown until observed.
+- Whether the closed or reopened browser leg and the optional Android Voice check are feasible depends on the client surfaces available to the owner. Both are optional and run after the core result.

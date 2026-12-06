@@ -15,8 +15,8 @@ strategy:
 
 image:
   repository: ghcr.io/mctlhq/mctl-telegram
-  tag: "main-f41ec6e"
-  digest: "sha256:09703105122017b1bfcd55472ebd54dc36df3b2ece6a04af885361bfef81ed54"
+  tag: "main-f6eae91"
+  digest: "sha256:984cc937e22b5028fda88c795ef3781ed0ada4cbf9e0e9ea611c6284e9ba885c"
 imagePullSecrets:
   - name: ghcr-credentials
 service:
@@ -295,7 +295,9 @@ env:
   # replicaCount 0, revoke the pool jti, then this flag back to "false".
   MANAGED_RUNTIME_ENABLED: "true"
   MANAGED_RUNTIME_MAX_ACCOUNTS: "1"
-  MANAGED_BUDGET_USD_PER_ACCOUNT_DAY: "1.00"
+  # Raised from "1.00" (owner, 2026-12-03) for the hr-recruiter pilot on a
+  # real account (mctlhq/mctl-telegram#1627).
+  MANAGED_BUDGET_USD_PER_ACCOUNT_DAY: "5.00"
   # Raised x10 from "5.00" (owner, 2026-11-28): the global day window sums the
   # managed ledger AND pa_usage, so it caps the PA too. Managed spend stays
   # bounded by MANAGED_BUDGET_USD_PER_ACCOUNT_DAY x MANAGED_RUNTIME_MAX_ACCOUNTS.
@@ -338,6 +340,13 @@ env:
   PA_BUDGET_USD_JOB: "0.25"
   PA_BUDGET_USD_DAY: "20"
   PA_BUDGET_USD_MONTH: "200"
+  # Updates one principal may send per hour; commands and button presses
+  # count too. Same value as production (owner 2026-12-01,
+  # mctlhq/mctl-telegram#1603). The code default of 20 cut a full A1-A12
+  # acceptance run short on 2026-12-02 (about 20 updates went into A1-A3,
+  # A7 and the four write cards alone). Spend stays bounded by the budgets
+  # above. Rollback: delete the line.
+  PA_RATE_MESSAGES: "100"
   # Streaming (mctlhq/mctl-telegram#1431, owner GO 2026-11-24, preview
   # only): the partial answer and a fixed tool status are shown as a Telegram
   # draft while a run is in progress. The final reply is still sent once

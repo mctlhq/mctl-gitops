@@ -1,10 +1,10 @@
-status: needs-triage
-updated_at: '2026-11-28T21:38:53Z'
+status: merged
+updated_at: '2026-11-30T02:46:06Z'
 updated_by: mctl-agents[bot]
 execution:
-  context_id: ex-2244c6b03b66bf26
-  trace_id: c4a1b7ce81f37dd9f002d103658b7745
-  agent: issue-investigator
+  context_id: ex-ea680e5c0a236834
+  trace_id: 207e16b6c33f4e414f57721cf357f41c
+  agent: implementer
   version: ''
 source:
   type: github_issue
@@ -14,40 +14,46 @@ source:
 control:
   requires_human_approval: true
 context:
-  snapshot_id: cs-13424ff717012f15
-  content_hash: sha256:13424ff717012f1518b6c07e562fecce9a23d23cdb4616b388b551e3191cb0a1
+  snapshot_id: cs-3beb340dd31ac5bb
+  content_hash: sha256:3beb340dd31ac5bb3ba60e72cadf53f9668e62de07ea664fd31496c62e2af4f5
   strategy: deterministic-fixed-order
   strategy_version: 1.0.0
+reopened_from:
+  status: needs-triage
+  updated_by: mctl-agents[bot]
+  updated_at: '2026-11-29T23:08:46Z'
 approval:
   approved_by: dmitrii.mashkov
-  approved_at: '2026-11-28T21:18:09Z'
-  content_digest: sha256:d42af74daf3c4465adbf2bd9e163c201c60e4b498579bf7145ef2b334dccd81a
+  approved_at: '2026-11-30T00:13:35Z'
+  content_digest: sha256:4b6c7d2d0a1c9c220694ca5180cae1a57fa9e821ae3f0af07a0b8f75c879d52c
   digest_binding: reviewed
-  approval_ref: aar_de65bae0ad8a47c5ac3c40295ef5704f
+  approval_ref: aar_14e727b243cc40fca5ee0c20b59c834e
 attempt:
-  id: fe360582b7df785eebae03e7554c0ed7914d4ef4c784f15380997ddce800288a
-  started_at: '2026-11-28T21:38:26Z'
-  expires_at: '2026-11-28T23:48:26Z'
-  finished_at: '2026-11-28T21:38:53Z'
-failure:
-  code: no-commits
-  stage: agent
-  message: implementer produced no commits
-notes: 'agent: implementer produced no commits'
+  id: d577fff7809fd8707297d28dd54308f94fd5d74bd17f50e57c09618dc57d4c54
+  started_at: '2026-11-30T00:15:32Z'
+  expires_at: '2026-11-30T02:25:32Z'
+  finished_at: '2026-11-30T00:38:46Z'
+pr: https://github.com/mctlhq/mctl-telegram/pull/1574
 completion:
   api_version: completion.mctl.ai/v1alpha1
-  run_id: mctl-agents-implement-03a9495e
+  run_id: mctl-agents-implement-4591224c
   authoritative:
-    completion_id: ic-0e5bb457ca150855
-    content_hash: sha256:0e5bb457ca150855b2e98b45a2a27e9911a1b81aa4639dd46f963b9e84aa0f4f
-    proposal_digest: sha256:d42af74daf3c4465adbf2bd9e163c201c60e4b498579bf7145ef2b334dccd81a
-    attempt_id: fe360582b7df785eebae03e7554c0ed7914d4ef4c784f15380997ddce800288a
+    completion_id: ic-1aefaad9686ea09d
+    content_hash: sha256:1aefaad9686ea09dd983b09940e5a24bab15daf52ac0f1f2792619f5f844a6df
+    proposal_digest: sha256:4b6c7d2d0a1c9c220694ca5180cae1a57fa9e821ae3f0af07a0b8f75c879d52c
+    attempt_id: d577fff7809fd8707297d28dd54308f94fd5d74bd17f50e57c09618dc57d4c54
     step: primary
-    outcome: deterministic_failure
-    stop_reason: no_commits
-    head_sha: null
+    outcome: complete
+    stop_reason: gates_passed
+    head_sha: bb89af16a5a0f0997abab2f6471080fcd1caff56
     verification:
-      required_passed: 0
+      required_passed: 4
       required_total: 4
-      optional_total: 1
+      optional_total: 2
   primary_observed: true
+github:
+  state: merged
+  head_sha: 3f60cf0c7b33eab582e98a303794c2b9f2c71071
+  observed_at: '2026-11-30T02:46:06Z'
+merged_at: '2026-11-30T02:46:06Z'
+merge_commit: 28b3e48cd4825e96fdde6f3581131d3e07352008

@@ -82,6 +82,25 @@ refuses a ZITADEL token that does not name its user's organization. A login
 made by an older build lacks it, and refreshing keeps the original scopes:
 run `mctl auth login --zitadel` again after upgrading.
 
+### Connect token for operator scripts
+
+```bash
+mctl auth connect-login --token-file ./connect.token
+scripts/archive-collab-project.sh PROJECT_ID --token-file ./connect.token
+rm ./connect.token
+```
+
+Writes one access token for the Connect endpoint (`https://connect.mctl.ai/mcp`)
+to the file, for scripts that take `--token-file`. The token is a credential:
+the file is created with mode 0600 in a directory that must already exist, an
+existing file or a symlink is refused (`--overwrite` replaces a regular file),
+and the token lives only as long as the API's access token lifetime (1 hour by
+default, at most 24 hours). It cannot be renewed: no refresh token is stored
+and the one the API issues is revoked. Only the file path and the expiry are
+printed; the token is never printed and is not taken as an argument. Delete the
+file when the script is done. It is separate from the sign-in of `mctl auth
+login` and does not touch it.
+
 ## Usage
 
 ### Deploy a service

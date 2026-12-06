@@ -1,5 +1,5 @@
-status: implemented
-updated_at: '2026-11-22T22:50:04Z'
+status: rejected
+updated_at: '2026-12-06T13:04:15Z'
 updated_by: mctl-agents[bot]
 execution:
   context_id: ex-7443e3d1973873ea
@@ -47,4 +47,8 @@ completion:
       required_total: 4
       optional_total: 2
   primary_observed: true
-merge_owner: human-codeowner
+github:
+  state: closed
+  head_sha: 2ed2ba267ab1795fdcbf6117c308f2ddd75c503f
+  observed_at: '2026-12-06T13:04:15Z'
+notes: PR was closed without merging.

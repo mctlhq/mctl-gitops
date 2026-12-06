@@ -85,7 +85,7 @@ In the resume arm: `event_wake = resume.event_wake`. Add the new field `MergeWat
 
 - With the constant False, `patched` is never called, so the history is byte-identical to today.
 - With it True, histories that already passed the watch start replay `patched` as False (memoized, migration by attrition). Only fresh watches adopt the wake path. A hop never adopts it.
-- Short-circuiting means a flip from True back to False makes new watches skip the marker. Watches that already recorded it stay on the wake path, because the flag is carried. See Rollback in tasks.md for the replay caveat.
+- Short-circuiting makes a flip from True back to False unsafe for histories that recorded the marker in the fresh-start arm: replay would skip it and select a different path. The carried flag protects hops only. Activation is out of scope; any later activation must keep compatible workers pinned, stop new event delivery for incident mitigation, and prove draining or a history-stable admission/versioning design before changing the constant or downgrading.
 
 ### 2. Signal `pr_event_wake_v1` (handler only, no commands)
 
@@ -122,21 +122,29 @@ else:
 `_wait_slot_with_wake`:
 
 ```text
-slot_end = now + interval            # absolute; never extended or shortened
+slot_end = now + interval            # original scheduled slot boundary
 reads = 0; next_ok = now + EVENT_WAKE_MIN_SPACING
 loop:
   remaining = slot_end - now; if remaining <= 0: return None
-  if _wake_pending and not _abandoned and reads < PER_SLOT and run_reads < PER_RUN:
-      if now < next_ok:  await workflow.sleep(min(next_ok - now, remaining)); continue   # debounce timer
-      _wake_pending = False; reads += 1; run_reads += 1
-      state = get_pr_state(...) with PR_STATE_TIMEOUT / PR_STATE_RETRY_POLICY  (ActivityError -> count, continue)
-      record latency = now - _wake_signal_at; _wake_last_head = state.head_sha
-      if state.found and state.state in (MERGED, CLOSED):
-          await self._apply_found_state(state, watch); await self._terminal_claim(state, watch)
-          return _WatchOutcome(last=state)
-      _wake_noop_reads += 1; next_ok = now + EVENT_WAKE_MIN_SPACING; continue
-  try: wait_condition(lambda: self._wake_pending, timeout=remaining); continue
-  except TimeoutError: return None
+  read_end = min(slot_end, original_watch_deadline)
+  if _abandoned or reads >= PER_SLOT or run_reads >= PER_RUN or max(now, next_ok) + READ_BUDGET > read_end:
+      await workflow.sleep(remaining); return None  # ignore pending in this slot; never spin
+  if not _wake_pending:
+      try: wait_condition(lambda: self._wake_pending, timeout=remaining)
+      except TimeoutError: return None
+      continue  # recheck all bounds and abandon after wake
+  if now < next_ok:
+      await workflow.sleep(min(next_ok - now, remaining)); continue
+  _wake_pending = False; reads += 1; run_reads += 1
+  state = bounded get_pr_state(...) # same read activity, finite schedule-to-close incl queue/retries, <= READ_BUDGET
+  # on ActivityError, record typed transient/non-transient diagnostic; set next_ok before continuing;
+  # ordinary scheduled poll retains its existing error classification; no immediate retry.
+  record latency and diagnostics; next_ok = now + EVENT_WAKE_MIN_SPACING
+  if result is timely and not _abandoned and state matches bound repo/PR and state is MERGED/CLOSED:
+      update terminal observation fields only (no _apply_found_state / _track_ownership)
+      if already-held claim matches same PR: await existing fenced _terminal_claim(state, watch)
+      return _WatchOutcome(last=state)
+  _wake_noop_reads += 1; continue
 ```
 
 The scheduled poll clears `_wake_pending` before its `get_pr_state`.
@@ -144,14 +152,14 @@ The scheduled poll clears `_wake_pending` before its `get_pr_state`.
 Properties this gives:
 
 - **No events.** Each slot is one `StartTimer(interval)` and one `TimerFired`, the same shape as `workflow.sleep`. Under the marker the only difference is the marker itself.
-- **Wake latency.** A woken read starts at `max(signal time, slot start + 60 s)`. The bound is 60 s plus the activity duration, against 15 min today.
+- **Wake latency.** A woken read starts at `max(signal time, slot start + 60 s)`. For an eligible first wake the debounce delay is at most 60 s, plus scheduling/read time; capped, late-slot or deadline-adjacent wakes deliberately fall back to the scheduled poll.
 - **Clocks stay put.**
   - A non-terminal woken read changes none of `poll_index`, `polls_without_pr`, `terminal_status_polls`, `saw_open_pr`, `watch.last` or `_poll_index_for_heartbeat`.
   - It schedules no tick, gate or ownership activity.
   - Tick cadence and budget, heartbeat, refusal backoff, grace, terminal-status confirmation, gate reprobe and the deadline therefore all keep their wall-clock meaning.
-  - The next scheduled poll lands at `slot_end`, which is the same time as today.
+  - The next scheduled poll becomes eligible at `slot_end`; no wake read starts unless a finite schedule-to-close budget fits before both slot end and original deadline. Temporal scheduling overhead can introduce jitter, so measure actual drift; do not claim exact wall-clock equality. A late read result cannot trigger an early terminal transition.
 - **Terminal by event.** A woken read that sees MERGED or CLOSED goes through the same terminal statements as a scheduled poll. Today one MERGED/CLOSED read already ends the watch. The confirmation rule applies only to the not-found proposal-status exit, which woken reads never touch.
-- **Legacy sweeper owns the PR.** `_terminal_claim` writes only when `self._owned_entity_id` is set, which means the loop already held the claim. No acquire is ever issued from a woken read.
+- **Legacy sweeper owns the PR.** At eec4fdd `_apply_found_state` calls `_track_ownership` and increments the heartbeat counter; it is NOT safe to call it from a woken read. The terminal wake path records observation only, checks returned PR identity against the bound PR, and calls `_terminal_claim` only for the already-held matching claim under existing fencing. Test absent, mismatched and stale claims; no acquire or heartbeat on a wake. Ordinary scheduled path remains unchanged.
 - **Abandon.** Abandon is not in the wait predicate, so it is still observed at the slot boundary as today. No woken read starts once `_abandoned` is set.
 - **Hop.** The hop check stays at the loop top. A woken read is awaited inline in the slot, so the hop is never taken mid-read. The tick and gate in-flight guards are unchanged.
 - **Signal before or during a read.** The flag is cleared before the read starts, so a signal during the read sets it again. The result is exactly one follow-up read, subject to the caps. A signal before the watch starts, or after it ends, is ignored (`no_active_watch`).
@@ -196,7 +204,7 @@ A read-only `@workflow.query`. It returns enabled, accepted, the ignored-by-reas
   - Signals sent to a 1.117.0 worker, which has no handler, are buffered and dropped with a warning; no command is produced. No sender exists in this slice anyway.
 - **Rollback constraint.**
   - Once a released worker runs with the constant True, histories carrying `merge-watch-event-wake-v1` plus `CancelTimer` cannot be replayed by any older worker (TMPRL1100, the same class as `deferred-resume-contract`).
-  - Rollback is then roll-forward only: set the constant to False, which stops new adoption while existing watches keep the carried path. Otherwise, drain or abandon the affected watches before downgrading.
+  - Do NOT flip the constant False after activation: replay of an enabled fresh-start history would skip the recorded marker. Stop event delivery while keeping compatible code, then drain affected histories or prove a separately reviewed history-stable admission/versioning design. Downgrade or change the constant only after evidence that affected replayable histories cannot reach incompatible code.
   - This is recorded for the canary slice. This slice does not flip the constant.
 - **Resource impact.**
   - Off by default: zero.
@@ -209,3 +217,7 @@ A read-only `@workflow.query`. It returns enabled, accepted, the ignored-by-reas
   - 1.117.0 could differ from main in `_watch_pr`. Fixtures are recorded on main, and the implementer diffs against the tag first.
 - **Estimated cost.** One implementer run for this slice (the diff is about 250 lines of workflow code and about 500 lines of tests, plus two new fixtures), and no runtime model cost.
 - **Feasibility.** The signal fits the current replay contract, because the handler is not a command and the timer change sits behind a marker and a constant. If T13 shows that `wait_condition` with a timeout does not produce the same uninterrupted timer command shape as `workflow.sleep`, the implementer stops with a feasibility HOLD and a split instead of broadening the scope.
+
+## R2 verification detail
+
+Use a named finite READ_BUDGET for optional reads, measured against the pinned SDK; schedule_to_close bounds queueing and retries, and the normal scheduled poll retains its existing timeout/retry policy. If the bounded policy cannot be supported without changing the existing activity contract, HOLD rather than permit unbounded extra latency. An error must update spacing before the next iteration. Preserve the original slot end and deadline semantics, including abandon, and do not conflate safe terminal observation with permission to acquire or mutate ownership. The source at 1.117.0 is accessible via the tag; verify full pinned diff before implementation.

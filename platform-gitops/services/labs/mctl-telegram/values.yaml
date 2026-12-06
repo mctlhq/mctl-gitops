@@ -12,8 +12,8 @@ strategy:
   rollingUpdate: null
 image:
   repository: ghcr.io/mctlhq/mctl-telegram
-  tag: "0.155.0"
-  digest: "sha256:876500b382a57eb973989f68398e4ca56a8b13e887e9ac1a6c4605ea6828650e"
+  tag: "0.162.8"
+  digest: "sha256:2596fe7676b5738e82eba81db66ae21072f6c35abc1245c3757b646ebef458d7"
 imagePullSecrets:
   - name: ghcr-credentials
 service:
@@ -418,21 +418,47 @@ env:
   # require_approval, worker failure, or unclaimed past
   # AGENT_UNCLAIMED_ROUTE_AFTER). Revert to "false" if the worker is retired.
   EVENTS_OPERATOR_ROUTING: "true"
+  # Managed runtime in PRODUCTION (mctlhq/mctl-telegram#1627, ADR 0008
+  # section 6, activation step A1). Owner decision 2026-12-04: prepare
+  # production without the 72 h soak of mctl-telegram#889. Single account.
+  # This step only mounts POST /api/agent/pool-token and lets one account
+  # switch to `managed`; no pool worker runs until the later steps.
+  # Pool names do not scope claim routes: while this is "true", the PA
+  # worker's pool token could also claim managed jobs and the reverse.
+  # Rollback order: account to runtime "own", worker replicaCount 0, revoke
+  # the pool jti, then this flag back to "false".
+  MANAGED_RUNTIME_ENABLED: "true"
+  MANAGED_RUNTIME_MAX_ACCOUNTS: "1"
+  MANAGED_BUDGET_USD_PER_ACCOUNT_DAY: "5.00"
+  MANAGED_BUDGET_USD_PER_ACCOUNT_MONTH: "30.00"
+  # The global day window sums the managed ledger AND pa_usage: PA day cap
+  # (PA_BUDGET_USD_DAY 20) plus the managed account cap above.
+  MANAGED_BUDGET_USD_GLOBAL_DAY: "25.00"
+  # Keep equal to AGENT_MAX_BUDGET_USD of labs/agent-worker-managed.
+  MANAGED_MAX_JOB_COST_USD: "0.25"
 # Downward-API identity for the mctl_telegram_replica_id info gauge. The
 # service resolves replica_id as REPLICA_ID > POD_NAME > "unknown"
 # (internal/config/config.go), so without this the gauge is published with
 # replica_id="unknown" and cannot tell one replica's series from another's.
 # Harmless at the current replicaCount of 1; it is a prerequisite for reading
 # anything at all once mctl-telegram runs more than one pod.
-  # Personal Assistant, stage B2 (mctlhq/mctl-telegram#1539, owner GO):
-  # server only, read-only. An allowlisted user can open the bot and link
-  # their own Telegram account through the Mini App; no PA worker runs yet
-  # (stages C/D), so no model call is made. Tools, writes and alice stay off.
+  # Personal Assistant (mctlhq/mctl-telegram#1539, owner GO per stage),
+  # read-only. An allowlisted user can open the bot and link their own
+  # Telegram account through the Mini App; the worker is agent-worker-pa
+  # (stage D). Writes: see PA_WRITES_ENABLED below.
   # Bot token, webhook secret and allowlist come from the labs-mctl-telegram-pa
   # ExternalSecret (envFrom below). The server never calls setWebhook: the
   # operator registers the webhook right before this lands.
   # Rollback: PA_ENABLED "false" (one Recreate restart); pa_* rows stay.
-  PA_ENABLED: "true"
+  #
+  # Since the pa-server cutover (2026-12-03) the PA loop, the webhook and the
+  # linking routes run in labs/pa-server and this server runs with the PA off.
+  # KEEP every PA_KEK_*, PA_SERVER_*_* and PA_EXTERNAL_TOOLS setting below:
+  # config.LoadPAConnections builds the connection manager from them whether
+  # or not PA_ENABLED is set, and account deletion revokes provider tokens
+  # through it. Dropping them refuses the deletion of any account that holds a
+  # PA connection. Revert to "true" only together with the pa-server rollback.
+  PA_ENABLED: "false"
   # Production wraps each connection DEK with the Vault transit key
   # pa-connections (threat model T3); a local KEK is refused outside preview.
   # http only to *.svc.cluster.local is the accepted F15 residual (owner,
@@ -451,10 +477,46 @@ env:
   PA_BUDGET_USD_JOB: "0.25"
   PA_BUDGET_USD_DAY: "20"
   PA_BUDGET_USD_MONTH: "200"
+  # Updates one principal may send per hour; commands and button presses
+  # count too (code default 20, owner 2026-12-01, mctlhq/mctl-telegram#1603).
+  # Global: it applies to every allowlisted principal. Spend stays bounded by
+  # the budgets above. Rollback: delete the line.
+  PA_RATE_MESSAGES: "100"
   PA_WEBHOOK_URL: https://tg.mctl.ai/pa/bot/webhook
-  PA_EXTERNAL_TOOLS_ENABLED: "false"
-  PA_WRITES_ENABLED: "false"
-  PA_SERVER_ALICE_ENABLED: "false"
+  # On for the production read-only evals (stage E): the model may call the
+  # pinned tg READ tools on the principal's linked account, each call executed
+  # server-side, and what they return goes to the model provider. Rollback:
+  # "false" (one Recreate restart) removes every tool.
+  PA_EXTERNAL_TOOLS_ENABLED: "true"
+  # Writes (mctlhq/mctl-telegram#1539 stage F, owner GO 2026-11-30; preview
+  # evals A1-A12 passed, mctlhq/mctl-telegram#1323). Offered: media control,
+  # volume, light and play music on the alice server only; an approved action
+  # reaches real devices. They need the consent to actions and an alice
+  # connection with iot:control (link again after this lands); each call needs a
+  # tap on its card unless a standing permission covers it. Expected start line:
+  # "pa writes on ... gate=true"; a start check that refuses stops the process.
+  # Rollback: this flag back to "false".
+  PA_WRITES_ENABLED: "true"
+  # The alice server on production, reads (owner decision 2026-11-30,
+  # mctlhq/mctl-telegram#1539 stage F; threat model S1-L14): an allowlisted
+  # user can link a smart-home account and the model may call the pinned alice
+  # READ tools on scope iot:view; writes see PA_WRITES_ENABLED above. An alice
+  # account is not a Telegram identity,
+  # so the link is bound to whoever completes the sign-in on the authorization
+  # server; the owner accepted that residual. The client is a public PKCE
+  # client registered on the server with one exact callback. Startup fetches
+  # the server's published authorization metadata and refuses to start if it
+  # cannot be read or disagrees with the values below.
+  # Rollback: PA_SERVER_ALICE_ENABLED "false".
+  PA_SERVER_ALICE_ENABLED: "true"
+  PA_SERVER_ALICE_CLIENT_ID: chatgpt_978a773bf25a43e49f46e27edb79242a
+  PA_SERVER_ALICE_ISSUER: https://alice.mctl.ai
+  PA_SERVER_ALICE_AUTHORIZATION_ENDPOINT: https://alice.mctl.ai/oauth/authorize
+  PA_SERVER_ALICE_TOKEN_ENDPOINT: https://alice.mctl.ai/oauth/token
+  PA_SERVER_ALICE_REVOCATION_ENDPOINT: https://alice.mctl.ai/oauth/revoke
+  PA_SERVER_ALICE_MCP_URL: https://alice.mctl.ai/mcp
+  PA_SERVER_ALICE_RESOURCE: https://alice.mctl.ai/mcp
+  PA_SERVER_ALICE_ALLOWED_HOSTS: alice.mctl.ai
   # The tg server is this instance's own authorization server and MCP
   # endpoint; config.LoadPATools refuses to start if these differ from what
   # it publishes. Linking opens t.me/<PA_BOT_USERNAME>/<PA_MINI_APP_NAME>,

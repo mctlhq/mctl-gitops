@@ -20,12 +20,13 @@
   - in `handleAuthRequest`, when `mcpAuth.config` is set, answer every path in `MCP_AUTH_INVARIANTS.blockedAuthPaths` exactly as an unknown `/api/auth` path.
 
   DoD: with the flag off, the fingerprint equals `tests/fixtures/auth-options-fingerprint.json`.
+  - narrow, do not delete, the existing "T3 no provider import" guard in `tests/academy-mcp-auth.test.mjs` (lines 108-125 on main). It currently forbids `@better-auth/(oauth-provider|cimd)` in every `server/` file, so this task's import turns it red. Replace it with an allow-list: `@better-auth/oauth-provider` may be imported only by `server/auth.mjs`, and `@better-auth/cimd` by no file under `server/`. DoD: the narrowed guard is green on this branch, and goes red if the import is added to any other `server/` file or if any `server/` file imports `@better-auth/cimd`. Record that in the revert matrix.
 - [ ] 7. (depends on 6) Regenerate fixtures with `node scripts/gen-auth-fixtures.mjs`. Teach it to also write `tests/fixtures/auth-options-fingerprint-mcp-auth-on.json` (valid flag-on env) and `tests/fixtures/oauth-provider-endpoints.json` (the plugin's endpoint paths). DoD: the base fixture is byte-unchanged, and the new fixtures contain no secret-looking value.
 - [ ] 8. (depends on 4, 6, 7) Write and update the tests listed below. DoD: `bun run format:check`, `bun run lint`, `bun run typecheck` and `bun run test:server` all pass locally and in CI.
 - [ ] 9. Open the PR on a non-`_` branch:
   - conventional title, e.g. `feat(auth): flag-gated oauthProvider and activate OAuth tables`;
   - body with `Refs #637, #634` (no closing keyword);
-  - an explicit "migration runs at the next pod boot after release" paragraph, with the production impact (seven empty tables, no change to existing tables) and the rollback ordering;
+  - an explicit "migration runs at the next pod boot after release" paragraph, with the production impact (seven empty tables, no change to existing tables) and the rollback path;
   - the verified revert matrix from design.md.
 
   DoD: claude-review has no unaddressed P1/P2, and no mctl-gitops file is touched.
@@ -53,24 +54,22 @@
   - `/api/auth/oauth2/register` and every `blockedAuthPaths` entry behave like the control path;
   - exactly one `[mcp-auth]` line is logged.
 - [ ] T15. Flag on, `academy-mcp-auth-provider.test.mjs`, throwaway DB through `initDb()`:
-  - (a) AS metadata has `code_challenge_methods_supported` equal to `["S256"]`, no `registration_endpoint`, `authorization_response_iss_parameter_supported: true`, and `scopes_supported` free of `openid`/`profile`/`email`/`offline_access`;
-  - (b) an authorize/token request with an unknown `resource` gets `invalid_target`, and one with an unknown scope gets `invalid_scope`;
+  - (a) AS metadata has `code_challenge_methods_supported` equal to `["S256"]`, no `registration_endpoint`, `authorization_response_iss_parameter_supported: true`, and `scopes_supported` equal to `["academy:progress.read", "offline_access"]`, so free of `openid`/`profile`/`email`;
+  - (b) an authorize/token request with an unknown `resource` gets `invalid_target`, one with an unknown scope gets `invalid_scope`, and `openid`, `profile` or `email` yield no code;
   - (c) a missing `code_challenge`, `plain`, or a redirect differing by one character is rejected;
-  - (d) a synthetic public client created through `auth.api` completes a code flow, and the stored `oauthAccessToken.token`/`oauthRefreshToken.token` differ from the bearer values and equal the plugin hash;
-  - (e) access-token `expiresAt` is about 900 s ahead and refresh-token `expiresAt` about 30 days ahead;
-  - (f) a refresh returns a new refresh token, and the old row gets `rotatedAt`;
+  - (d) a synthetic public client seeded server-side, with its `oauthClientResource` link, completes a code flow; the stored `oauthAccessToken.token` differs from the bearer value and equals the plugin hash, the access-token `expiresAt` is about 900 s ahead, and without `offline_access` no refresh token is returned;
+  - (e) with `offline_access` a refresh token is returned, it is stored as the plugin hash, and its `expiresAt` is about 30 days ahead;
+  - (f) `grant_type=refresh_token` returns a new refresh token, the old row gets `rotatedAt`, and reusing the old token gets `invalid_grant` (`refreshTokenReuseInterval` stays at its default 0);
   - (g) `DELETE /api/account` for that user removes its consent, access and refresh rows, and a second user's rows stay.
 - [ ] T16. Endpoint inventory: the plugin's endpoint paths equal `tests/fixtures/oauth-provider-endpoints.json`, and every client-writing path in it is in `blockedAuthPaths`.
-- [ ] T17. Rollback-order probe: on a throwaway DB with the migration applied, running the runner over a copy of `migrations/` without the new file fails `checkOrder`. This documents revert-matrix cell 2.
+- [ ] T17. Rollback-order probe: on a throwaway DB with the migration applied, running the runner over a copy of `migrations/` without the new file succeeds and all seven tables remain. This documents revert-matrix cell 2.
+- [ ] T19. Narrowed provider-import guard (`academy-mcp-auth.test.mjs`, formerly "T3 no provider import"): only `server/auth.mjs` imports `@better-auth/oauth-provider`, and no `server/` file imports `@better-auth/cimd`. Revert matrix: adding the import to `server/app.mjs` turns it red, and so does adding a CIMD import anywhere in `server/`.
 - [ ] T18. `academy-mcp-auth-wiring.test.mjs` still passes, because the new `academy-mcp-auth-provider.test.mjs` is listed in `test:server`.
 
 ## Rollback
 
 1. Turn nothing on. The flag stays off, so the provider is never registered in production and the tables stay empty and inert. This is also the first-line mitigation for any doubt about the code.
 2. To remove the code but keep the schema (preferred, low risk): revert the code changes on `main` and keep `migrations/1755200000000_oauth-provider-schema.mjs`, then cut a new release. The boot order check passes, because the file still exists.
-3. To remove the schema too:
-   - while the new image is still running, run `node scripts/migrate.mjs down` deliberately, once, through the maintainer-named operator path (never at boot). It drops the seven tables without CASCADE.
-   - only after that, roll the image back to `0.1.103` (or release a revert that deletes the file).
-
-   Rolling the image back first makes the 0.1.103 boot fail node-pg-migrate's order check, because an applied migration has no file. If that happens, roll forward to the new image, run the down, then roll back.
+3. To roll the image back: deploy `0.1.103`. It boots on a database that has the migration applied ("No migrations to run!", verified with its real `initDb()`) and leaves the seven tables empty. Nothing has to run first.
+   - Removing the schema too is optional: while an image that contains the file is running, run `node scripts/migrate.mjs down` deliberately, once (never at boot). It drops the seven tables without CASCADE.
 4. No GitOps state, Vault secret or client registration needs undoing, because this slice changes none.

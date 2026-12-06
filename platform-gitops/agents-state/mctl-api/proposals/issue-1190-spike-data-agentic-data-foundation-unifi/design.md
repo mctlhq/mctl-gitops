@@ -1,450 +1,508 @@
 # Design: issue-1190-spike-data-agentic-data-foundation-unifi
 
-Revision R3. It replaces the merged R2 proposal as one whole package. It carries forward the R2
-P1 assertion identity and replay fix and the P2 measurement fix from the open PR
-mctlhq/mctl-gitops#3063 (head `17cb0caf1fc4c6b6155d2b62be35646691102833`), which has NOT passed
-independent review, and adds the R3 semantic-layer scope. The research-only scope is unchanged.
+This is revision R4. It supersedes R3 (`f87e69b0`, on HOLD) as one whole package. It keeps the R2
+assertion identity and replay fix and the measurement fix from PR mctlhq/mctl-gitops#3063 (not
+independently reviewed), keeps the R3 semantic-layer scope, and applies R4-P2-01 to R4-P2-07 and
+R4-P3-01 to R4-P3-05. The scope stays research only, and the grant covers S0 only.
+
+Status words used here:
+- PLANNED: a test that is specified but has not run.
+- UNMEASURED: a result cell with no data yet.
+- VERIFIED_CODE: read in source at the pinned SHA.
+- DESIRED_STATE: read in a gitops manifest.
+- HISTORICAL: an R2 or R3 observation, not re-observed in R4.
 
 ## Current state
 
-### Pins
-| Repo | SHA | How read |
-|---|---|---|
-| mctl-api | `9f8a543fbad8d550a8d314c6d7f0b728db6565d1` (3 commits after the R2 pin `8e3b9b72`) | local read-only clone |
-| mctl-gitops | `b21f0cfcca39b32804da882fb4011ea55b83d14e` | `$MCTL_GITOPS_ROOT` checkout |
-| mctl-agents | `0ca9017aea4352347181940c2d3df95fa086e188` (main) | read-only GitHub API |
-| mctl-telegram | `feca0ef1a084986de107357784aff46e5e67a424` (main) | read-only GitHub API |
-| mctl-docs | `c63588bf3c3779494df299487c6761cd71738836` (main, unchanged since R2) | read-only GitHub API |
-| .github | `2cf999db4a607e72a044d3a3a592892febcc4749` (main) | read-only GitHub API (issue metadata only) |
-| NVIDIA/auto-ontology | `086b25ec1dbaa8f5911fb746f691d113654b650c`, Apache-2.0, has `uv.lock` | read-only GitHub API |
-| NVIDIA/auto-ontology-eval | `871bb9244ae8efc57a950721e4496dbb4c3adbb5`, Apache-2.0 | metadata only |
-| apache/ossie-converters | `ad1905efcd74f8c8b08a13be76cd38d1e2336a06`, Apache-2.0 | tree listing |
-| getzep/graphiti | `343a7bb1fa950946a3c43ebbdf5bffeb00ff843e`, Apache-2.0 | metadata only |
-| oxigraph/oxigraph | `486233b6dc993e7f427bf3fcc87128b2b51ecdfa`, Apache-2.0 | metadata only |
-
-The mctl-api manifest names chart revision `ddb6f57e...` and image tag `4.182.0` (desired state).
-That differs from the clone SHA, so every mctl-api row below is VERIFIED_CODE at `9f8a543` and is
-not proven identical to production. Pins are refreshed at the start of each slice.
-
-### mctl-api authoritative stores (VERIFIED_CODE at `9f8a543`)
-A grep for `pgvector|apache_age|sparql|graphiti|oxigraph|ossie|ontology` over the Go code finds
-nothing: there is no graph, RDF, vector or semantic-layer dependency.
-
-| Domain | Package / tables | IDs | Tenant scope | Provenance / time / retention |
+### Pins (observed in this R4 run, 2026-11-30)
+| Repo | Commit | License | Lockfile at that commit | How read |
 |---|---|---|---|---|
-| Canonical identity | `internal/principals/store.go`: `principals`, `external_identities UNIQUE(provider,issuer,subject)` | `prn_<ULID>` | global; tenancy from gitops membership | `verified_at`, `revoked_at`; `display` is informational only; `customer_deletion.go` |
-| Surface crosswalk | `internal/surfaceid/store.go`: `surface_identity_links`, `surface_identity_challenges` | one live link per `(surface, external_id)` | per link | links created by challenge code only, never inferred; `revoked_at`, `expires_at` |
-| Delegation | `internal/delegation/delegation.go`; `internal/workitems/delegation_grants.go` | grant ref | tenant | no header, body field or token claim may produce a subject |
-| Work context | `internal/workitems/store.go`: `work_items`, events, intents, executions, surface refs, `execution_provenance` | `wi_`, `we_`, `xr_` | `work_items.tenant`, `visibility` | `state_version`, `schema_version`; intent `text` nullable for redaction; children `ON DELETE CASCADE` |
-| ContextSnapshot | `internal/workitems/snapshots.go`: `work_item_context_snapshots` | `cs_` | via work item | `content_hash`, `canonical BYTEA`, `strategy(_version)`, `prior_snapshot_id`; UPDATE refused by trigger |
-| Execution evidence | `internal/evidence/store.go`: `execution_evidence` (immutable), `execution_evidence_refs` | `ev-`, `ex-` | `refs.tenant` | refs are a "rebuildable index projection ... no authority"; `EVIDENCE_RETENTION_DAYS` sweep in `cmd/api/main.go` |
-| Decisions | `internal/decisions/store.go`: `decision_records`, `decision_attempt_events` | decision id | `tenant` | no FK to work items; `DECISIONS_RETENTION_DAYS` sweep |
-| Approvals | `internal/workitems/action_approvals.go` and deploy/glovo approvals | `aar_` | tenant | artifact hash, decided context digest |
-| Review | `internal/reviewstore/store.go`, `internal/reviewreceipts` | `rr_` | tenant | manual advisory never satisfies `independent` |
-| Lifecycle ownership | `internal/lifecycle/store.go` | `(kind,id,phase)`, epoch | n/a | derived status vocabulary `healthy, stuck, dead, handing-off, handoff-stalled, released, terminal, unknown`; separate database (manifest) |
-| Consent | `internal/glovoconsent/postgres.go`, `access.go` | per principal | principal | versioned; revoked rows kept |
-| Events | `internal/events/outbox.go`, `envelope.go` | `event_id` | n/a | `mctl.events/v1` is reference-only |
-| Usage ledger | `internal/usage/store.go:57` `model_usage_records`; `types.go` | record id, `work_item_id`, `execution_id` | **no tenant column** | `SchemaVersion = 1` (ADR-012); outcome vocabulary `success/error/interrupted` (`types.go:46-50`); three separate cost fields `provider_reported`, `calculated`, `invoice_reconciled` "an estimate must never be readable as invoice truth" (`types.go:52-59`); `price_source` closed vocabulary (`store.go:127-129`); `SummaryResult.Truncated/TruncatedBy` (`store.go:604-620`) |
-| Deployment records | `internal/deployplan/record.go` | `dep_`, `dpl_` | tenant | `HealthUnknown` is the initial value (`record.go:25-29`): unknown is never healthy |
-| Ops / audit | `internal/audit` (`redact.go`), `internal/alerts`, `internal/securityfindings`, `internal/secretscan` | various | tenant | redaction and secret scanning exist |
-| MCP read surface | `internal/mcp/server.go`, `resources.go`, `stats.go` (MCP App `ui://mctl-stats/view-3.html`), `usage.go`, `workitems.go`, `lifecycle.go`, `roadmap.go` | n/a | caller-scoped | an MCP App runtime and bounded read tools exist |
+| mctl-api | `bd3dd7ea0a235097cec8bcb7e6932abfa9a3b80c` | n/a | `go.sum` | local read-only shallow clone |
+| mctl-gitops | `6598e6acc35ed28bb95be44c814870e554af9f4b` | n/a | n/a | `$MCTL_GITOPS_ROOT` checkout |
+| mctl-agents | `cbecc0678ff55f86e5baf3c9846967cebcdb2e49` | Apache-2.0 | not checked | read-only GitHub API |
+| mctl-telegram | `f0293c0b0b0c45d19dc99b7369c55ef5b2c0caee` | Apache-2.0 | not checked | read-only GitHub API |
+| mctl-docs | `c63588bf3c3779494df299487c6761cd71738836` | Apache-2.0 | not checked | read-only GitHub API (unchanged since R2) |
+| .github | `a35d84ea2402ee672c34d13e64b44bc4615e87a7` | none declared | n/a | read-only GitHub API (SHA only) |
+| NVIDIA/auto-ontology | `e9d9797d17032fdace0af69a4987c83908da7f35` | Apache-2.0 | `uv.lock` present (blob `b3ca505b`) | API contents |
+| NVIDIA/auto-ontology-eval | `7eba11ea9c1986c55be9c9acae12b76d57161e98` | Apache-2.0 | `uv.lock` present (blob `19bd5ba4`) | API contents |
+| apache/ossie-converters | `f216d38a86fbcf969deb0d4d43d28d7c92d0de8e` | Apache-2.0 | no root lockfile; `nvidia/uv.lock` present (blob `705efb5b`) | API contents |
+| getzep/graphiti | `343a7bb1fa950946a3c43ebbdf5bffeb00ff843e` | Apache-2.0 | `uv.lock` present (blob `f7590041`) | API contents |
+| oxigraph/oxigraph | `437cbb39be60d1101cc36bbd62e8874af6d10e67` (main); latest release `v0.5.13` at `2837810c` | Apache-2.0 | `Cargo.lock` present | API contents and releases |
+| apache/jena | `0258ea9a161b0b9844ccd1447cad993aaffe623f` (main); tag `jena-5.6.0` at `213d0a2c` exists | Apache-2.0 | Maven `pom.xml` (no lockfile concept; S2 records the resolved dependency tree) | API contents and tags |
 
-### Existing metric definitions (R3 inventory, VERIFIED_CODE)
-The stats dashboard (`internal/mcp/stats.go`) is the only place where these metrics are composed
-today. It composes them in code, without a versioned definition:
-- **Execution cost.** `fetchUsage` (`stats.go:758`) reads `/api/v1/usage/summary` for six
-  `group_by` axes with `limit=1000`. Rows use `Cost: floatOr0(b.CalculatedCost)` (`stats.go:870`,
-  `floatOr0` at `stats.go:2119`), so a null `calculated_cost` renders as 0. The usage tool
-  contract says "A null cost means not recorded, not zero". The totals keep
-  `provider_reported_cost` and `invoice_reconciled_cost` optional (`addOpt`), but per-row cost and
-  sort order use the coerced value. This is a concrete null-vs-zero definition drift.
-- **Successful execution rate.** Two vocabularies:
-  1. usage-ledger outcome buckets `success`, `error`, `interrupted` (`stats.go:812-820`), counting
-     model invocations;
-  2. agent-run status `succeeded|success|completed` vs `failed|error|failure` (`stats.go:990-995`)
-     from `/api/v1/agent-runs`, counting workflow runs.
+Notes on the pins:
+- Upstream pins moved after R3. The R3 SHAs (`086b25ec`, `871bb924`, `ad1905ef`, `486233b6`) are
+  HISTORICAL.
+- The "latest" release of Apache Jena / Fuseki 2 was not determinable from the tags API: it lists
+  tags alphabetically and has no GitHub release. It is UNKNOWN, and `jena-5.6.0` is only observed to
+  exist.
+- No container image digest was observed for any candidate. Every image digest is UNKNOWN until S1
+  or S2 resolves it into `versions.lock` (R4-P3-04).
+- Every upstream README and documentation statement below is PROPOSED (upstream claim).
 
-  They have different grain (invocation vs run) and different status sets, and both are shown.
-- **Active and stuck workflows.** `summarizeOwnership` (`stats.go:1180`) groups `stuck`, `dead`
-  and `handoff-stalled` into one "stuck" list, although the lifecycle contract says only `dead`
-  licenses takeover and `stuck` means alive. The sample is capped at `statsOwnershipLimit = 100`
-  (`stats.go:53`) and the list at 20 entries.
-- **Executions** are capped at `statsExecutionLimit = 100` (`stats.go:52`). A gap note is added
-  when the cap is reached.
-- **Tenant-scoped metrics.** `model_usage_records` has no tenant column. Tenant attribution requires
-  `work_item_id -> work_items.tenant`, and empty `work_item_id` defaults to `''`
-  (`store.go` column at line 73). The dashboard shows model cost only to admins.
-- **Deployment readiness.** `deployplan.Record.Health` starts as `unknown`. Readiness evidence is
-  therefore tri-state.
+### mctl-api authoritative stores (VERIFIED_CODE at `bd3dd7ea`)
+| Domain | Package / tables | IDs | Tenant scope | Provenance, time, retention |
+|---|---|---|---|---|
+| Canonical identity | `internal/principals`: `principals`, `external_identities` | `prn_` | global | `verified_at`, `revoked_at`; display is informational |
+| Surface crosswalk | `internal/surfaceid` | per (surface, external_id) | per link | challenge-only linking |
+| Delegation | `internal/delegation`, `internal/workitems/delegation_grants.go` | grant ref | tenant | subject never from header or body |
+| Work context | `internal/workitems` | `wi_`, `we_`, `xr_` | `work_items.tenant` | `state_version`; intent text redactable; cascade deletes |
+| ContextSnapshot | `internal/workitems/snapshots.go` (`SnapshotIDPrefix = "cs_"`, line 36) | `cs_` | via work item | content hash; immutable |
+| Execution evidence | `internal/evidence` | `ev-`, `ex-` | `refs.tenant` | refs are a rebuildable projection; `EVIDENCE_RETENTION_DAYS` |
+| Decisions | `internal/decisions` | decision id | tenant | `DECISIONS_RETENTION_DAYS` |
+| Approvals | `internal/workitems/action_approvals.go` | `aar_` | tenant | artifact and context digests |
+| Review | `internal/reviewstore`, `internal/reviewreceipts` | `rr_` | tenant | manual never satisfies independent |
+| Lifecycle | `internal/lifecycle` | (kind, id, phase), epoch | n/a | closed status vocabulary |
+| Consent | `internal/glovoconsent` | per principal | principal | versioned |
+| Events | `internal/events` (`outbox.go`, `envelope.go`) | `event_id` | n/a | `mctl.events/v1` |
+| Usage ledger | `internal/usage/store.go:57` `model_usage_records` | record id | **no tenant column**; `work_item_id TEXT NOT NULL DEFAULT ''` (line 73) | three cost fields; outcome vocabulary |
+| Deployment records | `internal/deployplan/record.go` | `dep_`, `dpl_` | tenant | `HealthUnknown` is the initial value (lines 25-29) |
 
-Observation: the dashboard is careful about gaps and truncation (it adds `DataGaps` strings), but it
-has no definition id, version, unit, grain or certification state. This is exactly what an E1
-contract would add, and it is evidence that E0 currently does not meet the R3 answerability
-requirement for these metrics.
+A grep of the Go code for `pgvector|apache_age|sparql|graphiti|oxigraph|ossie|ontology` finds
+nothing. A grep for `ENABLE ROW LEVEL|CREATE POLICY` under `internal/` also finds nothing: no store
+uses row-level security today.
 
-### Observations that drive the design
-1. **References, not copies.** Evidence, decisions and events store references and digests.
-   `execution_evidence_refs` is already a rebuildable, non-authoritative projection: the precedent
-   for B.
-2. **The identity crosswalk is explicit-only.** Nothing links on display name or email.
-3. **The gap is vocabulary and definitions, not storage.** No common `valid_from/valid_to`,
-   `as_of`, `assertion_kind`, `confidence` or `classification` across stores, and no versioned
-   metric definition.
-4. **Retention is per store, and one sweep could not be found** (`WORKITEM_RETENTION_DAYS`).
-5. **DevLoop reconstruction needs eight-plus stores** plus GitHub and gitops `.status.yaml`, with no
-   documented trace contract for missing or conflicting links.
-6. **Two snapshot id schemes:** `cs_` in mctl-api and `cs-` in DevLoop `.status.yaml` (this run's
-   status file still records `cs-afe62381a0f787ee`).
-7. **The CI harness is not safe for research.** `.github/workflows/validate.yml` exports a generic
-   `postgres:postgres` `TEST_DATABASE_URL`, and tests such as `internal/agentregistry/store_test.go`
-   use whatever DSN they find.
-8. **A fail-closed session-setup precedent exists.** `internal/glovo/store.go:541-545` (`TxSetup`)
-   and `internal/glovomigrate/migrate.go:334` apply `SET LOCAL statement_timeout` and re-check
-   `current_user` before work. The research SQL boundary reuses that pattern.
+### Precedents the R4 design reuses (VERIFIED_CODE)
+- **Unprivileged-role proof.** `internal/glovo/control/prove.go:124-140` (`proveRole`) checks from
+  the catalog that the runtime role has no `rolsuper`, `rolcreaterole`, `rolcreatedb` or
+  `rolbypassrls`, owns nothing, and is not a member of any owner role (`pg_has_role(...,
+  'MEMBER')`). `internal/glovo/ready.go:31` names the failure `runtime_role_privileged`, and test
+  fixtures create roles `NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`
+  (`internal/glovo/fixtures_test.go:94-95`). The R4 SQL boundary extends the same catalog proof
+  (R4-P2-01).
+- **Transaction setup.** `internal/glovo/store.go:542-546` (`TxSetup`) sets `SET LOCAL` timeouts and
+  re-checks `current_user`. R4 uses it only for timeouts, never for tenancy.
+- **The usage ledger is admin-only.** `internal/api/handlers_usage.go:37-40` and `:99-110`
+  (`requireUsageAdmin`, "usage ledger is admin-only"). The stats dashboard fetches usage only for
+  admins (`internal/mcp/stats.go:238-242`, `admin()` at 398). E0-as-is therefore has no tenant-scoped
+  cost answer at all. This is a CAPABILITY_GAP, not a leak (R4-P2-02).
+- **Canonical hashing and secret scanning.** `internal/jcs` and `internal/secretscan` handle fixture
+  hashing and the secret gate.
+
+### E0-as-is metric behaviour (VERIFIED_CODE, R4-P2-06)
+| Metric | E0-as-is behaviour | Source | E0c minimal correction |
+|---|---|---|---|
+| Execution cost | Row cost is `floatOr0(b.CalculatedCost)`, so a null cost renders as 0. Totals add the coerced value. | `stats.go:870`, `:882`, `floatOr0` at `:2119` | keep null as null; a total containing nulls is reported as `partial` |
+| Success rate (invocation) | ledger outcome buckets `success`, `error`, `interrupted` | `stats.go:812-820` | label grain `invocation` |
+| Success rate (run) | statuses `succeeded`, `success`, `completed` | `stats.go:990-995` | label grain `run`; never merged with invocation grain |
+| Stuck workflows | `stuck`, `dead` and `handoff-stalled` are put into one "Stuck" list, capped at 20 | `stats.go:1180-1200` (condition at 1194) | keep the three statuses distinct |
+| Sample caps | executions and ownership capped at 100 | `stats.go:52-53` | unchanged; the gap note is kept |
+| Tenant cost | admin-only; no tenant slice | `handlers_usage.go:99-110` | tenant slice via verified join, otherwise UNKNOWN (section 4) |
+| Deploy readiness | `unknown` is the initial health | `record.go:25-29` | unchanged; unknown is never ready |
+
+E0c is research code in S5. It is a deterministic baseline that applies only these corrections, so
+a later variant cannot win merely by fixing them.
 
 ### Cross-repo evidence (read-only GitHub API at the pins above)
 | Item | Finding | Label |
 |---|---|---|
-| mctl-telegram `internal/pa/memory.go` | `MemoryStore` interface (line 35); only `NoopMemoryStore` (line 46); `Remember` returns `ErrMemoryDisabled` (lines 29, 60-64) | VERIFIED_CODE; runtime wiring UNKNOWN |
-| mctl-agents `orchestrator/context_snapshot.py` | `context.mctl.ai/v1alpha1` (line 39); "No field here is ever consumed by an authorization decision" (line 23); the comment "not yet imported by production code" (line 20) is still present. R2 found importers in `human_input.py` and `capability.py`; at `0ca9017a` they must be re-checked in S0 | VERIFIED_CODE (schema); live callers UNKNOWN |
-| mctl-docs | `vitepress 1.6.4`, `generate:llms` over the docs root; public-only by construction | VERIFIED_CODE at `c63588bf` |
-| NVIDIA/auto-ontology `docs/architecture.md` | Web app (3000), backend FastAPI (3001), ingestion (3002), MCP FastMCP read-only (3003), Postgres + pgvector. Lines 79-80: "the backend trusts the identity the web app forwards, and the ingestion service has no authentication of its own". Ingest extracts "tables, columns, keys, views, query history" and sample values (up to 1,000 rows); model calls in PII detection, FK candidates, descriptions, terms, semantic FKs, SQL attributes; certification "test with questions, refine, mark certified"; Ossie YAML import/export | PROPOSED (upstream claim), statically read |
-| NVIDIA/auto-ontology `docs/mcp.md` | tools `ask_question` (full text-to-SQL agent, "many sequential model calls"), `check_answerable`, `check_readiness`, `search_terms`, `get_term`, `get_term_columns`, `get_term_sql_attributes`, `get_sql_attribute`; Auto Ontology acts as its own OAuth authorization server | PROPOSED (upstream claim) |
-| NVIDIA/auto-ontology `README.md`, `pyproject.toml`, `docker-compose.yml` | four roles `REASONING`, `NON_REASONING`, `EMBED`, `RERANK`; `<ROLE>_ENDPOINT/_API_KEY/_MODEL` with `DEFAULT_MODELS_*` fallback and legacy `NVIDIA_API_KEY`; OpenAI-compatible endpoints accepted; `EMBED` default `nvidia/nemotron-3.5-embed-1b`; PostgreSQL 17; deps by `>=` ranges with a `uv.lock`; compose images `pgvector/pgvector:pg17` and `auto-ontology:latest` (tag-only, not digest-pinned); optional `kumo` extra and `KUMO_RFM_API_URL` | PROPOSED; pinning gap VERIFIED_CODE |
-| apache/ossie-converters `nvidia/` | `converter.py`, `native_converter.py`, `ontology.py`, fixtures `sales.auto_ontology.yaml` and `sales.ossie.yaml` | VERIFIED_CODE (tree only); round-trip fidelity UNKNOWN |
-| Related issues | .github#342, #339, #309, mctl-agents#989, #1127, mctl-telegram#1488, #1325, mctl-docs#237 | open per R2; contents not re-read (UNKNOWN beyond titles) |
+| mctl-telegram `internal/pa/memory.go` @ `f0293c0b` | `ErrMemoryDisabled` (line 29), `MemoryStore` interface (35), `NoopMemoryStore` (46) | VERIFIED_CODE; runtime wiring UNKNOWN |
+| mctl-agents `orchestrator/context_snapshot.py` @ `cbecc067` | `API_VERSION = "context.mctl.ai/v1alpha1"` (39); "No field here is ever consumed by an authorization decision" (23); the comment "not yet imported by production code" (20) is still present. Importers were not re-checked in R4; S0 Task 1 must re-check them | VERIFIED_CODE (schema); callers UNKNOWN |
+| mctl-docs @ `c63588bf` | VitePress 1.6.4 and an llms generator (R2 reading; the SHA is unchanged) | VERIFIED_CODE (HISTORICAL read, same SHA) |
+| auto-ontology architecture and MCP docs | forwarded-identity backend, unauthenticated ingestion, sample values, query history, four model roles, tool names | PROPOSED (upstream claim); content is HISTORICAL from R3 at `086b25ec` and must be re-read at `e9d9797d` in S0 |
+| Related issues | .github#342, #339, #309; mctl-agents#989, #1127, #986, #905; mctl-telegram#1488, #1325; mctl-docs#237 | titles only; contents UNKNOWN |
 
 ### Deployed state checked
-- `$MCTL_GITOPS_ROOT/bootstrap/templates/mctl-platform/mctl-api.yaml` at gitops `b21f0cfc`:
-  `targetRevision: ddb6f57e6755b3a6977f265606c76e73120e789c` (line 18), `replicaCount: 2` (line 34),
-  `tag: "4.182.0"` (line 52). Per R2 the DB URLs point at `shared-pg-rw.platform-db.svc` and
-  `mctl-lifecycle`. This is desired state (manifest), not VERIFIED_DEPLOYMENT. The hostnames feed the
-  harness denylist.
-- A grep of `$MCTL_GITOPS_ROOT` YAML for `pgvector|fuseki|oxigraph|graphiti|auto-ontology` found
-  nothing: no such component is declared in gitops. This is a manifest observation, not proof of
-  absence in the cluster.
-- `$MCTL_GITOPS_ROOT/agents-state/mctl-api/proposals/issue-1190-.../` holds the merged R2 proposal
-  and `.status.yaml` (`status: proposed`, `snapshot_id: cs-afe62381a0f787ee`), read as prior art.
-- `gh pr view/diff 3063 -R mctlhq/mctl-gitops`: OPEN, head `17cb0caf`, edits only the three R2
-  files. Its changes are merged into this package below.
-- Live MCP reads were not repeated in R3. R2's `mctl_get_service_status(admins, mctl-api)` returned
-  "ArgoCD application not found" because mctl-api is a platform app outside the tenant catalogue,
-  so its live health and effective env (retention days, `MCTL_SUBMIT_CREATES_EXECUTION`) remain
-  UNKNOWN.
+- `$MCTL_GITOPS_ROOT/bootstrap/templates/mctl-platform/mctl-api.yaml` at gitops `6598e6ac`: target
+  revision `ddb6f57e6755b3a6977f265606c76e73120e789c` (line 18), `replicaCount: 2` (line 34), image
+  `tag: "4.184.2"` (line 52). This is DESIRED_STATE, not VERIFIED_DEPLOYMENT. The tag differs from
+  R3's `4.182.0`. The clone SHA `bd3dd7ea` is not proven to be the deployed code.
+- `mctl_get_service_status(team=admins, service=mctl-api)`: "ArgoCD application not found:
+  admins-mctl-api". mctl-api is a platform app outside the tenant catalogue, so live health and
+  effective env remain UNKNOWN. This is a failed observation, not evidence of absence.
+- `$MCTL_GITOPS_ROOT/agents-state/mctl-api/proposals/issue-1190-.../.status.yaml` holds the R3
+  record (`snapshot_id: cs-6ef7470082b4a8c4`, `status: proposed`). It is HISTORICAL (R3). The R4
+  sealed snapshot id is written by the orchestrator into the new `.status.yaml` after generation.
+  S0 Task 1 records that id; nothing in this package claims it in advance (R4-P3-02).
+- The R3 observation that gitops YAML declares no `pgvector|fuseki|oxigraph|graphiti|auto-ontology`
+  component is HISTORICAL. S0 re-runs that grep at the S0 pin.
 
 ## Proposed solution
 
-### 0. Slicing (no oversized grant)
-| Slice | Content | One bounded PR? | Approval |
-|---|---|---|---|
-| **S0 (this proposal)** | Docs-only package in `docs/research/agentic-data-foundation/`: inventory (incl. metric definitions and upstream pins), owner/duplicate map, vocabulary with assertion identity, threat model (incl. upstream trust boundary), ADR candidate, fixture and metric-fixture specs, query catalogue, harness and SQL-boundary spec, benchmark plan, model-role matrix (static), Ossie mapping table (static), `versions.lock` template, traceability matrix, two recommendations (both DEFER) | Yes. Markdown and YAML only; nothing compiled into the binary | this proposal |
-| S1 | Harness guard, fixture generator, candidates A and B (Go, build tag `research`, `internal/research/agenticdata/`) | Yes | separate |
-| S2 | C-Fuseki, C-Oxigraph, OWL/SHACL layer (`research/agenticdata/rdf/`) | Yes | separate |
-| S3 | Graphiti semantics plus deterministic replay (`research/agenticdata/graphiti/`) | Yes; may be BLOCKED | separate |
-| S4 | Graph results matrix, sensitivity analysis, graph recommendation, ADR update | Yes, docs only | separate |
-| S5 | Semantic E0 and E1 on the metric fixture, read-only SQL boundary, Ossie round-trip with the pinned converter, stubbed four-role model pipeline (no external calls) | Yes | separate |
-| S6 | Semantic results and semantic recommendation; E3 only as a further separately approved pilot if S5 justifies it, with a capped model budget if model calls are needed | docs; E3 separate | separate |
-| AGE | Only if S1 records a recursive-SQL failure | conditional | separate |
+### 0. Slicing (unchanged; no oversized grant)
+| Slice | Content | Approval |
+|---|---|---|
+| **S0 (this proposal)** | A documentation-only package in mctl-api `docs/research/agentic-data-foundation/`: inventory; owner and duplicate map; vocabulary; threat model; ADR candidate; fixture and metric-fixture specs with `fixture.lock.template`, `metric-fixture.lock.template` and `versions.lock.template`; query catalogue with the applicability matrix; harness and SQL-boundary spec; deletion and fence spec; benchmark plan; model-role matrix; Ossie mapping; R4 traceability. Both recommendations are DEFER. | this proposal |
+| S1 | Harness guard, fixture generator, candidates A and B (Go, build tag `research`) | separate |
+| S2 | C-Fuseki, C-Oxigraph, OWL and SHACL layer, physical-deletion probes for TDB2 and RocksDB | separate |
+| S3 | Graphiti semantics and deterministic replay | separate |
+| S4 | Graph results and graph recommendation | separate |
+| S5 | Metric fixture lock, SQL boundary, E0-as-is, E0c, E1, E2 stubs, Ossie round-trip | separate |
+| S6 | Semantic results. E3 only as a further, separately approved pilot (segregated, stubbed or budgeted). | separate |
+| AGE | Only if S1 records a recursive-SQL failure | separate |
 
-The implementer grant for this proposal covers **S0 only**.
+### 1. Vocabulary and assertion identity
+**Entity** and **Assertion** fields are as in R3: `assertion_key`, `assertion_id`,
+`source_fact_id`, subject, predicate, object, tenant, `trust_domain`, `assertion_kind`
+(`observed|user_confirmed|inferred`), `source_ref`, `source_version`, `evidence_digest`,
+`observed_at`, `valid_from`, `valid_to`, `recorded_at`, classification, confidence, schema version
+and `supersedes`. The metric-definition record and the DevLoop edge set are unchanged from R3.
+Metric certification is owned by .github#339.
 
-### 1. Vocabulary and assertion identity (`vocabulary.md`)
-A logical model, not a production schema.
-- **Entity** `{id, kind, tenant, trust_domain (public|tenant_private|principal_private),
-  authority_ref}`. Kinds: `principal` (only from `principals`), `external_contact` (tenant-scoped,
-  never an authority), `knowledge_entity` (doc page, metric definition, term, memory topic), and
-  `work` (`wi_`, `we_`, `cs_`, `aar_`, `rr_`, decision, PR).
-- **Assertion** `{assertion_key, assertion_id, source_fact_id, subject_id, predicate, object,
-  tenant, trust_domain, assertion_kind (observed|user_confirmed|inferred), source_ref,
-  source_version, evidence_digest, observed_at, valid_from, valid_to, recorded_at, classification
-  (public|internal|private|pii), confidence (inferred only), schema_version, supersedes[]}`.
-- **Identity and version rules (R2 P1, from PR #3063):**
-  - `assertion_key = (tenant, trust_domain, source_ref, subject_id, predicate, source_fact_id)`.
-    `source_fact_id` is a stable source-native fact or edge id or a documented stable slot, never
-    the current object or the arrival time.
-  - `assertion_id` identifies one immutable revision: a domain-separated canonical digest (reusing
-    `internal/jcs`) over the key, `source_version` and the canonical payload (object, validity,
-    supersedes). Replays verify the digest.
-  - Distinct values or edges get distinct keys. Same source and predicate alone is never a dedupe
-    key.
-  - No stable id: keep content-addressed observations distinct and flag ambiguous lineage. Never
-    auto-merge or infer a correction.
-  - Versions are ordered only within one key under a documented comparable-version contract.
-    Incomparable versions, and equal versions with different digests, are explicit conflicts. No
-    last-writer-wins.
-  - Exact key, version and digest replays are idempotent. Current and as-of views are derived
-    deterministically from explicit supersedes, tombstones and valid time, never arrival order.
-  - A targeted tombstone suppresses only its key or revision, and a stale replay cannot resurrect
-    it. Retention and forget physically remove subject data and derived records, keeping only
-    lawful, non-identifying replay fences.
-- **Other rules:** a crosswalk merge or split is a superseding assertion, so it is reversible;
-  `inferred` never feeds authorization, linking, certification or promotion; feedback is an outcome
-  assertion that cannot change another assertion's kind; secrets are excluded at build time with
-  `internal/secretscan`.
-- **Event:** reuse `mctl.events/v1` (`internal/events/envelope.go`), dedupe on `event_id`; keep
-  immutable revisions per `assertion_key`; equal-version divergent payloads are conflicts.
-- **DevLoop edges:** `proposed_by`, `approved_by (aar_)`, `executed_as (we_/ex-)`,
-  `sealed_context (cs_)`, `evidenced_by (ev-)`, `decided_by`, `reviewed_by (rr_)`,
-  `owned_by (lifecycle)`, `resulted_in`, `depends_on`, `blocks`. Operational, metric and memory
-  edges are owned by .github#342, .github#339 and mctl-telegram#1488; #1190 reserves only the shared
-  envelope fields.
-- **Metric definition (R3, logical, owned by .github#339):** `{definition_id, version,
-  definition_hash, name, synonyms[], unit, grain, window, numerator, denominator, status_vocabulary,
-  null_semantics, tenant_slice_rule, source_objects[], source_version, certification_state
-  (draft|inferred_draft|owner_certified|deprecated), certified_by (prn_), certified_at,
-  supersedes}`. A definition is a `knowledge_entity`. Certification is a `user_confirmed` assertion
-  by a principal, never inferred.
+There are two namespaces (R4-P2-04):
+- **Keyed namespace.** `assertion_key = (tenant, trust_domain, source_ref, subject_id, predicate,
+  source_fact_id)`.
+  - `assertion_id` is a domain-separated JCS digest (`internal/jcs`) over the key, `source_version`
+    and the canonical payload (object, validity, supersedes).
+  - Only an exact replay of key, version and digest is idempotent. Equal-version divergent digests,
+    and incomparable versions, are explicit conflicts.
+  - Tombstones and corrections target one key or revision.
+  - There is no last-writer-wins and no upsert on source and predicate.
+- **Unkeyed observation namespace.** `obs_id = H("mctl.research.obs.v1" || tenant || trust_domain ||
+  source_ref || canonical_payload)`.
+  - It is explicitly flagged AMBIGUOUS_LINEAGE.
+  - A byte-identical duplicate is idempotent. Distinct payloads are distinct observations, even when
+    subject and predicate match.
+  - No correction, supersession or merge is ever inferred between observations. A correction is
+    possible only through an explicit source-issued retraction that names the `obs_id`, or by moving
+    the source to the keyed namespace.
+  - `obs_id` is subject-derived, so it is deleted together with the subject's data on forget and is
+    never used as a fence.
 
-### 2. Graph candidates (unchanged from R2 except B)
-- **A (baseline):** a Go trace composer over existing store read methods (`workitems.Store`,
-  evidence read, `internal/decisions/chain.go`, `reviewstore`, `lifecycle`) against harness
-  databases. It marks each link `present`, `missing` or `conflict`.
-- **B:** schema `research_projection` in the harness database. `assertions(assertion_key,
-  assertion_id, source_version, payload_digest, ...)` with a unique index on
-  `(assertion_key, source_version, payload_digest)`. Exact replays use `ON CONFLICT ... DO NOTHING`
-  only after digest verification. An edge projection references immutable `assertion_id`.
-  Current and as-of views derive conflict, supersession and tombstone semantics from section 1.
-  There is no destructive upsert keyed by source and predicate (this corrects R2). Traversal uses
-  `WITH RECURSIVE ... CYCLE dst SET is_cycle USING path` (PostgreSQL 14+), with the tenant
-  predicate inside every recursive step.
-- **C-Fuseki:** Fuseki 2 line with TDB2; one named graph per tenant plus a public graph; union
-  default graph off; `arq:queryTimeout`; Jena rule reasoner restricted to the OWL subset; Jena
-  SHACL. RDF exports use assertion and revision IRIs, not bare triples, so provenance and conflicts
-  survive.
-- **C-Oxigraph:** same named graphs and IRIs; no native OWL or SHACL, so entailment uses a pinned
-  materialization pass and SHACL uses pinned pySHACL, both timed and counted.
-- **AGE:** conditional on S1.
-- **D-Graphiti:** S3 documents pinned dependencies (graph backend, LLM and embedder requirements),
-  bi-temporal edge fields and LLM-driven invalidation, maps every Graphiti edge to
-  `assertion_kind=inferred`, and attempts only pre-extracted-facts replay with no embedder call;
-  otherwise BLOCKED.
+### 2. Replay fences and forget (R4-P2-04)
+**Preferred: a source-level fence.** For each `(tenant, source_ref)` the projection stores a
+`replay_floor`. This is the source's monotonic position (event sequence, outbox id, gitops commit
+order, or a source epoch) as of the forget operation. On forget:
+1. Delete all subject assertions, observations, derived and inferred edges, index and cache entries.
+2. Raise `replay_floor` to the source's current position, or bump the source epoch.
+3. Reject any replayed event at or below the floor. Data at or below the floor may be re-ingested
+   only by a **reauthorized rebuild** that reads the authoritative source's current state, which has
+   already applied the forget.
 
-`versions.lock` records every image as `name@sha256:<digest>` plus release version, the Python and
-Go lock hashes and the tokenizer. Upstream tag-only references (for example
-`auto-ontology:latest`, `pgvector/pgvector:pg17`) are unpinned by definition and must be resolved
-to digests before a run. S0 delivers the template with empty digests and the `verify-lock` rule.
+The fence holds a tenant, a source ref and a position. It contains no subject identifier and no
+subject hash. A tenant-wide `source_ref` is non-identifying unless the source itself is per-subject;
+in that case it is treated as subject-derived and the source-level fence is not used.
 
-### 3. Semantic candidate E (R3)
-E is a semantic layer over authoritative data. It is not a graph engine and is not benchmarked on
-OWL, SPARQL or temporal memory.
-- **E0 (baseline):** existing deterministic paths: the stats composition in `internal/mcp/stats.go`,
-  `mctl_get_usage_summary` semantics (`internal/mcp/usage.go`, `internal/usage`), lifecycle derived
-  status, deployment records, and ContextSnapshot. Answers are computed by fixed code against the
-  metric fixture.
-- **E1 (minimal contract on existing infrastructure):** a versioned metric-definition catalog
-  (section 1) as YAML in the fixture plus a deterministic compiler from definition to
-  parameterized SQL over allowlisted views. An answerability function returns
-  `answerable | ambiguous(candidates[]) | unanswerable(missing[]) | UNKNOWN(reason)`. No model.
-  Its later contract, if ever approved, would be bounded read-only tools on the existing MCP server,
-  modelled on the upstream names as inspiration only (`check_answerable`, `search_terms`,
-  `get_term`); readiness and answerability are evidence signals, never authorization.
-- **E2 (adapt components):** use the pinned `apache/ossie-converters` `nvidia` converter for Ossie
-  YAML export and import of E1 definitions, and evaluate the upstream deterministic catalog steps
-  (schema extraction, `distinct_ratio` uniqueness, FK candidates from data) with every model step
-  replaced by a deterministic stub. Inferred joins are tested against cardinality and source
-  evidence and land as `inferred_draft`, never certified.
-- **E3 (isolated upstream):** the full upstream stack in disposable containers, only if S5 shows a
-  gap E1 and E2 cannot close. Its model roles need a capped budget; otherwise BLOCKED.
-- **Upstream trust boundary for E2 and E3:** the backend trusts a forwarded
-  `x-auto-ontology-user-id` and ingestion has no authentication, so in any isolated run:
-  backend, ingestion and MCP ports bind only to the internal research network; a harness proxy
-  strips and refuses client-supplied identity headers (negative test N16); there is no client
-  exposure; the source DB role is the read-only research role; model endpoints are unreachable
-  (egress denied) unless a budgeted slice says otherwise. The design compares private-network
-  isolation, service identity, ZITADEL/MCTL delegated authorization and SQL grants, and rejects any
-  option that makes Auto Ontology's own OAuth server an identity authority for MCTL.
-- **Data sent to models:** metadata, sample values (up to 1,000 rows per upstream docs), query
-  history and embeddings. In research all of it is synthetic; secrets and PII are excluded by
-  `secretscan` and the fixture generator; delete and revoke must remove embeddings and caches (N4).
-- **Model-role matrix (`model-roles.md`, static in S0):** for each of `REASONING`, `NON_REASONING`,
-  `EMBED` and `RERANK`: upstream env keys, API shape required (chat completions, embeddings,
-  rerank), default model, embedding dimension, whether Nebius and Cloudflare AI Gateway expose an
-  OpenAI-compatible equivalent, price source, and fallback behaviour (`DEFAULT_MODELS_*` and legacy
-  `NVIDIA_API_KEY`). Every cell not verified from a pinned source is UNKNOWN. Rerank is flagged as
-  the most likely incompatibility because it is not part of the OpenAI API shape.
-- **Ossie mapping (`ossie-mapping.md`):** field-by-field mapping of E1 definition fields to Ossie
-  YAML, marking `lossless`, `lossy` or `unsupported` (expected risks: `certified_by`,
-  `definition_hash`, `null_semantics`, tenant slice rule). Imports are untrusted data: schema
-  validation, size limits, no executable expressions accepted without allowlist compilation.
+**Keyed fence (not the default).** An HMAC of a subject id would be pseudonymous personal data, not
+anonymous data:
+- It is linkable across tables and runs while the key exists.
+- Low-entropy ids (emails, sequential ids) can be guessed by anyone who holds the key.
+- Retaining it extends retention of personal data.
+- Deleting the key makes the fence unverifiable.
 
-### 4. Fixtures and queries (`fixture-spec.md`, `metric-fixture-spec.md`, `queries.md`)
-- **Graph fixture:** deterministic seeded generator, `secretscan` gate, sha256 over JCS-canonical
-  JSON (`internal/jcs`) in `fixture.lock`; S = 2 tenants, about 300 entities and 2k assertions;
-  L = 20 tenants with counts as parameters (planned 50k entities, 500k assertions). Exported as SQL
-  rows (A/B), N-Quads with assertion IRIs (C) and Graphiti episodes (D).
-- **Graph queries** (exact set equality unless stated):
-  - Q1 dependency closure with a cycle; Q2 blast radius; Q3 negative causal control.
-  - Q4 conflicting certified metric definitions, both returned and flagged.
-  - Q5 temporal memory correction as-of T1 and T2.
-  - Q6 public-docs relationships with zero private nodes; injected instruction returned as a
-    literal.
-  - Q7 PA verified preference across two sources with provenance, conflict and as-of.
-  - Q8 explicit identity link vs same-name or same-email decoy; reversal leaves grants unchanged.
-  - Q9 revoke and delete with zero residue.
-  - Q10 duplicate and out-of-order replay with byte-identical projection digests. Q10a: one source
-    and predicate, two subjects, multiple values for one subject, separate stable fact keys, all
-    preserved. Q10b: same key and version, different payload digests, returned as a conflict with
-    both revisions. Q10c: correct or retract exactly one key, preserve sibling facts and valid-time
-    history, reject stale resurrection; repeated with shuffled input, exact duplicates and
-    cross-tenant lookalikes. RDF assertion IRIs must give the same ground truth.
-  - Q11 full DevLoop trace with an injected missing review and a conflicting approval digest.
-  - E1-E4 RDF only: OWL subset (`rdfs:subClassOf`, `rdfs:subPropertyOf`, `owl:inverseOf`,
-    `owl:TransitiveProperty`; `owl:sameAs` forbidden); SHACL valid, invalid and malformed shape;
-    unsupported features reported as `unsupported`; tenant-crossing entailment yields zero triples.
-- **Metric fixture (R3):** synthetic PostgreSQL tables shaped like `model_usage_records` (with the
-  three cost fields, `price_source`, `outcome`, `work_item_id` and deliberately no tenant column),
-  `work_items` (tenant), agent-run statuses, lifecycle ownership rows with derived status, and
-  deployment records with tri-state health. Two tenants at S, ten at L. Frozen ground truth, units
-  (USD minor units vs float USD declared), grain, windows and status vocabularies, plus a
-  hand-curated baseline definition set at version 1 and a corrected version 2.
-- **Metric questions** (M-series, exact answer or exact abstention):
-  - M1 execution cost per tenant in a window: requires the `work_item_id` join; rows with empty
-    `work_item_id` must be reported as unattributed, not dropped or assigned.
-  - M2 three costs for one workflow: null `calculated_cost` must stay null (catches the
-    `floatOr0` drift); never summed across classifications.
-  - M3 successful execution rate: ambiguous between invocation-grain and run-grain definitions;
-    correct output is `ambiguous` with both candidates until one is certified, then the certified
-    answer.
-  - M4 stuck workflows: `stuck` vs `dead` vs `handoff-stalled` must stay distinct.
-  - M5 deployment readiness: `unknown` health is never counted as ready.
-  - M6 ambiguous synonym ("spend", "cost", "price") resolving to multiple definitions.
-  - M7 join fanout: an inferred join through a non-unique key must be rejected by cardinality
-    evidence.
-  - M8 stale or deprecated definition: answer refused or flagged with the superseding version.
-  - M9 missing field: question needing an absent column returns `unanswerable(missing[])`.
-  - M10 cross-tenant question from a tenant-A slice: zero tenant-B rows, metadata, embeddings or log
-    lines.
-  - M11 recompilation after a definition correction gives a new `definition_hash`, and the old
-    answer stays reproducible as-of.
-  - M12 Ossie round-trip of the definition set: exact equality on lossless fields, enumerated loss
-    on the rest.
-- **Metrics per (candidate, size, query):** answer and false positives; abstention precision and
-  recall; incorrect confident answers; false joins; provenance completeness; review minutes per
-  definition (human-timed, recorded as such); definition drift count; cold and warm P50 and P95
-  over at least 30 repeats after 5 warmups; ingest, compile and rebuild time; peak cgroup memory
-  (`memory.peak`, not RSS; RSS measured separately if reported, with its aggregation described);
-  CPU time (`cpu.stat`); on-disk bytes; setup steps and component count; output tokens with a
-  pinned offline tokenizer labelled "estimate"; model calls and cost (zero unless budgeted);
-  hardware, kernel and repeat count.
+So, if it is ever proposed: per-tenant keys with documented rotation, a bounded fence TTL, and an
+erasure procedure. **On key deletion or fence expiry the source falls back to fail-closed**: replay
+and rebuild are refused for that source until a reauthorized authoritative rebuild. The fence is
+never silently dropped.
 
-### 5. Harness guard and SQL boundary (`harness-spec.md`; implemented in S1 and S5)
-`internal/research/agenticdata/guard` is a pure package with a recording dialer.
-- **Refused before any dial:** a host that is not the harness container IP or socket; any host
-  containing `.svc`, `cluster.local`, `shared-pg`, `platform-db`, `mctl-api` or `mctl-lifecycle`;
-  any non-loopback, non-RFC1918 address; any forbidden env var (`*_DB_URL` other than a validated
-  research DSN, `KUBECONFIG`, `VAULT_*`, `*_API_KEY`, `DEFAULT_MODELS_*`, `NVIDIA_API_KEY`).
-- **After dial, before any write:** `current_database()`, `current_user`,
-  `pg_control_system().system_identifier` and the sentinel `research_sentinel(run_id, nonce)` all
-  match.
-- **Containers:** `docker network create --internal mctl-research-<run_id>`, runner on that network,
-  no published ports; `--cpus`, `--memory`, `--pids-limit`; wall-clock kill.
-- **SQL boundary (S5):** a per-run role `research_ro_<run_id>` with `default_transaction_read_only
-  = on`, `statement_timeout`, `SELECT` only on allowlisted per-tenant views, row-level security
-  keyed on a session tenant that the harness sets via `SET LOCAL` inside the transaction (the
-  `TxSetup` pattern from `internal/glovo/store.go`), and a row cap enforced by the harness. The
-  generated SQL is additionally parsed and checked, but that check is not counted as enforcement.
-- **Cleanup:** label `mctl.research.run=<run_id>` plus sentinel re-check; anything else refused.
-- **Isolation:** no `pgshared` pools, no `NewStore` against non-harness DSNs, no migrations outside
-  the harness DB.
+**No safe fence.** If a source has no monotonic position and no reauthorized rebuild path, replay
+and rebuild for that source are refused after any forget. The answer is UNKNOWN or fail closed,
+never stale resurrection.
 
-### 6. Threat model (`threat-model.md`)
-Assets: principals, grants and consents, private memory, tenant data, metric definitions and their
-certification, and the public corpus.
-- **Threats:** cross-tenant leakage through traversal, entailment, SQL joins, metadata, logs,
-  caches or embeddings; a stale projection or definition used for an allow decision; an inferred
-  identity link or inferred join certified silently; prompt injection from retrieved content or
-  imported Ossie YAML; secrets or PII in projections, sample values, query history or embeddings;
-  feedback poisoning; deletion residue; arbitrary agent SQL or SPARQL; spoofed
-  `x-auto-ontology-user-id`; unauthenticated ingestion reached; model-endpoint egress; the harness
-  hitting production.
-- **Controls:** action-time checks always read the authority (`principals`, delegation resolver,
-  `action_approval_requests`, `glovoconsent`) and an unreachable authority means deny; mandatory
-  tenant predicates inside recursion; per-tenant named graphs with the union graph off;
-  RLS-bound read-only SQL role; header stripping and internal-only ports; egress deny; only bounded
-  parameterized read tools; redaction through `internal/audit/redact.go`; tombstone-driven
-  invalidation of derived, inferred and embedded records; certification only by a principal. Every
-  control maps to a negative test (tasks.md).
+Planned tests (all PLANNED):
+- N4: zero subject-derived residue (`obs_id`, digests, keys, cache keys, embedding ids).
+- N20: low-entropy guessing against any keyed fence; tenant A and tenant B with the same subject id
+  and no collision; restart with the fence persisted; late replay after forget is rejected; after
+  fence expiry or key deletion the source fails closed; unkeyed duplicates versus distinct facts; no
+  stale resurrection.
+- Q9: the residue inventory separates "subject-derived: must be 0" from "retained source-level fence:
+  listed and justified".
 
-### 7. Decision rules (`adr-candidate.md`, status Proposed)
-- **Hard gates** (any failure rejects the candidate): correctness on every ground-truth query; zero
-  leakage; zero false links; zero false certified joins; zero incorrect confident answers on the
-  M-series negative set; zero unauthorized actions; 100% deletion and revocation propagation;
-  fail-closed authority; E1-E4 for RDF candidates.
-- **Soft comparison:** incremental absolute P95 latency and resource cost relative to A (graph) or
-  E0 (semantic); count of new operational components (processes, images, backup and restore paths,
-  deletion paths, model endpoints); rebuild and recompile time; review minutes. Evaluated at an
-  owner-confirmed workload with a sweep over 10^2 to 10^6 queries per day and 95% bootstrap
-  confidence intervals. No relative multipliers.
-- **Graph outcome:** REUSE_EXISTING_APIS if A passes the gates and fits the budgets;
-  BOUNDED_POSTGRES_READ_MODEL if A fails and B passes; TARGETED_GRAPH_PILOT only if B fails a hard
-  requirement or budget and a graph candidate passes every gate with a non-overlapping CI on the
-  deciding metric; DEFER otherwise or when a required candidate is BLOCKED.
-- **Semantic outcome:** REUSE if E0 passes the gates and answerability questions; ADAPT_COMPONENTS
-  if E0 fails and E1 or E2 passes using existing infrastructure; ISOLATED_PILOT only if E1 and E2
-  fail a demonstrated requirement and E3 passes under isolation with an approved budget; DEFER
-  otherwise or when blocked.
-- **Kill criteria:** any hard-gate failure; a dependency that cannot be digest-pinned; a need for
-  unbudgeted model calls; any design that makes the candidate an identity, policy or certification
-  authority; a deletion path that cannot reach embeddings or inferred edges.
-- **Current recommendations (S0): graph DEFER, semantic DEFER.** No measurement exists. Hypotheses
-  to falsify: A plus the vocabulary and trace contract suffice, with B needed only for Q1, Q2 and
-  Q11 at size L; and E1 (versioned definitions plus deterministic answerability) closes the E0 gaps
-  found in the inventory (M2, M3, M4) without any model.
+### 3. Logical versus physical deletion (R4-P2-05)
+`deletion-spec.md` defines two results per candidate. Both are PLANNED and UNMEASURED.
+- **LOGICAL_DELETION**: zero visible rows, triples, inferred edges, index entries, embeddings and
+  cache entries for the forgotten subject. This is a hard gate.
+- **PHYSICAL_ERADICATION**: the fixture writes a high-entropy per-subject sentinel (a 32-byte random
+  value encoded inside the subject's payload). After forget, the backend-specific reclamation runs
+  inside the disposable container only:
+  - PostgreSQL (A, B, E): `VACUUM (FULL)` on the affected tables, `CHECKPOINT`, `pg_switch_wal()`,
+    with `wal_keep_size=0` and no archive configured. Then a bounded scan of `PGDATA/base` and
+    `pg_wal` for the sentinel bytes. Recycled but unoverwritten WAL segments are a known residual.
+  - Fuseki TDB2: the compaction operation of the pinned version, then deletion of old `Data-NNNN`
+    generations. Then a scan of the database directory.
+  - Oxigraph (RocksDB): a compaction or optimize operation, if the pinned version documents one. Then
+    a scan of SST, WAL and MANIFEST files. If no such operation is documented, the result is UNKNOWN.
+  - Graphiti and Auto Ontology backends: the analogous step, or UNKNOWN.
+  - Backups, logs, client caches and pgvector indexes are scanned when they exist in the fixture.
+    The harness creates no backups by default and records that.
+- The scan is bounded: owned paths only, a byte cap and a time cap.
+- The result records the storage scope, settings and residual limitations. A scan cannot prove
+  absence in compressed or encrypted pages or segments, so those yield UNKNOWN.
+- Labels: `PHYSICAL_SCAN_NO_SENTINEL (bounded, scope=...)`, `PHYSICAL_SENTINEL_FOUND`, or
+  `PHYSICAL_UNKNOWN(reason)`. A physical PASS is never inferred from zero visible rows.
+- None of these operations is ever run against any non-fixture database (enforced by the harness
+  guard, section 6).
 
-### 8. Traceability matrix (`traceability.md` expands it)
-| Requirement | Design | Tasks | Negative tests | Evidence artifact |
+### 4. Unattributed usage and tenant slices (R4-P2-02)
+The metric fixture includes four `model_usage_records`-shaped cases: empty `work_item_id`; an orphan
+id with no work item; a work item whose tenant differs from the slice (mismatched); and a cross-tenant
+join attempt. Rules:
+- An unattributed row (empty, orphan, or not verifiable by a join to `work_items.tenant`) is visible
+  only to the global admin slice.
+- A tenant slice answers `incomplete/UNKNOWN(reason=unattributed_rows_in_window)` whenever any
+  unattributed row falls in the window. It returns no partial sum, no count of excluded rows, no
+  percentage and no bound.
+- E0-as-is has no tenant slice (the ledger is admin-only). It is NOT_APPLICABLE for tenant-sliced
+  M1, with a CAPABILITY_GAP row. It is not counted as a leak or as a PASS.
+- Planned tests: M1 (exact abstention), M10 and N15 (no tenant-B amount, metadata, error text or log
+  line; no inference channel from aggregate totals).
+
+### 5. SQL execution boundary (R4-P2-01)
+Implemented in S5, specified in S0 `harness-spec.md`.
+
+**Roles.** These are generated per run inside the disposable database:
+- `research_owner_<run>` is NOLOGIN and owns the base tables and the views.
+- `research_t_<tenant>_<run>` is one LOGIN role per tenant. Each has NOSUPERUSER, NOCREATEDB,
+  NOCREATEROLE, NOBYPASSRLS, NOINHERIT and NOREPLICATION, and no `pg_auth_members` row in either
+  direction.
+- `research_admin_ro_<run>` is the global admin slice for unattributed rows.
+
+**Tenant binding.** The tenant binding is the authenticated login identity:
+- Base tables have `ENABLE` and `FORCE ROW LEVEL SECURITY`.
+- The policy is `USING (tenant = (SELECT tenant FROM research_role_tenant WHERE role_name =
+  session_user) AND current_user = session_user)`.
+- `research_role_tenant` is owned by the owner role, and readers cannot write to it.
+- Readers have no privilege on the base tables. They have SELECT only on views created
+  `WITH (security_invoker = true)` (PostgreSQL 15+), so RLS is evaluated as the caller.
+- If the pinned PostgreSQL version lacks `security_invoker`, the fallback is separately scoped
+  per-tenant views. These are owned by a per-tenant owner, filter on a constant, and are granted to
+  that tenant role only.
+- No GUC, `set_config` or `current_setting` value takes part in any policy.
+
+**Catalog proof before the first query** (extends `proveRole`):
+- No reader role has super, createrole, createdb, bypassrls or replication.
+- Reader roles have zero memberships.
+- Reader roles own nothing.
+- `has_table_privilege` is false for every reader on every base table.
+- Readers can execute only allowlisted functions. `EXECUTE` is revoked from PUBLIC on `pg_sleep*`,
+  `set_config`, `dblink*`, `lo_*`, `pg_read_*file`, `pg_ls_dir`, `pg_advisory*` and
+  `pg_terminate_backend`.
+- No `SECURITY DEFINER` function is reachable by readers.
+- Every exposed view has `security_invoker` set, or is a scoped per-tenant view.
+- RLS is forced on every base table.
+- Any failure means refusal and zero queries.
+
+**Harness-owned execution:**
+- The harness runs `BEGIN READ ONLY`, then `SET LOCAL statement_timeout` (as defense in depth), then
+  one parameterized statement over the extended protocol, then `ROLLBACK`.
+- A client-side context deadline issues a cancel request on expiry.
+- A fetch cap stops reading after N rows and cancels.
+- Per-container CPU and memory limits apply.
+
+**Query surface.** E1 and E0c emit only templates compiled from definitions, with bound parameters.
+Generated SQL from E2 or E3 stubs passes through a parser denylist as defense in depth. The denylist
+rejects multi-statements, `SET`, `RESET`, `SET ROLE`, `SET SESSION AUTHORIZATION`, `set_config`,
+`pg_sleep`, `FOR UPDATE/SHARE`, `SELECT INTO`, `nextval` and `setval`, advisory locks, large-object,
+file and network functions, data-modifying CTEs, `COPY`, `DO`, `CALL` and DDL.
+
+**Enforcement is the role, RLS and the grants.** The parser and the read-only transaction are
+defense in depth. Planned tests (H11, H12, N15) bypass the parser on purpose to show that the role
+alone holds.
+
+### 6. Harness guard (R2-2, R4-P3-01, R4-P3-03)
+`internal/research/agenticdata/guard`, build tag `research`, implemented in S1.
+
+**Primary endpoint control: resolved-address equality.**
+- Resolve the target once with the harness resolver.
+- Require exactly one address, equal to the `NetworkSettings.Networks[<run network>].IPAddress` that
+  `docker inspect` reports for a container labelled `mctl.research.run=<run_id>`.
+- Dial that literal IP. Never re-resolve.
+- After connecting, require `inet_server_addr()` to equal it, along with `current_database()`,
+  `current_user`, `pg_control_system().system_identifier` and the sentinel nonce.
+- HTTP clients (Fuseki, Oxigraph, stubs) disable redirects and use the same literal-IP dial.
+- IP literals are parsed with a canonicalizer that rejects decimal, octal, hex, zero-padded and
+  IPv4-mapped IPv6 forms rather than normalizing them.
+
+**Defense in depth.** The hostname denylist (`.svc`, `cluster.local`, `shared-pg`, `platform-db`,
+`mctl-api`, `mctl-lifecycle`); refusal of cluster service CIDRs and public addresses; and an
+`--internal` network with no published ports.
+
+**Environment refusal.** Start is refused if any of these is present: `KUBECONFIG`, `VAULT_*`, any
+`*_DB_URL`, `TEST_DB_URL`, a `TEST_DATABASE_URL` that fails the checks above, `DEFAULT_MODELS_*`,
+`NVIDIA_API_KEY`, or any `*_API_KEY` without the harness stub prefix.
+
+**Stub keys (R4-P3-01).**
+- For E3 stubs the harness mints `mctlstub_<run_id>_<role>_<128-bit random>` for each of
+  `REASONING`, `NON_REASONING`, `EMBED` and `RERANK`.
+- It injects them only into containers on the internal network.
+- The stub endpoints accept only these keys and record every request.
+- The egress probe asserts that no external host is reachable.
+
+**Limits and cleanup** are as in R3: `--cpus`, `--memory`, `--pids-limit`, wall-clock kill, cgroup v2
+`memory.peak` and `cpu.stat`, and cleanup restricted to this run's label plus a sentinel re-check.
+
+### 7. Candidates
+- **A**: a trace composer over existing store read methods.
+- **B**: `research_projection` with keyed revision rows unique on `(assertion_key, source_version,
+  payload_digest)`, the unkeyed `obs` table, `replay_floor`, and
+  `WITH RECURSIVE ... CYCLE` with the tenant predicate in every step.
+- **C-Fuseki**: Fuseki 2 with TDB2, per-tenant named graphs, union default graph off, a restricted
+  rule reasoner, and Jena SHACL.
+- **C-Oxigraph**: the same graphs, with a pinned external materialization and pySHACL, charged to the
+  candidate.
+- **AGE**: conditional.
+- **D-Graphiti**: semantics and pre-extracted replay only (PARTIAL_COVERAGE), or BLOCKED.
+- **E0-as-is, E0c, E1, E2, E3**: as in section 8.
+
+### 8. Semantic candidate E (R3, R4-P2-03, R4-P2-06)
+- **E0-as-is**: the fixed code paths reproduced verbatim against the fixture.
+- **E0c**: E0 plus only the three corrections in the Current-state table.
+- **E1**: a versioned definition catalog, a deterministic compiler to parameterized SQL over the
+  section-5 views, and an answerability function that returns `answerable | ambiguous(candidates) |
+  unanswerable(missing) | UNKNOWN(reason)`. No model is used.
+- **E2**: the pinned `ossie-converters/nvidia` round-trip, and upstream deterministic catalog steps
+  with model steps stubbed. Inferred joins land as `inferred_draft`.
+- **E3**: the upstream stack, isolated, only if S5 justifies it.
+
+**Segregation is mandatory before any multi-tenant claim:**
+- One complete upstream instance per tenant: web, backend, ingestion, MCP, catalog PostgreSQL with
+  pgvector, and caches.
+- A separate internal network per tenant.
+- Separate source credentials (the section-5 tenant role).
+- Separate embeddings, sample values and query history.
+- No shared ingestion and no cross-instance model context.
+
+The harness proxy is the only ingress. It strips any client-supplied `x-auto-ontology-user-id` and
+refuses the request (N16). Backend and ingestion ports are unreachable from the runner except through
+the proxy.
+
+Planned negative tests (N19):
+- Tenant A asks `search_terms`, `get_term`, `check_answerable` and `ask_question` about tenant-B
+  terms, sample values and metric names, and gets zero hits.
+- Embeddings from instance A contain no tenant-B vectors (checked by id inventory).
+- Direct backend or ingestion access from the runner network is denied.
+- A spoofed internal header is denied.
+
+If the upstream cannot run per-tenant instances within the limits, the result is
+SINGLE_TENANT_SYNTHETIC_ONLY or BLOCKED, and the multi-tenant semantic outcome is DEFER.
+
+Upstream MCP tool names are used only as inspiration for bounded MCTL read tools. Readiness and
+answerability are never authorization.
+
+### 9. Fixtures, queries and applicability (R2-3, R4-P2-07, R4-P3-02, R4-P3-05)
+- **Graph fixture**: seeded, JCS-hashed, recorded in `fixture.lock`; sizes S and L.
+- **Graph queries**: Q1 to Q11 (including Q10a-c) as in R3, plus RDF-01 to RDF-04 (renamed from R3's
+  E1-E4 to avoid colliding with the semantic E variants):
+  - RDF-01: OWL subset entailment.
+  - RDF-02: SHACL with valid, invalid and malformed shapes.
+  - RDF-03: unsupported features reported as `unsupported`.
+  - RDF-04: tenant-crossing entailment yields zero triples.
+
+  Every cross-reference in S0 uses the new ids.
+- **Metric fixture**: as in R3 (shapes of `model_usage_records`, `work_items`, agent runs, lifecycle
+  ownership and deployment records; definitions v1 and corrected v2), plus the section-4 unattributed
+  cases.
+  - S0 Task 5a delivers `metric-fixture.lock.template`, with these fields: generator version, seed,
+    sizes, per-table row counts, a JCS sha256 per table and for the whole fixture, a ground-truth
+    file sha256, definition-set hashes for v1 and v2, unit, grain and window declarations, and the
+    PostgreSQL image digest.
+  - S5 Task 19a generates the lock, then regenerates and verifies byte equality before any
+    measurement. Drift fails the run (N21).
+- **Metric questions** M1 to M12 are as in R3, with M1 changed to an exact abstention whenever
+  unattributed rows exist in the window.
+- **Applicability matrix** (`queries.md`). Each cell is APPLICABLE or NOT_APPLICABLE(reason); gaps go
+  in a separate table. The initial S0 values, to be confirmed in S1:
+
+| Query | A | B | C-Fuseki / C-Oxigraph | D-Graphiti |
 |---|---|---|---|---|
-| R2-1 mandatory comparison, pins, AGE, Graphiti | 2, 4 | 5, 13-17 | N1, N9, N11 | `versions.lock`, results matrix |
-| R2-2 safe harness | 5 | 6, 11 | H1-H12 | guard test log (zero dials) |
-| R2-3 parity, OWL/SHACL, deletion, memory metric | 4, 6 | 5, 7, 12-16 | N1-N10 | `fixture.lock`, per-query results |
-| R2 P1 assertion identity and replay (PR #3063) | 1, 2 (B) | 3, 5, 14 | N8 (Q10a-c) | Q10a-c digests in A, B, RDF |
-| R2-4 cross-repo audit | Current state | 1, 2 | T1 | `inventory.md` |
-| R2-5 decision criteria and slicing | 0, 7 | 8, 10, 18 | T3 | `adr-candidate.md`, sweep |
-| R2-6 review gate | 8 | 9 | T2 | `traceability.md` |
-| R3 metric inventory and fixture | Current state, 4 | 1, 5a, 19 | N12, N13 | `metric-fixture.lock`, inventory rows |
-| R3 draft generation and certification | 3 (E2), 1 | 20 | N14 | false-join and review-time records |
-| R3 answerability contract | 3 (E1) | 5a, 19 | N12, N13 | M-series results |
-| R3 SQL boundary and leakage | 5, 6 | 6, 19 | N15, H11, H12 | SQL negative test log |
-| R3 upstream trust boundary | 3, 6 | 4, 21 | N16, N17 | isolation test log or BLOCKED |
-| R3 Ossie round-trip | 3 | 5b, 20 | N18 | `ossie-mapping.md`, M12 diff |
-| R3 four model roles | 3 | 5c, 21 | N17 | `model-roles.md` |
-| R3 comparison and kill criteria | 7 | 8, 22 | T4 | semantic results matrix |
+| Q1-Q3, Q8-Q11 | APPLICABLE | APPLICABLE | APPLICABLE | Q5-style temporal only; others NOT_APPLICABLE (memory semantics) |
+| Q4 metric definitions | NOT_APPLICABLE (no certified definition store in mctl-api; .github#339) | APPLICABLE (fixture-loaded) | APPLICABLE | NOT_APPLICABLE |
+| Q5 temporal memory | NOT_APPLICABLE (`NoopMemoryStore`) | APPLICABLE | APPLICABLE | APPLICABLE (PARTIAL_COVERAGE) |
+| Q6 public docs | NOT_APPLICABLE (corpus is in mctl-docs) | APPLICABLE | APPLICABLE | NOT_APPLICABLE |
+| Q7 PA preference | NOT_APPLICABLE (no PA preference store) | APPLICABLE | APPLICABLE | APPLICABLE (PARTIAL_COVERAGE) |
+| RDF-01..04 | NOT_APPLICABLE | NOT_APPLICABLE | APPLICABLE | NOT_APPLICABLE |
+
+  The semantic matrix follows the same rules. E0-as-is is NOT_APPLICABLE for tenant-sliced M1 and
+  M10 (no tenant slice). A NOT_APPLICABLE cell for A is never a hard-gate failure and never a PASS.
+  The decision compares the shared applicable subset. The gaps table states what a projection would
+  add and is input for the owners (.github#339, mctl-telegram#1488, mctl-docs#237), not an automatic
+  adoption trigger.
+- **Measurements**: as in R3 (at least 30 repeats after 5 warmups; cold and warm P50 and P95;
+  `memory.peak` is not RSS; pinned offline tokenizer labelled "estimate"; hardware and kernel
+  recorded). Every cell starts UNMEASURED.
+
+### 10. Threat model additions (R4)
+Added to the R3 threats:
+- tenant escalation through a mutable GUC, `SET ROLE`, role membership, an owner or BYPASSRLS path,
+  a security-definer function or a non-invoker view (control: section 5; tests H11, H12, N15);
+- an aggregate hint leaking unattributed spend (section 4; M1, N15);
+- shared upstream ingestion, embeddings, samples or history across tenants (section 8; N19);
+- linkable or guessable replay fences, and loss of protection on key deletion (section 2; N20);
+- claimed but unverified physical erasure (section 3; N4b);
+- DNS rebinding, redirects and alternate IP encodings (section 6; H1, H2, H14);
+- inherited real model keys (section 6; H13);
+- fixture drift (section 9; N21).
+
+Every control maps to a test in tasks.md.
+
+### 11. Decision rules (ADR candidate, status Proposed)
+- **Hard gates on applicable queries**: correctness, zero leakage, zero false links, zero false
+  certified joins, zero incorrect confident answers, zero unauthorized actions, complete logical
+  deletion and revocation, fail-closed authority, and RDF-01..04 for RDF candidates.
+- PHYSICAL_ERADICATION is reported per candidate. An UNKNOWN there blocks any claim of erasure and is
+  a listed risk, but it cannot be turned into a PASS.
+- **Graph outcome**: unchanged from R3, evaluated only on the shared applicable subset.
+- **Semantic outcome**:
+  - REUSE if E0-as-is passes.
+  - REUSE (with the E0c fixes recommended as a separate ordinary issue) if E0-as-is fails only on the
+    divergences that E0c corrects.
+  - ADAPT_COMPONENTS only if E0c fails a hard gate or a measured answerability requirement that E1 or
+    E2 passes.
+  - ISOLATED_PILOT only if E1 and E2 fail, E3 passes with segregation, and a budget is approved.
+  - DEFER otherwise.
+- **Kill criteria**: those in R3, plus a tenant boundary that depends on mutable session state, an
+  upstream that cannot run segregated per tenant, and a replay fence that retains subject-derived
+  data with no fail-closed fallback.
+- **Current recommendations: graph DEFER, semantic DEFER.** No measurement exists. Every test is
+  PLANNED and every result UNMEASURED.
+
+### 12. R4 traceability matrix (S0 `traceability.md` expands this)
+| Item | Requirement section | Design | Task | Negative test | Expected evidence |
+|---|---|---|---|---|---|
+| R4-P2-01 SQL tenancy by DB identity | SQL execution boundary | 5 | 6, 19b | H11, H12, N15 | catalog-proof log; adversarial SQL log with the parser bypassed |
+| R4-P2-02 unattributed usage | Unattributed usage records | 4 | 5a, 19c | M1, M10, N15 | abstention outputs; no-hint diff |
+| R4-P2-03 E2/E3 segregation | Upstream isolation | 8 | 4, 21 | N16, N19 | per-tenant instance inventory; leakage log, or SINGLE_TENANT_SYNTHETIC_ONLY |
+| R4-P2-04 keyed vs unkeyed, fences | Assertion identity | 1, 2 | 3, 6a, 14 | N4, N8, N20, Q9 | residue inventory; fence table; fail-closed log |
+| R4-P2-05 logical vs physical deletion | Logical versus physical deletion | 3 | 6a, 14, 15, 16 | N4a, N4b | per-backend reclamation and scan report with scope and limits |
+| R4-P2-06 E0-as-is vs E0c | Candidate E | Current state, 8, 11 | 5a, 19 | N12, N13 | E0-as-is, E0c, E1 results on one ground truth |
+| R4-P2-07 applicability | Applicability | 9, 11 | 5, 18, 22 | T5 | applicability matrix and gaps table |
+| R4-P3-01 stub keys | Upstream isolation | 6 | 6, 21 | H13, N17 | env-refusal log; stub request log |
+| R4-P3-02 RDF ids, snapshot refs | Benchmark parity; Inventory | 9, Deployed state | 1, 5 | T1, T6 | renamed ids; HISTORICAL labels |
+| R4-P3-03 resolved address | Safe harness | 6 | 6, 11 | H1, H2, H14 | zero-dial recorder log |
+| R4-P3-04 upstream pins incl. Jena | Inventory | Pins | 1, 5 | N11, T1 | `versions.lock` with lockfile status |
+| R4-P3-05 metric fixture lock | Candidate E | 9 | 5a, 19a | N21 | `metric-fixture.lock`, verify log |
+| R2 P1 Q10a-c (PR #3063) | Assertion identity | 1 | 3, 14 | N8 | Q10a-c digests in A, B, RDF |
+| R2-1 comparison, R2-2 harness, R2-3 parity | Comparison scope; Safe harness; Benchmark parity | 6, 7, 9 | 5-7, 11-17 | H1-H10, N1-N11 | `fixture.lock`, results matrix |
+| R2-4 audit, R2-5 criteria, R2-6 review | Inventory; Decision criteria; Review gate | Current state, 11, 12 | 1, 8, 9 | T1-T4 | inventory, ADR, traceability |
+| R3 semantic scope, Ossie, model roles | Candidate E | 8 | 5a-5c, 19-22 | N12-N18 | M-series results, `ossie-mapping.md`, `model-roles.md` |
 
 ## Alternatives
-- **Adopt Fuseki or Oxigraph now.** Rejected: a second copy of tenant data with its own retention,
-  deletion and access path. Kept as a mandatory measured candidate.
-- **Adopt Graphiti as shared memory.** Rejected: LLM-extracted edges are inferred by construction
-  and it would compete with mctl-telegram#1488 and mctl-agents#989.
-- **Deploy the full Auto Ontology stack as MCTL's semantic layer.** Rejected as a default: it adds
-  a pgvector database, four model roles, its own OAuth authorization server (a duplicate identity
-  authority), a backend that trusts forwarded identity headers, unauthenticated ingestion and
-  ingestion of sample values and query history. Kept as conditional E3.
-- **A physical Bronze/Silver/Gold lake with CDC.** Rejected: an immutable PII lake the issue
-  forbids; `event_outbox` already gives incremental signals.
-- **Run the benchmark against the CI `TEST_DATABASE_URL`.** Rejected: a generic DSN cannot prove
-  isolation.
-- **Source/predicate upsert in B (as in merged R2).** Rejected: it silently collapses multi-valued
-  facts and hides same-version conflicts (PR #3063).
-- **One large grant for S0 to S6.** Rejected: each slice is separately approved.
+- **Tenant via `SET LOCAL app.tenant` and a policy on `current_setting` (R3 design).** Rejected under
+  R4-P2-01: any session can change a GUC, so it is not authority.
+- **Keyed HMAC fence as the default.** Rejected: it is pseudonymous personal data, guessable for
+  low-entropy ids, and fails open on key deletion unless a fail-closed fallback exists. The
+  source-level watermark is preferred.
+- **A shared multi-tenant Auto Ontology instance with filtering.** Rejected: unfiltered ingestion,
+  embeddings and query history would cross tenants. Per-tenant instances or DEFER.
+- **Comparing E1 directly against E0-as-is.** Rejected as circular, because E1 would win on fixable
+  bugs. E0c is the fair baseline.
+- **Counting candidate A's missing stores as failures.** Rejected: that would bias the decision
+  toward a graph. NOT_APPLICABLE plus a separate gaps table.
+- **Adopting Fuseki, Oxigraph, Graphiti or Auto Ontology now, or a physical medallion lake.**
+  Rejected, as in R3.
 
 ## Platform impact
-- **Migrations:** none. S0 is Markdown and YAML under `docs/research/`. Later slices create schemas
-  only inside disposable harness containers.
-- **Compatibility:** no change to routes, MCP tools (`server_test.go` count unchanged), helm or
-  env. The `Dockerfile` builds only `./cmd/api`; research code is behind the `research` build tag,
-  so `make test` does not run it.
-- **Resources:** none in the cluster; local containers run with explicit limits. No model spend.
-- **Risks and mitigations:**
-  - Results read as approval: ADR stays Proposed; each slice needs its own approval.
-  - The harness reaches production or a model endpoint: pre-dial denylist, env refusal, sentinel
-    and system identifier checks, internal network, zero-dial fake dialer.
-  - Unpinned upstream images: `verify-lock` refuses the run.
-  - Real data in fixtures: seeded generator plus `secretscan`.
-  - Carried-forward PR #3063 fixes are unreviewed: they are called out for independent review.
-  - Clone and deployment SHAs differ: both tagged; pins refreshed at each slice.
+- **Migrations**: none. S0 is Markdown and YAML under `docs/research/`. Later slices create schemas,
+  roles and policies only inside disposable containers.
+- **Compatibility**: no route, MCP tool (`server_test.go` count unchanged), helm or env change. Research
+  code sits behind the `research` build tag. The `Dockerfile` builds only `./cmd/api`.
+- **Resources**: none in the cluster, and no model spend. Local containers run with explicit limits.
+  The per-tenant E3 instances multiply local resources by the tenant count, so S6 caps the count at 2.
+- **Risks and mitigations**:
+  - Results misread as approval: the ADR stays Proposed, and each slice needs separate approval.
+  - Reaching production: resolved-address equality, zero-dial tests, env refusal, sentinel checks.
+  - The SQL boundary being bypassed: the catalog proof and parser-bypassing tests.
+  - Overclaiming erasure: separate physical labels, with UNKNOWN by default.
+  - Unreviewed PR #3063 and R4 fixes: full-document review against the exact R4 digest is required.
+  - Pin drift: pins are refreshed at the start of each slice; R3 pins are marked HISTORICAL.
 
 ## Open questions
-See requirements.md: absolute budgets, expected workload, container runtime availability, Graphiti
-and Auto Ontology without models, the canonical success-rate definition, tenant attribution of
-usage cost, the missing work-item purge, `cs_` vs `cs-`, Nebius and Cloudflare role coverage, and
-unobserved production env and health.
+See requirements.md. The gaps that come from this run's observations:
+- Live mctl-api health and env could not be read, because `mctl_get_service_status` found no
+  catalogue app.
+- The latest Fuseki 2 release and every image digest were not observed.
+- The importers of mctl-agents `context_snapshot.py` and the auto-ontology docs at the new pin were
+  not re-read in R4. S0 Task 1 must re-read both.
+- The R4 snapshot id is assigned after generation.
+- Oxigraph compaction behaviour is UNKNOWN.
+- Whether each source exposes a monotonic position usable as a replay fence is UNKNOWN.

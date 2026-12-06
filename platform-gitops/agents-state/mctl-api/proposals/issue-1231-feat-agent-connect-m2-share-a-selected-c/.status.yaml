@@ -1,0 +1,20 @@
+status: proposed
+updated_at: '2026-12-03T18:47:11Z'
+updated_by: mctl-agents[bot]
+execution:
+  context_id: ex-826aa9c433c70ef5
+  trace_id: b61d7d91cc667296e2d52f43ad1a5aa9
+  agent: issue-investigator
+  version: ''
+source:
+  type: github_issue
+  repo: mctlhq/mctl-api
+  issue: 1231
+  url: https://github.com/mctlhq/mctl-api/issues/1231
+control:
+  requires_human_approval: true
+context:
+  snapshot_id: cs-ac234ef19b8120f2
+  content_hash: sha256:ac234ef19b8120f2c88024a267c3c395fe1ec985f166c2d66e7dfa8e1731c504
+  strategy: deterministic-fixed-order
+  strategy_version: 1.0.0

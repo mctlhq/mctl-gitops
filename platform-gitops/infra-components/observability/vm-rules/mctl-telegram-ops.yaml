@@ -708,9 +708,12 @@ spec:
         # With 0 replicas there is no `up` series, so `unless` lets the left
         # side through: an account on managed with no worker is the case this
         # rule exists for (its jobs fall to operator routing).
+        # Preview only. The account count is scoped to the preview server: a
+        # production managed account says nothing about the preview worker, and
+        # production has its own rule, MctlAgentManagedProdWorkerDown.
         - alert: MctlAgentManagedPoolWorkerDown
           expr: |
-            max(mctl_agent_managed_accounts) > 0
+            max(mctl_agent_managed_accounts{namespace="labs", service="labs-mctl-telegram-preview-base-service"}) > 0
             unless on()
             (sum(up{namespace="labs", service="labs-agent-worker-managed-preview-base-service"}) > 0)
           for: 10m
@@ -718,9 +721,9 @@ spec:
             severity: warning
             service: mctl-telegram
           annotations:
-            summary: "Managed-runtime pool worker is down while managed accounts exist"
+            summary: "Preview managed-runtime pool worker is down while managed accounts exist"
             description: >-
-              Accounts are on the managed runtime but no
+              Preview accounts are on the managed runtime but no
               labs-agent-worker-managed-preview scrape target has been up for
               10 minutes. This includes a worker scaled to 0 replicas.
             runbook_url: "https://github.com/mctlhq/mctl-telegram/blob/main/docs/runbook.md#mctlagentmanagedpoolworkerdown"
@@ -1059,3 +1062,111 @@ spec:
               The sweep of queued Personal Assistant audit events has failed
               for 15 minutes. The events stay queued and are tried again.
             runbook_url: "https://github.com/mctlhq/mctl-telegram/blob/main/docs/runbook.md#mctlpaauditeventsstuck"
+
+    # Production Personal Assistant worker (mctlhq/mctl-telegram#1539, stage D),
+    # scraped by bootstrap/templates/mctl-platform/
+    # mctl-telegram-pa-worker-monitor.yaml. The groups above are preview-only;
+    # this one is production.
+    - name: mctl-telegram-pa-prod-worker
+      rules:
+        - alert: MctlPAWorkerDown
+          # Counts successful scrapes instead of testing `up == 0`: a worker
+          # scaled to 0 or a lost target has no series at all, and a crash loop
+          # (a refused pool token stops the process) can answer one scrape
+          # often enough to keep resetting `for`. 30s scrapes give 20 per 10
+          # minutes; keep the threshold in step with the monitor's interval.
+          # No series is not health: `or vector(0)` makes it fire. Not covered:
+          # a process that serves /metrics but cannot claim or finish jobs.
+          # Setting replicaCount 0 on purpose fires this too; silence it then.
+          expr: |
+            (
+              sum(sum_over_time(up{namespace="labs", service="labs-agent-worker-pa-base-service"}[10m]))
+              or vector(0)
+            ) < 10
+          for: 5m
+          labels:
+            severity: critical
+            service: mctl-telegram
+          annotations:
+            summary: "Production PA worker is down"
+            description: >-
+              Fewer than half of the expected scrapes of the production
+              Personal Assistant worker succeeded in the last 10 minutes, so
+              messages to the bot are waiting or going unanswered. This
+              includes a worker scaled to 0 replicas, a crash loop and a
+              missing scrape target.
+            runbook_url: "https://github.com/mctlhq/mctl-telegram/blob/main/docs/runbook.md#mctlpaworkerdown"
+
+    # Production managed-runtime pool worker (mctlhq/mctl-telegram#1627),
+    # scraped by bootstrap/templates/mctl-platform/
+    # mctl-telegram-managed-worker-monitor.yaml.
+    - name: mctl-telegram-managed-prod-worker
+      rules:
+        - alert: MctlAgentManagedProdWorkerDown
+          # Same scrape-count form as MctlPAWorkerDown (30s scrapes give 20
+          # per 10 minutes). Silent only when BOTH are known: the deployment is
+          # at 0 replicas and the production server reports no managed account.
+          # A missing series is not a zero, so it fires. Not covered: a worker
+          # that serves /metrics but cannot claim or finish jobs.
+          expr: |
+            (
+              (
+                sum(sum_over_time(up{namespace="labs", service="labs-agent-worker-managed-base-service"}[10m]))
+                or vector(0)
+              ) < 10
+            )
+            unless on()
+            (
+              (max(kube_deployment_spec_replicas{namespace="labs", deployment="labs-agent-worker-managed-base-service"}) == 0)
+              and on()
+              (max(mctl_agent_managed_accounts{namespace="labs", service="labs-mctl-telegram-base-service"}) == 0)
+            )
+          for: 5m
+          labels:
+            severity: critical
+            service: mctl-telegram
+          annotations:
+            summary: "Production managed-runtime worker is down"
+            description: >-
+              Fewer than half of the expected scrapes of the production managed pool worker succeeded in the last 10 minutes, so messages to accounts on the managed runtime are waiting or going unanswered. Silent only while the deployment is known to be at 0 replicas and no account is known to be on managed.
+            runbook_url: "https://github.com/mctlhq/mctl-telegram/blob/main/docs/runbook.md#mctlagentmanagedpoolworkerdown"
+
+    # Production pa-server (the Personal Assistant's server half, mctlhq/
+    # mctl-telegram cmd/pa-server), scraped by bootstrap/templates/
+    # mctl-platform/mctl-telegram-pa-server-monitor.yaml. It ships with
+    # replicaCount 0 and takes the webhook only at the cutover.
+    - name: mctl-telegram-pa-server
+      rules:
+        - alert: MctlPAServerDown
+          # Same scrape-count form as MctlPAWorkerDown (30s scrapes give 20
+          # per 10 minutes; keep the threshold in step with the monitor's
+          # interval). The difference is `unless ... == 0`: while the
+          # deployment is deliberately at 0 replicas (every state before the
+          # cutover) nothing may fire. Only a replica count that is KNOWN to
+          # be 0 silences it. A missing kube_deployment_spec_replicas series
+          # (kube-state-metrics gap, deployment not created yet) is not a
+          # 0, so the alert fires rather than reading unknown as healthy.
+          # Not covered: a process that serves /metrics but cannot handle
+          # updates (see the webhook and outbox alerts).
+          expr: |
+            (
+              (
+                sum(sum_over_time(up{namespace="labs", service="labs-pa-server-base-service"}[10m]))
+                or vector(0)
+              ) < 10
+            )
+            unless on()
+            (max(kube_deployment_spec_replicas{namespace="labs", deployment="labs-pa-server-base-service"}) == 0)
+          for: 5m
+          labels:
+            severity: critical
+            service: mctl-telegram
+          annotations:
+            summary: "Production pa-server is down"
+            description: >-
+              Fewer than half of the expected scrapes of the production
+              pa-server succeeded in the last 10 minutes while its deployment
+              is not scaled to 0, so Personal Assistant webhook updates,
+              account linking and worker claims routed to it fail. This
+              includes a crash loop and a missing scrape target.
+            runbook_url: "https://github.com/mctlhq/mctl-telegram/blob/main/docs/runbook.md#mctlpaserverdown"

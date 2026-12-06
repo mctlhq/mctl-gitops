@@ -499,3 +499,6 @@ func launchBrowser(u string) error {
 	}
 	return cmd.Start()
 }
+
+// OpenBrowser opens u in the default browser.
+func OpenBrowser(u string) error { return launchBrowser(u) }
