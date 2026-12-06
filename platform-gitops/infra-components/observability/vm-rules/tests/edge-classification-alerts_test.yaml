@@ -140,3 +140,127 @@ tests:
       - eval_time: 10m
         alertname: EdgeDegradation
         exp_alerts: []
+
+  # T3: public failure while served near-region is still a public-access
+  # outage. The off-region value plays no part in it.
+  - interval: 1m
+    name: public failure near-region is a public-access outage
+    input_series:
+      - series: 'probe_failed_due_to_regex{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
+        values: '0x20'
+      - series: 'probe_http_status_code{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
+        values: '200x20'
+      - series: 'probe_success{job="platform-public",instance="https://mctl.ai/"}'
+        values: '0x20'
+      - series: 'probe_success{job="origin-direct",instance="http://web/",public_instance="https://mctl.ai/"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: PublicAccessOutage
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: platform
+              class: public-access-outage
+              job: platform-public
+              instance: https://mctl.ai/
+            exp_annotations:
+              summary: "https://mctl.ai/ is unreachable publicly while its origin is healthy"
+              description: >-
+                The public probe for https://mctl.ai/ fails and the
+                origin-direct probe succeeds, so the edge, Traefik or DNS path is
+                at fault. Check mctl:cf_edge_off_region for context only.
+      - eval_time: 10m
+        alertname: EdgeDegradation
+        exp_alerts: []
+
+  # T6: no origin-direct series means no classification at all (unknown is
+  # BlackboxProbeMetricAbsent, never "origin healthy").
+  - interval: 1m
+    name: missing origin-direct sample classifies nothing
+    input_series:
+      - series: 'probe_failed_due_to_regex{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
+        values: '1x20'
+      - series: 'probe_http_status_code{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
+        values: '200x20'
+      - series: 'probe_success{job="mctl-telegram-healthz",instance="https://tg.mctl.ai/healthz"}'
+        values: '0x20'
+      - series: 'probe_duration_seconds{job="mctl-telegram-healthz",instance="https://tg.mctl.ai/healthz"}'
+        values: '4x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: PublicAccessOutage
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: EdgeDegradation
+        exp_alerts: []
+
+  # T7: recovery. Steering ends at 12m; the warning resolves.
+  - interval: 1m
+    name: edge degradation resolves when steering ends
+    input_series:
+      - series: 'probe_failed_due_to_regex{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
+        values: '1x12 0x13'
+      - series: 'probe_http_status_code{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
+        values: '200x25'
+      - series: 'probe_success{job="mctl-telegram-healthz",instance="https://tg.mctl.ai/healthz"}'
+        values: '1x25'
+      - series: 'probe_duration_seconds{job="mctl-telegram-healthz",instance="https://tg.mctl.ai/healthz"}'
+        values: '4x12 0.3x13'
+      - series: 'probe_success{job="origin-direct",instance="http://tg/healthz",public_instance="https://tg.mctl.ai/healthz"}'
+        values: '1x25'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: EdgeDegradation
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: platform
+              class: edge-degradation
+              job: mctl-telegram-healthz
+              instance: https://tg.mctl.ai/healthz
+            exp_annotations:
+              summary: "https://tg.mctl.ai/healthz is slow while Cloudflare serves us off-region"
+              description: >-
+                https://tg.mctl.ai/healthz answers but slowly, the origin-direct probe
+                is healthy and cf-edge-colo reports a far data center. Likely
+                Cloudflare steering, not a service fault. See #3144 and #3280.
+      - eval_time: 22m
+        alertname: EdgeDegradation
+        exp_alerts: []
+
+  # T8: off-region and slow, but the origin itself fails. That is a service
+  # outage, and steering must not be blamed for it.
+  - interval: 1m
+    name: failing origin during steering is a service outage, not edge degradation
+    input_series:
+      - series: 'probe_failed_due_to_regex{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
+        values: '1x20'
+      - series: 'probe_http_status_code{job="cf-edge-colo",instance="https://mctl.ai/cdn-cgi/trace"}'
+        values: '200x20'
+      - series: 'probe_success{job="mctl-telegram-healthz",instance="https://tg.mctl.ai/healthz"}'
+        values: '1x20'
+      - series: 'probe_duration_seconds{job="mctl-telegram-healthz",instance="https://tg.mctl.ai/healthz"}'
+        values: '4x20'
+      - series: 'probe_success{job="origin-direct",instance="http://tg/healthz",public_instance="https://tg.mctl.ai/healthz"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: EdgeDegradation
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: ServiceOutage
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: platform
+              class: service-outage
+              job: origin-direct
+              instance: http://tg/healthz
+              public_instance: https://tg.mctl.ai/healthz
+            exp_annotations:
+              summary: "http://tg/healthz fails when probed directly, bypassing the edge"
+              description: >-
+                The origin-direct probe to http://tg/healthz (public
+                counterpart https://tg.mctl.ai/healthz) has failed for 3
+                minutes. The service itself is down, whatever the edge is doing.

@@ -69,6 +69,20 @@ data:
           follow_redirects: true
           preferred_ip_protocol: ip4
           ip_protocol_fallback: false
+      # Origin-direct probes (#3280) hit a Kubernetes Service, bypassing the
+      # Cloudflare edge and Traefik. Redirects are NOT followed: an app that
+      # answers with a redirect to its public https URL would otherwise send
+      # the probe back out through Cloudflare and report the origin healthy
+      # via the very edge this probe exists to exclude. A redirect fails the
+      # probe instead, which the 24h shadow window surfaces before any page.
+      http_origin_direct:
+        prober: http
+        timeout: 10s
+        http:
+          valid_status_codes: []          # empty means 2xx
+          follow_redirects: false
+          preferred_ip_protocol: ip4
+          ip_protocol_fallback: false
       # Which Cloudflare data center serves us (#3280). /cdn-cgi/trace is answered
       # by the edge itself and carries a `colo=XXX` line. A 200 with a colo outside
       # the near list fails ONLY the regexp, which blackbox reports as

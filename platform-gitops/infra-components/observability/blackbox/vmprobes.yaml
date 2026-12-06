@@ -339,8 +339,10 @@ spec:
 # Origin-direct twin of the public probe for https://tg.mctl.ai/healthz: same path minus the
 # Cloudflare edge and Traefik (#3280). public_instance is the public probe's
 # exact `instance`, so rules can join the two. Not named `service`: the alerts
-# set their own service label. First wave only; mctl-web, mctl-docs and
-# mctl-api wait for Service names and NetworkPolicy to be verified.
+# set their own service label. Service names and ports were read from the
+# cluster on 2026-12-06; namespace monitoring is already admitted by the
+# allow-ingress-from-monitoring NetworkPolicy in labs and admins, and by
+# allow-mctl-api-ingress in mctl-api, so no new policy is needed.
 apiVersion: operator.victoriametrics.com/v1beta1
 kind: VMProbe
 metadata:
@@ -349,7 +351,7 @@ metadata:
 spec:
   jobName: origin-direct
   interval: 60s
-  module: http_2xx
+  module: http_origin_direct
   vmProberSpec:
     url: blackbox-exporter.monitoring.svc.cluster.local:9115
   targets:
@@ -362,8 +364,10 @@ spec:
 # Origin-direct twin of the public probe for https://alice.mctl.ai/healthz: same path minus the
 # Cloudflare edge and Traefik (#3280). public_instance is the public probe's
 # exact `instance`, so rules can join the two. Not named `service`: the alerts
-# set their own service label. First wave only; mctl-web, mctl-docs and
-# mctl-api wait for Service names and NetworkPolicy to be verified.
+# set their own service label. Service names and ports were read from the
+# cluster on 2026-12-06; namespace monitoring is already admitted by the
+# allow-ingress-from-monitoring NetworkPolicy in labs and admins, and by
+# allow-mctl-api-ingress in mctl-api, so no new policy is needed.
 apiVersion: operator.victoriametrics.com/v1beta1
 kind: VMProbe
 metadata:
@@ -372,7 +376,7 @@ metadata:
 spec:
   jobName: origin-direct
   interval: 60s
-  module: http_2xx
+  module: http_origin_direct
   vmProberSpec:
     url: blackbox-exporter.monitoring.svc.cluster.local:9115
   targets:
@@ -381,3 +385,63 @@ spec:
         - http://labs-mctl-alice-base-service.labs.svc.cluster.local:8080/healthz
       labels:
         public_instance: https://alice.mctl.ai/healthz
+---
+# Origin-direct twin of the public probe for https://api.mctl.ai/healthz (#3280). See the
+# mctl-telegram twin above for the label contract.
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMProbe
+metadata:
+  name: origin-direct-mctl-api
+  namespace: monitoring
+spec:
+  jobName: origin-direct
+  interval: 60s
+  module: http_origin_direct
+  vmProberSpec:
+    url: blackbox-exporter.monitoring.svc.cluster.local:9115
+  targets:
+    staticConfig:
+      targets:
+        - http://mctl-api.mctl-api.svc.cluster.local:8080/healthz
+      labels:
+        public_instance: https://api.mctl.ai/healthz
+---
+# Origin-direct twin of the public probe for https://mctl.ai/ (#3280). See the
+# mctl-telegram twin above for the label contract.
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMProbe
+metadata:
+  name: origin-direct-mctl-web
+  namespace: monitoring
+spec:
+  jobName: origin-direct
+  interval: 60s
+  module: http_origin_direct
+  vmProberSpec:
+    url: blackbox-exporter.monitoring.svc.cluster.local:9115
+  targets:
+    staticConfig:
+      targets:
+        - http://admins-mctl-web-base-service.admins.svc.cluster.local/
+      labels:
+        public_instance: https://mctl.ai/
+---
+# Origin-direct twin of the public probe for https://docs.mctl.ai/ (#3280). See the
+# mctl-telegram twin above for the label contract.
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMProbe
+metadata:
+  name: origin-direct-mctl-docs
+  namespace: monitoring
+spec:
+  jobName: origin-direct
+  interval: 60s
+  module: http_origin_direct
+  vmProberSpec:
+    url: blackbox-exporter.monitoring.svc.cluster.local:9115
+  targets:
+    staticConfig:
+      targets:
+        - http://admins-mctl-docs-base-service.admins.svc.cluster.local/
+      labels:
+        public_instance: https://docs.mctl.ai/
