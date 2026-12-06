@@ -322,6 +322,55 @@ incompatibility, and this policy missing `create` on `metadata/*` — the last
 of which 403'd every first-ever write (including `oauth-state` on first boot)
 until fixed live, then backported to the `.hcl` file above.
 
+### pa-telegram (PA transit KEK)
+Used by the production Personal Assistant in `mctl-telegram`
+(mctlhq/mctl-telegram#1539; client in mctlhq/mctl-telegram#1540). A linked
+account's OAuth token is sealed with its own DEK, and the DEK is wrapped by the
+transit key `pa-connections` (threat model T3). The key is non-exportable and
+only this role can encrypt or decrypt with it, so a database copy alone yields
+no token.
+
+The server logs in with Kubernetes auth using a projected token of the
+platform-owned ServiceAccount `labs-mctl-telegram-pa` with audience `vault`,
+mounted at `/var/run/secrets/vault/token` (stage B2 of the rollout). The
+role's `audience=vault` refuses the default ServiceAccount token, which has the
+API server audience.
+
+The transit mount does not exist yet; step 1 creates it. Nothing else on this
+Vault uses transit today.
+
+```bash
+# 1. Transit engine and the key. exportable=false and
+#    allow_plaintext_backup=false are the defaults; set them explicitly so
+#    the intent is on record.
+vault secrets enable transit
+vault write -f transit/keys/pa-connections type=aes256-gcm96 \
+  exportable=false allow_plaintext_backup=false
+
+# 2. Policy: update on transit/encrypt and transit/decrypt of that key only.
+vault policy write pa-telegram vault-policy-pa-telegram.hcl
+
+# 3. Kubernetes auth role, bound to the one ServiceAccount and audience.
+vault write auth/kubernetes/role/pa-telegram \
+  bound_service_account_names=labs-mctl-telegram-pa \
+  bound_service_account_namespaces=labs \
+  audience=vault \
+  policies=pa-telegram \
+  ttl=1h
+
+# 4. Check: the policy grants nothing but the two paths.
+vault policy read pa-telegram
+```
+
+Residual risks:
+- Anyone who can schedule a pod in `labs` can use the ServiceAccount. Doing
+  that takes a merge to this repository, which already controls the server.
+- A Vault administrator can grant themselves decrypt. The Vault audit log
+  records every call.
+- The in-cluster listener has no TLS (F15, mctl-gitops#3078), so the Vault
+  token and an unwrapped DEK cross the pod network in clear. The owner
+  accepted this on 2026-11-29 until #3078 is done.
+
 ### vault-human-auth-iac (human sign-in through ZITADEL)
 
 Humans sign in to Vault through ZITADEL (`auth.mctl.ai`) on the `auth/mctl`

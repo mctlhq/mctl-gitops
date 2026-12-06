@@ -272,7 +272,7 @@ data:
           "type": "timeseries",
           "id": 34,
           "title": "First call by client and outcome",
-          "description": "Daily grants by client label (split in mctl-telegram 0.127.0) and whether a first tool call followed.",
+          "description": "Daily connection attempts by client label (split in mctl-telegram 0.127.0) and whether a first call followed inside the window (5 minutes per grant before mctl-telegram#1657, 1 hour per attempt after).",
           "datasource": { "type": "prometheus", "uid": "$datasource" },
           "interval": "1d",
           "gridPos": { "h": 8, "w": 12, "x": 0, "y": 19 },

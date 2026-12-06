@@ -1,5 +1,5 @@
-status: review-stuck
-updated_at: '2026-11-09T12:25:27Z'
+status: merged
+updated_at: '2026-11-29T18:36:47Z'
 updated_by: mctl-agents[bot]
 execution:
   context_id: ex-de9b75ee95c4f774
@@ -48,11 +48,9 @@ completion:
       optional_total: 2
   primary_observed: true
 github:
-  state: open
+  state: merged
   head_sha: 9c67a1dd5a24c77a92f5e1d90053361295e0ade6
-  observed_at: '2026-11-09T11:39:27Z'
-refusals: 3
-refusals_head: 9c67a1dd5a24c77a92f5e1d90053361295e0ade6
+  observed_at: '2026-11-29T18:36:47Z'
 notes: 'The implementer declined to act 3 time(s) and the findings still stand. review_attempts
   was never charged — the proposal is not at fault; a human must reconcile the review
   with the operator decision. Last reason: Reviewer text 1 is an approval, not a defect:
@@ -61,3 +59,5 @@ notes: 'The implementer declined to act 3 time(s) and the findings still stand. 
   yet; refusal metric label uses supportAudienceRouteClass) are explicitly marked
   "not blocking" and deferrable to the slice that adds Glovo routes, so out of scope
   here.'
+merged_at: '2026-11-29T18:36:47Z'
+merge_commit: a9ca581424979fcc45009411649c15ebd755038c

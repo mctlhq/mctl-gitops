@@ -27,8 +27,8 @@ func NewClient(token string) *Client {
 		base = defaultBaseURL
 	}
 	return &Client{
-		baseURL: base,
-		token:   token,
+		baseURL:    base,
+		token:      token,
 		httpClient: &http.Client{Timeout: 15 * time.Second},
 	}
 }

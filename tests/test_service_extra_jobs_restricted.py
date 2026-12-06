@@ -34,7 +34,8 @@ import yaml
 
 CHART = pathlib.Path("platform-gitops/helm-charts/base-service")
 SERVICES = pathlib.Path("platform-gitops/services")
-GATE_FLAG = re.compile(r"\.Values\.env\.([A-Za-z0-9_]+)")
+# A gate is any `.Values.env.<FLAG>` or `.Values.oauthOps.<OP>` a renderIf reads (academy operator Jobs).
+GATE_FLAG = re.compile(r"\.Values\.(env|oauthOps)\.([A-Za-z0-9_]+)")
 PRIVATE_REGISTRY = "ghcr.io/mctlhq/"
 PACKAGE_INSTALL = re.compile(r"\b(apk\s+add|apt-get\s+install|apt\s+install|yum\s+install|dnf\s+install|pip3?\s+install)\b")
 
@@ -49,7 +50,7 @@ def check(condition, message):
 def render(values_file, sets):
     cmd = ["helm", "template", "t", str(CHART), "-f", str(values_file)]
     for flag in sets:
-        cmd += ["--set-string", f"env.{flag}=true"]
+        cmd += ["--set-string", f"{flag}=true"]
     proc = subprocess.run(cmd, capture_output=True, text=True)
     if proc.returncode != 0:
         raise SystemExit(f"helm template failed for {values_file} {sets}:\n{proc.stderr}")
@@ -96,7 +97,7 @@ def gate_flags(values_file):
     values = yaml.safe_load(values_file.read_text()) or {}
     flags = set()
     for obj in values.get("extraObjects") or []:
-        flags |= set(GATE_FLAG.findall(str(obj.get("renderIf", ""))))
+        flags |= {f"{group}.{name}" for group, name in GATE_FLAG.findall(str(obj.get("renderIf", "")))}
     return sorted(flags)
 
 

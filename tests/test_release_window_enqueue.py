@@ -135,7 +135,9 @@ def cases(script_text=None):
         ("no review yet waits", lambda: idle(decision="REVIEW_REQUIRED", on_head=0), True),
         ("APPROVED with no approval on this head waits", lambda: idle(on_head=0), True),
         ("a pending check waits", lambda: idle(runs=pending), True),
-        ("a missing required check waits", lambda: idle(runs=[r for r in green() if r["name"] != "validate"]), True),
+        # One case per required check: each alone keeps the wait waiting.
+        *[(f"a missing required {n} waits", lambda n=n: idle(runs=[r for r in green() if r["name"] != n]), True)
+          for n in REQ.split(",")],
         ("a failed check is refused", lambda: refused(runs=green() + [run_for("trivy", conclusion="failure")]), True),
         ("an unreadable check list is refused", lambda: refused(runs_ok=False), True),
         ("a truncated check list is refused", lambda: refused(total=len(green()) + 3), True),
@@ -161,6 +163,9 @@ def cases(script_text=None):
 
 
 MUTANTS = {
+    "cloudflare-plan not required": ("REQUIRED_CHECKS=cloudflare-plan,", "REQUIRED_CHECKS="),
+    "reserved-hosts not required": (",reserved-hosts,validate\n", ",validate\n"),
+    "validate not required": (",reserved-hosts,validate\n", ",reserved-hosts\n"),
     "pushed head not compared": ('[ "$head_sha" = "$EXPECT_HEAD" ] ||', 'true ||'),
     "author check dropped": ('[ "$author" = "$APP_LOGIN" ] ||', 'true ||'),
     "fork check dropped": ('[ "$head_repo" = "$REPO" ] ||', 'true ||'),

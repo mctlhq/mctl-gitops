@@ -1,0 +1,80 @@
+status: needs-triage
+updated_at: '2026-12-02T22:24:00Z'
+updated_by: mctl-agents[bot]
+execution:
+  context_id: ex-7b2c6a5a0d3d0ee0
+  trace_id: a3b9ca070f8c29d133bc53750c4f8670
+  agent: issue-investigator
+  version: ''
+source:
+  type: github_issue
+  repo: mctlhq/mctl-api
+  issue: 1230
+  url: https://github.com/mctlhq/mctl-api/issues/1230
+control:
+  requires_human_approval: true
+context:
+  snapshot_id: cs-51789a726db066ce
+  content_hash: sha256:51789a726db066cec22b5f4ccb0a36acb34a6ce8d5c707ed2634490c0cc71f26
+  strategy: deterministic-fixed-order
+  strategy_version: 1.0.0
+approval:
+  approved_by: dmitrii.mashkov
+  approved_at: '2026-12-02T22:21:49Z'
+  content_digest: sha256:055d11950112d4576cc8462b3968d3ed0b64d8e20b1e1e4b4be16b1063c948fb
+  digest_binding: reviewed
+  approval_ref: aar_f3cfd6bcb90c447581ae351ccdbc6085
+attempt:
+  id: d94fd939b9b8922650881913fc3a6faeb5ba7801486fade8d73119fc5bab6a9a
+  started_at: '2026-12-02T22:23:32Z'
+  expires_at: '2026-12-03T00:33:32Z'
+  finished_at: '2026-12-02T22:23:57Z'
+failure:
+  code: refused-scope
+  stage: agent
+  message: 'tasks.md lists tasks 1-9 plus 2b and tests T1-T17: a new Postgres-backed
+    internal/collab package (5 tables, per-project locks, CAS state machines), REST
+    handlers, fresh-sign-in decide pages, an isolated second MCP registry for 11 tools,
+    a new RFC 8707 Connect resource with audience-switch changes in internal/auth/oauth_server.go
+    and oauth_resource.go, a Host-routing wrapper, protected-resource metadata, wiring,
+    helm golden and docs. It cuts across the JWT/OAuth surface and is far too large
+    and security-critical for one implementer pass.'
+notes: 'agent: tasks.md lists tasks 1-9 plus 2b and tests T1-T17: a new Postgres-backed
+  internal/collab package (5 tables, per-project locks, CAS state machines), REST
+  handlers, fresh-sign-in decide pages, an isolated second MCP registry for 11 tools,
+  a new RFC 8707 Connect resource with audience-switch changes in internal/auth/oauth_server.go
+  and oauth_resource.go, a Host-routing wrapper, protected-resource metadata, wiring,
+  helm golden and docs. It cuts across the JWT/OAuth surface and is far too large
+  and s'
+refusal:
+  kind: scope
+  reason: 'tasks.md lists tasks 1-9 plus 2b and tests T1-T17: a new Postgres-backed
+    internal/collab package (5 tables, per-project locks, CAS state machines), REST
+    handlers, fresh-sign-in decide pages, an isolated second MCP registry for 11 tools,
+    a new RFC 8707 Connect resource with audience-switch changes in internal/auth/oauth_server.go
+    and oauth_resource.go, a Host-routing wrapper, protected-resource metadata, wiring,
+    helm golden and docs. It cuts across the JWT/OAuth surface and is far too large
+    and security-critical for one implementer pass.'
+  recommendation: 'Split the proposal into separately approved slices: (a) internal/collab
+    store plus Access with Postgres tests; (b) Connect resource, audience gate and
+    host wrapper; (c) REST handlers; (d) decide pages; (e) MCP tools, wiring, docs.
+    Implement each as its own issue/PR.'
+  recorded_at: '2026-12-02T22:23:57Z'
+  attempt_id: d94fd939b9b8922650881913fc3a6faeb5ba7801486fade8d73119fc5bab6a9a
+completion:
+  api_version: completion.mctl.ai/v1alpha1
+  run_id: mctl-agents-implement-dd1214cd
+  authoritative:
+    completion_id: ic-24f3f54bd9a17c92
+    content_hash: sha256:24f3f54bd9a17c92decdaadf7317125796d7fe4afcaeb8172798384ceac09f7f
+    proposal_digest: sha256:055d11950112d4576cc8462b3968d3ed0b64d8e20b1e1e4b4be16b1063c948fb
+    attempt_id: d94fd939b9b8922650881913fc3a6faeb5ba7801486fade8d73119fc5bab6a9a
+    step: primary
+    outcome: bounded_refusal
+    stop_reason: implement_refused
+    head_sha: null
+    verification:
+      required_passed: 0
+      required_total: 4
+      optional_total: 1
+  primary_observed: true

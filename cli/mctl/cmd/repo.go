@@ -39,10 +39,10 @@ After installation, the platform can clone your repo without a PAT.`,
 }
 
 var repoStatusCmd = &cobra.Command{
-	Use:   "status",
-	Short: "Check repo connection status",
+	Use:     "status",
+	Short:   "Check repo connection status",
 	Example: `  mctl repo status --repo mctlhq/my-api --team my-team --service my-api`,
-	RunE: runRepoStatus,
+	RunE:    runRepoStatus,
 }
 
 func init() {

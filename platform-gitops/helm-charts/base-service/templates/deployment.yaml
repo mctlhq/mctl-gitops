@@ -65,7 +65,10 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- if .Values.serviceAccount.create }}
+      {{- /* A named, externally managed ServiceAccount (create: false) is
+      rendered too, e.g. one bound to a Vault role. Unnamed and not created
+      keeps the namespace default, as before. */}}
+      {{- if or .Values.serviceAccount.create .Values.serviceAccount.name }}
       serviceAccountName: {{ include "base-service.serviceAccountName" . }}
       {{- end }}
       {{- with .Values.podSecurityContext }}

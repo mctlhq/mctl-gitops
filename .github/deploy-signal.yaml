@@ -37,6 +37,19 @@ services:
     release_repo: mctlhq/mctl-agents
   - path: platform-gitops/services/labs/portfolio/values.yaml
     release_repo: mctlhq/portfolio
+  # Production PA worker (mctlhq/mctl-telegram#1539): the agent-worker image
+  # is tagged with every mctl-telegram release.
+  - path: platform-gitops/services/labs/agent-worker-pa/values.yaml
+    release_repo: mctlhq/mctl-telegram
+  # Production managed pool worker (mctlhq/mctl-telegram#1627): same
+  # release-tagged agent-worker image. Inert (replicaCount 0) until activation.
+  - path: platform-gitops/services/labs/agent-worker-managed/values.yaml
+    release_repo: mctlhq/mctl-telegram
+  # Production PA server half (cmd/pa-server): ghcr.io/mctlhq/pa-server,
+  # tagged with every mctl-telegram release. Inert (replicaCount 0) until the
+  # cutover.
+  - path: platform-gitops/services/labs/pa-server/values.yaml
+    release_repo: mctlhq/mctl-telegram
 
   # --- deployed from main, not from releases ---
   - path: platform-gitops/services/labs/mctl-telegram-preview/values.yaml
@@ -54,6 +67,10 @@ services:
   # --- deliberately held ---
   - path: platform-gitops/services/admins/umami/values.yaml
     pinned_to: "3.4.0@sha256:85909afc45bdcda1917394594a087421fdbb05610fded0fa9f6fb861abb2f367"
+  # Built from the fork mashkovd/mcp-for-argocd, whose releases do not follow
+  # the deployed tags; the tag is moved by hand.
+  - path: platform-gitops/services/labs/argocd-mcp/values.yaml
+    pinned_to: "0.9.1-portal.2"
 
   # --- not watched ---
   # These repositories publish no GitHub releases, so there is no release tag
@@ -99,6 +116,8 @@ services:
     unmapped: "mctlhq/mctl-support publishes git tags but no GitHub releases"
   - path: platform-gitops/services/labs/mctl-rules/values.yaml
     unmapped: "mctlhq/mctl-rules publishes git tags but no GitHub releases"
+  - path: platform-gitops/services/labs/mctl-getmatch/values.yaml
+    unmapped: "mctlhq/mctl-getmatch publishes git tags but no GitHub releases"
   - path: platform-gitops/services/namax66/news-factory/values.yaml
     unmapped: "tenant repository NaMax66/sales-with.ai publishes no accessible GitHub releases"
   - path: platform-gitops/services/redloop/redloop-synthetic-staging/values.yaml

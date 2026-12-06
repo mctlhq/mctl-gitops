@@ -24,11 +24,17 @@
 #
 # Rollback, in order: account back to runtime "own", replicaCount 0, revoke the
 # pool token jti, MANAGED_RUNTIME_ENABLED "false" in mctl-telegram-preview.
-replicaCount: 1
+#
+# Parked 2026-12-04: the managed runtime now runs on prod (agent-worker-managed,
+# mctlhq/mctl-telegram#1627) and the preview pool token expired, so this worker
+# only crash-looped on 401. Before scaling back up, mint a new pool token, and
+# make sure no account is managed on both preview and prod: two live instances
+# would both answer the same chat.
+replicaCount: 0
 image:
   repository: ghcr.io/mctlhq/agent-worker-preview
-  tag: "main-389cb49"
-  digest: "sha256:d70630bae1800d3d26633bd53581bc777fc66e35a4816a13d845b8151b722a13"
+  tag: "main-b892e6c"
+  digest: "sha256:6ce096a83df468f012f68725e144dc9a3d58eb77868af1e002d57542a63b276a"
   # tag is auto-bumped by mctl-telegram's preview-deploy.yml on every push to
   # main (mctl-telegram#1094: its dispatch skips until this file exists on
   # main, then bumps it) — do not hand-pin it.
@@ -87,11 +93,15 @@ env:
   # in the managed runtime the prompt comes from the account's assistant
   # install, not from this deployment.
   AGENT_POOL_MODE: "true"
-  # GLM-5.3-Flash through Nebius for the #889 Part B window, by owner decision
-  # (mctl-telegram#889): GLM-5.1 hangs and leaves Nebius Serverless on
-  # 2026-11-09. This validates the runtime, not the model for production:
-  # Flash failed C1 in the spike (mctl-telegram#1093), which still applies.
-  AGENT_MODEL: "zai-org/GLM-5.3-Flash"
+  # DeepSeek-V4.1-Flash through Nebius, by owner decision (mctl-telegram#1627).
+  # It replaces GLM-5.3-Flash, which ran the earlier #889 Part B windows (GLM-5.1
+  # hung and left Nebius Serverless on 2026-11-09) and failed C1 in the spike
+  # (mctl-telegram#1093). DeepSeek passed C1 on hr-recruiter@0.1.1 on
+  # 2026-12-02: 14 full passes (448 fixture runs), 100% classification, 0 leaks,
+  # 0 binding violations, 0 wrong auto-sends. The key and the gateway route are
+  # the same as before, so only the model id and the shadow prices change.
+  # Rollback: put zai-org/GLM-5.3-Flash and 0.15 / 0.50 back.
+  AGENT_MODEL: "deepseek-ai/DeepSeek-V4.1-Flash-1017"
   # Account id is the non-secret value already committed in
   # ai-gateway-custom-providers.json and admins/mctl-support/values.yaml.
   AGENT_OPENAI_BASE_URL: "https://gateway.ai.cloudflare.com/v1/6a09f637d20e1f66a8e9d45ebe778058/mctl-telegram/custom-nebius/v1"
@@ -106,10 +116,10 @@ env:
   # safe floor on Nebius too; its own limit was not measured here.
   AGENT_OPENAI_MIN_INTERVAL: "6s"
   AGENT_WORKER_CONCURRENCY: "1"
-  # Shadow prices: Nebius GLM-5.3-Flash, the model above, so the preview ledger
-  # and caps track what the window really spends.
-  MODEL_INPUT_USD_PER_MTOK: "0.15"
-  MODEL_OUTPUT_USD_PER_MTOK: "0.50"
+  # Shadow prices: Nebius DeepSeek-V4.1-Flash, the model above, so the preview
+  # ledger and caps track what a window really spends.
+  MODEL_INPUT_USD_PER_MTOK: "0.30"
+  MODEL_OUTPUT_USD_PER_MTOK: "1.20"
   # Non-secret quota-domain label (the Vault path of the Nebius key), exported
   # on mctl_agent_credential_domain. Read through requireEnv: fail-fast if unset.
   AGENT_CREDENTIAL_DOMAIN_ID: "platform/labs/agent-worker-managed-preview/openai-nebius"

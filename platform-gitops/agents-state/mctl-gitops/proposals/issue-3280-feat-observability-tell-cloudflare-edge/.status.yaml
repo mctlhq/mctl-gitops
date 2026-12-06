@@ -1,0 +1,49 @@
+status: implemented
+updated_at: '2026-12-06T12:06:24Z'
+updated_by: mctl-agents[bot]
+execution:
+  context_id: ex-dd275d4dc6234cba
+  trace_id: e63dfe0243d0ea39075cf6615d77d682
+  agent: implementer
+  version: ''
+source:
+  type: github_issue
+  repo: mctlhq/mctl-gitops
+  issue: 3280
+  url: https://github.com/mctlhq/mctl-gitops/issues/3280
+control:
+  requires_human_approval: true
+context:
+  snapshot_id: cs-f85a4abcb343f825
+  content_hash: sha256:f85a4abcb343f8252a5682b66251121b281a59d6ebc898c8e0af993b8cbdb213
+  strategy: deterministic-fixed-order
+  strategy_version: 1.0.0
+approval:
+  approved_by: dmitrii.mashkov
+  approved_at: '2026-12-06T12:02:24Z'
+  content_digest: sha256:1559f3c7f3a22854258f6d4f95c5d860caa7a2caa542178cbc7cf7f32a673ed7
+  digest_binding: reviewed
+  approval_ref: aar_1e7512f748094cada83a53777fb40b5e
+attempt:
+  id: 9e8aa56adc08097949cc666abce947eb6ccc83f2c6954f35006f1580cf4c5852
+  started_at: '2026-12-06T12:04:05Z'
+  expires_at: '2026-12-06T14:14:05Z'
+  finished_at: '2026-12-06T12:06:23Z'
+pr: https://github.com/mctlhq/mctl-gitops/pull/3289
+completion:
+  api_version: completion.mctl.ai/v1alpha1
+  run_id: mctl-agents-implement-b9814fb9
+  authoritative:
+    completion_id: ic-24ff97a860083e88
+    content_hash: sha256:24ff97a860083e883276f348febbdbae5f087da056e287b943fd21c19b140a0d
+    proposal_digest: sha256:1559f3c7f3a22854258f6d4f95c5d860caa7a2caa542178cbc7cf7f32a673ed7
+    attempt_id: 9e8aa56adc08097949cc666abce947eb6ccc83f2c6954f35006f1580cf4c5852
+    step: primary
+    outcome: complete
+    stop_reason: gates_passed
+    head_sha: da7e5b6e3965b0284acc97021e42a59c8a81c447
+    verification:
+      required_passed: 4
+      required_total: 4
+      optional_total: 2
+  primary_observed: true

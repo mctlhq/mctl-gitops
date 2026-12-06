@@ -357,6 +357,188 @@ tests:
           - labels: 'mctl_telegram:tool_errors:ratio_rate6h{job="mctl-telegram",namespace="labs"}'
             value: 0
 
+  # --- Client-host CIMD refusals (mctl-telegram#1675) ------------------
+  # 503s counted as document_fetch/jwks_fetch leave both sides of the ratio;
+  # our own failures (jti_store) stay in; an absent counter falls back to the
+  # unadjusted ratio and says so through oauth_cimd_exclusion:applied.
+  - interval: 1m
+    name: oauth client-host refusals are excluded from both sides
+    input_series:
+      - series: 'mctl_http_requests_total{job="mctl-telegram",namespace="labs",route="/oauth/token",status_code="200"}'
+        values: "0+90x120"
+      - series: 'mctl_http_requests_total{job="mctl-telegram",namespace="labs",route="/oauth/token",status_code="503"}'
+        values: "0+10x120"
+      - series: 'mctl_oauth_cimd_unavailable_total{job="mctl-telegram",namespace="labs",route="/oauth/token",reason="document_fetch"}'
+        values: "0+10x120"
+      - series: 'mctl_oauth_cimd_unavailable_total{job="mctl-telegram",namespace="labs",route="/oauth/token",reason="jwks_fetch"}'
+        values: "0x120"
+      - series: 'mctl_oauth_cimd_unavailable_total{job="mctl-telegram",namespace="labs",route="/oauth/token",reason="jti_store"}'
+        values: "0x120"
+    promql_expr_test:
+      - expr: mctl_telegram:oauth_5xx:ratio_rate1h
+        eval_time: 120m
+        exp_samples:
+          - labels: 'mctl_telegram:oauth_5xx:ratio_rate1h{job="mctl-telegram",namespace="labs"}'
+            value: 0
+      - expr: mctl_telegram:oauth_availability:ratio_rate28d
+        eval_time: 120m
+        exp_samples:
+          - labels: 'mctl_telegram:oauth_availability:ratio_rate28d{job="mctl-telegram",namespace="labs"}'
+            value: 1
+      - expr: mctl_telegram:oauth_cimd_exclusion:applied
+        eval_time: 120m
+        exp_samples:
+          - labels: 'mctl_telegram:oauth_cimd_exclusion:applied{job="mctl-telegram",namespace="labs"}'
+            value: 1
+
+  - interval: 1m
+    name: oauth jti_store refusals still count against the SLI
+    input_series:
+      - series: 'mctl_http_requests_total{job="mctl-telegram",namespace="labs",route="/oauth/token",status_code="200"}'
+        values: "0+90x120"
+      - series: 'mctl_http_requests_total{job="mctl-telegram",namespace="labs",route="/oauth/token",status_code="503"}'
+        values: "0+10x120"
+      - series: 'mctl_oauth_cimd_unavailable_total{job="mctl-telegram",namespace="labs",route="/oauth/token",reason="document_fetch"}'
+        values: "0x120"
+      - series: 'mctl_oauth_cimd_unavailable_total{job="mctl-telegram",namespace="labs",route="/oauth/token",reason="jti_store"}'
+        values: "0+10x120"
+    promql_expr_test:
+      - expr: mctl_telegram:oauth_5xx:ratio_rate1h
+        eval_time: 120m
+        exp_samples:
+          - labels: 'mctl_telegram:oauth_5xx:ratio_rate1h{job="mctl-telegram",namespace="labs"}'
+            value: 0.1
+      - expr: mctl_telegram:oauth_availability:ratio_rate28d
+        eval_time: 120m
+        exp_samples:
+          - labels: 'mctl_telegram:oauth_availability:ratio_rate28d{job="mctl-telegram",namespace="labs"}'
+            value: 0.9
+
+  - interval: 1m
+    name: oauth exclusion removes only the client-host share of the 5xx
+    input_series:
+      - series: 'mctl_http_requests_total{job="mctl-telegram",namespace="labs",route="/oauth/token",status_code="200"}'
+        values: "0+60x120"
+      - series: 'mctl_http_requests_total{job="mctl-telegram",namespace="labs",route="/oauth/token",status_code="503"}'
+        values: "0+50x120"
+      - series: 'mctl_oauth_cimd_unavailable_total{job="mctl-telegram",namespace="labs",route="/oauth/token",reason="jwks_fetch"}'
+        values: "0+10x120"
+    promql_expr_test:
+      - expr: mctl_telegram:oauth_5xx:ratio_rate1h
+        eval_time: 120m
+        exp_samples:
+          - labels: 'mctl_telegram:oauth_5xx:ratio_rate1h{job="mctl-telegram",namespace="labs"}'
+            value: 0.4
+      - expr: mctl_telegram:oauth_availability:ratio_rate28d
+        eval_time: 120m
+        exp_samples:
+          - labels: 'mctl_telegram:oauth_availability:ratio_rate28d{job="mctl-telegram",namespace="labs"}'
+            value: 0.6
+
+  # The 6h window carries the same exclusion (rounded: 7h of samples leave
+  # float noise in the last digit).
+  - interval: 1m
+    name: oauth 6h ratio excludes client-host refusals and keeps own failures
+    input_series:
+      - series: 'mctl_http_requests_total{job="mctl-telegram",namespace="labs",route="/oauth/token",status_code="200"}'
+        values: "0+60x420"
+      - series: 'mctl_http_requests_total{job="mctl-telegram",namespace="labs",route="/oauth/token",status_code="503"}'
+        values: "0+50x420"
+      - series: 'mctl_oauth_cimd_unavailable_total{job="mctl-telegram",namespace="labs",route="/oauth/token",reason="jwks_fetch"}'
+        values: "0+10x420"
+      - series: 'mctl_oauth_cimd_unavailable_total{job="mctl-telegram",namespace="labs",route="/oauth/token",reason="jti_store"}'
+        values: "0x420"
+    promql_expr_test:
+      - expr: round(mctl_telegram:oauth_5xx:ratio_rate6h, 0.001)
+        eval_time: 420m
+        exp_samples:
+          - labels: '{job="mctl-telegram",namespace="labs"}'
+            value: 0.4
+
+  # Scrape skew can make the counter run ahead of the 5xx it explains: bad is
+  # clamped at 0, never negative.
+
+  - interval: 1m
+    name: oauth bad events are clamped at zero when exclusions run ahead
+    input_series:
+      - series: 'mctl_http_requests_total{job="mctl-telegram",namespace="labs",route="/oauth/token",status_code="200"}'
+        values: "0+95x120"
+      - series: 'mctl_http_requests_total{job="mctl-telegram",namespace="labs",route="/oauth/token",status_code="503"}'
+        values: "0+5x120"
+      - series: 'mctl_oauth_cimd_unavailable_total{job="mctl-telegram",namespace="labs",route="/oauth/token",reason="document_fetch"}'
+        values: "0+10x120"
+    promql_expr_test:
+      - expr: mctl_telegram:oauth_5xx:ratio_rate1h
+        eval_time: 120m
+        exp_samples:
+          - labels: 'mctl_telegram:oauth_5xx:ratio_rate1h{job="mctl-telegram",namespace="labs"}'
+            value: 0
+      - expr: mctl_telegram:oauth_availability:ratio_rate28d
+        eval_time: 120m
+        exp_samples:
+          - labels: 'mctl_telegram:oauth_availability:ratio_rate28d{job="mctl-telegram",namespace="labs"}'
+            value: 1
+
+  # Extreme skew: exclusions ahead of the TOTAL. valid is clamped at 0, so
+  # the ratios are NaN (no sample passes a comparison), never a false 1 from
+  # a negative divided by a negative.
+  - interval: 1m
+    name: oauth ratios are NaN, not 100%, when exclusions exceed the total
+    input_series:
+      - series: 'mctl_http_requests_total{job="mctl-telegram",namespace="labs",route="/oauth/token",status_code="503"}'
+        values: "0+5x120"
+      - series: 'mctl_oauth_cimd_unavailable_total{job="mctl-telegram",namespace="labs",route="/oauth/token",reason="document_fetch"}'
+        values: "0+10x120"
+    promql_expr_test:
+      - expr: mctl_telegram:oauth_availability:ratio_rate28d >= 0
+        eval_time: 120m
+        exp_samples: []
+      - expr: mctl_telegram:oauth_5xx:ratio_rate1h >= 0
+        eval_time: 120m
+        exp_samples: []
+
+  # applied mirrors the exclusion's own selector: a counter exported only
+  # for our own reasons excludes nothing, so it must not read as applied.
+  - interval: 1m
+    name: oauth exclusion is not reported applied when only own reasons are exported
+    input_series:
+      - series: 'mctl_http_requests_total{job="mctl-telegram",namespace="labs",route="/oauth/token",status_code="200"}'
+        values: "0+90x120"
+      - series: 'mctl_oauth_cimd_unavailable_total{job="mctl-telegram",namespace="labs",route="/oauth/token",reason="jti_store"}'
+        values: "0x120"
+    promql_expr_test:
+      - expr: mctl_telegram:oauth_cimd_exclusion:applied
+        eval_time: 120m
+        exp_samples:
+          - labels: 'mctl_telegram:oauth_cimd_exclusion:applied{job="mctl-telegram",namespace="labs"}'
+            value: 0
+
+  # An older release (no counter series) is the unadjusted definition, not
+  # "zero exclusions applied silently".
+  - interval: 1m
+    name: oauth SLI falls back to the unadjusted ratio when the counter is absent
+    input_series:
+      - series: 'mctl_http_requests_total{job="mctl-telegram",namespace="labs",route="/oauth/token",status_code="200"}'
+        values: "0+90x120"
+      - series: 'mctl_http_requests_total{job="mctl-telegram",namespace="labs",route="/oauth/token",status_code="503"}'
+        values: "0+10x120"
+    promql_expr_test:
+      - expr: mctl_telegram:oauth_5xx:ratio_rate1h
+        eval_time: 120m
+        exp_samples:
+          - labels: 'mctl_telegram:oauth_5xx:ratio_rate1h{job="mctl-telegram",namespace="labs"}'
+            value: 0.1
+      - expr: mctl_telegram:oauth_availability:ratio_rate28d
+        eval_time: 120m
+        exp_samples:
+          - labels: 'mctl_telegram:oauth_availability:ratio_rate28d{job="mctl-telegram",namespace="labs"}'
+            value: 0.9
+      - expr: mctl_telegram:oauth_cimd_exclusion:applied
+        eval_time: 120m
+        exp_samples:
+          - labels: 'mctl_telegram:oauth_cimd_exclusion:applied{job="mctl-telegram",namespace="labs"}'
+            value: 0
+
   - interval: 1m
     name: oauth 5xx ratios record 0, not nothing, when there is no 5xx series
     input_series:
@@ -481,6 +663,99 @@ tests:
     alert_rule_test:
       - eval_time: 90m
         alertname: MctlTelegramToolAvailabilityFastBurn
+        exp_alerts: []
+
+  # --- Error-budget exhaustion (mctl-telegram#757) ----------------------
+  # Each budget alert fires once its 28d ratio has been under the objective
+  # for longer than for: 1h, stays quiet just above the objective, and does
+  # not fire for a dip shorter than for:.
+  - interval: 1m
+    name: tool availability budget alert fires at 98% for over an hour
+    input_series:
+      - series: 'mctl_tool_invocations_total{job="mctl-telegram",namespace="labs",pod="a",tool="get_messages",status="ok"}'
+        values: "0+98x150"
+      - series: 'mctl_tool_invocations_total{job="mctl-telegram",namespace="labs",pod="a",tool="get_messages",status="error"}'
+        values: "0+2x150"
+    alert_rule_test:
+      - eval_time: 150m
+        alertname: MctlTelegramToolAvailabilityErrorBudgetExhausted
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: mctl-telegram
+              job: mctl-telegram
+              namespace: labs
+            exp_annotations:
+              summary: "mctl-telegram: MCP tool availability error budget exhausted (28d)"
+              description: "MCP tool availability over the rolling 28 days is 98%, below the 99.5% objective: the error budget is spent. Apply the error-budget policy (only reliability and security PRs merge; deploy only while the 6h burn rate is below 1x) until the ratio is back above target with at least half the budget left. https://github.com/mctlhq/mctl-telegram/blob/main/docs/slo.md#error-budget-policy"
+
+  - interval: 1m
+    name: tool availability budget alert stays quiet at 99.9%
+    input_series:
+      - series: 'mctl_tool_invocations_total{job="mctl-telegram",namespace="labs",pod="a",tool="get_messages",status="ok"}'
+        values: "0+999x150"
+      - series: 'mctl_tool_invocations_total{job="mctl-telegram",namespace="labs",pod="a",tool="get_messages",status="error"}'
+        values: "0+1x150"
+    alert_rule_test:
+      - eval_time: 150m
+        alertname: MctlTelegramToolAvailabilityErrorBudgetExhausted
+        exp_alerts: []
+
+  # A burst of errors at 61-80m drags the 28d ratio under 99.5% from about
+  # 64m; a tenfold rise in successful traffic from 81m lifts it back above at
+  # about 112m. Under the objective for under 50 minutes: still pending at
+  # 100m (it would be firing with for: 0m) and resolved by 180m.
+  - interval: 1m
+    name: tool availability budget alert ignores a dip shorter than for
+    input_series:
+      - series: 'mctl_tool_invocations_total{job="mctl-telegram",namespace="labs",pod="a",tool="get_messages",status="ok"}'
+        values: "0+100x80 9000+1000x100"
+      - series: 'mctl_tool_invocations_total{job="mctl-telegram",namespace="labs",pod="a",tool="get_messages",status="error"}'
+        values: "0x60 10+10x19 200x100"
+    alert_rule_test:
+      - eval_time: 100m
+        alertname: MctlTelegramToolAvailabilityErrorBudgetExhausted
+        exp_alerts: []
+      - eval_time: 180m
+        alertname: MctlTelegramToolAvailabilityErrorBudgetExhausted
+        exp_alerts: []
+
+  # flood_wait and call_error borrows are outside the SLI: 95 ok and 5 error
+  # is 95% however many of them there are.
+  - interval: 1m
+    name: session borrow budget alert fires at 95% for over an hour
+    input_series:
+      - series: 'mctl_sessions_borrow_total{job="mctl-telegram",namespace="labs",pod="a",result="ok"}'
+        values: "0+95x150"
+      - series: 'mctl_sessions_borrow_total{job="mctl-telegram",namespace="labs",pod="a",result="error"}'
+        values: "0+5x150"
+      - series: 'mctl_sessions_borrow_total{job="mctl-telegram",namespace="labs",pod="a",result="flood_wait"}'
+        values: "0+50x150"
+    alert_rule_test:
+      - eval_time: 150m
+        alertname: MctlTelegramSessionBorrowErrorBudgetExhausted
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: mctl-telegram
+              job: mctl-telegram
+              namespace: labs
+            exp_annotations:
+              summary: "mctl-telegram: session borrow error budget exhausted (28d)"
+              description: "Pool.Borrow() success over the rolling 28 days, excluding TTL expirations, flood waits and caller errors, is 95%, below the 99% objective: the error budget is spent. Apply the error-budget policy (only reliability and security PRs merge; deploy only while the 6h burn rate is below 1x) until the ratio is back above target with at least half the budget left. https://github.com/mctlhq/mctl-telegram/blob/main/docs/slo.md#error-budget-policy"
+
+  - interval: 1m
+    name: session borrow budget alert stays quiet at 99.5% despite flood waits
+    input_series:
+      - series: 'mctl_sessions_borrow_total{job="mctl-telegram",namespace="labs",pod="a",result="ok"}'
+        values: "0+199x150"
+      - series: 'mctl_sessions_borrow_total{job="mctl-telegram",namespace="labs",pod="a",result="error"}'
+        values: "0+1x150"
+      - series: 'mctl_sessions_borrow_total{job="mctl-telegram",namespace="labs",pod="a",result="flood_wait"}'
+        values: "0+100x150"
+    alert_rule_test:
+      - eval_time: 150m
+        alertname: MctlTelegramSessionBorrowErrorBudgetExhausted
         exp_alerts: []
 
   # --- mctl-telegram#974: no_session and canary traffic -----------------

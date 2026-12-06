@@ -80,7 +80,7 @@ spec:
         # https://github.com/mctlhq/mctl-telegram/issues/123
         # run-investigator fails fast with a clear message if empty.
       - name: agent_image
-        value: ghcr.io/mctlhq/mctl-agents:1.117.1
+        value: ghcr.io/mctlhq/mctl-agents:1.117.6
         # Default = today's pin, so submitting without this parameter is a
         # zero-behaviour-change no-op. Overridden by the agent registry's
         # resolved image_ref once a caller starts pinning per-run.
@@ -883,6 +883,16 @@ spec:
           # target-repo clone lands in PVC-backed storage.
           - name: TMPDIR
             value: /workdir/clones
+          # The lifecycle rollout stage (ADR-010 section 12, mctlhq/.github#57,
+          # mctl-gitops#1327). Same stage as the base worker. Unset, the module
+          # default is `off`: the claim client makes no HTTP call, the claim is
+          # never written, and every acquire logs `lifecycle-claim: rejected`
+          # with empty epoch/version/claim, which reads like a store refusal.
+          # At `observe` the claim is recorded but advisory: no answer vetoes a
+          # push below `enforce`, so this changes what the store sees, not what
+          # the run does. Roll back by deleting this entry.
+          - name: LIFECYCLE_ROLLOUT_MODE
+            value: observe
           # Auth: OAuth (Claude Pro/Max). Same secret as the other pipelines.
           - name: CLAUDE_CODE_OAUTH_TOKEN
             valueFrom:
