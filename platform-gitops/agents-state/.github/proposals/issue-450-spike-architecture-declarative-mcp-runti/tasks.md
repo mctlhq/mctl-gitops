@@ -149,8 +149,9 @@ Neighbouring gates also stay independent:
     class.
   - Tests MP2a-T1..T13 pass, including the network-bypass proof in both
     directions.
-  - Two synthetic tenants only. No external users and no network target
-    adapter.
+  - Two synthetic tenants only. No external users, and no network target
+    adapter in the production binary; the test-only adapter above exists only
+    in test builds.
 - [ ] 8. MP2b OpenAPI subset and HTTP action adapters (depends on 7 accepted with its egress gate, on 2, and on owner GO) — DoD:
   - The compile step lowers the documented subset and refuses everything else
     with a named reason.
