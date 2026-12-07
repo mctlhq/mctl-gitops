@@ -1,0 +1,20 @@
+status: proposed
+updated_at: '2026-12-07T00:17:36Z'
+updated_by: mctl-agents[bot]
+execution:
+  context_id: ex-ae7cc02fb359b578
+  trace_id: f4bc36c3fd0b2ea2ac8df17d739bfbf4
+  agent: issue-investigator
+  version: ''
+source:
+  type: github_issue
+  repo: mctlhq/portfolio
+  issue: 231
+  url: https://github.com/mctlhq/portfolio/issues/231
+control:
+  requires_human_approval: true
+context:
+  snapshot_id: cs-faf54e54534112a7
+  content_hash: sha256:faf54e54534112a7eb3326b54c18ac1e6db586a404a5a4c5d3adc66c7cd4021d
+  strategy: deterministic-fixed-order
+  strategy_version: 1.0.0
