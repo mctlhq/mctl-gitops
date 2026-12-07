@@ -231,7 +231,9 @@ Oracle and stop conditions:
   - an unknown selector `op`, and an expression-shaped selector string;
   - a selector naming a missing collection or field;
   - a missing `outputSchema`;
-  - a network target, or a URL anywhere in the definition;
+  - a network target, or a URL in any field that the runtime could fetch. The
+    canonical `resource` and the alias identifiers are URLs by design; they
+    are identifiers only, are never dereferenced, and are accepted;
   - a missing or out-of-range limit, and an `onOversize` other than `refuse`;
   - a content digest mismatch, a mismatch against the expected digest in the
     reviewed definition, and a definition that names its own expected digest.
@@ -320,7 +322,8 @@ Oracle and stop conditions:
     target of each class: a pod IP, a Service IP, a node address, a
     metadata-address stand-in, an IPv6 target, Vault directly, and a public
     address that is not allowlisted. A class without a reachable control
-    fails the test.
+    fails the test. The one exception is the design.md rule for a cluster
+    with no IPv6 route at all, recorded from the node's routing table.
   - With the policy, every one of those dials fails at the network layer.
     Only the proxy and the named dependencies are reachable.
   - Mutation: with the NetworkPolicy removed in a test namespace, the same
