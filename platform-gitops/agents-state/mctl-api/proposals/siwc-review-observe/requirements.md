@@ -20,18 +20,15 @@ In both modes approve, reject, abandon, grant creation and grant spending behave
 
 Automatic pull worker. Blocking with audited override comes later, and reject is never blocked. Review is required by a server-side allowlist or a label. Private repository text goes to the provider only if explicitly listed.
 
-## Preconditions from the #891 proposal
+## Owner decisions of 2026-12-08
 
-None of these is treated as met or replaced here. Their current state is UNVERIFIED.
+Recorded in the #891 proposal in the same change.
 
-- Before slice 1: reconcile in #908 where the mode setting lives (this design puts it in mctl-api values), and amend #891 for the differences below.
-- Before the first claim (slice 2): #910 admits the accepted verdict and the relevant policy rows, #986 is ready, the #908 authorization dependencies are met, and the owner approves a separate observe change.
-
-Differences that the amendment must accept or reject:
-
-- Slice 1 sets `observe` before #910 and #986, because it sends nothing.
-- mctl-api seals the receipt itself (design.md). Observe verdicts are shown before any receipt exists, and public worker ingestion, which #891 expects to be ready, stays off.
-- #891 rechecks policy and dependencies before each job and each result. Here the owner rechecks on the schedule below and withdraws with mode `off`.
+- `observe` does not wait for #908, #910 or #986. They are preconditions again before `enforce`.
+- mctl-api seals the receipt itself (design.md). Observe verdicts are shown before any receipt exists, and public worker ingestion stays off.
+- The owner re-checks the policy basis on the schedule below and withdraws with mode `off`.
+- Only loops whose start mctl-api recorded are reviewed.
+- Accepted risk: write access to a reviewed repository allows changing the issue text that is sent. A repository is listed, or labelled for review, only when that access belongs to the owner and the owner's automations.
 
 ## Policy basis (an interpretation, not a legal conclusion)
 

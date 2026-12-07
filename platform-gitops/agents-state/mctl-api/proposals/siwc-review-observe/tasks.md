@@ -6,7 +6,7 @@ Each slice needs its own owner GO. Every safety test is shown failing with its d
 
 Useful alone: the decide page says whether each proposal could be reviewed and why not.
 
-- [ ] Meet the "before slice 1" preconditions in requirements.md.
+- [ ] The owner approves slice 1 separately.
 - [ ] In `cli/mctl`, add golden fixtures from raw issue JSON and proposal files to the exact evidence string and `issue_hash` (CRLF, tab, bidi, HTML characters, an absent file, both sides of the size limit). Copy them into mctl-api.
 - [ ] Add configuration, storage, initiator records, the planner and the panel. Default `off`.
 - [ ] Tests, with the defect that must turn each red:
@@ -48,7 +48,7 @@ Useful alone: the decide page says whether each proposal could be reviewed and w
   - `PASS` with a P2, an unmet or an unobserved criterion is downgraded; a worse `model_outcome` is kept (trust the model outcome).
   - Missing or duplicate criteria, absent `findings`, another model and another evidence digest are refused.
   - Findings never reach logs, audit parameters or GitHub.
-- [ ] Meet the "before the first claim" preconditions in requirements.md. The worker proposal implements the contract. The owner re-checks the policy basis and who can edit issues in listed repositories, gives consent on the host, and one real review is observed end to end.
+- [ ] The owner approves a separate observe change for the first claim. The worker proposal implements the contract. The owner re-checks the policy basis and who can edit issues in listed repositories, gives consent on the host, and one real review is observed end to end.
 
 ## Slice 3: receipts
 

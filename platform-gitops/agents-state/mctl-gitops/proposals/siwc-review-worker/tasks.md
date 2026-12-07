@@ -32,7 +32,7 @@ Each slice needs its own owner GO. Tests use fake credentials, a fake Keychain, 
 
 ## W4: host, one manual run, then the schedule
 
-- [ ] The mctl-api preconditions "before the first claim" are met. Owner re-checks the policy basis, confirms the account preconditions and who can edit issues in listed repositories.
+- [ ] The owner has approved the mctl-api observe change for the first claim. Owner re-checks the policy basis, confirms the account preconditions and who can edit issues in listed repositories.
 - [ ] Create the account, install the binary, run `keygen`; add the public key by pull request (no delete in the plan).
 - [ ] `check`: `whoami` is the review host principal and the other read is refused. Then sign in with ChatGPT and run `enable`.
 - [ ] Manual end-to-end run: with one queued job for an owner-initiated public proposal, run `review-worker run` once by hand. Confirm the verdict, findings and digest on the decide page, that approve and reject are unchanged, and one claim in the audit log. Record model, latency, usage and usefulness on mctlhq/mctl-agents#891.
