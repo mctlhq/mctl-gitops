@@ -131,9 +131,14 @@ Flags off by default; rollback flips `ACADEMY_MCP_MOCK_APP` (once the view is re
 the link returns to 1.0.0, then `ACADEMY_MCP_MOCK_READ`; no migration.
 
 - GO now: independent review of this amended proposal.
-- NO-GO any implementation today: manifest dependencies `a7`, `a5` and `a4-mcp` are not done.
+- NO-GO any implementation under the original gate: manifest dependencies `a7`, `a5` and
+  `a4-mcp` are not done. Superseded for A8a only by the owner decision of 2026-12-07 below.
 - GO later, A8a: those dependencies done (or the owner changes them in the manifest), A8-D1
-  satisfied, and owner GO on a fresh digest.
+  satisfied, and owner GO on a fresh digest. On 2026-12-07 the owner (a) accepted the local A5a
+  evidence for A8-D1 (the official `AppBridge` run in both eras, the stand-in host suite and the
+  local latency run; commercial-host rows `NOT_RUN`) and (b) narrowed the A8a dependencies to
+  A5a merged (#809, #810) plus, for the harness, A7 PR1 merged. A fresh digest-bound GO follows.
+  D2 is unchanged, PR1 keeps every gate, and nothing here is registered or enabled in production.
 - GO later, mock read shape: #746 read tools merged and A7 PR1-2 merged, under the same gates;
   activation additionally needs D3 permission, or the approved licensed pilot with its allowlist
   filter and fresh consent.
@@ -165,9 +170,10 @@ owner's request (D3 with a change). None of this approves implementation.
    text, so outside the D3 payload list). It still needs an A4, A7 and #746 amendment, a scope and
    consent copy. Recommend proposing it with #746's read scope once A7 domain results exist, not
    before.
-2. A8a versus the manifest. A5-D6 would let A8a follow A5a and A7 PR1-2; the manifest requires the
-   whole of `a5` plus `a4-mcp`. Recommend no manifest change now (A8-D1 (a) holds anyway); revisit
-   with A5a evidence.
-3. What counts as "useful host evidence" from A5a, which is local by definition. Recommend that the
-   owner judges it explicitly when A5a is reported, and that a local harness result alone is not
-   treated as host evidence.
+2. A8a versus the manifest. DECIDED 2026-12-07: A8a follows A5a merged and A7 PR1 merged (A7 PR2
+   for the web-component half of the parity tests); a separate `a8a` manifest item carries it
+   while `a8` keeps `a7`, `a5` and `a4-mcp` for the read shape.
+3. What counts as "useful host evidence" from A5a, which is local by definition. DECIDED
+   2026-12-07: the owner judged the local evidence (official `AppBridge` both eras, stand-in host
+   suite, local latency) useful for A8-D1 after being told that every commercial-host row is
+   `NOT_RUN`. It is recorded as local evidence and never as host evidence.
