@@ -71,7 +71,9 @@ Neighbouring gates also stay independent:
     proposal is not closed or archived, and `.status.yaml` stays
     `needs-triage` with its older approval. The DevLoop workflow run itself
     has finished, and no new grant is requested.
-- [ ] 4. S1a local fixtures (depends on 1, 3 and a separate owner GO; its own implementation proposal in mctl-telegram, as a nested Go module) — DoD:
+- [x] 4. S1a local fixtures (depends on 1, 3 and a separate owner GO; its own implementation proposal in mctl-telegram, as a nested Go module) — done
+  2026-12-07 (https://github.com/mctlhq/.github/issues/450#issuecomment-7492123726): mctlhq/mctl-telegram#1681 merged, results in
+  `spike/mcpdecl/RESULTS.md`; deferred P3s recorded on #450 as input for task 5 and MP2a. DoD:
   - The `MCPServerDefinition` v1alpha1 schema, with a loader and validator.
     The validator checks the three digests of design.md ("Digest
     contract"), the tool allowlist,
