@@ -6,13 +6,15 @@ mctlhq/.github#450 (parent #393, Agent-Native Architecture, P1) asks whether
 MCTL can expose declarative, independently scoped MCP endpoints over approved
 data and read-only APIs by reusing existing code and the existing GitOps path,
 instead of building a new gateway or hosting platform from scratch. The first
-two candidate endpoints are a personal portfolio catalog
-(`dmitriimashkov.com/mcp`) and the MCTL product catalog (`mctl.ai/mcp`, path
-still to be decided). Later stages add bounded target adapters (an OpenAPI
-subset and explicit HTTP actions), comparable to an AWS AgentCore Gateway
-OpenAPI target. They do not add a general MCP aggregation gateway, which stays
-with #236 (decision D6 in `docs/plans/mcp-gateway.md`). No LLM is involved at
-runtime.
+two candidate endpoints were a personal portfolio catalog
+(`dmitriimashkov.com/mcp`) and the MCTL product catalog. By owner decision
+(task 3, 2026-12-07), the portfolio endpoint is served by mctlhq/portfolio#231,
+a Cloudflare Worker, outside this proposal. The product catalog gets its own
+path on the `mctl.ai` host, which is not `mctl.ai/mcp`. Later stages add
+bounded target adapters (an OpenAPI subset and explicit HTTP actions),
+comparable to an AWS AgentCore Gateway OpenAPI target. They do not add a
+general MCP aggregation gateway, which stays with #236 (decision D6 in
+`docs/plans/mcp-gateway.md`). No LLM is involved at runtime.
 
 Two owner inputs bind this proposal. They supersede its original
 per-endpoint-only conclusion:
@@ -36,7 +38,10 @@ History of this proposal:
   instead of appending deltas that contradict it.
 - 2026-12-07, second amendment: answers the task 1 review of that revision
   (https://github.com/mctlhq/.github/issues/450#issuecomment-7467637932,
-  CHANGES_REQUESTED). Task 1 is repeated on this revision's digest.
+  CHANGES_REQUESTED).
+- 2026-12-07, third amendment: folds in the owner's task 3 decisions
+  (https://github.com/mctlhq/.github/issues/450#issuecomment-7468280168). Task 1 is repeated once, on
+  this revision's digest.
 
 It is research and design only, and it stops at `proposed`. Every claim that
 was not exercised is marked `NOT_RUN`. Every source that could not be read is
@@ -118,8 +123,8 @@ Stage order (owner MP0 addendum and #451; binding for every later slice):
   action) until MP2a is accepted, and MP2a includes the controlled-egress gate.
 - THE SYSTEM SHALL build MP2c only after MP2b, and MP3b only after MP3a is
   proven.
-- S1a SHALL be local fixtures only. The S1b steps (portfolio preview,
-  publication and the second catalog) SHALL each need their own owner GO.
+- S1a SHALL be local fixtures only. The S1b steps (product-catalog preview,
+  then publication) SHALL each need their own owner GO.
 
 Invariants for any later implementation (design constraints recorded here):
 
@@ -249,6 +254,29 @@ Invariants for any later implementation (design constraints recorded here):
 - Using this proposal's DevLoop grant as an architecture decision. The
   proposal has no implementer work (tasks.md, preamble).
 
+## Owner decisions (task 3, 2026-12-07)
+
+Recorded on #450 (https://github.com/mctlhq/.github/issues/450#issuecomment-7468280168):
+
+- The portfolio endpoint `dmitriimashkov.com/mcp` is mctlhq/portfolio#231, a
+  Cloudflare Worker. S1b drops the portfolio steps. A later move of that
+  endpoint to the MP2a runtime would be a re-publish that needs its own
+  decision.
+- S1a lives in mctlhq/mctl-telegram as a nested Go module with its own
+  `go.mod`. The service's production module and its pinned mcp-go v1.4.0 stay
+  untouched. S1a's own implementation proposal is opened there.
+- The product catalog gets a separate path on the `mctl.ai` host, not
+  `mctl.ai/mcp`. The legacy link in the archived mctl-mcp README changes to
+  `https://api.mctl.ai/mcp` when S1b is reached: unarchive the repository,
+  open a one-line PR, archive it again.
+- S1b runs in tenant `admins`, where the `mctl.ai` host, its TLS and mctl-web
+  live. Live Service quota is checked before S1b; a quota change is its own
+  PR.
+- The product-catalog content comes from #349. The owner signs off the exact
+  snapshot by digest at the S1b GO, before the preview.
+- This proposal's DevLoop stays open until S1a has its own proposal. No grant
+  is approved for it.
+
 ## Open questions
 
 - External comparison. The 2026-12-06 reviewers pinned it from public
@@ -256,28 +284,14 @@ Invariants for any later implementation (design constraints recorded here):
   revision re-checked the four open-source release tags and licences on
   2026-12-07. It is documentation only: no product was run (`NOT_RUN`), and
   schema-subset parity is unobservable.
-- Whether `mctl.ai/mcp` is the right public path. mctl-web at `e5d77fc`, and at
-  current main `18dc184`, has only `app/pages/index.vue` and
-  `app/pages/privacy/index.vue`. `api.mctl.ai/mcp` is the existing
-  authenticated platform endpoint and must not be confused with a public
-  catalog. The archived mctl-mcp README links `https://mctl.ai/mcp` as the
-  platform onboarding URL, so the owner decides between that path and another
-  one, and whether to update the legacy link.
-- Which tenant hosts S1b. The `labs` Service quota was observed full (25/25)
-  on 2026-12-01. It was raised to 50 in gitops on 2026-12-03/04
-  (`platform-gitops/tenants/labs/values.yaml:96-104` at `9cefa57c`), so the
-  quota no longer blocks the desired state. Live usage after the change is
-  `not observed`. The tenant is still an owner decision.
-- Content-owner sign-off for the approved public snapshots: portfolio content,
-  and the MCTL product catalog (#349 owns the public catalog content).
-- The S1a fixture host repository (task 3, before S1a, because S1a's own
-  implementation proposal lives there).
+- The exact path of the product catalog on the `mctl.ai` host, chosen in S1b.
+  It is not `mctl.ai/mcp` (task 3).
 - The Go MCP SDK. It stays open until S1a has run identical fixtures, on one
   pinned protocol version, against mcp-go and the official Go SDK (tasks.md,
   task 5). Where the MP2a core lives is a separate task 5 decision; Forgejo
   placement is conditional on mctl-agents#1169.
-- Whether the S1b `/mcp` extra ingress may reuse the site's existing TLS secret
-  without a second cert-manager order (`NOT_RUN`).
+- Whether the S1b extra ingress may reuse the `mctl.ai` site's existing TLS
+  secret without a second cert-manager order (`NOT_RUN`).
 - How MP3a checks scope and the current grant. At the pin the access-token
   JWT has no `scope` claim, `/oauth/revoke` revokes refresh tokens only, and
   there is no introspection endpoint (design.md, evidence matrix). MP3a needs
@@ -289,9 +303,6 @@ Invariants for any later implementation (design constraints recorded here):
   (`mctl-api@6655fe2:internal/api/oauth_handlers.go:63-64`). Per-tool scopes
   would need an mctl-api change. Otherwise per-tool authorization is
   endpoint-local policy over the principal and the grant.
-- The end state of this proposal's DevLoop: accept it without implementation,
-  abandon it, or keep it open until S1a has its own proposal. This is an owner
-  decision.
 
 Raised in the review of mctl-gitops#3322, left for the task 1 review and for
 MP2a/MP2c design (owner, 2026-12-07):

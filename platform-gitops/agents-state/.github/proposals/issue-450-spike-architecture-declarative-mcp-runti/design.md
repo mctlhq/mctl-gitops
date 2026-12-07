@@ -148,15 +148,17 @@ following.
   measures the cost of a separately routed site handler for comparison.
 - **The destination is #451's shared, multi-tenant, stateless runtime (option
   C), entered through MP2a.**
-  - Per-endpoint deployments stay as the S1b preview vehicle.
+  - A per-endpoint deployment is the S1b vehicle for the product catalog.
   - Later they serve only dedicated, regulated or custom-code workloads.
   - S1b uses the same definition contract, so moving an endpoint to the
     MP2a runtime is a re-publish, not a rewrite.
 - **Extraction needs a second consumer.** A shared Go package extracted from
   mctl-telegram or mctl-api is justified only when a second real Go consumer
   shows the duplication savings and compatible ownership.
-- **The S1a fixture host repository is decided before S1a** (task 3), because
-  S1a's own implementation proposal lives there. **The Go MCP SDK is decided
+- **The S1a fixture host repository is mctlhq/mctl-telegram** (task 3,
+  2026-12-07), as a nested Go module with its own `go.mod`, so the service's
+  production module and its pinned mcp-go v1.4.0 stay untouched. S1a's own
+  implementation proposal lives there. **The Go MCP SDK is decided
   after S1a** (task 5), once both SDKs have run the same fixtures. The MP2a
   core's repository is a separate decision (task 5). Forgejo placement is
   conditional on mctl-agents#1169.
@@ -193,10 +195,12 @@ and MP2c, S3 to MP3a, and S4 to the MP4/MP5 assessment.
 
 | Stage | Scope | Entry gate | Exit evidence | Explicitly not in the stage |
 | --- | --- | --- | --- | --- |
-| S1a | Contract v1alpha1, validator, typed static resolver, local runner serving two disjoint fixture catalogs in one process | Task 1 review of this revision; owner GO; S1a host repo chosen (task 3); its own implementation proposal | S1a-T1..T10 | Deployment, OAuth, OpenAPI, network, live content, new repository |
-| S1b-1 | Portfolio preview | S1a accepted; SDK chosen (task 5); tenant, path, quota and TLS decided (task 3); snapshot approved for disclosure, because the preview route is publicly reachable; owner GO | Preview reachable; rollback by revert verified | Publication |
-| S1b-2 | Portfolio publication | Served digest equals the approved one; owner GO | Live route matches the definition digest | Second catalog |
-| S1b-3 | Second catalog (MCTL product) | #349 content; path and legacy-link decision; owner GO | Same as S1b-2 | n/a |
+| S1a | Contract v1alpha1, validator, typed static resolver, local runner serving two disjoint fixture catalogs in one process | Task 1 review of this revision; owner GO; its own implementation proposal in mctl-telegram (nested module) | S1a-T1..T10 | Deployment, OAuth, OpenAPI, network, live content, new repository |
+| S1b-1 | Product-catalog preview on the `mctl.ai` host (tenant `admins`, own path, not `/mcp`) | S1a accepted; SDK chosen (task 5); path chosen; live quota and TLS checked; #349 snapshot signed off by digest, because the preview route is publicly reachable; owner GO | Preview reachable; rollback by revert verified | Publication |
+| S1b-2 | Product-catalog publication | Served digest equals the approved one; legacy README link changed to `api.mctl.ai/mcp`; owner GO | Live route matches the definition digest | n/a |
+
+The portfolio endpoint is not a stage here: mctlhq/portfolio#231 serves
+`dmitriimashkov.com/mcp` as a Cloudflare Worker (task 3, 2026-12-07).
 | MP2a | Shared stateless core for two synthetic tenants; Tenant Revision Store; route binding; tenant-keyed caches; quotas and concurrency; typed tenant audit; **controlled-egress gate** | Owner GO; core placement decided (task 5); #1169 only if Forgejo is chosen | MP2a-T1..T13, including both directions of the network-bypass proof and the ordered flag/policy sequence | External users, network target adapters |
 | MP2b | OpenAPI subset and explicit HTTP action adapters on one dispatcher | MP2a accepted, including the egress gate | MP2b-T1..T9 | Response projection beyond baseline bounds |
 | MP2c | Deterministic response shaping | MP2b accepted | MP2c-T1..T3 | Arbitrary code, model calls |
@@ -247,8 +251,8 @@ gates. None of this is a first-revenue dependency.
 ```
 
 S1a has no network path: an in-process runner, two fixture definitions, and a
-test route table. S1b is one base-service release per endpoint in a tenant
-namespace, with the definition and snapshot in a ConfigMap. S1b makes no
+test route table. S1b is one base-service release for the product catalog in
+tenant `admins`, with the definition and snapshot in a ConfigMap. S1b makes no
 outbound call. That is enforced only by the application having no outbound
 code, and it is the reason S1b allows no network target.
 
@@ -413,7 +417,7 @@ enforcement. Design:
 apiVersion: mcpdecl.mctl.ai/v1alpha1   # versioned schema, not a CRD
 kind: MCPServerDefinition
 metadata:
-  tenant: labs                          # owning tenant
+  tenant: labs                          # owning tenant (S1a fixture; the live portfolio endpoint is portfolio#231)
   endpoint: portfolio-catalog           # stable id within the tenant
   # The revision id is the store-computed digest of the canonical bytes; it is not written here.
 spec:
@@ -767,8 +771,8 @@ Assumptions:
 
 | Stage | Engineer-days | Main dependencies | Uncertainty | Cost model |
 | --- | --- | --- | --- | --- |
-| S1a | 4-7 | Task 1 (review of this revision); task 3 (host repo) | Low to medium | None: local only |
-| S1b | 2-4 for the portfolio; +1-2 for the second catalog | Content approval; #349; path decision; TLS | Low | Dedicated pod: (memory request ÷ node allocatable memory) × node monthly price, plus an ingress/TLS share. Requests 25m CPU / 48Mi; limits 200m / 128Mi. |
+| S1a | 4-7 | Task 1 (review of this revision); host repo decided (mctl-telegram, nested module) | Low to medium | None: local only |
+| S1b | 2-4 for the product catalog | #349 content signed off; path; live `admins` quota; TLS | Low | Dedicated pod: (memory request ÷ node allocatable memory) × node monthly price, plus an ingress/TLS share. Requests 25m CPU / 48Mi; limits 200m / 128Mi. |
 | MP2a | 25-40 | Core placement (#1169 if Forgejo); database provisioning; platform network-policy owner; proxy decision | High | Fixed: runtime replicas + database + proxy. Per endpoint: revision storage + cache memory. |
 | MP2b | 10-15 | MP2a egress gate accepted; external table (task 2) | Medium | Plus upstream cost, borne by the tenant's target |
 | MP2c | 5-8 | MP2b | Low to medium | None extra |
@@ -894,11 +898,13 @@ v4.2.7 release.
   - `api.mctl.ai/mcp`, the Cloudflare Portal at `mcp.mctl.ai` and the line I
     downstream doors are unchanged.
   - What `mctl.ai/mcp` returns live is `not observed` (mctl-web has no page
-    there at the pin), but a legacy README points there. That
-    collision is resolved before S1b-3.
+    there at the pin), but a legacy README points there. The product
+    catalog does not use that path, and the README link changes to
+    `api.mctl.ai/mcp` in S1b-2 (task 3).
 - **Resource impact.**
-  - S1b: about 48Mi of requests per endpoint. The labs desired Service quota is
-    now 50.
+  - S1b: about 48Mi of requests for the product-catalog release in `admins`,
+    whose Service quota was 9/10 on 2026-12-01; live usage is checked before
+    S1b.
   - MP2a: fixed runtime, database and proxy footprint, sized in MP2a
     (`NOT_RUN`).
 - **Risks and mitigations.**
@@ -962,3 +968,9 @@ v4.2.7 release.
   - bypass proofs from a probe pod, with positive controls;
   - task dependencies for S1b and MP3a;
   - corrected evidence pins.
+- **2026-12-07, third amendment.** Folds in the owner's task 3 decisions
+  (https://github.com/mctlhq/.github/issues/450#issuecomment-7468280168): portfolio#231 serves the
+  portfolio endpoint and S1b keeps only the product catalog; S1a in
+  mctl-telegram as a nested module; a product-catalog path other than
+  `mctl.ai/mcp`, with the legacy link moved to `api.mctl.ai/mcp`; tenant
+  `admins`; #349 content signed off at the S1b GO.
