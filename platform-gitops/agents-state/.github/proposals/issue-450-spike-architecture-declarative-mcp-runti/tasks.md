@@ -51,7 +51,9 @@ Neighbouring gates also stay independent:
     egress and identity design. It does not select the SDK or the repository
     (task 5).
   - The result is recorded on #450 with the gitops commit and the digest.
-- [ ] 2. External comparison (no dependency; documentation only) — DoD:
+- [x] 2. External comparison (no dependency; documentation only) — done
+  2026-12-07 (https://github.com/mctlhq/.github/issues/450#issuecomment-7484140512): the table is corrected from primary sources, and the
+  MP2b subset is tightened. DoD:
   - The table in design.md ("External comparison") is confirmed or corrected
     from primary documentation. The rows marked "reviewer" are re-read.
   - The MP2b subset is confirmed against it.

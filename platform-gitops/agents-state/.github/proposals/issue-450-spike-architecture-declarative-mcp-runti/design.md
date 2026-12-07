@@ -586,8 +586,9 @@ Digest contract (decided in this revision; S1a-T4 tests it):
 | Runtime interpretation of an arbitrary OpenAPI document | Rejected. The attack surface is the full spec grammar (`$ref`, polymorphism, serialization styles), and drift is silent. |
 | **Reviewed lowering plus a bounded adapter** (recommended) | An offline compile step reads a pinned spec. For each allowlisted `operationId` it emits an explicit tool with input and output schemas, recorded in the revision with the compiler-input digest. At runtime the adapter only maps declared parameters to path and query, calls the fixed base URL through the egress path, and maps the JSON response to structured content. This is the serving-side mirror of mctl-telegram's catalog pin. |
 
-Supported subset in MP2b. It is narrower than AWS AgentCore Gateway's (see
-"External comparison"):
+Supported subset in MP2b. It is narrower than AWS AgentCore Gateway's in
+methods, parameters, responses and auth, and it also refuses everything AWS
+documents as unsupported (see "External comparison"):
 
 - OpenAPI 3.0.x and 3.1.x documents, GET only.
 - Every allowlisted operation has an `operationId`. Servers are https.
@@ -602,8 +603,9 @@ Refused at lowering, each with a named reason:
 - remote `$ref`s;
 - header, cookie or body parameters;
 - the `deepObject` and `pipeDelimited` styles;
-- `oneOf`, `anyOf` and `allOf` in parameters;
-- callbacks and webhooks;
+- `oneOf`, `anyOf` and `allOf` in any schema, parameters and responses alike;
+- recursive `$ref`s, including a local schema that refers to itself;
+- callbacks, webhooks and `links`;
 - non-JSON media;
 - security schemes other than none or a Vault-referenced static key.
 
@@ -916,32 +918,35 @@ S1a is local fixtures only:
   work adds no aggregation.
 - **Adopt an external OpenAPI-to-MCP product.** None is adopted, and none is
   rejected on runtime evidence; see "External comparison".
-  - The managed gateways (AWS, Azure) move hosting and identity off the
-    platform.
-  - FastMCP is a Python library. Its defaults expose all operations and
-    forward some client headers, so it would need configuration to meet the
-    allowlist and no-passthrough invariants.
+  - The managed gateways (AWS, Azure) are hosted by their vendors. Azure
+    also offers a self-hosted gateway, but only in its Developer
+    (non-production) and Premium tiers. Both validate JWTs from external
+    identity providers, so identity need not move, but tool and policy
+    configuration would be managed in the vendor's service.
+  - FastMCP is a Python library. Its defaults expose every operation and
+    forward incoming client headers other than `Authorization`, `Cookie`,
+    connection and MCP transport headers. It would need route exclusions and
+    `forward_client_headers=False` to meet the allowlist and no-passthrough
+    invariants.
   - Context Forge is a self-hosted gateway with its own identity plane, and
     would be a new service.
 
 ## External comparison (documentation only, `NOT_RUN`)
 
-Filled from the 2026-12-06 reviews. On 2026-12-07 the four open-source rows'
-release tags, dates and licences were re-checked against GitHub release
-metadata. Rows marked "reviewer" were not re-read by this revision. Schema
-parity and runtime behaviour are unobservable without running the products.
+Re-read for task 2 on 2026-12-07 from primary documentation and release
+metadata (https://github.com/mctlhq/.github/issues/450#issuecomment-7484140512). No product was run, called or trialled. Schema parity and
+runtime behaviour are unobservable without running the products. No newer
+release of the four open-source pins existed on 2026-12-07; FastMCP's v3.4.13
+of the same day is its maintenance line.
 
 | Product | Release and licence | OpenAPI subset | Inbound auth | Outbound credentials | Deployment | Sources |
 | --- | --- | --- | --- | --- | --- | --- |
-| AWS AgentCore Gateway | Managed service, rolling documentation | 3.0 and 3.1. `operationId` required, https servers, JSON only. `oneOf`/`anyOf`/`allOf` and custom serializers rejected (reviewer). | JWT (OAuth) or IAM | None, IAM SigV4, API key, or OAuth 2.0 through AgentCore Identity (reviewer) | AWS managed | https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-schema-openapi.html ; https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-inbound-auth.html ; https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-outbound-auth.html |
-| FastMCP | v4.2.7 (2026-12-04), Apache-2.0 | 3.0 and 3.1 through `from_openapi`. Full keyword parity unobservable. | Configurable | HTTP client headers and hooks. Defaults expose all operations and forward some client headers (reviewer). | Python library or server, self-hosted | https://github.com/PrefectHQ/fastmcp/blob/v4.2.7/docs/integrations/openapi.mdx |
-| IBM MCP Context Forge | v1.1.2 (2026-11-25), Apache-2.0 | Import subset unobservable | Bearer / JWT (reviewer) | Per-tool REST credentials, including SigV4 (reviewer) | Self-hosted gateway | https://github.com/IBM/mcp-context-forge/releases/tag/v1.1.2 |
-| Azure API Management MCP | Managed service | Exports selected REST operations as tools. OpenAPI 3.1 has import restrictions. No resources or prompts for managed REST APIs (reviewer). | Entra ID OAuth or subscription keys | APIM policies, managed identity, keys | Azure managed | https://learn.microsoft.com/en-us/azure/api-management/export-rest-mcp-server ; https://learn.microsoft.com/en-us/azure/api-management/api-management-api-import-restrictions |
+| AWS AgentCore Gateway | Managed service, rolling documentation | 3.0 and 3.1. `operationId` required on exposed operations; a valid server URL, https not required. `application/json` is the only fully supported media type (the feature table also lists XML and form media). Composition (`oneOf`/`anyOf`/`allOf`), parameter serializers, callbacks, webhooks and links unsupported. All standard HTTP methods. | JWT, IAM identity, authenticate-only, or no authorization | For OpenAPI targets: none, gateway service role (SigV4), API key, OAuth (client credentials, authorization code, token exchange), JWT-SVID (preview). No caller IAM credentials and no token passthrough. | AWS managed | https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-schema-openapi.html ; https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-inbound-auth.html ; https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-outbound-auth.html |
+| FastMCP | v4.2.7 (2026-12-04), Apache-2.0 | 3.0 and 3.1 through `from_openapi`. Every endpoint becomes a tool by default (`openapi.mdx:103`); `RouteMap` exclusions narrow it. Full keyword parity unobservable. | Configurable | HTTP client headers and hooks. Over HTTP, incoming client headers are forwarded except `Authorization`, `Cookie`, connection and MCP transport headers, so a custom credential such as `X-Api-Key` reaches the API (`:441`). `forward_client_headers=False` or a list of names narrows it (`:443`). | Python library or server, self-hosted | https://github.com/PrefectHQ/fastmcp/blob/v4.2.7/docs/integrations/openapi.mdx |
+| IBM MCP Context Forge | v1.1.2 (2026-11-25), Apache-2.0 | Generates MCP tool schemas from OpenAPI (`POST /v1/tools/generate-schemas-from-openapi`, since v1.0.5). The full import subset is unobservable. | Bearer JWT; the README also lists Basic and custom schemes | Per-tool REST credentials, including SigV4 | Self-hosted gateway | https://github.com/IBM/mcp-context-forge/releases/tag/v1.1.2 ; https://github.com/IBM/mcp-context-forge/releases/tag/v1.0.5 |
+| Azure API Management MCP | Managed service | Exports selected REST operations as tools, with no resources or prompts. OpenAPI 3.1 is import-only, and recursive definitions are unsupported. | JWT validation (Microsoft Entra ID or other identity providers), key-based or OAuth | APIM policies, managed identity, keys | Azure managed; MCP servers in the classic Developer, Basic, Standard and Premium tiers and the v2 tiers. The MCP overview also names the self-hosted gateway, which exists only in the classic Developer (non-production, one node) and Premium tiers. | https://learn.microsoft.com/en-us/azure/api-management/mcp-server-overview ; https://learn.microsoft.com/en-us/azure/api-management/export-rest-mcp-server ; https://learn.microsoft.com/en-us/azure/api-management/api-management-api-import-restrictions ; https://learn.microsoft.com/en-us/azure/api-management/api-management-features |
 | mark3labs/mcp-go | v1.7.0 (2026-11-30), MIT | n/a | n/a | n/a | Go library. The fleet pins v1.0.0 (mctl-api) and v1.4.0 (mctl-telegram). | https://github.com/mark3labs/mcp-go/releases/tag/v1.7.0 |
-| modelcontextprotocol/go-sdk | v1.9.0 (2026-11-30). Apache-2.0 for new contributions, with MIT retained for earlier ones (reviewer; GitHub reports `NOASSERTION`). | n/a | n/a | n/a | Official Go library | https://github.com/modelcontextprotocol/go-sdk/releases/tag/v1.9.0 |
-
-The FastMCP "3.0 GA" line in the Antigravity review is superseded by the tagged
-v4.2.7 release.
+| modelcontextprotocol/go-sdk | v1.9.0 (2026-11-30). Its `LICENSE` describes a move from MIT to Apache-2.0: new code, specification and consented contributions are Apache-2.0, unconsented earlier contributions stay MIT, and non-specification documentation is CC-BY-4.0 (GitHub reports `NOASSERTION`). | n/a | n/a | n/a | Official Go library | https://github.com/modelcontextprotocol/go-sdk/releases/tag/v1.9.0 ; https://github.com/modelcontextprotocol/go-sdk/blob/v1.9.0/LICENSE |
 
 ## Platform impact
 
@@ -1063,3 +1068,11 @@ v4.2.7 release.
   S1b sets the expected revision digest in gitops values. The two S1a
   partials became task 4 DoD items. Task 1 is closed as `PASS_WITH_NOTES` by
   owner decision.
+- **2026-12-07, sixth amendment.** Task 2, the external comparison
+  (https://github.com/mctlhq/.github/issues/450#issuecomment-7484140512): the table is re-read from primary sources and corrected (AWS
+  server URLs, inbound and outbound auth; FastMCP header forwarding; Context
+  Forge OpenAPI schema generation; the Azure self-hosted gateway and
+  identity providers; the go-sdk licence text). The "Alternatives" text
+  follows it. By owner decision, MP2b also refuses composition in any
+  schema, recursive `$ref`s and `links`, so its subset covers every AWS
+  refusal.
