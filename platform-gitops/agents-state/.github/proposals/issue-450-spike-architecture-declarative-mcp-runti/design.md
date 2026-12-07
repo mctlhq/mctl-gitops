@@ -263,8 +263,11 @@ code, and it is the reason S1b allows no network target.
   database path. Platform GitOps owns the runtime release and network policy.
   The store owns tenant server, target and tool configuration. Tenant edits are
   not git commits and do not trigger Argo CD syncs.
-- **Revisions.** A revision is immutable and content-addressed: its digest is
-  SHA-256 over the canonical bytes of the definition and its snapshot.
+- **Revisions.** A revision is immutable and content-addressed. Its id is the
+  revision digest of the digest contract ("MCPServerDefinition"): SHA-256
+  over the canonical bytes of the definition alone. The definition pins its
+  snapshot by `spec.content.digest`, so the id covers the snapshot too; the
+  snapshot's own content digest is verified separately at load.
   Database permissions refuse updates and deletes of revision rows. Snapshots
   hold credential references, never secret values.
 - **Active pointer.** One row per (tenant, endpoint) holds the active digest
@@ -1046,6 +1049,8 @@ v4.2.7 release.
   - MP3a entry criteria: authority bound to the issuing grant, `nbf` when
     present, endpoint and target checks in workers and brokers, and broker
     HTTPS origination;
+  - the Tenant Revision Store's revision id is the contract's revision
+    digest (definition alone; the snapshot is pinned inside it);
   - evidence pins: the Connect JWT change, the moved discovery caller, the
     descriptor test, the portfolio image digest and the `docs/` path root;
   - "DevLoop stays open" means the proposal is not closed and its status

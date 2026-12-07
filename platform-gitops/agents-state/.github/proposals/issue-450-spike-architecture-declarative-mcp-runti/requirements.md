@@ -188,8 +188,8 @@ Invariants for any later implementation (design constraints recorded here):
   be disabled, with every serving replica confirmed disabled and drained,
   before the boundary is removed or relaxed. This is an ordered sequence of
   changes, not one commit.
-- IF a definition's content, spec or compiler-input digest differs from the
-  pinned value THEN THE SYSTEM SHALL refuse to load it, and SHALL keep the last
+- IF a definition's revision, content, spec or compiler-input digest differs
+  from its expected value (design.md, "Digest contract") THEN THE SYSTEM SHALL refuse to load it, and SHALL keep the last
   good revision. An upstream response that fails the declared schema SHALL fail
   closed. Drift that still matches the schema cannot be detected offline; this
   is a stated limitation, not a guarantee.
