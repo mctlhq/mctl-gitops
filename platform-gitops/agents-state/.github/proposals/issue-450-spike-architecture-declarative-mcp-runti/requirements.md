@@ -48,6 +48,9 @@ History of this proposal:
   re-check of these findings only.
 - 2026-12-07, fifth amendment: fixes the three regressions that re-check
   found (https://github.com/mctlhq/.github/issues/450#issuecomment-7474937060). Task 1 is closed as `PASS_WITH_NOTES` by owner decision.
+- 2026-12-07, sixth amendment: task 2, the external comparison
+  (https://github.com/mctlhq/.github/issues/450#issuecomment-7484140512). The table is corrected, and the MP2b subset also refuses
+  composition in any schema, recursive `$ref`s and `links`.
 
 It is research and design only, and it stops at `proposed`. Every claim that
 was not exercised is marked `NOT_RUN`. Every source that could not be read is
@@ -289,11 +292,6 @@ Recorded on #450 (https://github.com/mctlhq/.github/issues/450#issuecomment-7468
 
 ## Open questions
 
-- External comparison. The 2026-12-06 reviewers pinned it from public
-  documentation and release metadata (design.md, "External comparison"). This
-  revision re-checked the four open-source release tags and licences on
-  2026-12-07. It is documentation only: no product was run (`NOT_RUN`), and
-  schema-subset parity is unobservable.
 - The exact path of the product catalog on the `mctl.ai` host, chosen in S1b.
   It is not `mctl.ai/mcp` (task 3).
 - The Go MCP SDK. It stays open until S1a has run identical fixtures, on one
