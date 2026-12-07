@@ -198,9 +198,6 @@ and MP2c, S3 to MP3a, and S4 to the MP4/MP5 assessment.
 | S1a | Contract v1alpha1, validator, typed static resolver, local runner serving two disjoint fixture catalogs in one process | Task 1 review of this revision; owner GO; its own implementation proposal in mctl-telegram (nested module) | S1a-T1..T10 | Deployment, OAuth, OpenAPI, network, live content, new repository |
 | S1b-1 | Product-catalog preview on the `mctl.ai` host (tenant `admins`, own path, not `/mcp`) | S1a accepted; SDK chosen (task 5); path chosen; live quota and TLS checked; #349 snapshot signed off by digest, because the preview route is publicly reachable; owner GO | Preview reachable; rollback by revert verified | Publication |
 | S1b-2 | Product-catalog publication | Served digest equals the approved one; legacy README link changed to `api.mctl.ai/mcp`; owner GO | Live route matches the definition digest | n/a |
-
-The portfolio endpoint is not a stage here: mctlhq/portfolio#231 serves
-`dmitriimashkov.com/mcp` as a Cloudflare Worker (task 3, 2026-12-07).
 | MP2a | Shared stateless core for two synthetic tenants; Tenant Revision Store; route binding; tenant-keyed caches; quotas and concurrency; typed tenant audit; **controlled-egress gate** | Owner GO; core placement decided (task 5); #1169 only if Forgejo is chosen | MP2a-T1..T13, including both directions of the network-bypass proof and the ordered flag/policy sequence | External users, network target adapters |
 | MP2b | OpenAPI subset and explicit HTTP action adapters on one dispatcher | MP2a accepted, including the egress gate | MP2b-T1..T9 | Response projection beyond baseline bounds |
 | MP2c | Deterministic response shaping | MP2b accepted | MP2c-T1..T3 | Arbitrary code, model calls |
@@ -208,6 +205,9 @@ The portfolio endpoint is not a stage here: mctlhq/portfolio#231 serves
 | MP3b | Per-user delegated downstream OAuth | MP3a proven | MP3b outline | Shared grants |
 | MP4 | Closed external pilot | Owner GO with tenant and cost cap | #451 MP4 criteria | Customer GitOps access |
 | MP5 | Scale, hardening, measured TCO | MP4 evidence | #451 MP5 criteria | Rewrite of earlier stages |
+
+The portfolio endpoint is not a stage here: mctlhq/portfolio#231 serves
+`dmitriimashkov.com/mcp` as a Cloudflare Worker (task 3, 2026-12-07).
 
 MP2a does not wait for S1b: it needs task 5 and its own GO. Whether S1b and
 MP2a run in parallel is an owner decision at MP2a's GO.
