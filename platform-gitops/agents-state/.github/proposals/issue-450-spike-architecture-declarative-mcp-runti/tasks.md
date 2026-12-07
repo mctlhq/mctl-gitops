@@ -35,7 +35,9 @@ Neighbouring gates also stay independent:
     - the 2026-12-06 Codex and Antigravity review to mctl-gitops `9cefa57c`,
       digest `sha256:5f59c7f7...`;
     - the 2026-12-07 task 1 review to `5f38d153`, digest `sha256:25e8b721...`
-      (CHANGES_REQUESTED, answered by this revision).
+      (CHANGES_REQUESTED, answered by the second amendment).
+
+    This revision also folds in the task 3 decisions.
 
     This revision needs its own review on its exact commit and content digest.
   - The reviewer confirms that each P1 and P2 finding of both earlier reviews
@@ -51,15 +53,17 @@ Neighbouring gates also stay independent:
     from primary documentation. The rows marked "reviewer" are re-read.
   - The MP2b subset is confirmed against it.
   - No API call, account or trial is used.
-- [ ] 3. Owner decisions that need no benchmark (any time, recorded on #450) — DoD: answers to:
-  - the S1a fixture host repository, where S1a's own implementation proposal
-    lives (the SDK is not chosen here: task 5);
-  - the `mctl.ai/mcp` path and the legacy README link;
-  - the tenant for S1b (the labs desired Service quota is now 50);
-  - content approval for both snapshots, with #349 for the product catalog;
-  - the end state of this proposal's DevLoop (accept without implementation,
-    abandon, or keep open until S1a has its own proposal).
-- [ ] 4. S1a local fixtures (depends on 1, 3 and a separate owner GO; its own implementation proposal in the host repository) — DoD:
+- [x] 3. Owner decisions that need no benchmark — done 2026-12-07, recorded on #450 (https://github.com/mctlhq/.github/issues/450#issuecomment-7468280168):
+  - S1a host: mctlhq/mctl-telegram, as a nested Go module (the SDK is still
+    task 5);
+  - the portfolio endpoint is mctlhq/portfolio#231 (a Cloudflare Worker), so
+    S1b drops it;
+  - the product catalog uses its own path on `mctl.ai`, not `mctl.ai/mcp`, and
+    the legacy README link moves to `api.mctl.ai/mcp` in S1b;
+  - S1b tenant: `admins`;
+  - product-catalog content from #349, signed off by digest at the S1b GO;
+  - this proposal's DevLoop stays open until S1a has its own proposal.
+- [ ] 4. S1a local fixtures (depends on 1, 3 and a separate owner GO; its own implementation proposal in mctl-telegram, as a nested Go module) — DoD:
   - The `MCPServerDefinition` v1alpha1 schema, with a loader and validator.
     The validator checks the content digest, the tool allowlist,
     `effect: read`, the input and output JSON Schema subset, and the selector
@@ -84,22 +88,26 @@ Neighbouring gates also stay independent:
   - the decision label (`SHARED_SDK`, `BOUNDED_TARGET_RUNTIME`,
     `REUSE_SITE_HANDLERS` or `DEFER`), confirmed or changed against the
     criteria in design.md.
-- [ ] 6. S1b portfolio preview, then publication, then the second catalog (depends on 3, 4 and the SDK decision of 5; each step needs its own owner GO) — DoD:
+- [ ] 6. S1b product-catalog preview, then publication (depends on 3, 4 and the SDK decision of 5; each step needs its own owner GO) — DoD:
   - Preview:
-    - tenant, path, quota and TLS as decided in task 3;
-    - the snapshot approved for disclosure first, because the preview route on
-      the site host is publicly reachable;
+    - tenant `admins`, live Service quota checked first; a quota change is
+      its own PR;
+    - the #349 snapshot signed off by digest first, because the preview route
+      on the site host is publicly reachable;
     - one base-service release, with the definition and snapshot in
       `configMaps`;
-    - an `extraIngresses` path `/mcp` on the site host;
+    - an `extraIngresses` path on the `mctl.ai` host, chosen here, other than
+      `/mcp`;
     - the image pinned by digest;
-    - site releases unchanged;
+    - the mctl-web release unchanged;
     - rollback by git revert verified;
     - TLS secret reuse verified.
-  - Publication: the owner's publication GO. The live route serves exactly
-    the approved digest.
-  - Second catalog: only after #349 content and the path and legacy-link
-    decision.
+  - Publication:
+    - the owner's publication GO;
+    - the live route serves exactly the approved digest;
+    - the archived mctl-mcp README link changed to `https://api.mctl.ai/mcp`
+      (unarchive, one-line PR, archive again).
+  - The portfolio endpoint is out of scope: mctlhq/portfolio#231.
 - [ ] 7. MP2a shared tenant core and controlled egress (depends on 5 and a separate owner GO) — DoD:
   - Tenant Revision Store: immutable content-addressed revisions, CAS on the
     active pointer, publish/rollback/delete audit in the same transaction, a
@@ -481,8 +489,8 @@ changed.
 For future slices:
 
 - **S1b.** A release is rolled back by a git revert of the release and its
-  ConfigMap, which Argo CD syncs. Removing the release removes the `/mcp` extra
-  ingress. The site releases serving `/` are never modified.
+  ConfigMap, which Argo CD syncs. Removing the release removes its extra
+  ingress path. The mctl-web release serving `/` is never modified.
 - **MP2a onward, tenant configuration.** Rollback moves the active pointer back
   to an earlier immutable revision by CAS, with an audit row. Nothing is
   rebuilt or redeployed.
