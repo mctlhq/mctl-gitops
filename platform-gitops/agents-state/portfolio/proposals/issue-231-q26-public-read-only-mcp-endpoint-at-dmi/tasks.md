@@ -1,165 +1,113 @@
 # Tasks: issue-231-q26-public-read-only-mcp-endpoint-at-dmi
 
-- [ ] 1. **Journal entry.** Create `src/content/journal/2026-12-07-q26-public-read-only-mcp.md` with `status: in_progress`, following `docs/journal.md`: `issue: https://github.com/mctlhq/portfolio/issues/231`, `proposal_slug: issue-231-q26-public-read-only-mcp-endpoint-at-dmi`, `visibility: public`, EN and RU `title` and `decided`, `interventions: []`. Name no token, account id or non-public hostname. — DoD: `test/journal*.test.ts` pass and it is the only `in_progress` entry.
-
-- [ ] 2. **Dependencies.** Add `@modelcontextprotocol/sdk` to `dependencies`, pinned to the version whose `SUPPORTED_PROTOCOL_VERSIONS` contains `2025-11-25`, `2025-06-18` and `2025-03-26`, and which ships `WebStandardStreamableHTTPServerTransport`. Add `yaml` and `ajv` to `devDependencies`. Regenerate `package-lock.json` with `npm install --package-lock-only` only, and check that every platform binding the tree declares is recorded. Do not add `wrangler`. — DoD: `npm ci` succeeds from the lockfile, and `git diff package-lock.json` shows no pruned platform bindings.
-
-- [ ] 3. **Catalog generator** (depends on 2). Write `scripts/build-mcp-catalog.mjs`:
-  - exports `buildCatalog({ projectsDir, metrics, ui, chipRu, version })` and `serializeCatalog(obj)`;
-  - run as a script, writes identical bytes to `public/mcp-catalog.json` and writes `worker/generated/catalog.mjs` (`export const CATALOG_JSON`, `export const CONTENT_DIGEST`).
-
-  Follow design.md "Catalog generation":
-  - explicit field whitelist; `/work/` order (platform then product, by `order`);
-  - RU side as `ProjectCard.astro` renders it (EN `name`, `chipRu` stack, RU summary, highlights and link labels);
-  - highlights from `- ` body lines; any other non-blank body line throws;
-  - metrics `repos`, `commits`, `releases` (github) and `services`, `devloop_proposals` (mctl) with per-source `collected_at` and `method`, `stale` only when present, no `per_repo`;
-  - `overview` from `ui.heroName`, `heroEyebrow`, `heroThesis`, `heroSubline`, `navHome`, `navWork`, `navApproach`, `navColophon`;
-  - `release` from `package.json`;
-  - canonical serialisation with keys sorted recursively and a trailing newline, no timestamps added.
-
-  Add `/public/mcp-catalog.json` and `/worker/generated/` to `.gitignore`. — DoD: running the script twice produces identical bytes, and neither generated file is tracked.
-
-- [ ] 4. **`public/llms.txt`.** Add it with the exact text of requirements.md Appendix B, ending with one newline. — DoD: the file is byte-equal to Appendix B.
-
-- [ ] 5. **Worker copy and schemas** (depends on 3). Add:
-  - `worker/src/copy.mjs`: `SERVER_NAME = 'dmitriimashkov-portfolio'`, `INSTRUCTIONS` and `TOOL_DESCRIPTIONS`, all character for character from requirements.md Appendix A;
-  - `worker/src/schemas.mjs`: the four `inputSchema`s (`type: object`, `additionalProperties: false`; `lang` enum `en`/`ru`; `group` enum `platform`/`product`; `slug` required string `^[a-z0-9-]+$`), the four `outputSchema`s matching requirements R19 to R24, and a hand-written `validateInput(tool, args)`. It must not use Ajv, `new Function` or `eval`;
-  - `worker/src/result.mjs`: `ok(payload)` and `toolError(code)`.
-
-  — DoD: the modules import under `node` with no network access.
-
-- [ ] 6. **Tools and server** (depends on 5). Add:
-  - `worker/src/tools.mjs`: `overview`, `listProjects`, `getProject` and `metrics` over the catalog parsed once from `CATALOG_JSON`, with `content_digest = CONTENT_DIGEST`;
-  - `worker/src/server.mjs`: `createServer()`, which builds a low-level SDK `Server` with server name and version (= `release`), `instructions`, and `capabilities.tools`. Its `tools/list` handler returns the four tools with the four annotations, `inputSchema` and `outputSchema`. Its `tools/call` handler maps an unknown tool to `McpError(InvalidParams)`, invalid input to `toolError('invalid_arguments')`, and an unknown slug to `toolError('not_found')`. If the SDK's `Server` accepts `jsonSchemaValidator`, pass the Workers-safe validator.
-
-  — DoD: unit calls return results matching the output schemas.
-
-- [ ] 7. **Guards and entry** (depends on 6). Add `worker/src/guards.mjs` and `worker/src/index.mjs` (`export default { fetch(request, env, ctx) }`), implementing the fixed pipeline in design.md "Worker request pipeline":
-  1. route: exact host `dmitriimashkov.com`, path `/mcp` or `/mcp/`, else a Worker 404;
-  2. 405 with `Allow: POST`;
-  3. 400 `credentials_not_accepted`;
-  4. 403 `origin_not_allowed`;
-  5. rate limit via `env.MCP_RATE_LIMIT.limit({ key: CF-Connecting-IP })`, giving 429, or 503 when the binding is missing;
-  6. 413 by declared and by actual length (8192 bytes);
-  7. 400 parse error;
-  8. 202 with an empty body for notification- or response-only bodies;
-  9. a fresh `Server` and `WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })` per request, then strip `Mcp-Session-Id` and `Set-Cookie`.
-
-  Add `Cache-Control: no-store` and `X-Content-Type-Options: nosniff` to every response. Make no outbound `fetch(` call anywhere under `worker/src/`. — DoD: tests T2 to T5 pass.
-
-- [ ] 8. **Worker config.** Add `worker/wrangler.json` exactly as in design.md: `name` `portfolio-mcp`, `main` `src/index.mjs`, `compatibility_date`, `workers_dev: false`, `preview_urls: false`, and one `ratelimits` entry `MCP_RATE_LIMIT` with `simple: { limit: 60, period: 60 }`. Add no routes, no other bindings and no `vars`. Keep `nodejs_compat` only if the bundle needs it. — DoD: T6 passes, and `npx wrangler@<pinned> deploy --dry-run --config worker/wrangler.json` bundles locally (implementer check, not a test).
-
-- [ ] 9. **Post-build checks** (depends on 3, 4). In `scripts/check-dist.mjs`, add `checkMcpArtifacts()`:
-  - `dist/mcp-catalog.json` is byte-equal to `public/mcp-catalog.json` and to `CATALOG_JSON`, and its SHA-256 equals `CONTENT_DIGEST`;
-  - `dist/llms.txt` is byte-equal to `public/llms.txt`.
-
-  Rule (a), no `.js` in `dist/`, stays as is. Extend `test/check-dist.test.ts` if it enumerates the checks. — DoD: `npm run build && node scripts/check-dist.mjs` exits 0; corrupting either dist file makes it exit 1.
-
-- [ ] 10. **Wire tests** (depends on 3 and 7). In `package.json`:
-  - add `"mcp-catalog": "node scripts/build-mcp-catalog.mjs"`;
-  - prefix `test` with `node scripts/build-mcp-catalog.mjs &&`;
-  - append the new `test/mcp-*.test.ts` files to the explicit `node --test` list.
-
-  `build.yml` already runs `npm run build`, which runs `prebuild` and so `npm test`. Change it only if a new test needs it. Do not edit `release-please.yml` or `claude-review.yml`. — DoD: `npm test` runs every new test with no network access.
-
-- [ ] 11. **Deploy workflow.** Add `.github/workflows/deploy-mcp-worker.yml` as in design.md:
-  - triggers `release: types: [published]` and `workflow_dispatch` with required input `rollback_version_id`;
-  - `permissions: contents: read`; a non-cancelling concurrency group; `WRANGLER_VERSION` set to an exact `x.y.z`.
-  - **deploy job** (`if: github.event_name == 'release'`, `environment: cloudflare-production`):
-    1. check out `github.event.release.tag_name` with `persist-credentials: false`;
-    2. assert HEAD equals the tag's commit;
-    3. node 26, `npm ci --no-audit --no-fund`;
-    4. `node scripts/build-mcp-catalog.mjs` and record the expected digest;
-    5. `npx --yes wrangler@$WRANGLER_VERSION deploy --config worker/wrangler.json` with `CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}` and `CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}`;
-    6. a bounded digest loop (at most 20 minutes) comparing the Worker's `portfolio_overview.content_digest` over `https://dmitriimashkov.com/mcp`, the SHA-256 of `https://dmitriimashkov.com/mcp-catalog.json?sha=$GITHUB_SHA` and the expected digest, ending in `::error::` naming all three on mismatch or timeout.
-  - **rollback job** (`if: github.event_name == 'workflow_dispatch'`, same environment): validate the input through `env` against a version-id regex, then `npx --yes wrangler@$WRANGLER_VERSION rollback "$VERSION_ID" -y`. No site build and no gitops dispatch.
-
-  Add no route command anywhere. — DoD: T8 passes.
-
-- [ ] 12. **ADR-0007.** Write `src/content/adr/0007-public-mcp-on-a-worker.md` in the form of ADR-0006: `id: 7`, `title.{en,ru}`, `status: accepted`, `date`, `visibility: public`, bilingual sections. Content:
-  - Context, Drivers, Decision;
-  - Alternatives: a service in the cluster, an njs handler inside nginx;
-  - the token and route model: Editor on `portfolio-mcp` only, two exact owner-managed routes `dmitriimashkov.com/mcp` and `dmitriimashkov.com/mcp/`, no wildcard;
-  - the rate-limit caveat: approximate, counted per Cloudflare location, an abuse brake not a strict global quota;
-  - the Workers Free limits relied on: 100,000 requests per day, 10 ms CPU per invocation;
-  - Consequences and Revisit criteria.
-
-  — DoD: `test/adr.test.ts` and the content schema pass; T9 passes.
-
-- [ ] 13. **Runbook.** Write `docs/mcp-worker.md` covering:
-  - the owner prerequisites;
-  - what a release does;
-  - the post-deploy digest check and how to read its failure;
-  - rollback via `workflow_dispatch` with a version id from `wrangler versions list` or the dashboard;
-  - confirming the routes, `workers.dev` and preview URLs are off;
-  - the same rate-limit caveat as the ADR.
-
-  — DoD: T9 passes.
+- [ ] 1. Add dependencies.
+  - DoD: `package.json` devDependencies gain `@modelcontextprotocol/sdk` `1.32.2`, `zod` `4.6.7`, `@cfworker/json-schema`, `yaml` and `wrangler`, each pinned exactly.
+  - DoD: `package-lock.json` is regenerated only with `npm install --package-lock-only`. Every `@cloudflare/workerd-<platform>` and `@esbuild/<platform>` binding these packages declare is present in the lockfile, not only linux-x64.
+  - DoD: `npm ci` succeeds.
+- [ ] 2. Write `scripts/build-mcp-catalog.mjs` (depends on 1).
+  - DoD: it exports `buildCatalog({ root })`, which returns `{ text, digest }`.
+  - DoD: run as a CLI, it writes `public/mcp-catalog.json` (exactly `text`) and `worker/generated/catalog.mjs` (`CATALOG_JSON`, `CONTENT_DIGEST`), with `--public-dir` and `--worker-dir` overrides.
+  - DoD: the catalog shape, `/work/` order, `{en,ru}` pairs, `highlights` taken from body bullets (any other body line fails), the private-project field rule and the canonical serialisation are exactly as in design.md section 1.
+  - DoD: `.gitignore` gains `/public/mcp-catalog.json` and `/worker/generated/`.
+  - DoD: `package.json` gains the script `"catalog"`, and `prebuild` becomes `npm run vendor && npm run catalog && npm test`.
+- [ ] 3. Add `public/llms.txt` with the copy from design.md section 3, character for character. DoD: the file equals that block plus one trailing newline.
+- [ ] 4. Write the Worker in `worker/`: `wrangler.json`, `index.mjs`, `guards.mjs`, `result.mjs`, `tools.mjs` (depends on 1, 2).
+  - DoD: the guard order is host/path 404, method 405 with `Allow: POST`, credentials 400, Origin 403, rate limit 429, size 413 (declared, then actual), JSON 400, then the stateless SDK transport, as in design.md section 2.
+  - DoD: the four tools carry the verbatim descriptions and server instructions from design.md section 3, the server name `dmitriimashkov-portfolio`, `READ_ONLY` annotations, strict inputs and output schemas.
+  - DoD: the server uses `CfWorkerJsonSchemaValidator`.
+  - DoD: the Worker makes no outbound `fetch(`, and `Set-Cookie` and `Mcp-Session-Id` are stripped from every response.
+  - DoD: `wrangler.json` matches design.md: `workers_dev: false`, `preview_urls: false`, no routes, and one `ratelimits` binding (`limit` 60, `period` 60).
+- [ ] 5. Edit `scripts/check-dist.mjs`: add `checkMcpCatalog()` (depends on 2, 3).
+  - DoD: it fails when `dist/mcp-catalog.json` is missing, when its bytes differ from `CATALOG_JSON`, when its SHA-256 differs from `CONTENT_DIGEST`, or when `dist/llms.txt` differs from `public/llms.txt`.
+  - DoD: the no-`.js` check is unchanged.
+  - DoD: `test/check-dist.test.ts` covers the new function, in a pass case and a fail case.
+- [ ] 6. Add `.github/workflows/mcp-worker.yml` as in design.md section 4 (depends on 4).
+  - DoD: `release: types: [published]` plus `workflow_dispatch` with the input `version_id`.
+  - DoD: both jobs run in `environment: cloudflare-production`, under `permissions: contents: read`, with a non-cancelling concurrency group.
+  - DoD: the deploy job checks out `github.event.release.tag_name`, generates the catalog, runs the MCP tests, and runs `wrangler versions upload` then `wrangler versions deploy <id>@100% -y`.
+  - DoD: the digest check polls for at most 30 minutes and fails with `::error::` on a mismatch.
+  - DoD: the rollback job validates `version_id` as a UUID through `env` and runs only `wrangler versions deploy "$VERSION_ID@100%" -y`.
+  - DoD: Cloudflare credentials appear only in the `env` of the upload and deploy steps.
+  - DoD: `wrangler deploy` and `triggers` appear nowhere in this file, and `release-please.yml` is untouched.
+- [ ] 7. Edit `.github/workflows/build.yml` (depends on 4). DoD: after `npm run build`, a step runs `npx wrangler deploy --dry-run --config worker/wrangler.json --outdir "$RUNNER_TEMP/worker-bundle"` with `WRANGLER_SEND_METRICS: "false"`. No existing step is removed or loosened.
+- [ ] 8. Write the tests T1-T13 and add each new file to the explicit `node --test` list in the `package.json` `test` script (depends on 2-6). DoD: `npm test` passes locally with node 26 and reaches no network.
+- [ ] 9. Write `src/content/adr/0007-public-mcp-on-a-worker.md` (depends on 4, 6).
+  - DoD: Nygard form, bilingual, `visibility: public`, `status: accepted`; it passes `checkAdrBodies`.
+  - DoD: it contains everything listed in design.md section 7: the decision, both alternatives, the token and route model, the rate-limit caveat (approximate, counted per Cloudflare location, an abuse brake rather than a strict global quota), 100,000 requests per day and 10 ms CPU per invocation, and the revisit criteria.
+- [ ] 10. Write `docs/mcp-worker.md` (depends on 6).
+  - DoD: it covers the owner prerequisites, deploy, finding the version id, the post-deploy digest check and its failure handling, rollback through `workflow_dispatch`, the environment ref rules (tags `*.*.*` and `main`) and the rate-limit caveat worded as in ADR-0007.
+- [ ] 11. Add `src/content/journal/2026-12-07-q26-public-read-only-mcp-endpoint.md` (depends on 9).
+  - DoD: `service: portfolio`, `issue: https://github.com/mctlhq/portfolio/issues/231`, `proposal_slug: issue-231-q26-public-read-only-mcp-endpoint-at-dmi`, `status: in_progress`, `visibility: public`.
+  - DoD: title en `"Q26: A public read-only MCP endpoint"`, ru `"Q26: публичный MCP-эндпоинт только для чтения"`, with a bilingual `decided`.
+  - DoD: `issue_opened_at: '2026-12-06T23:11:18Z'` and `interventions: []`.
+  - DoD: the journal loader accepts the file; it is the only `in_progress` entry.
+- [ ] 12. Run the full verification (depends on all). DoD: `npm run build` and `node scripts/check-dist.mjs` pass; `dist/llms.txt` and `dist/mcp-catalog.json` exist; `find dist -name '*.js'` is empty; the wrangler dry-run bundles.
 
 ## Tests
 
-All new test files are `test/mcp-*.test.ts`, run by `node --test` inside `npm test`, offline.
+All new files go under `test/`, run by `node --test` and listed in `npm test`. Tests build the handler with `createHandler({ catalogJson, contentDigest })` from a fresh `buildCatalog()`, so they never depend on a stale generated file. The rate limiter is a stub `{ limit: async () => ({ success }) }`. Requests use `https://dmitriimashkov.com/mcp`.
 
-- [ ] T1. `test/mcp-catalog.test.ts` (AC5, AC6, AC7):
-  - the generated catalog has every slug from `src/content/projects/*.en.md` exactly once, in `EXPECTED_PROJECTS` order from `test/support/expected-projects.ts`;
-  - each metric's `collected_at` and `method` equal its source's in `src/data/metrics.json`; the keys are exactly the five named; `per_repo` is absent;
-  - generating twice gives identical bytes; `public/mcp-catalog.json` equals `CATALOG_JSON`; `CONTENT_DIGEST` is its SHA-256;
-  - the bytes contain neither `content_digest` nor a build timestamp;
-  - `buildCatalog` over a fixture directory holding one `private: true` project without `repo` gives a `getProject` result whose keys are a subset of `{slug, name, group, summary, stack, page_url, highlights, links, private}`, with no `repo_url`, `order` or `lang`; real projects use the same whitelist;
-  - a body line that is not a bullet makes the builder throw.
-- [ ] T2. `test/mcp-worker.test.ts` (AC1, AC11):
-  - the official SDK `Client` with `StreamableHTTPClientTransport` and a custom `fetch` that calls `worker.fetch(new Request(...), { MCP_RATE_LIMIT: stub(success=true) }, ctx)`. Requests go to `https://dmitriimashkov.com/mcp`, with no `Origin`, `Authorization` or `Cookie`.
-  - the client runs `connect` (initialize) and then `listTools`: exactly the four names, each with the four annotations, `outputSchema` and the Appendix A description;
-  - then `portfolio_list_projects`, then `portfolio_get_project` with the first listed slug. The `structuredContent` validates with Ajv against the declared `outputSchema`, and `page_url === 'https://dmitriimashkov.com/work/#' + slug`;
-  - server info name `dmitriimashkov-portfolio`; instructions equal Appendix A;
-  - every tool result for the real catalog, in `en` and `ru` (and each `group` filter), serialised, is at most 65536 bytes;
-  - `portfolio_overview` fields equal the `ui.ts` values; `portfolio_metrics` returns the five keys.
-- [ ] T3. `test/mcp-guards.test.ts` (AC2, AC4, AC10), one assertion per row:
-  - GET gives 405 with `Allow: POST`;
-  - `Authorization` gives 400, and `Cookie` gives 400;
-  - `Origin: https://evil.example` gives 403, and `Origin: null` gives 403;
-  - `Origin: https://dmitriimashkov.com` gives 200, and no `Origin` gives 200;
-  - `Content-Length: 9000` gives 413, and an actual 9000-byte body with a lying or absent length gives 413;
-  - malformed JSON gives 400;
-  - a stub with `success: false` gives 429;
-  - a request with `Authorization` or a bad `Origin` and a counting stub leaves the stub's `limit()` call count at 0 (the rate limit runs after those guards);
-  - hosts `labs-portfolio.mctl.ai` and `www.dmitriimashkov.com`, and paths `/mcp-other`, `/mcp/x` and `/`, give 404 with the Worker's JSON body. A `globalThis.fetch` spy is never called.
-- [ ] T4. `test/mcp-protocol.test.ts` (AC3, AC8, AC9):
-  - `initialize` with `2025-03-26`, `2025-06-18` and `2025-11-25` succeeds and echoes a supported version;
-  - `initialize` with `2099-01-01` succeeds with a supported version;
-  - a `tools/list` and a `server/discover` request with `MCP-Protocol-Version: 2026-07-28` and no handshake give a JSON-RPC `error` body with status below 500;
-  - a `notifications/initialized` body gives 202 with an empty body;
-  - a request gives `content-type` `application/json`;
-  - no response in this file or in T2/T3 carries `mcp-session-id` or `set-cookie`, or a `text/event-stream` content type;
-  - unknown slug gives `isError: true` with `{"error":{"code":"not_found"}}`;
-  - unknown tool gives JSON-RPC error `-32602`;
-  - an extra input property (for example `{"lang":"en","x":1}`) and `lang: "de"` give `isError: true` with `invalid_arguments`;
-  - the pinned SDK's `SUPPORTED_PROTOCOL_VERSIONS` includes the three versions.
-- [ ] T5. Also in `test/mcp-protocol.test.ts`: each of the scenarios in T3 and T4 has status below 500.
-- [ ] T6. `test/mcp-config.test.ts` (AC12):
-  - `worker/wrangler.json` parses;
-  - `name` is `portfolio-mcp`, `workers_dev === false`, `preview_urls === false`;
-  - no `route` or `routes` key, and no `kv_namespaces`, `d1_databases`, `r2_buckets`, `durable_objects`, `vars`, `secrets`, `services` or `queues` key;
-  - exactly one `ratelimits` entry with `limit` 60 and `period` 60;
-  - no file under `worker/src/` matches `/\bfetch\s*\(/`.
-- [ ] T7. `test/mcp-llms.test.ts` (AC14): `public/llms.txt` equals Appendix B byte for byte, and no file under `public/` ends in `.js`. The `dist/` side is enforced post-build by `scripts/check-dist.mjs` (task 9), which the Docker build in `build.yml` runs.
-- [ ] T8. `test/mcp-workflow.test.ts` (AC13), in the style of `test/weekly-refresh-workflow.test.ts` (text assertions and a step splitter):
-  - the triggers are exactly `release: types: [published]` and `workflow_dispatch` with a required `rollback_version_id`;
-  - both jobs declare `environment: cloudflare-production`; top-level `permissions: contents: read`;
-  - the deploy checkout uses `ref: ${{ github.event.release.tag_name }}` with `persist-credentials: false`, and a step asserts HEAD equals the tag commit;
-  - `wrangler@` is pinned to an exact `\d+\.\d+\.\d+`;
-  - the deploy step uses `--config worker/wrangler.json`, `secrets.CLOUDFLARE_API_TOKEN` and `vars.CLOUDFLARE_ACCOUNT_ID`;
-  - a digest step fetches `https://dmitriimashkov.com/mcp-catalog.json`, calls `https://dmitriimashkov.com/mcp`, is bounded, and exits non-zero on mismatch;
-  - the rollback job is gated on `workflow_dispatch`, runs `wrangler@... rollback`, passes the input through `env`, and contains no `npm run build`, no `release-deploy` and no checkout of site build steps;
-  - no step contains `route`, `wrangler triggers` or `--routes`;
-  - `release-please.yml` still has no reference to `deploy-mcp-worker`, showing that the file is unedited by intent.
-- [ ] T9. Extend `test/adr.test.ts` coverage, or add assertions in `test/mcp-config.test.ts`:
-  - ADR-0007 exists with `visibility: public`, both language blocks, mentions of "cluster", "njs", "Editor", "per Cloudflare location" (or equivalent), "100,000" and "10 ms", and a Revisit section;
-  - `docs/mcp-worker.md` contains deploy, digest check and rollback sections.
+- [ ] T1. `test/mcp-client.test.ts` (R1): an SDK `Client` with `StreamableHTTPClientTransport`, whose `fetch` option calls `handler.fetch(new Request(url, init), env)` and which sends no Origin, Authorization or Cookie, runs:
+  - `initialize`;
+  - `tools/list`, asserting the exact four names, the four annotation values on each, and that each has an `outputSchema`;
+  - `portfolio_list_projects`;
+  - `portfolio_get_project` with the first slug from the list.
+
+  The final `structuredContent` is validated against the listed `outputSchema` with `@cfworker/json-schema`, and `page_url === "https://dmitriimashkov.com/work/#" + slug`.
+- [ ] T2. `test/mcp-guards.test.ts` (R8-R14), one assertion per row:
+  - GET returns 405 with `Allow: POST`;
+  - `Authorization` returns 400 and `Cookie` returns 400;
+  - `Origin: https://evil.example` and `Origin: null` each return 403;
+  - `Origin: https://dmitriimashkov.com` and no Origin each return 200 for a valid `initialize`;
+  - a `Content-Length` of 9000 returns 413, and a 9000-byte body with no declared length (a stream) returns 413;
+  - `{not json` returns 400 `invalid_json`;
+  - hosts `evil.example` and `labs-portfolio.mctl.ai` and paths `/mcp-other`, `/mcp/x` and `/` each return 404. A global `fetch` spy asserts it is never called.
+- [ ] T3. `test/mcp-ratelimit.test.ts` (R12): a stub returning `success: false` gives 429. The stub records its calls, which shows that requests refused for credentials or Origin never reach `limit()` and that a valid request calls it with the `CF-Connecting-IP` key.
+- [ ] T4. `test/mcp-transport.test.ts` (R2-R4): a request gives `application/json`; a body of only `notifications/initialized` gives 202 with an empty body; a body holding only a JSON-RPC response gives 202. Across every response produced in this file, none has `Mcp-Session-Id` or `Set-Cookie`, and none is `text/event-stream`.
+- [ ] T5. `test/mcp-protocol.test.ts` (R5-R7): `initialize` with `2025-03-26`, `2025-06-18` and `2025-11-25` each returns a `protocolVersion` in the SDK's `SUPPORTED_PROTOCOL_VERSIONS`. `9999-01-01` and `2026-07-28` in `initialize` return a supported version, not an error. `tools/list` sent with no handshake and the header `MCP-Protocol-Version: 2026-07-28` returns a JSON-RPC `error` body with a status below 500.
+- [ ] T6. `test/mcp-catalog.test.ts` (R26-R29):
+  - every slug in `src/content/projects/*.md` appears exactly once in `projects`;
+  - the order equals `EXPECTED_SLUGS` from `test/support/expected-projects.ts` and the order recomputed from the files' `group` and `order`;
+  - each metric's `collected_at` and `method` equal its source's in `src/data/metrics.json`, and no `per_repo` key exists anywhere;
+  - overview `name`, `role`, `thesis` and `subline` equal `ui.heroName`, `heroEyebrow`, `heroThesis` and `heroSubline`;
+  - `release` equals `package.json` `version`.
+- [ ] T7. `test/mcp-catalog-bytes.test.ts` (R26-R28, R30):
+  - running the CLI twice into two temporary directories gives byte-identical outputs;
+  - `public/mcp-catalog.json` equals the `CATALOG_JSON` exported by the generated `worker/generated/catalog.mjs`, which is imported dynamically from the temporary directory;
+  - `CONTENT_DIGEST === sha256(bytes)`;
+  - the text contains no timestamp equal to the current run's time;
+  - `portfolio_overview` returns that `content_digest`.
+- [ ] T8. `test/mcp-tools.test.ts` (R15-R20, R22, R24, R25):
+  - descriptions and instructions equal the verbatim copy;
+  - `lang` defaults to `en`, and `ru` returns the Russian name, summary and chips;
+  - `group: "product"` returns only product projects, in order;
+  - an unknown slug returns `isError: true` with `structuredContent` deep-equal to `{error:{code:"not_found"}}`;
+  - an unknown tool, and `portfolio_get_project` with an extra property, are errors (a JSON-RPC `error` or `isError: true`) and never a success;
+  - `portfolio_metrics` returns exactly the keys `repos`, `commits`, `releases`, `services` and `devloop_proposals`, with the sources `github` and `mctl`;
+  - each result has its JSON text content equal to `JSON.stringify(structuredContent)`.
+- [ ] T9. `test/mcp-private.test.ts` (R21): a fixture root (copied `src/` with one project marked `private: true` and no `repo`, in the manner of `test/project-card-private.test.ts`). `portfolio_get_project` for it returns keys within `{slug,name,group,summary,stack,page_url,highlights,links,private}`, with no `repo_url`. A second private fixture with `repo` includes `repo_url` and nothing else beyond the card-rendered set.
+- [ ] T10. `test/mcp-size.test.ts` (R23): for the real catalog, every tool, both languages, every slug and every `group` value, `Buffer.byteLength(JSON.stringify(response))` is at most 65536.
+- [ ] T11. `test/mcp-worker-config.test.ts` (R32, R33):
+  - `worker/wrangler.json` parsed: `name === "portfolio-mcp"`, `workers_dev === false`, `preview_urls === false`;
+  - none of `route`, `routes`, `kv_namespaces`, `d1_databases`, `r2_buckets`, `durable_objects`, `vars`, `secrets` or `services`;
+  - `ratelimits` has exactly one entry, with `simple: {limit: 60, period: 60}`;
+  - every file under `worker/` other than `generated/` matches no `/\bfetch\s*\(/` except the exported handler's `fetch(request, env` signature (asserted by an exact allowlist of that one line);
+  - `index.mjs` imports `CfWorkerJsonSchemaValidator`.
+- [ ] T12. `test/mcp-worker-workflow.test.ts` (R34, R35), in the style of `test/weekly-refresh-workflow.test.ts`:
+  - triggers are exactly `release: types: [published]` and `workflow_dispatch` with the input `version_id`;
+  - every job has `environment: cloudflare-production`;
+  - the deploy checkout `ref` is `${{ github.event.release.tag_name }}`;
+  - the step order is `versions upload`, then `versions deploy`, then the digest check;
+  - the digest step fetches `https://dmitriimashkov.com/mcp-catalog.json`, uses `sha256sum`, has a bounded loop, and exits non-zero on a mismatch;
+  - the rollback job runs `versions deploy "$VERSION_ID@100%"` with a UUID check and contains no `gh workflow run`, `mctl-gitops` or `release-deploy`;
+  - the file contains no `wrangler deploy` and no `triggers`;
+  - `CLOUDFLARE_API_TOKEN` appears only in step-level `env`;
+  - `release-please.yml` contains no reference to `mcp-worker`, which shows that the trigger does not depend on editing it.
+- [ ] T13. `test/llms-txt.test.ts` (R36): `public/llms.txt` equals the verbatim copy plus one trailing newline. The post-build presence of `dist/llms.txt` and the absence of `.js` are enforced by `check-dist.mjs` (task 5).
 
 ## Rollback
 
-- **Worker only:** run the `deploy-mcp-worker` workflow by hand with `rollback_version_id` set to the previous version (from `wrangler versions list` or the Cloudflare dashboard). This runs `wrangler rollback` and does not touch the site.
-- **Take the endpoint offline entirely:** the owner detaches the two routes `dmitriimashkov.com/mcp` and `dmitriimashkov.com/mcp/` in the Cloudflare dashboard. `/mcp` then falls back to the site's 404 exactly as before this cycle. The token cannot do this, by design.
-- **Site:** the only site changes are two static files (`llms.txt`, `mcp-catalog.json`) and build-time scripts. Revert the merge commit and release, or use `mctl_rollback_service(team=labs, component=portfolio)` to the previous tag. nginx, the image and the CSP are unchanged, so a site rollback cannot affect the Worker, and the reverse holds too.
-- **Stop releases deploying the Worker:** revert or disable `.github/workflows/deploy-mcp-worker.yml`, or remove the `CLOUDFLARE_API_TOKEN` environment secret, which makes the job fail without effect.
+- **Worker only:** run `mcp-worker` through `workflow_dispatch` with the previous `version_id`, shown in the previous release run's upload step or by `wrangler versions list`. It moves 100% of traffic to that version and touches neither the site nor gitops.
+- **Disable the endpoint entirely:** the owner detaches the two routes in the Cloudflare dashboard (an owner action, as with every route change). `/mcp` falls back to the site's 404 and nothing else changes.
+- **Code:** revert the merge commit on a branch and release it. The site loses `llms.txt` and `mcp-catalog.json`, nginx is unchanged, and the next release's Worker deploy fails harmlessly once `worker/` is gone. To avoid that, detach the routes and delete or disable the Worker first; the owner decides.
+- **Site:** `mctl_rollback_service` as for any release. The digest check of a later Worker release flags the mismatch until both are on the same tag again.
