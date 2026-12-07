@@ -270,6 +270,8 @@ func lockZitadelToken() (func(), error) {
 	return lockTokenFile(p)
 }
 
+var errTokenLockBusy = errors.New("another mctl process holds")
+
 // lockTokenFile takes <token file>.lock with O_EXCL. A lock older than
 // tokenLockStale is left over from a killed process and is taken over.
 func lockTokenFile(p string) (func(), error) {
@@ -303,7 +305,7 @@ func lockTokenFile(p string) (func(), error) {
 			return nil, fmt.Errorf("locking %s: %w", p, err)
 		}
 		if time.Now().After(deadline) {
-			return nil, fmt.Errorf("another mctl process holds %s; remove it if no mctl is running", lock)
+			return nil, fmt.Errorf("%w %s; remove it if no mctl is running", errTokenLockBusy, lock)
 		}
 		if info, statErr := os.Stat(lock); statErr == nil && time.Since(info.ModTime()) > tokenLockStale {
 			// Take a stale lock over by renaming it away: a rename succeeds

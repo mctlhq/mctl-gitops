@@ -196,3 +196,28 @@ Keychain access, then run `mctl auth openai logout` and `mctl auth openai login`
 
 If remote revocation could not be confirmed, disconnect the registration in
 ChatGPT settings. Local SIWC availability does not grant DevLoop enrollment.
+
+### Review a public DevLoop proposal
+
+With a saved Personal ChatGPT session, run:
+
+```sh
+mctl openai review <service>/<slug> [--model <slug>] [--ref <40-hex commit>] [--json]
+```
+
+The default model is `gpt-6.2-sol`. Without `--ref`, the CLI resolves
+`mctlhq/mctl-gitops` main once and reads the proposal at that commit. The CLI
+reads GitHub anonymously and sends the public proposal files and the source
+issue title and body to OpenAI in one streamed request with storage disabled.
+The request can consume ChatGPT plan quota. The evidence limit is 256 KiB.
+The request deadline is 300 seconds.
+
+Use `--json` for a machine-readable report. The report includes the pinned
+commit, proposal content digest, a hash of the issue text sent, the requested
+and reported models, and any usage OpenAI reported. Missing measurements are
+`UNMEASURED`. If the source issue cannot be read, the CLI marks
+`matches_issue` as `unobserved`. Only `PASS` exits with status zero.
+
+The report is advisory and grants no approval or DevLoop enrollment. It
+cannot verify claims about the referenced repository implementation. The
+command prints its findings locally and writes no review to GitHub or mctl-api.

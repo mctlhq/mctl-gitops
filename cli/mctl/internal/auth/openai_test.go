@@ -93,7 +93,7 @@ func TestOpenAIExchange(t *testing.T) {
 func TestOpenAISmokeStream(t *testing.T) {
 	delta := "data: {\"type\":\"response.output_text.delta\",\"delta\":\"OAuth works\"}\n\n"
 	done := "event: response.completed\ndata: {\"type\":\"response.completed\",\ndata: \"response\":{\"model\":\"observed\"}}\n\n"
-	model, err := readOpenAISmoke(strings.NewReader(delta + done))
+	model, err := checkOpenAISmoke(readOpenAIResponse(strings.NewReader(delta + done)))
 	if err != nil || model != "observed" {
 		t.Fatalf("expected completed model, got %q, %v", model, err)
 	}
@@ -102,7 +102,7 @@ func TestOpenAISmokeStream(t *testing.T) {
 		delta + "data: {\"type\":\"response.incomplete\"}\n\n",
 		delta + "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"subscription_sharing_usage_limit_exceeded\"}}}\n\n",
 	} {
-		if _, err := readOpenAISmoke(strings.NewReader(stream)); err == nil {
+		if _, err := checkOpenAISmoke(readOpenAIResponse(strings.NewReader(stream))); err == nil {
 			t.Fatal("accepted invalid or incomplete stream")
 		}
 	}

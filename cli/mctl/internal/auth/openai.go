@@ -1,7 +1,6 @@
 package auth
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -60,15 +59,17 @@ func openAIState() (string, func(), error) {
 	path := filepath.Join(dir, "mctl", "openai-host.json")
 	unlock, err := lockTokenFile(path)
 	if err != nil {
+		if errors.Is(err, errTokenLockBusy) {
+			return "", nil, fmt.Errorf("another mctl OpenAI command is using %s; finish or cancel it (including any browser sign-in), then retry", path)
+		}
 		return "", nil, err
 	}
 	var host string
 	data, err := os.ReadFile(path)
 	switch {
 	case err == nil:
-		err = json.Unmarshal(data, &host)
-		if err == nil && !strings.HasPrefix(host, "urn:uuid:") {
-			err = errors.New("invalid OpenAI host ID")
+		if json.Unmarshal(data, &host) != nil || !strings.HasPrefix(host, "urn:uuid:") {
+			err = fmt.Errorf("invalid OpenAI host ID in %s; with other mctl OpenAI commands closed, remove this file and retry to recreate it", path)
 		}
 	case errors.Is(err, os.ErrNotExist):
 		host = "urn:uuid:" + newOpenAIUUID()
@@ -285,72 +286,4 @@ func listOpenAIModels(ctx context.Context, token string) ([]OpenAIModel, error) 
 		}
 	}
 	return visible, nil
-}
-
-func smokeOpenAI(ctx context.Context, token, model string) (string, error) {
-	body, err := json.Marshal(map[string]any{
-		"model": model, "store": false, "stream": true,
-		"input": []map[string]string{{"role": "user", "content": "Reply with exactly: OAuth works"}},
-	})
-	if err != nil {
-		return "", err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, openAIResource+"/responses", strings.NewReader(string(body)))
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := openAIHTTP.Do(req)
-	if err != nil {
-		return "", errors.New("OpenAI inference failed or timed out")
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return "", openAIStatusError(resp.StatusCode)
-	}
-	return readOpenAISmoke(resp.Body)
-}
-
-func readOpenAISmoke(body io.Reader) (string, error) {
-	scan := bufio.NewScanner(io.LimitReader(body, 2<<20))
-	scan.Buffer(make([]byte, 4096), 256<<10)
-	var output strings.Builder
-	var eventData []string
-	for scan.Scan() {
-		line := scan.Text()
-		if strings.HasPrefix(line, "data:") {
-			eventData = append(eventData, strings.TrimPrefix(strings.TrimPrefix(line, "data:"), " "))
-		}
-		if line != "" || len(eventData) == 0 {
-			continue
-		}
-		var event struct {
-			Type     string
-			Delta    string
-			Response struct {
-				Model string
-				Error struct{ Code string }
-			}
-		}
-		if err := json.Unmarshal([]byte(strings.Join(eventData, "\n")), &event); err != nil {
-			return "", errors.New("invalid OpenAI stream event")
-		}
-		eventData = nil
-		switch event.Type {
-		case "response.output_text.delta":
-			output.WriteString(event.Delta)
-		case "response.completed":
-			if strings.TrimSpace(output.String()) != "OAuth works" {
-				return "", errors.New("unexpected OpenAI smoke output")
-			}
-			return event.Response.Model, nil
-		case "response.failed", "response.incomplete", "error":
-			if strings.HasPrefix(event.Response.Error.Code, "subscription_sharing_usage_") {
-				return "", errors.New("ChatGPT plan usage unavailable; see https://chatgpt.com/settings/usage")
-			}
-			return "", errors.New("OpenAI inference did not complete")
-		}
-	}
-	return "", errors.New("OpenAI stream ended without response.completed")
 }
