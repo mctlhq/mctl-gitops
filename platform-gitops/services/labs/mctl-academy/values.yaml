@@ -38,6 +38,7 @@ env:
   ACADEMY_MCP_CIMD: "on"
   ACADEMY_MCP_APPS: "on"
   ACADEMY_MCP_DASHBOARD: "on"
+  ACADEMY_MCP_MOCK_AVAILABILITY: "on"
 ingress:
   enabled: true
   hosts:
