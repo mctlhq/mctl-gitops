@@ -1,5 +1,5 @@
 status: implemented
-updated_at: '2026-12-07T18:41:24Z'
+updated_at: '2026-12-07T18:58:45Z'
 updated_by: mctl-agents[bot]
 execution:
   context_id: ex-a9046c76d4b8a742
@@ -47,3 +47,4 @@ completion:
       required_total: 4
       optional_total: 2
   primary_observed: true
+merge_owner: pr-steward
