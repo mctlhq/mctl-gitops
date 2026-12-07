@@ -47,7 +47,7 @@
 
 Keep SIWC in the existing cli/mctl module with its own auth commands and keychain namespace. Browser consent binds the issued client ID to the selected Personal workspace. Verified OpenAI identity and MCTL principal are different authorities. Direct HTTPS uses only the documented OpenAI endpoints. A smoke invocation discovers the account catalog, selects the requested slug and accepts only a completed SSE response containing the expected synthetic text. Phase 1 uses a stable local host ID and a serialized Keychain update for rotating refresh tokens. Revocation clears local tokens and keeps the registration metadata for later sign-in. An explicit command must also be able to forget the registration, so a disconnected app or a changed account cannot lock the user out.
 
-The running Codex bridge is a documentary comparison baseline. A dedicated fake-credential app-server comparison is conditional on a demonstrated gap in direct Responses and uses isolated configuration. No app-server launch, Kubernetes, Vault or Workload Identity Federation is needed for the local smoke. This flow has no supported access to a specific existing ChatGPT web conversation.
+The running Codex bridge is a documentary comparison baseline. The app-server experiment, the tool round trip and multi-turn continuation are deferred (requirements.md, owner decision of 2026-12-07). No app-server launch, Kubernetes, Vault or Workload Identity Federation is needed for the local smoke. This flow has no supported access to a specific existing ChatGPT web conversation.
 
 ## Pre-approval review gate (target design)
 
