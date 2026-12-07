@@ -334,7 +334,8 @@ enforcement. Design:
        runtime's routing layer for the revision's target and verified by the
        proxy;
      - a proxy instance per tenant, each reachable only with that tenant's
-       credential;
+       credential, plus a per-request endpoint and target assertion that the
+       instance verifies;
      - another mechanism with equal isolation.
 
      A request with missing or mismatched attribution is refused.
@@ -736,8 +737,8 @@ It adds no arbitrary code and no model call.
        request asserting tenant A must not obtain tenant B's credential.
        The broker originates the upstream HTTPS request itself: a `CONNECT`
        tunnel carries opaque TLS and cannot take an injected HTTP
-       credential. Its own upstream traffic goes through the egress proxy,
-       or it applies the step-4 checks and pinning itself.
+       credential. Its own upstream traffic goes through the egress proxy
+       like any other request; it has no direct egress.
   - Either mechanism verifies the tenant, the endpoint and the target of each
     request against the current revision. A request for a target that its
     endpoint does not name is refused, within one tenant too.
@@ -1055,3 +1056,10 @@ v4.2.7 release.
     descriptor test, the portfolio image digest and the `docs/` path root;
   - "DevLoop stays open" means the proposal is not closed and its status
     stays `needs-triage`; the DevLoop workflow run itself has finished.
+- **2026-12-07, fifth amendment.** Fixes the three regressions of the
+  fourth that the narrow re-check of `d8f7a9b9` / digest `53913858` found
+  (https://github.com/mctlhq/.github/issues/450#issuecomment-7474937060): the MP3a broker has no direct egress; the proxy-per-tenant option
+  binds endpoint and target; S1a-T4 tests each digest of the contract, and
+  S1b sets the expected revision digest in gitops values. The two S1a
+  partials became task 4 DoD items. Task 1 is closed as `PASS_WITH_NOTES` by
+  owner decision.

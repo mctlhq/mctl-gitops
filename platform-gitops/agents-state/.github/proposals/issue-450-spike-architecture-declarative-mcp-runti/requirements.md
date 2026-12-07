@@ -46,6 +46,8 @@ History of this proposal:
   (https://github.com/mctlhq/.github/issues/450#issuecomment-7473976424,
   CHANGES_REQUESTED, narrow). By owner decision, task 1 closes with a narrow
   re-check of these findings only.
+- 2026-12-07, fifth amendment: fixes the three regressions that re-check
+  found (https://github.com/mctlhq/.github/issues/450#issuecomment-7474937060). Task 1 is closed as `PASS_WITH_NOTES` by owner decision.
 
 It is research and design only, and it stops at `proposed`. Every claim that
 was not exercised is marked `NOT_RUN`. Every source that could not be read is
