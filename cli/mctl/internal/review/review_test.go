@@ -99,6 +99,14 @@ func TestMalformedVerdictIsUnobservable(t *testing.T) {
 		"missing findings":    strings.Replace(valid, ",\"findings\":[]", "", 1),
 		"duplicate JSON key":  strings.TrimSuffix(valid, "}") + `,"OUTCOME":"PASS"}`,
 		"unknown verdict key": strings.TrimSuffix(valid, "}") + `,"extra":true}`,
+		"capitalised key":     strings.Replace(valid, `"findings"`, `"Findings"`, 1),
+		"exact duplicate key": strings.TrimSuffix(valid, "}") + `,"findings":[]}`,
+		// U+017F folds to "s" in encoding/json, so these overwrite the
+		// real value unless the key name is checked exactly.
+		"long s findings": strings.Replace(valid, `"findings":[]`,
+			`"findings":[{"severity":"P0","message":"x"}],"finding\u017f":[]`, 1),
+		"long s status":   strings.Replace(valid, `"status":"met"`, `"status":"unmet","\u017ftatus":"met"`, 1),
+		"long s severity": strings.Replace(valid, "[]}", `[{"severity":"P0","\u017feverity":"P3","message":"x"}]}`, 1),
 	} {
 		t.Run(name, func(t *testing.T) {
 			report := (Target{}).Unobservable("")
