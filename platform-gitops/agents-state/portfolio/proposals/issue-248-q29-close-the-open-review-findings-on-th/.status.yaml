@@ -1,5 +1,5 @@
 status: implemented
-updated_at: '2026-12-07T18:58:45Z'
+updated_at: '2026-12-07T20:58:50Z'
 updated_by: mctl-agents[bot]
 execution:
   context_id: ex-a9046c76d4b8a742
@@ -48,3 +48,6 @@ completion:
       optional_total: 2
   primary_observed: true
 merge_owner: pr-steward
+ci_blockers_head: 4222af081c9bb4dd0a3c39894bc8a2f94d99c6d2
+ci_blockers:
+- build / test
