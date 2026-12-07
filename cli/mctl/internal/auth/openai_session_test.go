@@ -141,8 +141,9 @@ func TestOpenAIRefreshRejectsExplicitScopeReduction(t *testing.T) {
 
 func TestOpenAIConcurrentRefresh(t *testing.T) {
 	f := newOpenAISessionFixture(t)
-	// Let the callers overlap while the provider is handling the first request.
-	f.tokenDelay = 100 * time.Millisecond
+	// Hold the first request well past the lock poll interval (100ms), so a
+	// caller that gets the lock too early is observed refreshing again.
+	f.tokenDelay = 600 * time.Millisecond
 	// Explicit scope isolates serialization from the omitted-scope rule.
 	f.tokenBody = strings.TrimSuffix(f.tokenBody, "}") + `,"scope":"` + openAIScopes + `"}`
 	const count = 8
