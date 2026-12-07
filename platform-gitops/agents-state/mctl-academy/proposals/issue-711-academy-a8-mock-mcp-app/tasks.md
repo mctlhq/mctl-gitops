@@ -10,9 +10,22 @@ account action is authorized by this file.
 - [ ] 0.2 Owner approval bound to a fresh content digest. (A8-D1..D6 are
   recorded in `design.md`.)
 - [ ] 0.3 Manifest dependencies done: A7 (#710), A5 (#708) and `a4-mcp` (#746),
-  or changed by the owner in the manifest.
+  or changed by the owner in the manifest. This gate applies unchanged to PR1.
+  For PR2 (A8a, tasks 2 to 4) the owner changed it on 2026-12-07 (decision
+  recorded on #711) to: A5a merged (mctl-academy#809 and the A6 web milestone
+  #810, both on `main`), and for task 4 and its tests A7 PR1 (the A7 domain)
+  merged on GitHub. Tasks 2 and 3 need no A7 code. Checked on GitHub at the
+  time of each start, not from a local checkout. The manifest follows in the
+  same decision (a separate `a8a` item; `a8` keeps its dependencies for PR1).
 - [ ] 0.4 A8-D1: D2 changed, or the owner has accepted A5a host evidence as
-  useful.
+  useful. For PR2 (A8a) the owner accepted, on 2026-12-07, the local A5a
+  evidence as useful for this gate: the official `AppBridge` run in both
+  protocol eras (18 of 18), the reference host stand-in suite and the local
+  latency run, with every commercial-host row `NOT_RUN`
+  (`tests/session-app/CONFORMANCE.md`). That is an acceptance of local
+  evidence only: it is not host evidence from a commercial host, it does not
+  change D2, and it does not cover PR1, a deployed card, MCP writes or a host
+  pilot, which keep their gates.
 
 ## PR1: MCP mock read shape (moved from A7; needs #746; flag off)
 
@@ -39,6 +52,13 @@ account action is authorized by this file.
 R1, R2, R4 and R5 are shown to fail with their control reverted.
 
 ## PR2: A8a mock screens and local harness (test-only)
+
+Start order (owner decision 2026-12-07): tasks 2 and 3 first (the pinned view
+and the shared function need no A7 code); task 4 and the tests that need the A7
+domain (T3 to T7, T9) after A7 PR1 is merged; the web-component half of T7
+and T8 parity after A7 PR2 supplies the server-backed web screens. Each start
+is checked against Gate 0.3 above and reported with the merged commit it
+relied on.
 
 - [ ] 2. `ui://academy/session/2.0.0` view under `tests/`, pinned digest,
   budget; 1.0.0 unchanged.
