@@ -30,7 +30,10 @@ Neighbouring gates also stay independent:
 - #236 D6 and line I (I1-I5) stay paused.
 - mctl-api#805 and #1062 (I0) are dependencies of the protected stage.
 
-- [ ] 1. Independent review of this revision — DoD:
+- [x] 1. Independent review of this revision — closed 2026-12-07 as
+  `PASS_WITH_NOTES` by owner decision (https://github.com/mctlhq/.github/issues/450#issuecomment-7474937060): the fifth amendment fixed the
+  narrow re-check's three regressions, and its two S1a notes are task 4 DoD
+  items. DoD:
   - Earlier reviews apply only to their own revision:
     - the 2026-12-06 Codex and Antigravity review to mctl-gitops `9cefa57c`,
       digest `sha256:5f59c7f7...`;
@@ -68,7 +71,8 @@ Neighbouring gates also stay independent:
     has finished, and no new grant is requested.
 - [ ] 4. S1a local fixtures (depends on 1, 3 and a separate owner GO; its own implementation proposal in mctl-telegram, as a nested Go module) — DoD:
   - The `MCPServerDefinition` v1alpha1 schema, with a loader and validator.
-    The validator checks the content digest, the tool allowlist,
+    The validator checks the three digests of design.md ("Digest
+    contract"), the tool allowlist,
     `effect: read`, the input and output JSON Schema subset, and the selector
     closure.
   - The typed static resolver: `list` and `getByKey` with a `fields`
@@ -80,6 +84,11 @@ Neighbouring gates also stay independent:
     v1.7.0 and on the official Go SDK v1.9.0. Task 5 chooses the SDK. The
     cost of a separately routed site handler is recorded for comparison.
   - Tests S1a-T1..T10 pass locally.
+  - Carried from task 1 (notes): the S1a proposal supplies a complete
+    synthetic definition and snapshot with computed digest values, and states
+    where S1a-T8 plants its forbidden values: non-projected snapshot fields
+    and every secondary part of a success response (mirrored text content,
+    `_meta`).
   - The nested module has its own test invocation in CI, run from the
     module's directory. No root `go.work` is committed, and the service's
     `go.mod`, `go.sum` and production build are unchanged in the S1a diff.
@@ -100,6 +109,9 @@ Neighbouring gates also stay independent:
       its own PR;
     - the #349 snapshot signed off by digest first, because the preview route
       on the site host is publicly reachable;
+    - the expected revision digest, which pins that snapshot, set in the
+      release's gitops values apart from the definition file and reviewed in
+      that PR;
     - one base-service release, with the definition and snapshot in
       `configMaps`;
     - an `extraIngresses` path on the `mctl.ai` host, chosen here, other than
@@ -267,8 +279,13 @@ Oracle and stop conditions:
     canonical `resource` and the alias identifiers are URLs by design; they
     are identifiers only, are never dereferenced, and are accepted;
   - a missing or out-of-range limit, and an `onOversize` other than `refuse`;
-  - a content digest mismatch, a mismatch against the expected digest in the
-    reviewed definition, and a definition that names its own expected digest.
+  - each digest of design.md ("Digest contract") as its own case: a
+    snapshot whose content digest differs from `spec.content.digest`; a
+    revision digest that differs from the expected value in the reviewed test
+    table, which lives outside the definition; a
+    `provenance.compilerInputDigest` that differs from the recomputed
+    compiler-input digest; and a definition that names its own revision
+    digest.
 
   The digest is computed over the canonical bytes defined in design.md. A
   fixture that differs only in key order or whitespace has the same digest.
