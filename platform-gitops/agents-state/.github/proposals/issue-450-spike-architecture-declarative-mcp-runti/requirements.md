@@ -34,6 +34,9 @@ History of this proposal:
   (https://github.com/mctlhq/.github/issues/450#issuecomment-7466650228). It
   folds the earlier amendment and the review findings into the main text,
   instead of appending deltas that contradict it.
+- 2026-12-07, second amendment: answers the task 1 review of that revision
+  (https://github.com/mctlhq/.github/issues/450#issuecomment-7467637932,
+  CHANGES_REQUESTED). Task 1 is repeated on this revision's digest.
 
 It is research and design only, and it stops at `proposed`. Every claim that
 was not exercised is marked `NOT_RUN`. Every source that could not be read is
@@ -128,7 +131,10 @@ Invariants for any later implementation (design constraints recorded here):
   route binding to one canonical tenant, endpoint and revision: an ingress
   route or a configured listener. A caller-supplied `Host` or header SHALL
   never select it. An alias SHALL be served only if it is explicitly mapped to
-  the same canonical resource.
+  the same canonical resource. From MP2a, the shared runtime's MCP port SHALL
+  accept connections only from the ingress controller, or SHALL verify an
+  authenticated route assertion. A binding header on any other connection
+  SHALL NOT select an endpoint.
 - WHILE an endpoint serves a revision THE SYSTEM SHALL expose exactly the tool
   ids listed in that revision and SHALL refuse `tools/call` for any other name.
 - IF a request arrives for an unknown endpoint, or for a tool or resource of
@@ -153,6 +159,9 @@ Invariants for any later implementation (design constraints recorded here):
   through two layers. The first is a default-deny network boundary, enforced
   independently of the application. It covers the shared runtime and the MP3a
   workers or broker. The second is a guarded egress proxy, which SHALL:
+  - enforce each tenant's own target allowlist, attributing every request to
+    its tenant and target by a mechanism the proxy verifies, and refuse a
+    request with missing or mismatched attribution;
   - check the resolved address and the address it actually connects to, for
     IPv4, IPv6 and IPv4-mapped forms;
   - pin the connection to the checked address, so DNS rebinding cannot
@@ -181,6 +190,10 @@ Invariants for any later implementation (design constraints recorded here):
   - the scope;
   - principal, tenant and client;
   - the current grant and revocation status.
+
+  Scope, grant and revocation status SHALL come from an authoritative source
+  that fails closed, because the access token at the pin carries none of them.
+  A short token lifetime alone SHALL NOT count as a current-grant check.
 
   It SHALL never accept a wildcard audience. It SHALL never forward the
   inbound token to an upstream.
@@ -257,16 +270,21 @@ Invariants for any later implementation (design constraints recorded here):
   `not observed`. The tenant is still an owner decision.
 - Content-owner sign-off for the approved public snapshots: portfolio content,
   and the MCTL product catalog (#349 owns the public catalog content).
-- The S1a host repository and the Go MCP SDK. Both stay open until S1a has run
-  identical fixtures against mcp-go and the official Go SDK (tasks.md, task 5).
-  Where the MP2a core lives is a separate decision; Forgejo placement is
-  conditional on mctl-agents#1169.
+- The S1a fixture host repository (task 3, before S1a, because S1a's own
+  implementation proposal lives there).
+- The Go MCP SDK. It stays open until S1a has run identical fixtures, on one
+  pinned protocol version, against mcp-go and the official Go SDK (tasks.md,
+  task 5). Where the MP2a core lives is a separate task 5 decision; Forgejo
+  placement is conditional on mctl-agents#1169.
 - Whether the S1b `/mcp` extra ingress may reuse the site's existing TLS secret
   without a second cert-manager order (`NOT_RUN`).
-- How MP3a checks the current grant. At the pin mctl-api serves RFC 7009
-  revocation (`/oauth/revoke`) but no introspection endpoint. MP3a needs one of
-  two things: an internal grant-status check, or a short access-token lifetime
-  with a stated revocation delay. This is an owner and mctl-api decision.
+- How MP3a checks scope and the current grant. At the pin the access-token
+  JWT has no `scope` claim, `/oauth/revoke` revokes refresh tokens only, and
+  there is no introspection endpoint (design.md, evidence matrix). MP3a needs
+  one of two things from mctl-api: an internal grant-status check that returns
+  scope and status, or a scope claim and grant reference in the token plus a
+  revocation path that reaches access tokens. This is an owner and mctl-api
+  decision.
 - Per-tool scopes. The MCTL authorization server issues only the scope `mctl`
   (`mctl-api@6655fe2:internal/api/oauth_handlers.go:63-64`). Per-tool scopes
   would need an mctl-api change. Otherwise per-tool authorization is
@@ -278,17 +296,10 @@ Invariants for any later implementation (design constraints recorded here):
 Raised in the review of mctl-gitops#3322, left for the task 1 review and for
 MP2a/MP2c design (owner, 2026-12-07):
 
-- How the egress proxy tells tenants apart. Several tenants share the
-  runtime's pods and identity and connect out through `CONNECT host:443`. A
-  proxy that cannot tell which tenant sent a request can enforce only the
-  union of all tenants' allowlists, so tenant A could reach a host that only
-  tenant B allowlisted. MP2a must choose one of these:
-  - an authenticated per-request tenant and endpoint assertion that the proxy
-    verifies, similar to the MP3a broker;
-  - a proxy instance per tenant;
-  - another mechanism with equal isolation.
-
-  MP2a-T12 must then gain a cross-tenant refusal case.
+- Which tenant-attribution mechanism the egress proxy uses. Attribution
+  itself is now a requirement (Invariants; design.md "Controlled egress",
+  step 2; MP2a-T12). Choosing between a verified per-request assertion, a
+  proxy instance per tenant, or an equivalent is an MP2a decision.
 - One cursor format for page cursors and resumption after truncation, so that
   a tool with both pagination and MP2c truncation resumes without gaps or
   duplicates.
