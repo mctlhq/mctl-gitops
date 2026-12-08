@@ -93,6 +93,8 @@ func OpenAILogin(ctx context.Context, out io.Writer) error {
 	return nil
 }
 
+var errOpenAIRefreshAttempted = errors.New("OpenAI refresh was already attempted; run mctl auth openai logout, then mctl auth openai login")
+
 func OpenAIStatus() (time.Time, error) {
 	session, err := loadOpenAISession()
 	if err != nil {
@@ -100,6 +102,9 @@ func OpenAIStatus() (time.Time, error) {
 	}
 	if session.Refresh == "" {
 		return time.Time{}, errors.New("no saved OpenAI session")
+	}
+	if session.RefreshAttempted {
+		return time.Time{}, errOpenAIRefreshAttempted
 	}
 	return session.Expiry, nil
 }
@@ -146,10 +151,22 @@ func usableOpenAISession(ctx context.Context) (openAISession, error) {
 	if old.Refresh == "" {
 		return old, errors.New("run mctl auth openai login first")
 	}
+	if old.RefreshAttempted {
+		return openAISession{}, errOpenAIRefreshAttempted
+	}
 	now := time.Now()
 	if now.Before(old.Expiry.Add(-time.Minute)) ||
 		(now.Before(old.Expiry) && now.Unix() < old.Earliest) {
 		return old, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return openAISession{}, err
+	}
+	// Record the attempt under the lock before sending the token. A crash,
+	// lost response, or failed replacement write leaves this fence in Keychain.
+	old.RefreshAttempted = true
+	if err := saveOpenAISession(old); err != nil {
+		return openAISession{}, fmt.Errorf("could not record OpenAI refresh attempt in Keychain: %w; restore Keychain access before retrying", err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
@@ -161,6 +178,10 @@ func usableOpenAISession(ctx context.Context) (openAISession, error) {
 			fmt.Errorf("OpenAI refresh failed: %w; if the session cannot be renewed, run mctl auth openai logout, then mctl auth openai login", err),
 			revokeOpenAI(fresh))
 	}
+	if fresh.Refresh == old.Refresh {
+		return openAISession{}, errors.Join(errors.New("OpenAI did not rotate the refresh token"), errOpenAIRefreshAttempted)
+	}
+	fresh.RefreshAttempted = false
 	fresh.Subject = old.Subject
 	// Retain the verified identity token. Refresh does not perform a new
 	// browser sign-in, and the refreshed ID token is not needed here.
