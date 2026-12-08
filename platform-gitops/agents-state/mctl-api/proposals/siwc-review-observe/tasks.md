@@ -55,7 +55,7 @@ Useful alone: the decide page says whether each proposal could be reviewed and w
 
 - [ ] Security review of the `review_claim` eligibility change, documented in `docs/review-receipts.md`.
 - [ ] Seal and ingest after findings.
-- [ ] Tests: a `review_claim` execution is refused on the public route and for any other request (add it to the `SubmitWorker` condition); a retry replays the same request bytes (generate a new nonce); absent evidence gives `not_recorded`, never a recorded receipt, and leaves the panel unchanged.
+- [ ] Tests: a `review_claim` execution is refused on the public route and for any other request (add it to the `SubmitWorker` condition); a retry replays the same request bytes (generate a new nonce); absent evidence gives `not_recorded`, never a recorded receipt, and leaves the panel unchanged; a receipt write that fails leaves the job `completed` with its verdict shown and is retried (write findings only after the receipt).
 - [ ] After three or more owner-labelled observe reviews, write the findings on mctlhq/mctl-agents#891. `enforce` is a separate proposal.
 
 ## Rollback

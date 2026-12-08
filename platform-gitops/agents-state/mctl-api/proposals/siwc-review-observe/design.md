@@ -41,7 +41,7 @@ If the content key is held by a `queued` job of an older grant, that job is clos
 
 A mark per repository and issue is stored the first time the allowlist or label matches (#891: marks are sticky). It permits nothing: sending needs a current match. A marked issue with no current match is `mark_without_match`, never `not_required`.
 
-The same sweep marks overdue claimed jobs `expired`, and ends the review execution and closes the review work item of every terminal job (UNVERIFIED: which work-item transition).
+The same sweep marks overdue claimed jobs `expired`, retries unsettled receipts, and ends the review execution and closes the review work item of every terminal job whose receipt is settled (UNVERIFIED: which work-item transition).
 
 A truncated grant listing is a read error and is counted, not treated as the whole set.
 
@@ -58,7 +58,7 @@ Same database and idempotent-schema pattern as `reviewstore`.
 - `proposal_review_marks`: repository, issue, first matched at.
 - `proposal_review_jobs`: id `prj_<32 hex>`, grant and execution ids, workflow id, service, slug, commit, content digest, issue hash, evidence, state (`queued`, `claimed`, `completed`, `failed`, `expired`, `closed`), next claim attempt, claim time, deadline, host subject, review execution id, run-token id, outcome, criteria, findings, models, usage, failure reason, receipt status.
 
-A terminal job never changes state. Findings and outcome are written in one statement with `completed`.
+A terminal job never changes state. Findings and outcome are written in one statement with `completed`, so a stored verdict is never lost to a later failure. `receipt_status` is not part of the state and is filled afterwards.
 
 ## Contract for the worker
 
@@ -120,9 +120,9 @@ All five `proposal_v1` criteria exactly once. `findings` is required and may be 
 
 `201`: `{"job_id", "state": "completed", "outcome", "receipt": "recorded|not_recorded", "receipt_reason"}`.
 
-Refusals: `403 review_job_token_mismatch`; `409 review_job_closed`, `review_job_expired`, `proposal_review_off`; `413`; `422 review_result_invalid` (also when `model_requested` or `evidence_digest` differs from the job); `503`. A job past its deadline or already terminal normally answers `401`, because its token no longer resolves; the two job `409` codes cover only the race. The grant is not re-checked: a result that arrives after the decision is stored and used by no decision.
+Refusals: `403 review_job_token_mismatch`; `409 review_job_closed`, `review_job_expired`, `proposal_review_off`; `413`; `422 review_result_invalid` (also when `model_requested` or `evidence_digest` differs from the job); `503`. A job past its deadline or already terminal answers `409` while its execution is open and `401` afterwards. The grant is not re-checked: a result that arrives after the decision is stored and used by no decision.
 
-The worker may resend the same upload after a transport error or 503 until `deadline_at`. That never repeats the model call. A 401 or 409 means stop: the server's state is authoritative.
+The worker may resend the same upload after a transport error or 503 until `deadline_at`. A 503 means nothing was stored; a receipt failure is not a 503 but a `201` with `not_recorded`. That never repeats the model call. A 401 or 409 means stop: the server's state is authoritative.
 
 ### `POST /api/v1/proposal-review/jobs/{job_id}/fail` (job token)
 
@@ -139,7 +139,7 @@ No free text. `200`: `{"job_id", "state": "failed"}`. Same refusals as findings.
 - On claim mctl-api creates a separate review work item and one execution (new engine value `review`, ref = job id), so it never blocks DevLoop resume or shares lineage with the author. It mints in process a `review` run token for agent `review-worker`, TTL up to the deadline, and records its id.
 - The `review` scope gains the two job routes. The handlers require the token id recorded on that job, so a `review` token minted elsewhere, even for the same execution, is refused.
 - The handlers also require that the claim's host subject is still the configured one. Mode `off` or unsetting the variables therefore kills an issued token; deactivating the ZITADEL user alone does not.
-- Completion or failure ends the execution, which revokes the token. Completion comes last: findings, then the receipt attempt, then the terminal state, so a resend after a 503 still authenticates and finds what was already stored.
+- Ending the review execution revokes the token. A failed or expired job's execution is ended at once; a completed job's after its receipt is recorded or finally refused. The job routes refuse a terminal job either way.
 
 UNVERIFIED: which tenant and agent principal the review work item and token need, and whether `review-worker` is registered.
 
@@ -147,7 +147,7 @@ UNVERIFIED: which tenant and agent principal the review work item and token need
 
 The panel reads the job table. The receipt is written for the later gate and never changes what is shown.
 
-After storing findings, and before the job is marked `completed` and its execution ends, mctl-api itself seals a worker-mode request (subject: service, slug, commit, content digest; authoring facts from the grant's execution provenance; random nonce, with the sealed bytes saved on the job so a retry replays them) and a receipt for the review execution.
+After the job is `completed`, and while its review execution is still open, mctl-api itself seals a worker-mode request (subject: service, slug, commit, content digest; authoring facts from the grant's execution provenance; random nonce, with the sealed bytes saved on the job so a retry replays them) and a receipt for the review execution. A failed attempt is retried by the sweep from the saved bytes; it never reopens the job or changes the verdict.
 
 Contract change, to be security reviewed before slice 3:
 
