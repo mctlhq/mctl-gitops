@@ -41,6 +41,7 @@ env:
   ACADEMY_MCP_MOCK_AVAILABILITY: "on"
   ACADEMY_STUDY_PLAN_WEB: "on"
   ACADEMY_MCP_STUDY_PLAN: "on"
+  ACADEMY_SESSIONS: "on"
 ingress:
   enabled: true
   hosts:
