@@ -135,11 +135,11 @@ No free text. `200`: `{"job_id", "state": "failed"}`. Same refusals as findings.
 ## Identity and token model
 
 - The host is a ZITADEL machine user with a JWT-profile key, provisioned like `orchestrator-devloop.tf`. The verified (provider, subject) maps to `service:mctl-review-host`; groups are dropped.
-- A gate like `orchestratorDevLoopGate` admits only the claim and `GET /api/v1/whoami`, and covers `/mcp`. The mapping does not depend on the mode. While the two variables are unset the user is an ordinary OIDC caller, so set them before issuing the key.
+- A gate like `orchestratorDevLoopGate` admits only the claim and `GET /api/v1/whoami`, and covers `/mcp`. The mapping does not depend on the mode. While the two variables are unset the user is an ordinary OIDC caller, so confinement must not depend on an optional Secret being present: exactly one of the two set is a startup error, and a committed value `PROPOSAL_REVIEW_HOST_REQUIRED=true` makes mctl-api refuse to start without both. A rolling update then stalls and the old pods keep serving. Set that value once both variables are present and before the machine key exists: without a key no token can be issued.
 - On claim mctl-api creates a separate review work item and one execution (new engine value `review`, ref = job id), so it never blocks DevLoop resume or shares lineage with the author. It mints in process a `review` run token for agent `review-worker`, TTL up to the deadline, and records its id.
 - The `review` scope gains the two job routes. The handlers require the token id recorded on that job, so a `review` token minted elsewhere, even for the same execution, is refused.
 - The handlers also require that the claim's host subject is still the configured one. Mode `off` or unsetting the variables therefore kills an issued token; deactivating the ZITADEL user alone does not.
-- Completion or failure ends the execution, which revokes the token.
+- Completion or failure ends the execution, which revokes the token. Completion comes last: findings, then the receipt attempt, then the terminal state, so a resend after a 503 still authenticates and finds what was already stored.
 
 UNVERIFIED: which tenant and agent principal the review work item and token need, and whether `review-worker` is registered.
 
@@ -147,7 +147,7 @@ UNVERIFIED: which tenant and agent principal the review work item and token need
 
 The panel reads the job table. The receipt is written for the later gate and never changes what is shown.
 
-After storing findings, mctl-api itself seals a worker-mode request (subject: service, slug, commit, content digest; authoring facts from the grant's execution provenance; random nonce, with the sealed bytes saved on the job so a retry replays them) and a receipt for the review execution.
+After storing findings, and before the job is marked `completed` and its execution ends, mctl-api itself seals a worker-mode request (subject: service, slug, commit, content digest; authoring facts from the grant's execution provenance; random nonce, with the sealed bytes saved on the job so a retry replays them) and a receipt for the review execution.
 
 Contract change, to be security reviewed before slice 3:
 

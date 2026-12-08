@@ -11,7 +11,7 @@ Each slice needs its own owner GO. Tests use fake credentials, a fake Keychain, 
 ## W2: identity as code, no key yet (after mctl-api slice 2 is released)
 
 - [ ] `review-host.tf` (user only), audience entry, Secret, ConfigMap, Argo manifests, values. `scripts/check-mctl-api-oidc-config.py` passes. The plan contains no delete.
-- [ ] Restart mctl-api. The key comes in W4.
+- [ ] Restart mctl-api, then set `PROPOSAL_REVIEW_HOST_REQUIRED=true` and confirm it starts. The key comes in W4 and is not added without that value.
 
 ## W3: worker command
 

@@ -39,6 +39,7 @@ Useful alone: the decide page says whether each proposal could be reviewed and w
   - The host is refused on every other route and on `/mcp` (remove the gate).
   - A token for another job, a `review` token minted by the service for the same execution, an expired job and a terminal job are refused (drop the token-id check).
   - After the host variables are unset or the mode is `off`, an already issued job token is refused (check only the token).
+  - Startup fails with exactly one host variable set, and with `PROPOSAL_REVIEW_HOST_REQUIRED=true` and none (fall back to an ordinary caller).
   - Two parallel claims give one job; the fourth claim in 24 hours is refused, including after failures (count completed jobs only; reserve outside the lock).
   - A failed or expired job is never offered again.
   - A superseded or decided grant, a changed issue, or a repository, label or initiator withdrawn after queueing is not handed out.
@@ -60,7 +61,7 @@ Useful alone: the decide page says whether each proposal could be reviewed and w
 ## Rollback
 
 1. Set `PROPOSAL_REVIEW_MODE=off`. No planning, claims or uploads; issued job tokens are refused; the decide page is as before.
-2. To remove the host: delete the machine key, remove its `subject_audiences` entry and restart mctl-api, and only then unset the host variables (worker design.md, "Kill switches", item 4). Unsetting them first makes an issued access token an ordinary caller.
+2. To remove the host: delete the machine key, remove its `subject_audiences` entry and restart mctl-api, and only then remove `PROPOSAL_REVIEW_HOST_REQUIRED` and unset the host variables (worker design.md, "Kill switches", item 4). Unsetting them first makes an issued access token an ordinary caller.
 3. Revert the mctl-api release if needed, after step 2 if the host identity exists: an older release does not confine it. The new tables are additive and unused by anything else; deleting their rows is safe. Receipts already written stay and are read by nothing that decides.
 
 Approve and reject never depend on any of this, so rollback does not affect pending DevLoops.

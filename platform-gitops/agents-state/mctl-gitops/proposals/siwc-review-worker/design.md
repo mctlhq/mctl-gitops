@@ -18,6 +18,7 @@ Also needed, following the orchestrator:
 
 - a `subject_audiences` entry for this subject in `mctl-api.tf`, because such a token carries only the project id in `aud`;
 - Secret `mctl-api/mctl-api-review-host` with `MCTL_REVIEW_HOST_PROVIDER` and `_SUBJECT`, plus ConfigMap `mctl-api-review-host-ids` (user id, key id, scope, token endpoint, key expiry);
+- `PROPOSAL_REVIEW_HOST_REQUIRED=true` in the mctl-api values, set once the Secret holds both variables and always before the machine key is added;
 - the empty Argo manifests with a name-scoped Role, `ignoreDifferences`, `envFromOptionalSecrets`, and a `ROLLOUT_MARKER` bump after the Job has written them.
 
 No secret is delivered to the host. The RSA key pair is generated on it, by the worker account with `review-worker keygen`, into a mode 0600 file; only the public half goes into the pull request. The operator copies the ids from the ConfigMap into the host configuration.
@@ -97,7 +98,7 @@ UNVERIFIED: the label names after scraping; confirm against a live query before 
 1. On the host: `review-worker disable`, or unload the LaunchAgent. Nothing more is sent.
 2. `PROPOSAL_REVIEW_MODE=off` in the mctl-api values: no claims, issued job tokens refused.
 3. Disconnect the app in ChatGPT settings, or `mctl auth openai logout`.
-4. Revoke the identity: remove the machine key (the address must be added to `ALLOWED_DELETES`), then remove the `subject_audiences` entry and restart mctl-api, and only then unset the host variables. Unsetting them first would leave an already issued access token acting as an ordinary caller. The operator can deactivate the user in ZITADEL at once; that alone does not kill an issued job token. To stop issued tokens at once use item 2: mctl-api's principal disable route refuses service principals.
+4. Revoke the identity: remove the machine key (the address must be added to `ALLOWED_DELETES`), then remove the `subject_audiences` entry and restart mctl-api, and only then remove `PROPOSAL_REVIEW_HOST_REQUIRED` and unset the host variables. Unsetting them first would leave an already issued access token acting as an ordinary caller. The operator can deactivate the user in ZITADEL at once; that alone does not kill an issued job token. To stop issued tokens at once use item 2: mctl-api's principal disable route refuses service principals.
 
 ## Risks
 
