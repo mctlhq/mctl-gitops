@@ -15,7 +15,7 @@
 | `PROPOSAL_REVIEW_MODE` | `off` (default) or `observe`; any other value is `off` plus an error log | GitOps values |
 | `PROPOSAL_REVIEW_REPOS` | explicit `mctlhq/<repo>` list, no wildcard | GitOps values |
 | `PROPOSAL_REVIEW_LABEL` | marking label; empty disables the label path | GitOps values |
-| `PROPOSAL_REVIEW_MODEL` | the one model slug; empty means no claim succeeds | GitOps values |
+| `PROPOSAL_REVIEW_MODEL` | the one model slug; empty means every claim answers `503 review_unavailable` | GitOps values |
 | `PROPOSAL_REVIEW_INITIATOR_PRINCIPALS` | principals whose DevLoop starts count | Vault, ExternalSecret |
 | `PROPOSAL_REVIEW_INITIATOR_GITHUB_IDS` | numeric ids of accepted issue authors and label actors | Vault, ExternalSecret |
 | `MCTL_REVIEW_HOST_PROVIDER`, `MCTL_REVIEW_HOST_SUBJECT` | the host machine user | Terraform-written Secret |
@@ -41,7 +41,7 @@ If the content key is held by a `queued` job of an older grant, that job is clos
 
 A mark per repository and issue is stored the first time the allowlist or label matches (#891: marks are sticky). It permits nothing: sending needs a current match. A marked issue with no current match is `mark_without_match`, never `not_required`.
 
-The same sweep marks overdue claimed jobs `expired`, retries unsettled receipts, and ends the review execution and closes the review work item of every terminal job whose receipt is settled (UNVERIFIED: which work-item transition).
+The same sweep marks overdue claimed jobs `expired`, retries unsettled receipts, and ends the review execution and closes the review work item of every terminal job whose receipt is settled (UNVERIFIED: which work-item transition). In mode `off` it queues nothing, reads nothing outside the database and writes no receipt, but still expires overdue jobs and ends the review execution of every terminal one.
 
 A truncated grant listing is a read error and is counted, not treated as the whole set.
 
@@ -161,7 +161,7 @@ If the authoring execution has no evidence record, ingest refuses: the job shows
 
 ## Decide-page panel
 
-Only the post-sign-in render. Built under a 5-second budget with its own `recover`. It looks up jobs by target and re-reads the issue to compare hashes. The headline comes from the newest job for the grant's artifact hash; without one, from the grant's check record (`duplicate_content` has a job); without either, `Stale` if a completed review of another digest exists, else `Not checked yet`. The newest completed review of another digest is listed under any of these as not current. It shows: headline, reason, findings by severity, criteria, reviewed digest, reported model, review time, and "Advisory. It does not change Approve or Reject. Claims about repository code were not verified." Text goes through `html/template` and the existing hidden-character marking. The CSP does not change. The page does not refresh; a later result needs the link opened again.
+Only the post-sign-in render. Built under a 5-second budget with its own `recover`. It looks up jobs by target and re-reads the issue to compare hashes. The headline comes from the grant's own job (`approval_ref`); without one, from the grant's own check record, where only `duplicate_content` resolves to the newest `claimed` or `completed` job with the same target, digest and issue hash; without either, `Stale` if a completed review of another digest exists, else `Not checked yet`. Another grant's job never replaces this grant's reason. The newest completed review that the headline does not come from is listed under it as not current. It shows: headline, reason, findings by severity, criteria, reviewed digest, reported model, review time, and "Advisory. It does not change Approve or Reject. Claims about repository code were not verified." Text goes through `html/template` and the existing hidden-character marking. The CSP does not change. The page does not refresh; a later result needs the link opened again.
 
 The state shown at render is kept in the decide challenge, and the decide audit entry gains `review_mode`, `review_state` and `review_job_id` from it; the confirm path reads nothing about reviews. This gives the owner-labelled observe data and does not constrain how `enforce` records decisions.
 

@@ -10,7 +10,8 @@ Useful alone: the decide page says whether each proposal could be reviewed and w
 - [ ] In `cli/mctl`, add golden fixtures from raw issue JSON and proposal files to the exact evidence string and `issue_hash` (CRLF, tab, bidi, HTML characters, an absent file, both sides of the size limit). Copy them into mctl-api.
 - [ ] Add configuration, storage, initiator records, the planner and the panel. Default `off`.
 - [ ] Tests, with the defect that must turn each red:
-  - Off mode renders today's page and runs no sweep (render the panel unconditionally).
+  - Off mode renders today's page, queues nothing and reads nothing outside the database (render the panel unconditionally).
+  - A grant refused as `initiator_unknown` shows that reason even when an older grant for the same digest has a failed or completed job (select the job by digest first).
   - Approve and reject give identical status, grant state and signal with the panel ready, not ready, erroring, timing out and panicking (remove the `recover`; let the panel result gate the form).
   - Another author, an unlisted starter, a missing start record and a ref that pins no run queue nothing (default an unknown initiator to allowed).
   - A leftover grant of an earlier run, after a listed principal started a newer one, queues nothing (check the latest run); so does a grant of a finished execution.
@@ -45,7 +46,7 @@ Useful alone: the decide page says whether each proposal could be reviewed and w
   - A superseded or decided grant, a changed issue, or a repository, label or initiator withdrawn after queueing is not handed out.
   - An oldest job whose issue is gone, or unreadable, does not stop the next one being claimed (answer 503 on the first failure).
   - With mode `off` a still valid host token cannot claim.
-  - An expired job's execution is ended and its work item closed.
+  - An expired job's execution is ended and its work item closed, also after the mode was switched to `off` (skip the whole sweep in `off`).
   - `PASS` with a P2, an unmet or an unobserved criterion is downgraded; a worse `model_outcome` is kept (trust the model outcome).
   - Missing or duplicate criteria, absent `findings`, another model and another evidence digest are refused.
   - Findings never reach logs, audit parameters or GitHub.
