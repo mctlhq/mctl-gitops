@@ -191,8 +191,10 @@ Personal registration. This also works after an ordinary logout. It forgets
 the registration on this Mac. To remove the app grant in ChatGPT, disconnect
 it in ChatGPT settings.
 
-If OpenAI rotated the session but Keychain could not save it, restore
-Keychain access, then run `mctl auth openai logout` and `mctl auth openai login`.
+The CLI records each refresh attempt in Keychain before sending the token.
+After an interrupted or failed attempt, including a failed replacement write,
+the CLI refuses to reuse that token. Restore Keychain access if needed, then
+run `mctl auth openai logout` and `mctl auth openai login`.
 
 If remote revocation could not be confirmed, disconnect the registration in
 ChatGPT settings. Local SIWC availability does not grant DevLoop enrollment.

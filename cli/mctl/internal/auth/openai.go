@@ -34,15 +34,16 @@ var openAIHTTP = &http.Client{
 }
 
 type openAISession struct {
-	ClientID string
-	Subject  string
-	Access   string `json:"access_token"`
-	Refresh  string `json:"refresh_token"`
-	ID       string `json:"id_token"`
-	Scope    string `json:"scope"`
-	Seconds  int    `json:"expires_in"`
-	Earliest int64  `json:"earliest_refresh_at"`
-	Expiry   time.Time
+	ClientID         string
+	Subject          string
+	Access           string `json:"access_token"`
+	Refresh          string `json:"refresh_token"`
+	ID               string `json:"id_token"`
+	Scope            string `json:"scope"`
+	Seconds          int    `json:"expires_in"`
+	Earliest         int64  `json:"earliest_refresh_at"`
+	Expiry           time.Time
+	RefreshAttempted bool `json:"refresh_attempted,omitempty"`
 }
 
 type OpenAIModel struct {
@@ -57,7 +58,7 @@ func openAIState() (string, func(), error) {
 		return "", nil, err
 	}
 	path := filepath.Join(dir, "mctl", "openai-host.json")
-	unlock, err := lockTokenFile(path)
+	unlock, err := lockOpenAIState(path)
 	if err != nil {
 		if errors.Is(err, errTokenLockBusy) {
 			return "", nil, fmt.Errorf("another mctl OpenAI command is using %s; finish or cancel it (including any browser sign-in), then retry", path)

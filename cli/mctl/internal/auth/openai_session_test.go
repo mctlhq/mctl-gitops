@@ -13,15 +13,16 @@ import (
 )
 
 type openAISessionFixture struct {
-	mu           sync.Mutex
-	item         []byte
-	writeErr     error
-	tokenBody    string
-	tokenErr     error
-	tokenDelay   time.Duration
-	revokeStatus int
-	refreshes    int
-	revoked      []string
+	mu                  sync.Mutex
+	item                []byte
+	writeErr            error
+	replacementWriteErr error
+	tokenBody           string
+	tokenErr            error
+	tokenDelay          time.Duration
+	revokeStatus        int
+	refreshes           int
+	revoked             []string
 }
 
 func newOpenAISessionFixture(t *testing.T) *openAISessionFixture {
@@ -54,6 +55,9 @@ func newOpenAISessionFixture(t *testing.T) *openAISessionFixture {
 		defer f.mu.Unlock()
 		if f.writeErr != nil {
 			return f.writeErr
+		}
+		if f.refreshes > 0 && f.replacementWriteErr != nil {
+			return f.replacementWriteErr
 		}
 		f.item = slices.Clone(item)
 		return nil
@@ -104,7 +108,7 @@ func assertRotatedSession(t *testing.T, session openAISession) {
 	t.Helper()
 	if session.Access != "new-access" || session.Refresh != "new-refresh" ||
 		session.ClientID != "oaiapp_test" || session.Subject != "test-subject" ||
-		session.ID != "old-id" || session.Scope != openAIScopes || !session.Expiry.After(time.Now()) {
+		session.ID != "old-id" || session.RefreshAttempted || session.Scope != openAIScopes || !session.Expiry.After(time.Now()) {
 		t.Fatal("expected a complete rotated session with unchanged identity and scopes")
 	}
 }
@@ -177,7 +181,7 @@ func TestOpenAIRefreshFailureRecovery(t *testing.T) {
 			f.tokenBody = strings.TrimSuffix(f.tokenBody, "}") + `,"scope":"` + openAIScopes + `"}`
 			var wantRevoked []string
 			if failure == "Keychain write" {
-				f.writeErr = errors.New("test write error")
+				f.replacementWriteErr = errors.New("test replacement write error")
 				wantRevoked = []string{"new-refresh"}
 			} else {
 				f.tokenErr = errors.New("test lost response")
@@ -191,7 +195,8 @@ func TestOpenAIRefreshFailureRecovery(t *testing.T) {
 			if f.refreshes != 1 || !slices.Equal(f.revoked, wantRevoked) {
 				t.Fatal("unexpected refresh replay or cleanup")
 			}
-			f.writeErr = nil
+			f.replacementWriteErr = nil
+			assertRefreshFenced(t, f, 1)
 			if err := OpenAILogout(false); err != nil {
 				t.Fatal(err)
 			}
@@ -201,6 +206,67 @@ func TestOpenAIRefreshFailureRecovery(t *testing.T) {
 			}
 		})
 	}
+}
+
+func assertRefreshFenced(t *testing.T, f *openAISessionFixture, wantRequests int) {
+	t.Helper()
+	// Each invocation reads its credential anew, just like another CLI process.
+	if _, err := OpenAIStatus(); !errors.Is(err, errOpenAIRefreshAttempted) {
+		t.Fatalf("expected status to require sign-in after an attempted refresh, got %v", err)
+	}
+	if _, err := usableOpenAISession(t.Context()); !errors.Is(err, errOpenAIRefreshAttempted) {
+		t.Fatalf("expected next invocation to refuse the attempted refresh, got %v", err)
+	}
+	if f.refreshes != wantRequests {
+		t.Fatalf("got %d refresh requests, want %d", f.refreshes, wantRequests)
+	}
+}
+
+func TestOpenAIRefreshAttemptWriteFailureStopsRequest(t *testing.T) {
+	f := newOpenAISessionFixture(t)
+	f.writeErr = errors.New("test attempt write error")
+	if _, err := usableOpenAISession(t.Context()); !errors.Is(err, f.writeErr) || f.refreshes != 0 {
+		t.Fatalf("expected failed attempt write to stop the request, got %v and %d requests", err, f.refreshes)
+	}
+	f.writeErr = nil
+	session, err := usableOpenAISession(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertRotatedSession(t, session)
+}
+
+func TestOpenAIRefreshAttemptSurvivesInterruption(t *testing.T) {
+	f := newOpenAISessionFixture(t)
+	provider := openAIHTTP.Transport
+	openAIHTTP.Transport = openAITestTransport(func(r *http.Request) (*http.Response, error) {
+		saved, err := loadOpenAISession()
+		if err != nil || !saved.RefreshAttempted {
+			t.Fatal("refresh attempt must be recorded before sending credentials")
+		}
+		// Interrupt immediately before transmission, bypassing all recovery in
+		// usableOpenAISession. No network outcome is available on restart.
+		panic("test interruption")
+	})
+	func() {
+		defer func() {
+			if recover() != "test interruption" {
+				t.Fatal("expected process interruption at the refresh request")
+			}
+		}()
+		_, _ = usableOpenAISession(t.Context())
+	}()
+	openAIHTTP.Transport = provider
+	assertRefreshFenced(t, f, 0)
+}
+
+func TestOpenAIRefreshRefusesUnchangedToken(t *testing.T) {
+	f := newOpenAISessionFixture(t)
+	f.tokenBody = strings.Replace(f.tokenBody, "new-refresh", "old-refresh", 1)
+	if _, err := usableOpenAISession(t.Context()); !errors.Is(err, errOpenAIRefreshAttempted) {
+		t.Fatalf("expected the unchanged token to remain fenced, got %v", err)
+	}
+	assertRefreshFenced(t, f, 1)
 }
 
 func TestOpenAILogoutAndForgetClient(t *testing.T) {
