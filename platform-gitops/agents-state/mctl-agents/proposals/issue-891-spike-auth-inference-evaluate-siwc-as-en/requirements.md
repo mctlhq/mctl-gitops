@@ -27,6 +27,19 @@ What this means for the report:
 - `ADOPT_SIWC_CLI_PLUS_CODEX` cannot be chosen, because nothing measures it.
 - `ADOPT_SIWC_MCTL_CLI` may be chosen only for single-request inference without tools, and the decision section SHALL state that limit.
 
+## Owner decision, 2026-12-08: observe verdicts for the owner
+
+For display only (mode `observe`: the verdict is shown and changes no decision), for the owner's own work:
+
+- #908, #910 and #986 are not preconditions. All of them, with the #908 authorization dependencies, are preconditions again before `enforce`.
+- The review host may pull and run jobs unattended after explicit, expiring consent.
+- mctl-api seals the receipt itself from the uploaded findings. Public worker receipt ingestion stays off.
+- The owner re-checks the OpenAI terms at least every 90 days and when they change, instead of a check before every job.
+- Only DevLoops whose start mctl-api itself recorded are reviewed. Intake-poller and mctl-agents CLI starts are not.
+- Accepted risk: people with write access to a reviewed repository can change the issue text that is sent. Only repositories where that is the owner and the owner's automations are enrolled.
+
+The contracts are in `agents-state/mctl-api/proposals/siwc-review-observe` and `agents-state/mctl-gitops/proposals/siwc-review-worker`. This decision authorizes no implementation.
+
 ## Owner decision, 2026-12-06: independent review before DevLoop approval
 
 This records the target behaviour. It authorizes no server change, identity, flag, deployment or live job. Each of those needs its own proposal in the owning repository and its own approval.
@@ -37,7 +50,7 @@ This records the target behaviour. It authorizes no server change, identity, fla
 - The allowlist is also the data-sharing boundary: issue text from a private repository goes to the provider only when that repository is listed explicitly. A label on a private repository that is not listed still requires review, but nothing is sent to the provider: the gate is `unobservable` and only an override approves.
 - A PASS covers the proposal content digest and the issue text that was reviewed. A later issue edit makes it `stale`.
 
-Automatic invocation requires a dated OpenAI source or written answer that permits unattended use of this authorization. Without it the review stays manually invoked.
+Automatic invocation requires a dated OpenAI source or written answer that permits unattended use of this authorization. Without it the review stays manually invoked. The source read on 2026-12-07 and its limits are recorded in the policy basis of the two proposals named above.
 
 ## Acceptance
 
@@ -49,8 +62,8 @@ Automatic invocation requires a dated OpenAI source or written answer that permi
 - WHEN a refresh fails, its response is lost, or the rotated session cannot be saved to Keychain THE SYSTEM SHALL fail the command without retrying, tell the user to sign out and sign in again, and, if it holds a replacement token, try to revoke it and report a failure of that attempt.
 - Known gap: after such a failure the old refresh token stays in Keychain, so a later manual command can present it again. Before any unattended invocation THE SYSTEM SHALL record that a refresh was attempted and never present that token twice.
 - Phase 2 uses ten pinned historical proposals with adjudicated findings, identical approved inputs and separate hidden labels. Record discovered and missed P0/P1, false positives, latency, tokens and observed quota for Sol, Astra, Claude and Antigravity. Mark blocked models, incomplete results and unavailable measurements explicitly.
-- Phase 3 starts off and requires separate approval for observe. Use a manually invoked local pull with one job per invocation, one concurrent job, three jobs per day, a 300-second deadline, zero quota retries and no fallback. Quota exhaustion is UNOBSERVABLE.
-- Phase 4 activation is HOLD. Switching the pre-approval gate to enforce must satisfy #908, include the Phase 2 results, at least three owner-labelled observe reviews and zero false PASS results on mutation fixtures, and receive separate approval. Required GitHub merge gating stays on HOLD; the pre-approval gate is not a GitHub merge gate.
+- Phase 3 starts off and requires separate approval for observe. One job per invocation, one concurrent job, three jobs per day, a 300-second deadline, zero quota retries and no fallback. Invocations may be scheduled under the 2026-12-08 decision. Quota exhaustion is UNOBSERVABLE.
+- Phase 4 activation is HOLD. Switching the pre-approval gate to enforce must satisfy #908, #910 and #986, include the Phase 2 results, at least three owner-labelled observe reviews and zero false PASS results on mutation fixtures, and receive separate approval. Required GitHub merge gating stays on HOLD; the pre-approval gate is not a GitHub merge gate.
 
 ## Report and decision
 
