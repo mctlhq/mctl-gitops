@@ -1,0 +1,20 @@
+status: proposed
+updated_at: '2026-12-08T00:49:53Z'
+updated_by: mctl-agents[bot]
+execution:
+  context_id: ex-e9e19124abbabd91
+  trace_id: 2bd05d30c19cc380ae724faaf4b2629a
+  agent: issue-investigator
+  version: ''
+source:
+  type: github_issue
+  repo: mctlhq/portfolio
+  issue: 250
+  url: https://github.com/mctlhq/portfolio/issues/250
+control:
+  requires_human_approval: true
+context:
+  snapshot_id: cs-ba8e11134caac0ab
+  content_hash: sha256:ba8e11134caac0ab708e7223b18d0308aa12d409dc5e1329956b149bcbb77197
+  strategy: deterministic-fixed-order
+  strategy_version: 1.0.0
