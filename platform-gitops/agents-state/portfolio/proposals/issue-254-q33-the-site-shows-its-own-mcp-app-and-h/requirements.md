@@ -2,31 +2,19 @@
 
 ## Context
 
-`dmitriimashkov.com/mcp` is a public, read-only MCP endpoint served by the Cloudflare Worker `portfolio-mcp` (ADR-0007). Since release 0.1.69 (issue #253, ADR-0008) it also serves one MCP App resource, `ui://portfolio/app`. That resource is built by `scripts/build-mcp-catalog.mjs` (`buildApp`) from `src/mcp-app/view.{html,css,mjs}`. Today a person browsing the site does not learn that the endpoint exists: it is mentioned only in `public/llms.txt` and in ADR-0007.
+`dmitriimashkov.com` has a public, read-only MCP endpoint at `https://dmitriimashkov.com/mcp` (ADR-0007, Cloudflare Worker `portfolio-mcp`). Since 0.1.69 (#253, ADR-0008) the endpoint also serves an MCP App view, `ui://portfolio/app`. A person browsing the site cannot see either of them today. The endpoint is mentioned only in `public/llms.txt` and in ADR-0007, and the view can only be seen inside a host that supports MCP Apps.
 
-Issue #254 asks for one new page, `/mcp-app/`. The page shows the live MCP App in a sandboxed frame, with the site as the host and no model involved. It also explains how to connect an assistant to `https://dmitriimashkov.com/mcp`. The page must not weaken the CSP of the rest of the site, must work as text without JavaScript, must be bilingual, and must list the tools from the same catalogue as `tools/list`. The issue also carries over two P3 review findings from #263 on the view itself: focus moves on the first render, and no test covers the built script.
+This proposal adds one page, `/mcp-app/`, linked from the footer. The page shows two paths side by side. The first is "use it here": the real view, built from the same build output as the resource the Worker serves, runs in a sandboxed iframe behind a small host bridge that calls the public endpoint. The second is "connect an assistant", which gives the endpoint URL. The page also carries a tool list generated from the same `tools/list` the Worker answers. It closes two P3 findings from the review of #263: the view moves focus on its first render, and the build strips comments from the view's script by regular expression with no test on the built script. Every visible text on the page is either a new string supplied by the issue (copied below, character for character) or an existing string or generated tool description.
 
 ## User stories
 
-- AS a visitor of the site I WANT to try the portfolio's MCP App in my browser SO THAT I see what an assistant would show without an account, key or model.
-- AS a visitor with an AI assistant I WANT the endpoint URL, the tool list and the connection steps on one page SO THAT I can connect my assistant to the portfolio.
-- AS a visitor with JavaScript disabled I WANT the full text of the page SO THAT I still learn what the endpoint is and how to connect to it.
-- AS the site owner I WANT the frame isolated from the site and the rest of the site's CSP unchanged SO THAT hosting the App adds no attack surface to other pages.
-- AS a keyboard or screen-reader user I WANT focus to stay where it is until I act inside the view SO THAT loading the page does not move me.
+- AS a visitor of the site I WANT to try the portfolio's MCP App in my browser SO THAT I can see what an assistant would show, with no assistant, account or key.
+- AS a visitor who uses an AI assistant I WANT the endpoint URL and the list of what it answers SO THAT I can connect my own assistant.
+- AS a visitor without JavaScript I WANT the full text of the page SO THAT I learn what the endpoint is and how to connect, and can still reach the projects.
+- AS the site owner I WANT the in-page App to stay inside a strict security boundary and the rest of the site's CSP unchanged SO THAT adding the page does not weaken the site.
+- AS the site owner I WANT the tool list and the view on the page to come from the same build output as the MCP SO THAT they cannot drift from what the endpoint serves.
 
-## Acceptance criteria (EARS)
-
-Page and navigation (issue criteria 1, 7)
-
-- R1. THE SYSTEM SHALL build a page at `/mcp-app/` from `src/pages/mcp-app/index.astro`, using `Base.astro`, with `<title>` `MCP: ask an assistant about this portfolio — Dmitrii Mashkov` (`ui.mcpPageTitle.en` plus ` — Dmitrii Mashkov`, within the 65-character budget of `titleProblems`), the meta description `ui.mcpPageLede.en`, and a canonical URL `https://dmitriimashkov.com/mcp-app/`.
-- R2. THE SYSTEM SHALL link `/mcp-app/` from `src/components/Footer.astro` with the label `ui.mcpNavLabel` (`MCP` / `MCP`). This is the only navigation change. `src/components/Nav.astro` is not changed.
-- R3. THE SYSTEM SHALL include `https://dmitriimashkov.com/mcp-app/` in the sitemap. The sitemap SHALL NOT include `/mcp-app/frame.html` or `/mcp-app/host.js`.
-- R4. THE SYSTEM SHALL add `- [MCP](https://dmitriimashkov.com/mcp-app/): try the MCP App and connect an assistant` to the `## Pages` list of `public/llms.txt`, after the Colophon line, and `test/llms-txt.test.ts` SHALL expect it. The line is English only, like the rest of `llms.txt`.
-- R5. WHEN `scripts/check-links.mjs` runs on `dist/` THE SYSTEM SHALL resolve every internal link of `/mcp-app/` and the footer link to `/mcp-app/`.
-
-Copy (issue "Copy" table; character for character)
-
-- R6. THE SYSTEM SHALL add these keys to `src/i18n/ui.ts`, with these exact strings:
+## New strings (`src/i18n/ui.ts`), character for character
 
 | Key | EN | RU |
 | --- | --- | --- |
@@ -40,72 +28,63 @@ Copy (issue "Copy" table; character for character)
 | `mcpRateLimited` | Too many requests. Try again in a minute. | Слишком много запросов. Повторите через минуту. |
 | `mcpAppBack` | Back | Назад |
 
-- R7. THE SYSTEM SHALL add `mcpHosts: { en: [], ru: [] }` to `src/i18n/ui.ts`. It is a list of `{ name: string, steps: string[] }` connection instructions, one entry per host checked by hand, with the same length and the same `name` at each index in both languages. It ships empty unless the approver adds checked hosts, with their EN and RU steps, to this proposal before approval (see Open questions O1).
-- R8. THE SYSTEM SHALL render every other text on the page from existing `ui.ts` strings, from the generated tool catalogue, or from identifiers (the endpoint URL, tool names) left untranslated.
+Strings reused unchanged: `navWork` (the no-JavaScript link to `/work/`). The endpoint URL `https://dmitriimashkov.com/mcp` and the tool names are identifiers and stay untranslated. Tool descriptions are the generated ones from `tools/list` (see Open questions O1).
 
-Two paths side by side (issue criteria 1, 5, 6)
+## Acceptance criteria (EARS)
 
-- R9. THE SYSTEM SHALL render, in this order: an `<h1>` with `mcpPageTitle`, a paragraph with `mcpPageLede`, and then two sibling sections. The first is "Try it here" (`mcpTryHeading`, `mcpTryNote`). The second is "Connect your assistant" (`mcpConnectHeading`). At widths of 960 px and up the two sections sit side by side in two columns. Below that width they stack. The tool section follows them.
-- R10. THE SYSTEM SHALL show in the "Connect your assistant" section the endpoint URL `https://dmitriimashkov.com/mcp` in a `<code>` element. For each entry of `ui.mcpHosts` it SHALL show the host name as an `<h3>` and its steps as an ordered list. WHILE `ui.mcpHosts` is empty THE SYSTEM SHALL show no host name and SHALL NOT claim support for any host.
-- R11. THE SYSTEM SHALL render a "What it can answer" section (`mcpToolsHeading`) listing every tool of the recorded `tools/list` result. Each item shows the tool name in `<code>` and one line taken from the tool's description, defined as the text up to and including the first `. ` or the end of the description.
-- R12. WHILE JavaScript is disabled THE SYSTEM SHALL show the full text of R9 to R11, and the "Try it here" section SHALL contain a plain link to `/work/` labelled with the existing `ui.ctaWork`. The built page contains no `<iframe>` element: the host script creates it.
+Page and navigation
+- R1. THE SYSTEM SHALL build a static page at `/mcp-app/` from `src/pages/mcp-app/index.astro`, using `Base.astro`, with `<h1>` = `mcpPageTitle` (EN/RU `Lang` pair), lede = `mcpPageLede`, a canonical URL `https://dmitriimashkov.com/mcp-app/`, `<title>` = `MCP: ask an assistant about this portfolio — Dmitrii Mashkov` (Latin, one string, within the 65-character title budget of `src/lib/seo.ts`) and `<meta name="description">` = the EN `mcpPageLede`.
+- R2. THE SYSTEM SHALL add exactly one link to the site chrome: `<a href="/mcp-app/">` labelled `mcpNavLabel` in `src/components/Footer.astro`. The header navigation (`Nav.astro`) is unchanged.
+- R3. THE SYSTEM SHALL list `https://dmitriimashkov.com/mcp-app/` in the generated sitemap, SHALL NOT list `/mcp-app/view.html` or `/mcp-app/host.js` there, and SHALL add the page to the `## Pages` list of `public/llms.txt`.
+- R4. WHEN `scripts/check-links.mjs` runs on `dist/` THE SYSTEM SHALL report every internal link on the new page and the footer link as resolved.
+- R5. THE SYSTEM SHALL render two sections side by side, headed `mcpTryHeading` and `mcpConnectHeading`, with `mcpTryNote` under the first heading. Above 40rem viewport width they sit in two columns. At 375 px CSS width they stack in one column with no horizontal scroll.
+- R6. THE connection section SHALL show the endpoint URL `https://dmitriimashkov.com/mcp` as text in a `<code>` element. It SHALL name no host or assistant product and give no per-host steps.
+- R7. THE SYSTEM SHALL render a section headed `mcpToolsHeading` that lists every tool in the `tools/list` result recorded by `scripts/build-mcp-catalog.mjs`, in that order. Each tool is one item: its name in `<code>`, then the first sentence of its generated description.
 
-The App on the page (issue criteria 1, 2, 3, 10)
+Without JavaScript
+- R8. WHILE JavaScript is disabled THE SYSTEM SHALL show the lede, both path sections, the endpoint URL and the full tool list. The App section SHALL show a plain `<a href="/work/">` link labelled `navWork` and no iframe. The static HTML of `/mcp-app/` contains no `<iframe>`.
 
-- R13. WHEN the page loads with JavaScript enabled THE SYSTEM SHALL load `/mcp-app/host.js` (one external module, the page's only external script). That script replaces the `/work/` link with an `<iframe>` whose `src` is `/mcp-app/frame.html`. The iframe has `sandbox="allow-scripts"` and no other sandbox token, `referrerpolicy="no-referrer"`, `allow=""`, a `title` from `mcpTryHeading`, and a width of 100 % of its section.
-- R14. THE SYSTEM SHALL serve at `/mcp-app/frame.html` a file byte-identical to the `text` of the `ui://portfolio/app` resource in the `resources/read` answer recorded in `worker/generated/protocol.mjs` (`RESOURCE_READ_RESULT`) of the same build. This is the build-time embedding chosen in design.md.
-- R15. WHEN the frame sends `ui/initialize` THE SYSTEM SHALL answer with a `hostContext` carrying `theme` (from `<html data-theme>`), `locale` (from `<html data-lang>`) and `toolInfo.tool.name` `portfolio_list_projects`. WHEN the frame then sends `ui/notifications/initialized` the host SHALL call `portfolio_list_projects` with `{ lang }`. It SHALL send the frame `ui/notifications/tool-input` with those arguments, then `ui/notifications/tool-result` with the result.
-- R16. WHEN the frame sends `tools/call` for a tool in the page's allowlist THE SYSTEM SHALL forward it as one JSON-RPC request with `fetch('/mcp', { method: 'POST', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer' })`. The only headers are `content-type: application/json`, `accept: application/json, text/event-stream` and `mcp-protocol-version`. The host SHALL return the JSON-RPC `result` or `error` to the frame under the frame's own request id.
-- R17. THE SYSTEM SHALL build the allowlist from the recorded `tools/list` result at build time: exactly the tools whose `_meta.ui.resourceUri` equals `ui://portfolio/app`. It is written into the page as `data-tools` on the App section. IF the frame calls a tool outside the allowlist, or calls any method other than `ui/initialize`, `tools/call`, `ui/open-link` and `ping`, THEN THE SYSTEM SHALL answer with JSON-RPC error `-32601` and make no network request.
-- R18. IF a `message` event's `source` is not the iframe's `contentWindow`, or its `origin` is not the string `null` (the opaque origin of a sandboxed frame), THEN THE SYSTEM SHALL ignore the event.
-- R19. THE SYSTEM SHALL post to the frame with target origin `*`, which is the only target that can address an opaque origin. It SHALL never post anything to the frame other than JSON-RPC messages built from public tool results and the host context of R15.
-- R20. WHEN the frame sends `ui/open-link` with an absolute `https:` URL matching the view's own `safeHref` rule THE SYSTEM SHALL open it with `window.open(url, '_blank', 'noopener,noreferrer')` and answer `{}`. IF the URL does not match THEN THE SYSTEM SHALL answer with an error and open nothing.
-- R21. WHEN the frame sends `ui/notifications/size-changed` THE SYSTEM SHALL set the iframe's height through `iframe.style.height` (CSSOM, allowed by `style-src 'self'`), clamped to between 240 and 6000 CSS pixels.
-- R22. WHILE the page is open, WHEN `<html data-theme>` or `<html data-lang>` changes (the site's toggles), THE SYSTEM SHALL send the frame `ui/notifications/host-context-changed` with the new `theme` and `locale`.
-- R23. IF `/mcp` answers HTTP 429 THEN THE SYSTEM SHALL show `mcpRateLimited` in a `role="status"` region next to the frame, as an `.l.en` / `.l.ru` pair, and SHALL answer the frame's request with a JSON-RPC error. The request still went to the same `/mcp` path with the same headers as any client, so it counts against the same per-IP limit (`MCP_RATE_LIMITER`, 60 per 60 seconds).
-- R24. IF the first `portfolio_list_projects` call fails for any reason other than 429 (for example `/mcp` answers 404 on the `labs-portfolio.mctl.ai` host, which the Worker route does not cover) THEN THE SYSTEM SHALL remove the iframe and restore the `/work/` link of R12.
+The App on the page
+- R9. WHEN `host.js` runs THE SYSTEM SHALL insert into the App section one `<iframe>` with `src="/mcp-app/view.html"`, `sandbox="allow-scripts"` (no `allow-same-origin`, `allow-popups`, `allow-forms`, `allow-top-navigation` or other token), `referrerpolicy="no-referrer"`, `allow=""`, and a `title` attribute equal to `mcpTryHeading` in the current site language. The fallback link is hidden once the frame has answered `ui/initialize`.
+- R10. THE document served at `/mcp-app/view.html` SHALL be byte-identical to `contents[0].text` of the `resources/read` result for `ui://portfolio/app` that `scripts/build-mcp-catalog.mjs` records into `worker/generated/protocol.mjs` for the same build. It is not a lookalike rebuilt from site components.
+- R11. WHEN the frame sends `ui/notifications/initialized` THE host SHALL call `portfolio_list_projects` with `{ lang }` (the current site language) through the endpoint. It SHALL then send the frame `ui/notifications/tool-input` and `ui/notifications/tool-result`, so the view shows the project list without a model.
+- R12. WHEN the visitor opens a project, goes back, switches the view language or opens the numbers inside the frame THE SYSTEM SHALL answer each resulting `tools/call` from the frame through the host bridge, with no model involved.
+- R13. WHEN the view shows a project card THE back control in the card's breadcrumb navigation SHALL be labelled `mcpAppBack` (Back / Назад) instead of `navWork`.
 
-CSP and headers (issue criteria 3, 4)
+Host bridge security boundary
+- R14. WHEN the page receives a `message` event THE host SHALL ignore it unless `event.source` is the frame's `contentWindow` AND `event.origin` is the string `"null"` (the opaque origin of a frame sandboxed without `allow-same-origin`) AND `event.data` is a JSON-RPC 2.0 object.
+- R15. WHEN the frame requests `tools/call` THE host SHALL forward it only if `params.name` is in the allowlist. The allowlist is the tools of the recorded `tools/list` whose `annotations.readOnlyHint` is `true` and whose `_meta.ui.resourceUri` is `ui://portfolio/app`. Any other tool name gets a JSON-RPC error back and no network request is made.
+- R16. IF the frame requests any method other than `ui/initialize`, `tools/call`, `ui/open-link` or `ping` THEN THE host SHALL answer with JSON-RPC error `-32601` and make no network request.
+- R17. THE host SHALL send tool calls with `fetch('/mcp', { method: 'POST', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer' })`, with no `authorization` or `cookie` header. It SHALL pass the frame nothing except JSON-RPC results and the host context (`theme`, `locale`, `toolInfo`, `displayMode`). No token, cookie, storage value or URL query is passed to the frame.
+- R18. WHEN the frame requests `ui/open-link` THE host SHALL open the URL with `window.open(url, '_blank', 'noopener,noreferrer')` only if it matches `^https://[^\s"'<>]+$`. Otherwise it SHALL answer with an error and open nothing.
 
-- R25. THE SYSTEM SHALL leave `security-headers.conf` byte for byte unchanged. Every page, `/mcp-app/` included, keeps the site CSP. `/mcp-app/` needs no CSP change: `frame-src` and `connect-src` fall back to `default-src 'self'`, and `/mcp-app/host.js` is allowed by `script-src 'self'`.
-- R26. THE SYSTEM SHALL serve `/mcp-app/frame.html`, and only that path, through `location = /mcp-app/frame.html` in `nginx.conf`. That location includes a new file, `security-headers-mcp-frame.conf`, with exactly these headers:
-  - `Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox allow-scripts`
-  - `X-Frame-Options: SAMEORIGIN`
-  - `X-Content-Type-Options: nosniff`
-  - `Referrer-Policy: no-referrer`
-  - `Permissions-Policy: geolocation=(), microphone=(), camera=()`
-  - `Strict-Transport-Security: max-age=31536000; includeSubDomains`
-  - `Cross-Origin-Resource-Policy: same-origin`
+Rate limit
+- R19. THE page's tool calls SHALL go to the same Worker endpoint, with the same Origin and client address as any other client, and so count against the same per-IP `MCP_RATE_LIMITER` (60 per 60 s, `worker/wrangler.json`). The Worker is not changed.
+- R20. IF the endpoint answers HTTP 429 THEN THE host SHALL answer the frame's request with a JSON-RPC error and show `mcpRateLimited` (EN/RU pair) in a `role="status"` element of the App section.
+- R21. IF the endpoint is unreachable or answers with any other non-200 status (for example on the mirror host `labs-portfolio.mctl.ai`, where `/mcp` is not routed) THEN THE host SHALL answer the frame with a JSON-RPC error and keep the plain link to `/work/` visible.
+
+CSP and headers
+- R22. THE `Content-Security-Policy` and every other header in `security-headers.conf` SHALL stay unchanged for every path except `/mcp-app/view.html`. The page `/mcp-app/` itself is served with the site-wide set unchanged: `frame-src`, `connect-src` and `script-src` fall back to or name `'self'`, which covers the frame, `/mcp` and `/mcp-app/host.js`.
+- R23. THE exact location `/mcp-app/view.html` SHALL be served with its own header file, `security-headers-mcp-frame.conf`. That file carries the site's `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, `Strict-Transport-Security`, `Cross-Origin-Opener-Policy` and `Cross-Origin-Resource-Policy` unchanged, and differs in exactly these headers and directives:
+  - `X-Frame-Options: SAMEORIGIN` (instead of `DENY`)
+  - `X-Robots-Tag: noindex`
   - `Cache-Control: no-cache`
-- R27. THE SYSTEM SHALL fail `npm test` if `security-headers.conf` differs from its current CSP string, if the frame header file differs from R26 directive by directive, if any location other than `= /mcp-app/frame.html` includes the frame header file, or if that location includes the site header file.
-- R28. WHEN `scripts/check-headers.mjs` runs against a deployed base URL THE SYSTEM SHALL probe `/mcp-app/` (site header set) and `/mcp-app/frame.html` (frame header set of R26).
+  - `Content-Security-Policy`: `default-src 'none'; script-src <hashes of the view's inline scripts>; style-src <hash of the view's inline style>; img-src data:; connect-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'; sandbox allow-scripts`
+- R24. WHEN the image is built THE SYSTEM SHALL compute the frame's script and style hashes from `dist/mcp-app/view.html`, substitute them into `security-headers-mcp-frame.conf`, and fail the build if a placeholder remains or a hash is unquoted.
+- R25. WHEN `scripts/check-headers.mjs` runs against the built image THE SYSTEM SHALL assert that `/mcp-app/` carries the site-wide header set (`frame-ancestors 'none'`, `X-Frame-Options: DENY`) and that `/mcp-app/view.html` carries the frame set of R23, with hashes that match the served bytes.
 
-Build gates (ADR-0002 amendment)
+Single-source checks
+- R26. A test in `npm test` SHALL fail if the page's tool list differs from the recorded `tools/list` (names, order, description first sentences).
+- R27. A test in `npm test` SHALL fail if the frame document the page serves differs from the recorded `resources/read` text.
+- R28. `scripts/check-dist.mjs` SHALL allow exactly one `.js` file, `dist/mcp-app/host.js`, at most 8192 bytes, with no static `import` statement and no dynamic `import(`. Every other `.js` under `dist/` still fails the build. `scripts/csp-hash.mjs` SHALL exclude `dist/mcp-app/view.html` from the site's one-inline-script rule, through one shared constant.
 
-- R29. THE SYSTEM SHALL keep `scripts/check-dist.mjs` failing on any `.js` file under `dist/` except exactly `dist/mcp-app/host.js`. That file may be at most 8192 bytes. Only `dist/mcp-app/index.html` may reference it.
-- R30. THE SYSTEM SHALL exclude exactly `dist/mcp-app/frame.html` from `scripts/csp-hash.mjs` and from the bilingual parity and inline-script checks of `scripts/check-dist.mjs`, using one shared path constant. Every other HTML file stays subject to the one-inline-script rule.
+Carried over from the review of #263
+- R29. WHEN the view renders its first screen (a result delivered by the host, or a fallback the view chose on its own) THE view SHALL NOT move focus. WHEN the person triggers a render inside the view (open project, back, numbers, language) THE view SHALL move focus to the new screen's `[data-focus]` heading. A test covers both cases.
+- R30. A test in `npm test` SHALL take the module script out of the HTML produced by `buildApp`, check that it parses as an ES module, import it, and check that it exports `createApp`, `fromParent`, `boot`, `esc` and `safeHref`. The host-page test SHALL drive the view through this built script, not through `src/mcp-app/view.mjs`.
 
-Catalogue parity (issue criterion 8)
-
-- R31. THE SYSTEM SHALL generate the page's tool list and the allowlist from `TOOLS_LIST_RESULT` of `worker/generated/protocol.mjs` through one helper, `src/lib/mcp-tools.mjs`. Adding a tool to `scripts/mcp-tool-schemas.mjs` then changes the page without editing it.
-- R32. THE SYSTEM SHALL fail a test if the helper's tool names differ from `TOOL_NAMES`, in order. After the build, `scripts/check-dist.mjs` SHALL fail if the tool `<code>` names in `dist/mcp-app/index.html` differ from `TOOL_NAMES`, or if its `data-tools` differs from the App-linked tools.
-
-View fixes carried over from #263
-
-- R33. WHEN the view renders for the first time, or renders in reaction to a host message (`tool-result`, `host-context-changed`), THE SYSTEM SHALL NOT move focus. WHEN the view renders because the person activated a control inside it (`act`) THE SYSTEM SHALL move focus to the new screen's `[data-focus]` heading.
-- R34. THE SYSTEM SHALL label the back control of the card screen (`renderCard`) with `mcpAppBack` (`Back` / `Назад`) instead of `navWork`. `mcpAppBack` is added to `APP_LABEL_KEYS` in `scripts/build-mcp-catalog.mjs`.
-- R35. WHEN the view receives `ui/notifications/host-context-changed` with `locale` starting `ru` or `en` that differs from its current language, while a screen is shown, THE SYSTEM SHALL switch language and re-render the current screen without moving focus.
-- R36. THE SYSTEM SHALL have a test that takes the `<script type="module">` body out of the HTML returned by `buildApp` and imports it as a module. The test checks that it parses and exports `createApp`, `fromParent`, `boot`, `esc` and `safeHref`. `test/mcp-app-host.test.ts` SHALL import `createApp` and `fromParent` from that built script, not from `src/mcp-app/view.mjs`.
-- R37. WHILE the view changes (R33 to R35) THE SYSTEM SHALL keep the resource within `APP_MAX_BYTES` (40960) and keep `tools/call` answers byte for byte unchanged against `test/fixtures/mcp-0.1.68/`.
-
-Records (issue criterion 11)
-
-- R38. THE SYSTEM SHALL add `src/content/adr/0009-the-site-hosts-its-mcp-app.md` in EN and RU, in Nygard form with Drivers and Revisit criteria. It records: the build-time hosting choice and its trade-off; the frame's security boundary (R13, R16 to R20, R26); the narrowing of ADR-0002 to one external script on one page; and the rollback, which is that removing the page, its footer link, `host.js`, the frame endpoint and the frame location leaves `/mcp` unchanged.
-- R39. THE SYSTEM SHALL add this cycle's journal entry under `src/content/journal/` with the fields required by AGENTS.md. Its `decided` text names the hosts checked by hand for the connection steps and the reviewer checks of R40 as not done by the implementer.
-
-Reviewer steps (not acceptance criteria; issue criterion 9)
-
-- R40. Reviewer, by hand: open `/mcp-app/` at 375 px width and on desktop, in both themes. Use keyboard only: Tab into the frame, open a project, go Back, switch language, open Numbers. Attach screenshots of both themes to the pull request. Confirm in a browser that the frame cannot read `localStorage` or `document.cookie` (it throws a `SecurityError`), and that the rest of the site still sends the unchanged CSP.
+Records
+- R31. THE SYSTEM SHALL add `src/content/adr/0009-mcp-app-on-the-site.md` (EN and RU, Nygard form, with Drivers and Revisit criteria). It records: the hosting choice of R10 and the rejected run-time alternative with its trade-off; the frame's security boundary (R9, R14 to R18, R23); the scoped exception to ADR-0002 for `host.js` (R28); and the rollback: removing the page, its footer link, `host.js`, the frame route and its nginx location leaves the endpoint unchanged.
+- R32. THE SYSTEM SHALL add this cycle's journal entry under `src/content/journal/` per AGENTS.md, with `visibility: public`. It names no host as checked.
 
 ## Out of scope
 
@@ -113,14 +92,18 @@ Reviewer steps (not acceptance criteria; issue criterion 9)
 - A chat or model on the site; no inference is paid for or proxied.
 - A redesign of the home page or the navigation beyond one link (the footer link of R2).
 - `mctl.ai/mcp`.
-- Any change to the Worker (`worker/`), its routes, its rate limit or `tools/call` answers. The Worker is redeployed only because its resource text changes (R33 to R35).
-- Connection steps for any host that was not checked by hand before approval.
-- Translating tool descriptions (see Open questions O2).
-- Making the App work on `labs-portfolio.mctl.ai`, where `/mcp` is not routed to the Worker. There the page falls back to the `/work/` link (R24).
+- Naming, claiming support for, or giving steps for any assistant host. The owner's answer of 2026-12-08 says no host has been checked by hand. Per-host steps come in a later issue.
+- Any change to the Worker (`worker/`), its routes, its rate limit or its deploy workflow.
+- Following the site's language toggle live inside an already-open frame (see O2).
+
+## Reviewer steps (not acceptance criteria)
+
+These need a human with a browser and cannot be met by a commit:
+- Check the page at 375 px CSS width and with the keyboard only (Tab into the frame, open a project, Back, numbers, language, Tab out). Attach screenshots of both themes to the pull request (issue criterion 9).
+- Load `https://dmitriimashkov.com/mcp-app/` after deploy and confirm in the browser console that there are no CSP violations on either document.
 
 ## Open questions
 
-- O1. Which hosts were checked by hand, and what are their connection steps in EN and RU? The issue requires steps "only for hosts checked by hand before the proposal is approved", and no host has been checked (the #253 journal says none was). This proposal ships `ui.mcpHosts` empty: the connect section shows only the endpoint URL. The approver may add checked hosts with exact EN/RU steps to R7 before approving. A clarification question was filed.
-- O2. Tool descriptions exist only in English (`DESCRIPTIONS` in `worker/tools.mjs`). The issue says the page reuses "generated tool descriptions", but AGENTS.md wants every user-facing string in both languages. This proposal renders the one-line description once, outside the `.l.en` / `.l.ru` pairs, with `lang="en"`. It is treated as generated, identifier-like text. Translating it would mean RU copy that the issue does not supply.
-- O3. AGENTS.md ("One inline script in `<head>`", human-reserved) and ADR-0002 say no `.js` is shipped. ADR-0009 narrows this to one external module on one page, enforced by `check-dist.mjs`. The owner may want to add one line to AGENTS.md saying so; the implementer cannot edit that file.
-- O4. Version skew: the Worker deploys on release and the site deploys through mctl, so for minutes the frame may be one release ahead of or behind the live tool results. The view tolerates this, because `tools/call` answers are compatibility-pinned. Recorded in ADR-0009, not otherwise addressed.
+- O1. Tool descriptions exist only in English (`DESCRIPTIONS` in `worker/tools.mjs`), and the issue says the page reuses "generated tool descriptions". The proposal shows the same English first sentence in both language halves and marks it `lang="en"` inside the RU half. Translating the descriptions would change `tools/list` and is not in this issue.
+- O2. The view takes its language from `hostContext.locale` at `ui/initialize`, and the view's own EN/RU buttons switch it afterwards. The proposal does not make the open frame follow the site's language toggle, because the view ignores `locale` in `host-context-changed` today. The iframe `title` does follow the toggle. Theme changes are forwarded, since the view already handles `theme`.
+- O3. On the mirror host `labs-portfolio.mctl.ai` (`mctl_get_service_status`) the Worker route does not exist, and the Worker accepts only Origin `https://dmitriimashkov.com`. The App there falls back to the `/work/` link (R21). This is accepted, not fixed.

@@ -2,109 +2,182 @@
 
 ## Current state
 
-- **Site.** Astro, `output: 'static'`, `trailingSlash: 'always'`, with the sitemap integration and a filter for `/404` and `/dev/` (`astro.config.mjs`). Pages live in `src/pages/` (`index`, `work`, `approach`, `colophon/**`, `404`) and all use `src/layouts/Base.astro`. `Base.astro` writes the canonical link, OG tags and the single inline preference script. That script sets `data-lang` and `data-theme` on `<html>` and handles clicks on `[data-set-lang]` and `[data-set-theme]`. Navigation is in `src/components/Nav.astro` (four links). The footer, `src/components/Footer.astro`, has the GitHub link, the Colophon link and the release. `test/footer.test.ts` pins its existing anchors.
-- **No client JS.** ADR-0002 says `dist/` contains no `.js` file and exactly one inline script. `scripts/check-dist.mjs` (a) fails on any `.js` file under `dist/`. `scripts/csp-hash.mjs` scans every `dist/**/*.html` with `INLINE_SCRIPT_RE` (`src/lib/csp.ts`), which excludes only `src=` and `ld+json` scripts. It fails on more than one distinct inline body or a body over 400 bytes.
-- **Headers.** `security-headers.conf` is included at server level and in every `location` of `nginx.conf`. Its CSP is `default-src 'self'; script-src 'self' __SCRIPT_SRC_HASHES__; style-src 'self'; font-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'`, plus `X-Frame-Options: DENY`, COOP and CORP `same-origin`. The Dockerfile substitutes the hash. `scripts/check-headers.mjs` probes a deployed URL.
-- **MCP Worker.** `worker/index.mjs` accepts only host `dmitriimashkov.com`, paths `/mcp` and `/mcp/`, and method `POST`. It rejects `authorization` and `cookie` headers, accepts no `Origin` or only `https://dmitriimashkov.com`, and requires `cf-connecting-ip`. It then applies `env.MCP_RATE_LIMITER.limit({ key: address })`, which answers 429 `{"error":"rate_limited"}`; `worker/wrangler.json` sets 60 requests per 60 seconds. `worker/dispatch.mjs` requires `accept` to include both `application/json` and `text/event-stream` and `content-type: application/json`, and accepts `tools/call` without `initialize`, because it is stateless.
-- **MCP App.** `scripts/build-mcp-catalog.mjs` `buildApp` inlines `src/mcp-app/view.{html,css,mjs}` and a label object built from `APP_LABEL_KEYS` of `src/i18n/ui.ts` into one HTML file, capped by `APP_MAX_BYTES` at 40960 bytes. It strips comments with `slim()`, which uses a regex. `buildProtocol` records `resources/read` into `worker/generated/protocol.mjs` as `RESOURCE_READ_RESULT`, alongside `TOOLS_LIST_RESULT`, `TOOL_NAMES` and `APP_URI`. The outputs are gitignored and generated on `prebuild` (`npm run catalog`). `view.html` carries its own meta CSP (`default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; ...`), an inline `application/json` labels script and an inline module script.
-- **View behaviour** (`src/mcp-app/view.mjs`). `createApp` speaks MCP Apps 2026-01-26 over `postMessage`. It sends `ui/initialize` and then `ui/notifications/initialized`. It calls tools through the host with `tools/call` and renders a screen on `ui/notifications/tool-result`. `paint()` always runs `root.querySelector('[data-focus]').focus()`, so focus moves even on the first render (#263 P3). `renderCard` labels the back control `L.navWork`, duplicating the chrome's `navWork` button (O1 of #253). `applyContext` handles `theme`, `styles.variables` and `toolInfo`, and ignores a later `locale`. `boot()` posts to `win.parent` with `'*'` and accepts messages only when `event.source === win.parent`.
-- **Tests.** `test/mcp-app-host.test.ts` runs the view against a fake host and the real Worker handler, but imports `createApp` from `src/mcp-app/view.mjs`, the source. Nothing checks that the built script parses (#263 P3). `test/llms-txt.test.ts` pins the full text of `public/llms.txt`. `test/title.test.ts` and `titleProblems` (`src/lib/seo.ts`) cap titles at 65 characters.
-- **Reserved files.** `.gitignore` is human-only (AGENTS.md), so new build outputs cannot go to a new gitignored `public/` path. The design emits the frame through an Astro endpoint instead.
+- The MCP endpoint is a Cloudflare Worker (`worker/index.mjs`, ADR-0007) on the routes `dmitriimashkov.com/mcp` and `/mcp/`. Its guard order is: host and path, `POST` only, refuse `authorization`/`cookie`, Origin must be absent or `https://dmitriimashkov.com` (`SITE_ORIGIN` in `worker/guards.mjs`), `cf-connecting-ip` required, then `env.MCP_RATE_LIMITER.limit({ key: address })`, which on failure gives `429 {"error":"rate_limited"}`. The limit is 60 per 60 s (`worker/wrangler.json`).
+- `scripts/build-mcp-catalog.mjs` runs on `prebuild` (`npm run vendor && npm run catalog && npm test`). The Dockerfile runs `npm run build`, so prebuild runs there too. It writes `public/mcp-catalog.json` and `worker/generated/{catalog,protocol}.mjs` (both gitignored). `buildApp()` inlines `src/mcp-app/view.{html,css,mjs}` plus a label object built from `APP_LABEL_KEYS` of `src/i18n/ui.ts` into one HTML string. `buildProtocol({ appHtml })` records `TOOLS_LIST_RESULT`, `TOOL_NAMES`, `LATEST_PROTOCOL_VERSION`, `APP_URI` and `RESOURCE_READ_RESULT`, whose `contents[0].text` is that HTML. `slim()` strips `/\*[\s\S]*?\*\//g` and `//`-only lines from both the CSS and the JS by regular expression (the #263 P3).
+- `src/mcp-app/view.mjs`:
+  - `paint()` always calls `root.querySelector('[data-focus]').focus()`, including on the first render that `onToolResult` triggers (the other #263 P3).
+  - `renderCard()` labels the breadcrumb back button `L.navWork`, which duplicates the chrome's `navWork` button.
+  - `boot()` posts to `win.parent` with `'*'` and accepts only `event.source === win.parent` (`fromParent`).
+  - The view's own `<meta>` CSP in `view.html` is `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; ...`.
+  - The rendered markup has no `style=` attributes. Theme variables are set through the CSSOM (`style.setProperty`), which CSP does not govern.
+- `test/mcp-app-host.test.ts` drives `createApp` imported from the source `src/mcp-app/view.mjs` against the real Worker handler, and asserts `root.focused === 'h1'` after the first delivered result.
+- `security-headers.conf` is included at server level and in every `location` of `nginx.conf`. Its CSP is `default-src 'self'; script-src 'self' __SCRIPT_SRC_HASHES__; style-src 'self'; font-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'`, together with `X-Frame-Options DENY` and COOP/CORP `same-origin`. A frame of a site page is therefore refused today. A `srcdoc` or `blob:` frame would inherit this CSP and could not run the view's inline script or style.
+- `scripts/csp-hash.mjs` requires exactly one distinct inline script body across `dist/**/*.html`, at most 400 bytes. The Dockerfile seds its output into `security-headers.conf` and greps that no placeholder or unquoted hash remains.
+- `scripts/check-dist.mjs` rule (a) fails on any `.js` file under `dist/` (ADR-0002), and rule (b) on unequal `class="l en"` / `class="l ru"` counts per HTML file.
+- `scripts/check-headers.mjs` probes `/`, `/healthz`, assets and a 404 path on the built image. CI runs it in `.github/workflows/build.yml` line 86. `scripts/check-links.mjs` resolves internal hrefs against `dist/` (build.yml line 45).
+- `astro.config.mjs`: `output: 'static'`, `trailingSlash: 'always'`, and a sitemap `filter` that drops `/404` and `/dev/`. `src/layouts/Base.astro` emits the canonical URL from `Astro.url.pathname`, and `<html>` carries `data-lang` and `data-theme`, which the inline head script sets from the `data-set-lang` / `data-set-theme` clicks.
+- `src/components/Footer.astro` has the GitHub, Colophon and release links. `src/components/Nav.astro` has four links. `public/llms.txt` has a `## Pages` list and a `## MCP` section that lists tool names by hand.
+- Page titles follow `workPageTitle: 'Work — Dmitrii Mashkov'` (`src/i18n/ui.ts`), and `test/title.test.ts` holds the 65-character budget.
+- `.gitignore` is human-only (AGENTS.md), so this cycle cannot add new gitignored output paths. Generated site files therefore come from Astro routes, not from new files under `public/`.
 
 Deployed state checked:
-- `mctl_get_service_status(team=labs, service=portfolio)`: Argo CD `labs-portfolio`, Healthy and Synced, image tag `0.1.69`, host `labs-portfolio.mctl.ai`, port 80, `base-service`.
-- `$MCTL_GITOPS_ROOT/services/labs/portfolio/values.yaml`: ingress hosts `labs-portfolio.mctl.ai` and `dmitriimashkov.com`, each with its own TLS secret, and tag `0.1.69`. So the same nginx image answers on both hosts. `/mcp` reaches the Worker only on `dmitriimashkov.com`, where the Worker routes are `dmitriimashkov.com/mcp` and `dmitriimashkov.com/mcp/` per `docs/mcp-worker.md`. On `labs-portfolio.mctl.ai`, `/mcp` falls through to nginx and answers 404. That host is therefore handled by the fallback of R24.
-- The Cloudflare Worker's live state (routes, deployed version) was not observed from this run; no Cloudflare tool was available. The statements about it come from `docs/mcp-worker.md` and `worker/wrangler.json`, not from observation.
+- `mctl_get_service_status(team=labs, service=portfolio)`: Argo CD `labs-portfolio` is Synced and Healthy, image tag `0.1.69`, `base-service`, host `labs-portfolio.mctl.ai`.
+- `$MCTL_GITOPS_ROOT/services/labs/portfolio/values.yaml`: image tag `"0.1.69"`, `containerPort: 8080`, ingress hosts `labs-portfolio.mctl.ai` and `dmitriimashkov.com`. So the same nginx image also serves a mirror host where the Worker route `/mcp` does not exist (O3).
+- The Worker's live routes and rate limiter could not be observed from this run, because no Cloudflare read tool is available. The design relies on `worker/wrangler.json` and `docs/mcp-worker.md` for them.
 
 ## Proposed solution
 
-### 1. Hosting choice (issue criterion 2): build-time embedding
+### 1. Hosting choice: build-time embedding from the same build output
 
-The frame document is the exact resource text the Worker serves, emitted by the site's own build:
+The frame document is an Astro static endpoint, `src/pages/mcp-app/view.html.ts`. Its `GET` returns `JSON.parse(RESOURCE_READ_RESULT).contents[0].text`, imported from `worker/generated/protocol.mjs`, with `content-type: text/html; charset=utf-8`. The output is `dist/mcp-app/view.html`. It is the very string the Worker answers to `resources/read ui://portfolio/app` for the same commit, because both come from one `buildApp()` call in one `npm run catalog`. Two things hold the release identity:
+- The view's `appInfo.version` is `labels.release`.
+- The existing post-deploy digest check (`docs/mcp-worker.md`) compares the site and the Worker per tag.
 
-- `src/pages/mcp-app/frame.html.ts` is a static Astro endpoint. Its `GET()` imports `RESOURCE_READ_RESULT` from `worker/generated/protocol.mjs` and returns `JSON.parse(...).contents[0].text` with `content-type: text/html; charset=utf-8`. Astro writes it to `dist/mcp-app/frame.html`. That string is what `resources/read` of `ui://portfolio/app` answers for the same commit, and the Worker bundle is built from the same `protocol.mjs` by the `mcp-worker` workflow. No `.gitignore` change is needed.
-- **Trade-off.** Reading the resource from `/mcp` at run time would always match the live Worker. But the page could then only load it through `srcdoc` or a `blob:` URL, and both inherit the embedding page's CSP. The page would need `script-src 'unsafe-inline'` and `style-src 'unsafe-inline'`, which is exactly the weakening criterion 4 forbids. It would also spend one rate-limited request per page view. Build-time embedding keeps the host page on the unchanged site CSP and gives the frame its own response headers. Its cost is possible version skew for the minutes between the Worker deploy (release workflow) and the site deploy (mctl): the frame may be one release apart from the live tool results. `tools/call` answers are compatibility-pinned (`test/mcp-app-compat.test.ts`), so the view keeps working. **Pick: build-time.**
+Why not read the resource at run time (`resources/read` from `/mcp`, then a `srcdoc` or `blob:` frame)? Such a frame inherits the parent page's CSP. Running the view's inline script and style would then need `'unsafe-inline'` or per-release hashes on the page's own CSP, which weakens or complicates the site policy (issue criterion 4). It would also add a request to the rate limit before the visitor does anything, and need extra frame plumbing. The only gain is that the page shows whatever the Worker serves now, even while the site and the Worker are briefly on different releases. That skew lasts no longer than the existing rollout window, which the post-deploy digest check already bounds. Decision: embed at build time. ADR-0009 records this.
 
-### 2. The page: `src/pages/mcp-app/index.astro`
+### 2. Page `src/pages/mcp-app/index.astro`
 
-- `Base` with `title={`${ui.mcpPageTitle.en} — Dmitrii Mashkov`}` and `description={ui.mcpPageLede.en}`. The canonical URL comes from `Base`.
-- The structure is `h1` (`<Lang>` mcpPageTitle), the lede `p`, then `<div class="mcp-paths">` holding two `<section>` elements:
-  - `<section id="try" class="mcp-try" data-tools="…" aria-labelledby="try-h">`: `h2` mcpTryHeading, `p` mcpTryNote, `<div data-mcp-slot><a href="/work/"><Lang ctaWork/></a></div>`, and `<p role="status" data-mcp-status hidden><Lang mcpRateLimited/></p>`.
-  - `<section id="connect" aria-labelledby="connect-h">`: `h2` mcpConnectHeading, `<p><code>https://dmitriimashkov.com/mcp</code></p>`, then for each `ui.mcpHosts` entry an `h3` name and an `ol` of steps, as an EN/RU pair.
-- Then `<section id="tools">` with `h2` mcpToolsHeading and a `ul` of `<li><code>{name}</code> <span lang="en">{line}</span></li>` from `toolLines()`.
-- `<script is:inline type="module" src="/mcp-app/host.js"></script>`. The `src=` attribute keeps it outside `INLINE_SCRIPT_RE`, and `is:inline` stops Astro from bundling it.
-- Layout CSS goes into `src/styles/site.css`, which `scripts/vendor-assets.mjs` vendors as `site.<hash>.css`. `.mcp-paths` is a grid with one column, and two columns at `min-width: 60rem`. `.mcp-try iframe` has `width: 100%; border: 1px solid var(--line); min-height: 240px; display: block`. There are no inline styles.
+The page uses `Base` with `title={`${ui.mcpPageTitle.en} — Dmitrii Mashkov`}`, which renders `MCP: ask an assistant about this portfolio — Dmitrii Mashkov` (61 characters). This follows the `workPageTitle` pattern without adding a new key: `<title>` is a Latin filing label (AGENTS.md). The description is `ui.mcpPageLede.en`. Structure:
 
-### 3. `src/lib/mcp-tools.mjs` (catalogue parity)
+```
+<h1><Lang mcpPageTitle/></h1>
+<p><Lang mcpPageLede/></p>
+<div class="mcp-paths">                       <!-- two columns >= 40rem, stacked below -->
+  <section aria-labelledby="mcp-try">
+    <h2 id="mcp-try"><Lang mcpTryHeading/></h2>
+    <p><Lang mcpTryNote/></p>
+    <div id="mcp-app" data-tools='[...allowlist]' data-protocol="<LATEST_PROTOCOL_VERSION>"
+         data-title-en="Try it here" data-title-ru="Попробуйте здесь">
+      <p class="mcp-app-fallback"><a href="/work/"><Lang navWork/></a></p>
+      <p class="mcp-app-status" role="status"></p>   <!-- empty until a 429 -->
+    </div>
+  </section>
+  <section aria-labelledby="mcp-connect">
+    <h2 id="mcp-connect"><Lang mcpConnectHeading/></h2>
+    <p><code>https://dmitriimashkov.com/mcp</code></p>
+  </section>
+</div>
+<section aria-labelledby="mcp-tools">
+  <h2 id="mcp-tools"><Lang mcpToolsHeading/></h2>
+  <ul> for each tool: <li><code>{name}</code> <span lang="en">{firstSentence(description)}</span></li> </ul>
+</section>
+<template id="mcp-rate-limited"><Lang mcpRateLimited/></template>
+<script type="module" src="/mcp-app/host.js"></script>
+```
 
-- `toolLines(listResult)` returns `[{ name, line, app }]` in `tools/list` order. `line` is the description up to and including the first `. `, or the whole description. `app` is true when `_meta?.ui?.resourceUri === APP_URI`.
-- `appTools(listResult)` returns the names with `app === true`.
-- The page imports `TOOLS_LIST_RESULT` and `APP_URI` from `worker/generated/protocol.mjs` (with `// @ts-ignore`, like the tests) and passes `JSON.parse(TOOLS_LIST_RESULT)`. The tool list and `data-tools` are thus derived from the same recorded `tools/list` the Worker serves. Adding a tool in `scripts/mcp-tool-schemas.mjs` updates the page with no page edit.
+Notes on the structure:
+- The endpoint URL is not repeated as literal text in the template. It is `SITE + '/mcp'` from a small helper module, `src/lib/mcp-page.ts`. That module also holds the pure functions `toolRows(toolsListResult)`, which returns `{ name, line }[]` in list order with `line` being the first sentence of `description` (`/^.*?\.(?=\s|$)/`), and `appToolAllowlist(toolsListResult)`, which returns the names with `annotations.readOnlyHint === true && _meta.ui.resourceUri === 'ui://portfolio/app'`.
+- The tool descriptions are English only (O1). In the page they appear once, outside the `.l` pairs, so `check-dist` rule (b) parity holds, and they carry `lang="en"`.
+- Styles go into `src/styles/site.css`, which is vendored to `/styles/`. No inline style is allowed under `style-src 'self'`.
+- `Base.astro` needs no change, because a module script in the body is allowed by `script-src 'self'`.
 
-### 4. The host bridge: `public/mcp-app/host.js`
+### 3. Host bridge `src/mcp-app/host.mjs`, served as `/mcp-app/host.js`
 
-Plain ES module, no dependencies, at most 8192 bytes. It is committed as source and copied to `dist/mcp-app/host.js`. It exports pure functions for Node tests and boots only when `document` exists.
+It is plain JavaScript with no imports, served through the static endpoint `src/pages/mcp-app/host.js.ts`, which returns the source file's text with `content-type: text/javascript`. Its exports are `createHost({ frame, fetchImpl, endpoint, allow, protocolVersion, context, onRateLimited, onUnavailable, openWindow })` → `{ onMessage(event), sendContext(ctx) }`, plus `bootHost(window)`. Behaviour:
 
-- `createHost({ frameWindow, post, fetchImpl, tools, context, onRateLimited, onUnavailable, openWindow })` returns `{ onMessage(event) }`.
-  - **Validation:** `event.source === frameWindow && event.origin === 'null'`, `data.jsonrpc === '2.0'`. Anything else is ignored (R18).
-  - **`ui/initialize`** answers `{ protocolVersion: '2026-01-26', hostInfo: { name: 'dmitriimashkov.com', version }, hostCapabilities: { openLinks: {} }, hostContext: { theme, locale, toolInfo: { tool: { name: 'portfolio_list_projects' } } } }`.
-  - **`ui/notifications/initialized`** triggers the first `portfolio_list_projects` call, then posts `tool-input` and `tool-result` (R15). If that call fails without a 429 it calls `onUnavailable()` (R24).
-  - **`tools/call`:** `tools.includes(params.name)`, otherwise `-32601` and no fetch (R17). Allowed calls go through `fetchImpl('/mcp', …)` with exactly the init of R16. On 429 it calls `onRateLimited()` and answers `{ error: { code: -32000, message: 'rate_limited' } }`. On another non-200 status, or invalid JSON, it answers `-32000` `unavailable`. On 200 it answers `{ result: body.result }` or `{ error: body.error }`.
-  - **`ui/open-link`:** `^https:\/\/[^\s"'<>]+$` (the same rule as the view's `safeHref`), then `openWindow(url)` (R20).
-  - **`ui/notifications/size-changed`:** clamped height (R21). **`ping`:** `{}`. Every other method with an id gets `-32601`.
-  - Messages go out through `post(msg)`, which is `frameWindow.postMessage(msg, '*')` (R19).
-- `boot(document, window)` reads `section[data-tools]`. It creates the iframe with the attributes of R13 and swaps it into `[data-mcp-slot]`, keeping the link node for R24. It adds a `message` listener on `window` and a `MutationObserver` on `<html>` attributes `data-theme` and `data-lang`, which drives R22. `onRateLimited` un-hides `[data-mcp-status]`.
-- No credentials: the page site sets no cookies (ADR-0004), `fetch` uses `credentials: 'omit'`, and the frame has an opaque origin (no `allow-same-origin`). The frame therefore has no `localStorage`, `sessionStorage`, IndexedDB or cookies of its own, and no access to the parent's. The CSP `sandbox allow-scripts` directive on the frame response keeps it sandboxed even when it is opened directly.
+- `bootHost`:
+  1. Finds `#mcp-app`.
+  2. Creates the iframe as in requirement R9, then appends it.
+  3. Registers `message` on `window`.
+  4. Listens for clicks on `[data-set-lang]` / `[data-set-theme]`. It updates the iframe `title` from `data-title-<lang>`, and forwards `ui/notifications/host-context-changed { theme }` on a theme change.
+- `onMessage(event)` drops the event unless all three hold: `event.source === frame.contentWindow`, `event.origin === 'null'`, and `event.data?.jsonrpc === '2.0'`. It handles these messages:
+  - `ui/initialize`: replies with `{ protocolVersion: params.protocolVersion, hostInfo: { name: 'dmitriimashkov.com', version: <release> }, hostCapabilities: { openLinks: {}, serverTools: {} }, hostContext: { theme, locale: lang === 'ru' ? 'ru-RU' : 'en-US', displayMode: 'inline', toolInfo: { tool: { name: 'portfolio_list_projects' } } } }`, then hides the fallback.
+  - `ui/notifications/initialized`: calls `portfolio_list_projects { lang }`. On success it posts `ui/notifications/tool-input { arguments: { lang } }` and then `ui/notifications/tool-result <result>`.
+  - `tools/call`: forwards only if `params.name` is in `allow`, using `params.arguments` as the arguments. Otherwise it replies with error `-32602 tool_not_allowed`.
+  - `ui/open-link`: opens the URL only if it is https (same regex as `safeHref`), with `noopener,noreferrer`.
+  - `ui/notifications/size-changed`: sets the iframe height to `clamp(height, 240, 4000)` px.
+  - `ping`: replies `{}`.
+  - Any other request gets `-32601`, and other notifications are ignored.
+- Posting to the frame is `frame.contentWindow.postMessage(msg, '*')`. A frame sandboxed without `allow-same-origin` has an opaque origin, so `'*'` is the only target origin that reaches it. The recipient is still pinned by the fixed `contentWindow` reference, and nothing secret is ever sent.
+- The call to the endpoint is `fetchImpl(endpoint = '/mcp', { method: 'POST', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': protocolVersion }, body: JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments } }) })`. The browser sends `Origin: https://dmitriimashkov.com`, which the Worker allows. The Cloudflare edge sets `cf-connecting-ip`, so the call uses the visitor's own rate-limit bucket (R19).
+- An HTTP 429 calls `onRateLimited()`, which copies `#mcp-rate-limited` into the `role="status"` element, and the frame gets error `-32000 rate_limited`. The view's `callTool` returns `null` and keeps or falls back to the list. Any other failure calls `onUnavailable()`, which keeps the fallback link visible, and the frame gets error `-32000 unavailable`.
+- Why the iframe gets only `allow-scripts`: no same-origin access means no cookies, no `localStorage`, and no access to the parent DOM. There is no popup, form or top navigation. Links open through `ui/open-link` in the parent (the view already sends this and `preventDefault`s the click). `referrerpolicy="no-referrer"` and `allow=""` complete the boundary.
 
-### 5. Frame response headers (issue criterion 4)
+### 4. Headers for the frame document only
 
-- New file `security-headers-mcp-frame.conf` holds the eight headers of R26. In `nginx.conf`, a new `location = /mcp-app/frame.html { include /etc/nginx/security-headers-mcp-frame.conf; try_files $uri =404; }` is placed before `location /`. Exact-match locations win in nginx, and a location-level `add_header` replaces the inherited set, so the site headers do not leak in.
-- The Dockerfile gains `COPY security-headers-mcp-frame.conf /etc/nginx/security-headers-mcp-frame.conf` in the runtime stage. `nginx -t` already runs there.
-- Directive by directive for the frame:
-  - `default-src 'none'`: nothing loads by default.
-  - `script-src 'unsafe-inline'` and `style-src 'unsafe-inline'`: the view is a single inline file. This is the same policy as its own meta CSP and is confined to an opaque-origin sandbox.
-  - `img-src data:`: the same as the meta CSP.
-  - `connect-src 'none'`: the frame makes no network request; all data goes through the host.
-  - `base-uri 'none'` and `form-action 'none'`.
-  - `frame-ancestors 'self'`: only the site may embed it, and `X-Frame-Options: SAMEORIGIN` does the same for older browsers.
-  - `sandbox allow-scripts`.
-- Nothing about the site CSP changes. For `/mcp-app/` itself, `frame-src` and `connect-src` fall back to `default-src 'self'`, which already allows the same-origin frame and `/mcp`.
+`nginx.conf` gets one new block before `location /`:
 
-### 6. Gate changes
+```
+location = /mcp-app/view.html {
+    add_header Cache-Control "no-cache" always;
+    include /etc/nginx/security-headers-mcp-frame.conf;
+    try_files $uri =404;
+}
+```
 
-- `src/lib/mcp-app-paths.mjs` exports `MCP_FRAME_DIST = 'mcp-app/frame.html'` and `MCP_HOST_DIST = 'mcp-app/host.js'`.
-- `scripts/csp-hash.mjs` skips `MCP_FRAME_DIST`. `scripts/check-dist.mjs` allows exactly `MCP_HOST_DIST` as `.js`, at most 8192 bytes and referenced only from `mcp-app/index.html`. It skips the frame in the parity and inline checks, and it checks the tool names and `data-tools` of R32.
-- `astro.config.mjs`: the sitemap filter also drops `/mcp-app/frame.html` and `/mcp-app/host.js`.
-- `scripts/check-headers.mjs` adds the two probes of R28.
+The new `security-headers-mcp-frame.conf` copies the site file's non-CSP headers, with these differences, directive by directive:
 
-### 7. View changes (`src/mcp-app/view.mjs`)
+| Header / directive | Site (`security-headers.conf`) | Frame document |
+| --- | --- | --- |
+| `X-Frame-Options` | `DENY` | `SAMEORIGIN` |
+| CSP `default-src` | `'self'` | `'none'` |
+| CSP `script-src` | `'self' <head-script hash>` | `__MCP_FRAME_SCRIPT_HASHES__` (hashes of the view's inline `<script>` bodies) |
+| CSP `style-src` | `'self'` | `__MCP_FRAME_STYLE_HASHES__` (hash of the view's `<style>` body) |
+| CSP `font-src` | `'self'` | (absent, falls to `'none'`) |
+| CSP `img-src` | `'self' data:` | `data:` |
+| CSP `connect-src` | (falls to `'self'`) | `'none'` |
+| CSP `frame-ancestors` | `'none'` | `'self'` |
+| CSP `base-uri` | `'self'` | `'none'` |
+| CSP `form-action` | `'self'` | `'none'` |
+| CSP `sandbox` | (absent) | `allow-scripts`, which forces the sandbox even if the document is opened top-level |
+| `X-Robots-Tag` | (absent) | `noindex` |
 
-- `paint(screen, data, { focus = false } = {})` calls `.focus()` only when `focus` is set. `show(screen, ctx, opts)` passes it on. `act()` calls `show(..., { focus: true })` for `list`, `numbers`, `card` and `lang`. `onToolResult` and the fallback `show('list')` inside a failed `show` keep the `focus` value of the call that caused them. A first render from `tool-result` therefore never moves focus (R33).
-- `renderCard` uses `L.mcpAppBack` for the back button (R34). `APP_LABEL_KEYS` gains `'mcpAppBack'`.
-- `applyContext`: when `ctx.locale` is a string starting `ru` or `en`, it differs from `state.lang`, and `state.screen` is set, it calls `setLang` and `show(state.screen, state.ctx)` without focus (R35). `start()` keeps its existing locale handling.
-- `buildApp` output stays under 40960 bytes. `tools/call` is untouched.
+- **Hash computation.** `src/lib/csp.ts` gains `MCP_FRAME_PATH = 'mcp-app/view.html'` and `extractInlineStyles(html)`. `scripts/csp-hash.mjs` skips `MCP_FRAME_PATH` in its default mode and gains a `--frame` mode that prints two lines, the script hash tokens and the style hash tokens of `dist/mcp-app/view.html`. The Dockerfile renders the frame file the same way it renders the site file (`sed`), plus the same grep guards: no placeholder left, no unquoted hash. Then it copies the result to `/etc/nginx/security-headers-mcp-frame.conf`.
+- **The page `/mcp-app/` itself keeps the unchanged site set.** The site CSP has no `frame-src` and no `connect-src`, so both fall back to `default-src 'self'`, which allows `/mcp-app/view.html` and `/mcp`. `/mcp-app/host.js` is allowed by `script-src 'self'`. The site CSP is not edited.
 
-### 8. Records
+### 5. View changes (`src/mcp-app/view.mjs`, `scripts/build-mcp-catalog.mjs`)
 
-- **ADR-0009** "The site hosts its own MCP App", EN and RU. **Context:** issue #254, ADR-0002, ADR-0007, ADR-0008. **Decision:** build-time embedding with the trade-off of section 1; the frame boundary (sandbox, origin and source check, allowlist, no credentials, scoped headers); one external module on one page as a narrowing of ADR-0002. **Consequences:** version skew, rate limit shared with every client, no App on `labs-portfolio.mctl.ai`. **Rollback:** delete the page, the footer link, `host.js`, the frame endpoint and the frame location and header file; `/mcp` and the Worker are unaffected. **Drivers;** **Revisit criteria:** a host-supplied sandbox proxy pattern in the MCP Apps spec, CSP changes, Worker moving off `/mcp`.
-- **Journal entry** `src/content/journal/2026-12-DD-q33-the-site-shows-its-own-mcp-app.md`, with `interventions: []` unless one occurs.
+- **Focus (#263 P3).**
+  - `paint(screen, data, focus)` focuses only when `focus === true`. `show(screen, ctx, { focus = false } = {})` passes it through, as does its own fallback call.
+  - `act()` calls `show(..., { focus: true })` for `list`, `numbers`, `card` and `lang`. `onToolResult` calls `show(...)` without focus.
+- **Back label.** `renderCard` uses `L.mcpAppBack` for the breadcrumb button. `'mcpAppBack'` is appended to `APP_LABEL_KEYS`.
+- **Comment stripping (#263 P3).** `slim()` is split in two:
+  - `slimCss`: the block-comment regex is kept, because CSS has no strings that hold `/*`.
+  - `slimJs`: trims indentation only and drops lines whose trimmed text starts with `//`, `/**`, `*` or `*/`, which are the doc-comment lines this file uses. The regex across the whole script goes.
+  - A new test extracts the `<script type="module">` body from `buildApp()` output, writes it to a temp `.mjs`, and imports it, which fails on a parse error. It then asserts the exports.
+  - The view stays under `APP_MAX_BYTES` (40960), which `buildApp` already enforces.
+- The resource text changes (new label, focus logic). `tools/call` results are unchanged, so `test/mcp-app-compat.test.ts` and the 0.1.68 fixtures still hold. Any test that pins the resource bytes or the label keys gets the new key.
+
+### 6. Build plumbing and checks
+
+- `astro.config.mjs`: the sitemap `filter` also drops `/mcp-app/view.html` and `/mcp-app/host.js`. Endpoints with an extension should not be listed anyway; the filter makes sure.
+- `scripts/check-dist.mjs`:
+  - Rule (a) allows exactly `dist/mcp-app/host.js`, if it is at most 8192 bytes and has no `^\s*import\b` line and no `import(`. It may `export` (it is loaded as `<script type="module">`, and the tests import the same exports), but it may not load anything else.
+  - A new `checkMcpAppPage()` asserts several things on `dist/mcp-app/index.html`: no `<iframe>`, the fallback `/work/` link, every name of `TOOL_NAMES` in order, and the endpoint `<code>`. It also asserts that `dist/mcp-app/view.html` equals the recorded resource text.
+- `scripts/check-headers.mjs` probes `/mcp-app/` (site set, `frame-ancestors 'none'`) and `/mcp-app/view.html` (frame set of R23). It runs `staleHashProblems` against the frame CSP and the served frame body.
+- `public/llms.txt`: add `- [MCP](https://dmitriimashkov.com/mcp-app/): try the MCP App here or connect an assistant` under `## Pages`.
+- `src/components/Footer.astro`: one link to `/mcp-app/` with the `mcpNavLabel` pair.
+
+### 7. ADR and journal
+
+- `src/content/adr/0009-mcp-app-on-the-site.md` (EN/RU) records:
+  - Context: the endpoint is invisible on the site.
+  - Decision: build-time embedding (§1), the frame boundary (§3), the scoped headers (§4), and the ADR-0002 exception for exactly one hand-written host script with no framework or bundle, capped at 8 KiB.
+  - Consequences: the release skew that the digest check bounds, the mirror host fallback, and that no host is claimed as supported.
+  - Drivers and Revisit criteria: a new MCP Apps spec revision, a request for live language following, a real host checked by hand, the host script nearing its cap.
+  - Rollback, stated as: delete the page, its footer link, the two endpoints, the nginx location and the frame header file; the Worker, `/mcp` and ADR-0007/0008 are unaffected.
+- The journal entry for this cycle is `src/content/journal/2026-12-08-q33-the-site-shows-its-own-mcp-app.md` (the date follows the merge date), `visibility: public`, with interventions as they happen.
 
 ## Alternatives
 
-1. **Read the resource from `/mcp` at run time and inject it with `srcdoc` or a `blob:` URL.** Always in step with the live Worker. Dropped: both inherit the parent's CSP, so the page CSP would need `'unsafe-inline'`, and every page view would cost a rate-limited request. It also turns a no-JS-safe static page into a page whose App depends on one more network round trip.
-2. **Rebuild the view from site components (Astro and CSS-toggle cards).** No JavaScript at all. Dropped: criterion 2 forbids a lookalike, and it would not exercise the real resource.
-3. **Serve the frame from a separate origin (for example a subdomain) instead of an opaque-origin sandbox.** That is the "sandbox proxy" pattern some MCP Apps hosts use. Dropped: it needs a DNS and route change outside this repository's deploy rules (AGENTS.md: DNS only through Cloudflare MCP, a new zone change needs its own decision). `sandbox="allow-scripts"` without `allow-same-origin` already gives an opaque origin with no storage or cookie access.
-4. **Inline the host bridge into the page.** Dropped: it would be a second inline script, breaking the one-inline-script, 400-byte rule and `csp-hash.mjs`, and it would need a second hash in the site-wide CSP.
+1. **Run-time `resources/read` plus a `srcdoc` frame.** This shows exactly what the Worker serves now. But the frame inherits the page CSP, so `/mcp-app/` would need `'unsafe-inline'` or per-release hashes for script and style. It also spends a rate-limited request on every page view. Dropped (§1).
+2. **Render the projects with site components and no frame.** No new security surface, but it is a lookalike, not the versioned `ui://portfolio/app` that issue criterion 2 requires. Dropped.
+3. **Serve the frame from a separate origin (for example a Worker subdomain) to get origin isolation without a sandbox.** That needs a new Worker, route or zone change, which AGENTS.md forbids without its own decision. A sandbox without `allow-same-origin` already gives the frame an opaque origin. Dropped.
+4. **Answer tool calls locally from `/mcp-catalog.json` instead of calling `/mcp`.** No rate-limit exposure, but it bypasses the endpoint. Issue criterion 10 requires the same per-IP limit as any client, and the page would no longer demonstrate the real endpoint. Dropped.
+5. **Bundle the bridge with an Astro `<script>` (hoisted to `/_astro/*.js`).** This hides the ADR-0002 exception behind a hashed file name and runs the bridge through a bundler. A single named, size-capped file is easier to audit and to allow in `check-dist`. Dropped.
 
 ## Platform impact
 
-- **Migrations:** none. No data store, no Worker change, no gitops values change. The new image ships through the usual release and `mctl` deploy path. The Worker is redeployed by the release workflow because its resource HTML changes (focus fix, back label, locale handling).
-- **Backward compatibility:** `tools/call` answers are byte for byte unchanged (`test/mcp-app-compat.test.ts`). `resources/read` text changes, and that is allowed for a versioned resource. Every existing page keeps its headers and CSP.
-- **Resources:** about 8 KiB of JS on one page, the frame file of about 16 KiB, and one more nginx location. On the Worker, page visitors add `tools/call` traffic under the existing per-IP limit. The Workers Free budget is the same as for any client; each screen change is one request, and the view caches results.
+- **Migrations:** none. There is no data and no Worker change. The nginx image gains one location block and one header file, and the Dockerfile gains one render step.
+- **Backward compatibility:**
+  - `tools/call` answers are unchanged.
+  - `resources/read` text changes: the back label becomes `mcpAppBack`, the focus behaviour changes, and the script loses its comments differently. This is additive under the compatibility rule of #250.
+  - Every existing page keeps byte-identical headers.
+- **Resources:** about 3 to 5 KiB for `host.js`, the view HTML (already below 40 KiB) now also in `dist/`, and one page. Rate limit: one tool call per page view, plus one per click, inside the visitor's own 60-per-minute bucket.
 - **Risks and mitigations:**
-  - *A weakened CSP slips into the site header.* Mitigation: R27 tests pin `security-headers.conf` and the frame header file, and `check-headers.mjs` probes both at run time.
-  - *The frame header set is not applied, so the site's `X-Frame-Options: DENY` blocks the frame.* Mitigation: an exact-match location, the R28 probe, and the R40 reviewer check.
-  - *A message from another window drives the bridge.* Mitigation: the `source` and `origin` checks of R18, and only allowlisted read-only tools are forwarded.
-  - *`host.js` grows into a bundle.* Mitigation: the 8192-byte cap and single-file allowance in `check-dist.mjs`.
-  - *On `labs-portfolio.mctl.ai`, `/mcp` is 404.* Mitigation: the fallback of R24.
-  - *Frame and Worker at different releases.* Mitigation: compatibility-pinned tool results (O4).
+  - The frame CSP hashes go stale. Mitigations: computed from `dist/` in the Dockerfile, checked by `check-headers` against the served bytes.
+  - A message spoofed from another window. Mitigation: the source, origin and shape checks (R14), unit-tested with a foreign `source`, a non-`"null"` origin and malformed data.
+  - The frame escapes its boundary. Mitigations: `sandbox="allow-scripts"` on the element and the CSP `sandbox` directive on the document, `connect-src 'none'`, and no `allow-same-origin`.
+  - The Worker is not routed on `labs-portfolio.mctl.ai`. Mitigation: the fallback link stays (R21).
+  - Version skew between the site and the Worker during rollout. Mitigation: the existing post-deploy digest check, recorded in ADR-0009.
+  - The ADR-0002 exception grows. Mitigation: one exact path, an 8 KiB cap, and no imports, enforced by `check-dist`.

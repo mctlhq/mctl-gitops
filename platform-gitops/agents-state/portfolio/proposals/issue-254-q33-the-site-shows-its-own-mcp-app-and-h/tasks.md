@@ -1,42 +1,90 @@
 # Tasks: issue-254-q33-the-site-shows-its-own-mcp-app-and-h
 
-- [ ] 1. Add `mcpPageTitle`, `mcpPageLede`, `mcpTryHeading`, `mcpTryNote`, `mcpConnectHeading`, `mcpToolsHeading`, `mcpNavLabel`, `mcpRateLimited`, `mcpAppBack` (exact EN/RU strings of R6) and `mcpHosts: { en: [], ru: [] }` (R7) to `src/i18n/ui.ts`. DoD: `test/ui.test.ts` passes, and a new assertion checks each string character for character and that `mcpHosts` has equal length and names in both languages.
-- [ ] 2. View fixes in `src/mcp-app/view.mjs`. Focus moves only on renders the person triggered (R33). `renderCard` back label uses `mcpAppBack` (R34). `applyContext` handles a later `locale` (R35). Add `'mcpAppBack'` to `APP_LABEL_KEYS` in `scripts/build-mcp-catalog.mjs`. (depends on 1) DoD: `buildApp` stays under `APP_MAX_BYTES`, and `test/mcp-app-compat.test.ts` and `test/mcp-app-view.test.ts` pass.
-- [ ] 3. Add `src/lib/mcp-tools.mjs` with `toolLines(listResult)` and `appTools(listResult)`, and `src/lib/mcp-app-paths.mjs` with `MCP_FRAME_DIST` and `MCP_HOST_DIST`. DoD: both are importable by plain `node --test`.
-- [ ] 4. Add the static endpoint `src/pages/mcp-app/frame.html.ts`, returning the `RESOURCE_READ_RESULT` resource text as `text/html; charset=utf-8` (R14). (depends on 2) DoD: after `npm run build`, `dist/mcp-app/frame.html` equals `JSON.parse(RESOURCE_READ_RESULT).contents[0].text` byte for byte.
-- [ ] 5. Write `public/mcp-app/host.js`: `createHost` and `boot` per design section 4 (R13, R15 to R24). (depends on 3) DoD: at most 8192 bytes, no imports, and boots only when `document` exists.
-- [ ] 6. Add `src/pages/mcp-app/index.astro` per design section 2 (R1, R8 to R13), with the layout CSS in `src/styles/site.css`. (depends on 1, 3, 5) DoD: the page builds, contains no `<iframe>` and no inline script, and has one `<script type="module" src="/mcp-app/host.js">`.
-- [ ] 7. Add the footer link `<a href="/mcp-app/"><Lang mcpNavLabel/></a>` to `src/components/Footer.astro` (R2). Add the `llms.txt` Pages line (R4) and update `test/llms-txt.test.ts`. DoD: `test/footer.test.ts` and `test/llms-txt.test.ts` pass, and `Nav.astro` is unchanged.
-- [ ] 8. Add `security-headers-mcp-frame.conf` (R26) and `location = /mcp-app/frame.html` in `nginx.conf`, and copy the file in the Dockerfile runtime stage. Leave `security-headers.conf` unchanged (R25). DoD: `nginx -t` passes in the image build.
-- [ ] 9. Gates. `scripts/csp-hash.mjs` skips `MCP_FRAME_DIST`. `scripts/check-dist.mjs` allows only `MCP_HOST_DIST` as `.js` (8192-byte cap, referenced only by `mcp-app/index.html`), skips the frame in parity and inline checks, and checks the tool names and `data-tools` against `TOOL_NAMES` and `appTools` (R29, R30, R32). Add the sitemap filter in `astro.config.mjs` (R3). Add the two probes to `scripts/check-headers.mjs` (R28). Update their comments and the ADR-0002 reference. (depends on 3, 4, 6) DoD: `npm run build && node scripts/check-dist.mjs && node scripts/csp-hash.mjs` succeeds and still prints exactly one hash.
-- [ ] 10. Write ADR-0009 `src/content/adr/0009-the-site-hosts-its-mcp-app.md`, EN and RU (R38). DoD: `test/adr.test.ts` and `test/title.test.ts` pass.
-- [ ] 11. Write this cycle's journal entry (R39). Its `decided` text says which hosts were checked by hand (none unless R7 was amended before approval) and that the R40 checks are reviewer steps. DoD: `test/journal*.test.ts` pass.
-- [ ] 12. Add every new test file below to the `test` script in `package.json`. DoD: `npm test` runs them and passes.
+- [ ] 1. Add the nine keys `mcpPageTitle`, `mcpPageLede`, `mcpTryHeading`, `mcpTryNote`, `mcpConnectHeading`, `mcpToolsHeading`, `mcpNavLabel`, `mcpRateLimited` and `mcpAppBack` to `src/i18n/ui.ts`, with the EN and RU text exactly as in the table in requirements.md. DoD: `test/ui.test.ts` passes, and every value matches the table character for character.
+- [ ] 2. View fixes in `src/mcp-app/view.mjs` (depends on 1).
+  - `paint()` and `show()` take a `focus` flag. `act()` passes `true`. `onToolResult` and the internal fallback pass `false`.
+  - `renderCard()` labels the breadcrumb back button `L.mcpAppBack`.
+  - Append `'mcpAppBack'` to `APP_LABEL_KEYS` in `scripts/build-mcp-catalog.mjs`.
+  - DoD: the first render leaves focus alone, a triggered render focuses the `[data-focus]` heading, and the card shows Back / Назад.
+- [ ] 3. Split `slim()` in `scripts/build-mcp-catalog.mjs` into `slimCss` (keeps the block-comment regex) and `slimJs` (indentation plus whole comment lines only: `//`, `/**`, `*`, `*/`). DoD: `buildApp()` still enforces `APP_MAX_BYTES`, and the module script from the built HTML imports cleanly (T2).
+- [ ] 4. Add `src/lib/mcp-page.ts` with `MCP_ENDPOINT = 'https://dmitriimashkov.com/mcp'`, `toolRows(toolsListResult)` and `appToolAllowlist(toolsListResult)`, as in design §2. DoD: pure functions with no Astro imports, covered by T3.
+- [ ] 5. Add `src/mcp-app/host.mjs` (no imports) with `createHost` and `bootHost`, as in design §3: the source, origin and shape checks, the method table, the allowlist, `fetch` with `credentials: 'omit'`, 429 → `onRateLimited`, other failures → `onUnavailable`, https-only `ui/open-link`, clamped `size-changed`, `title` update and theme forwarding (depends on 4). DoD: T4 to T7 pass, and the file is at most 8192 bytes.
+- [ ] 6. Add the static endpoints (depends on 5).
+  - `src/pages/mcp-app/view.html.ts` returns `JSON.parse(RESOURCE_READ_RESULT).contents[0].text` from `worker/generated/protocol.mjs` as `text/html; charset=utf-8`.
+  - `src/pages/mcp-app/host.js.ts` returns the text of `src/mcp-app/host.mjs` as `text/javascript`.
+  - DoD: `dist/mcp-app/view.html` and `dist/mcp-app/host.js` exist after `npm run build`.
+- [ ] 7. Add the page `src/pages/mcp-app/index.astro`, with the markup of design §2, and its styles in `src/styles/site.css`: `.mcp-paths` is two columns at `min-width: 40rem` and one column below, and the iframe is `width: 100%` with a border (depends on 1, 4, 6). DoD:
+  - The title is `MCP: ask an assistant about this portfolio — Dmitrii Mashkov`, and the description is the EN `mcpPageLede`.
+  - The canonical URL is `https://dmitriimashkov.com/mcp-app/`.
+  - The static HTML has no `<iframe>`, and the `/work/` fallback link is present.
+  - The tool list is rendered from `toolRows()`.
+- [ ] 8. Add one footer link `<a href="/mcp-app/">` with the `mcpNavLabel` pair to `src/components/Footer.astro`, and update `test/footer.test.ts` to expect it. `Nav.astro` is unchanged. DoD: `footer.test` and `nav.test` pass.
+- [ ] 9. Sitemap and llms.txt.
+  - Extend the `astro.config.mjs` sitemap `filter` to drop `/mcp-app/view.html` and `/mcp-app/host.js`.
+  - Add the `## Pages` line `- [MCP](https://dmitriimashkov.com/mcp-app/): try the MCP App here or connect an assistant` to `public/llms.txt`, and update `test/llms-txt.test.ts` if it pins the list.
+  - DoD: `dist/sitemap-0.xml` lists `/mcp-app/` and neither endpoint.
+- [ ] 10. CSP helpers and dist checks (depends on 6).
+  - `src/lib/csp.ts` gains `MCP_FRAME_PATH` and `extractInlineStyles`.
+  - `scripts/csp-hash.mjs` skips `MCP_FRAME_PATH` by default and gains a `--frame` mode that prints the script hashes, then the style hashes.
+  - `scripts/check-dist.mjs` gets the narrowed rule (a) for `dist/mcp-app/host.js` (8 KiB, no import) and the new `checkMcpAppPage()` of design §6.
+  - DoD: `node scripts/check-dist.mjs` and `node scripts/csp-hash.mjs` pass on a fresh build, and any other `.js` under `dist/` still fails.
+- [ ] 11. Frame headers (depends on 10).
+  - Add `security-headers-mcp-frame.conf` with the placeholders `__MCP_FRAME_SCRIPT_HASHES__` and `__MCP_FRAME_STYLE_HASHES__`, with exactly the header set in the design §4 table.
+  - Add `location = /mcp-app/view.html` to `nginx.conf`.
+  - Add a Dockerfile step that renders and guards the frame file the way it does `security-headers.conf`, and copies it to `/etc/nginx/security-headers-mcp-frame.conf`.
+  - `security-headers.conf` is not edited.
+  - DoD: `nginx -t` passes in the image, and `test/nginx.test.ts` covers the new block.
+- [ ] 12. Extend `scripts/check-headers.mjs` with the `/mcp-app/` and `/mcp-app/view.html` probes of design §6, and extend `test/check-headers.test.ts` (depends on 11). DoD: the CI `check-headers` step passes against the built image.
+- [ ] 13. Write the ADR `src/content/adr/0009-mcp-app-on-the-site.md` in EN and RU, in the existing ADR form: Context, Decision, Consequences, Drivers, Revisit criteria, with `visibility: public`. It covers the items listed in design §7, including the explicit rollback sentence. DoD: `test/adr.test.ts` and `test/title.test.ts` pass, and the check-dist parity of `l en`/`l ru` holds.
+- [ ] 14. Write this cycle's journal entry `src/content/journal/<merge-date>-q33-the-site-shows-its-own-mcp-app.md` per AGENTS.md, with `visibility: public`. It states that no assistant host was checked by hand and claims none. DoD: the journal tests pass.
+- [ ] 15. Register every new test file in the `test` script of `package.json`. DoD: `npm test` runs them.
 
 ## Tests
 
-- [ ] T1. `test/mcp-app-page.test.ts`: covers the source of `src/pages/mcp-app/index.astro`. It uses `Base` with `ui.mcpPageTitle.en` + ` — Dmitrii Mashkov` and `ui.mcpPageLede.en`. It contains the `/work/` fallback link with `ctaWork`, the status region with `mcpRateLimited`, the endpoint `https://dmitriimashkov.com/mcp`, and the external `host.js` module. It contains no `<iframe` and no inline `<script>` body. The title passes `titleProblems`.
-- [ ] T2. `test/mcp-tools-page.test.ts`: names from `toolLines(JSON.parse(TOOLS_LIST_RESULT))` equal `TOOL_NAMES` in order. `appTools()` equals the four tools carrying `APP_TOOL_META`. `line` is the first sentence. A synthetic list with an extra tool yields that tool, which shows that no hand-kept list exists.
-- [ ] T3. `test/mcp-app-bridge.test.ts` (imports `public/mcp-app/host.js` with fake windows and a fake `fetch`):
-  - (a) Messages with the wrong `source`, or an `origin` other than `'null'`, are ignored.
-  - (b) A `tools/call` for a non-allowlisted tool, and an unknown method, get `-32601` with no fetch.
-  - (c) An allowed call fetches `/mcp` with `credentials: 'omit'` and exactly the three headers, and no `authorization` or `cookie`.
-  - (d) A 429 answer calls `onRateLimited` and returns a JSON-RPC error to the frame.
-  - (e) A failed first `portfolio_list_projects` with a non-429 status calls `onUnavailable`.
-  - (f) `ui/open-link` opens only `https:` URLs.
-  - (g) Size is clamped to between 240 and 6000.
-  - (h) `ui/initialize` carries the theme and locale of the context.
-  - (i) An end-to-end run with the built view (task 2) and the real Worker handler (`createHandler` over the 0.1.68 fixture), wired through the bridge: list, open a project, Back, switch language, open Numbers. Every request reaches the handler with `cf-connecting-ip` set, so it passes through `MCP_RATE_LIMITER`; a limiter stub answering `success: false` yields the rate-limited message.
-- [ ] T4. `test/mcp-frame-headers.test.ts`: `security-headers.conf` still contains the current site CSP string and `X-Frame-Options "DENY"`. `security-headers-mcp-frame.conf` holds exactly the eight headers of R26, with the CSP split on `;` compared directive by directive. `nginx.conf` includes the frame file only in `location = /mcp-app/frame.html`, and that location does not include `security-headers.conf`. The Dockerfile copies the frame file.
-- [ ] T5. `test/mcp-app-built.test.ts`: takes the `<script type="module">` body out of the `buildApp` HTML, writes it to a temporary `.mjs` file, imports it, and asserts the exports `createApp`, `fromParent`, `boot`, `esc` and `safeHref` (R36).
-- [ ] T6. In `test/mcp-app-host.test.ts`, switch the imports to the built script (from T5's helper in `test/support/`). Add cases: (a) the first render after `tool-result` leaves `root.focused` null; (b) a following `act('card')` sets it; (c) the card's back button text is `ui.mcpAppBack.en` / `.ru`; (d) `host-context-changed` with `locale: 'ru'` re-renders in Russian without focus.
-- [ ] T7. `test/mcp-frame-endpoint.test.ts`: calls `GET()` of `src/pages/mcp-app/frame.html.ts` and asserts the body equals the `resources/read` text of `worker/generated/protocol.mjs`, with content-type `text/html`.
-- [ ] T8. `test/check-dist.test.ts` gains fixture cases: a second `.js` fails; an oversized `host.js` fails; `host.js` referenced from another page fails; frame inline scripts do not count for `csp-hash`; tool names in the page that differ from `TOOL_NAMES` fail.
-- [ ] T9. `test/footer.test.ts` and `test/llms-txt.test.ts` cover the new link and line. `test/indexing.test.ts` or `test/seo.test.ts` covers the sitemap filter excluding the frame and host files.
-- [ ] Reviewer step, not a test: 375 px and desktop, both themes, keyboard-only walk-through, screenshots attached to the PR, browser check of frame storage isolation and of the unchanged site CSP (R40).
+- [ ] T1. `test/mcp-app-host.test.ts` (existing, updated): after `deliver()` (the first render), `root.focused` stays `null`. After `act('card')`, `act('list')`, `act('numbers')` and `act('lang')`, it is `'h1'`. The card's breadcrumb button text is `labels.en.mcpAppBack`, or `labels.ru.mcpAppBack` in RU. The test drives the view module extracted from the built HTML (T2 helper), not `src/mcp-app/view.mjs`.
+- [ ] T2. `test/mcp-app-built-script.test.ts`: take the `<script type="module">` body out of `buildApp()` output, write it to a temp `.mjs`, and `import()` it. The import must not throw (it parses). It must export the functions `createApp`, `fromParent`, `boot`, `esc` and `safeHref`.
+- [ ] T3. `test/mcp-page-tools.test.ts`:
+  - `toolRows(JSON.parse(TOOLS_LIST_RESULT))` has the same names, in the same order, as `TOOL_NAMES`. Each line is the first sentence of the recorded description.
+  - The tool list in `src/pages/mcp-app/index.astro` is produced by `toolRows` and has no hand-typed tool name.
+  - The test fails if a tool is added to the recorded list but not rendered.
+  - `appToolAllowlist` returns exactly `portfolio_overview`, `portfolio_list_projects`, `portfolio_get_project` and `portfolio_metrics` for the current recording.
+- [ ] T4. `test/mcp-page-host.test.ts` (security boundary), using fake `frame` and `fetchImpl`. It drops messages:
+  - with a foreign `source`,
+  - with `origin` other than `"null"`,
+  - with non-JSON-RPC data.
+
+  It also covers:
+  - `tools/call` for `portfolio_get_profile` or an unknown name gets an error, and `fetchImpl` is not called.
+  - `resources/read` and an unknown method get `-32601`.
+  - Every fetch uses `credentials: 'omit'`, `POST` to `/mcp`, and no `authorization` or `cookie` header.
+  - The host context holds only `theme`, `locale`, `displayMode` and `toolInfo`.
+  - `ui/open-link` opens only https URLs, with `noopener,noreferrer`.
+- [ ] T5. `test/mcp-page-host.test.ts` (end to end): the built view (T2 module) and the host are wired together over fake `postMessage`, with `fetchImpl` backed by the real `createHandler` over the 0.1.68 fixture with `origin: https://dmitriimashkov.com`. After `initialized` the list renders. Then the test opens a project, goes back, opens the numbers and switches to RU. No model is involved, and every call goes through `fetchImpl`.
+- [ ] T6. Rate limit: with a handler whose `MCP_RATE_LIMITER.limit` returns `{ success: false }`, the endpoint answers 429. The host calls `onRateLimited` once, the frame gets a JSON-RPC error, and the page's status element contains the `mcpRateLimited` EN/RU pair (source check of the `<template>`). A 404 or a network error calls `onUnavailable` instead.
+- [ ] T7. Frame resource identity: the body `src/pages/mcp-app/view.html.ts` returns equals `JSON.parse(RESOURCE_READ_RESULT).contents[0].text` of a fresh `buildProtocol({ appHtml: buildApp(...).html })`. `checkMcpAppPage()` asserts the same on `dist/`.
+- [ ] T8. `test/nginx.test.ts` and `test/csp.test.ts`:
+  - `security-headers.conf` is byte-identical to its pre-change content.
+  - The `location = /mcp-app/view.html` block includes only `security-headers-mcp-frame.conf`.
+  - The frame file's CSP has exactly the directives of the design §4 table, and `X-Frame-Options SAMEORIGIN`.
+  - `extractInlineStyles` and `csp-hash --frame` produce quoted tokens that match the view's bodies.
+  - `csp-hash` default mode ignores `MCP_FRAME_PATH`.
+- [ ] T9. `test/check-dist.test.ts`: `dist/mcp-app/host.js` under 8 KiB with no import passes. Any other `.js`, a `host.js` over 8 KiB, or a `host.js` with an `import` fails. `checkMcpAppPage()` fails on an `<iframe>` in the static HTML, a missing `/work/` link or a missing tool name.
+- [ ] T10. `test/seo.test.ts`, `test/title.test.ts` and `test/indexing.test.ts`: `/mcp-app/` has a canonical URL, its title and description are as in R1, it is in the sitemap, and `/mcp-app/view.html` and `/mcp-app/host.js` are not.
+- [ ] T11. CI: `scripts/check-links.mjs` resolves every internal link of `dist/mcp-app/index.html` and of the footer. `scripts/check-headers.mjs` passes against the built image with the new probes.
+
+Reviewer steps (not tests or acceptance criteria):
+- Check 375 px width and keyboard-only use, and attach screenshots of both themes to the pull request.
+- Look for CSP violations in a browser console on `/mcp-app/` and inside the frame.
 
 ## Rollback
 
-- **Site:** `mctl_rollback_service` to `0.1.69`. That image has no `/mcp-app/` page, no frame location and no `host.js`, and the site CSP is the same in both.
-- **Permanent removal:** delete `src/pages/mcp-app/`, `public/mcp-app/host.js`, the footer link, the `llms.txt` line, `security-headers-mcp-frame.conf`, its `nginx.conf` location and Dockerfile line, and the gate allowances, then mark ADR-0009 superseded. `/mcp` and the Worker stay unchanged (ADR-0009 rollback clause).
-- **Worker:** only the resource HTML changed (focus, back label, locale). If needed, run the `mcp-worker` workflow with `workflow_dispatch` and the previous version, per `docs/mcp-worker.md`. `tools/call` answers are identical either way.
+- **The page misbehaves after a release.** Roll the site back to the previous tag with `mctl_rollback_service` (team `labs`, service `portfolio`, target `0.1.69` or the previous tag). The Worker is untouched by this cycle, so `/mcp` keeps serving.
+- **Permanent removal in a follow-up pull request.** Delete:
+  - `src/pages/mcp-app/` (page and both endpoints),
+  - the footer link,
+  - `src/mcp-app/host.mjs` and `src/lib/mcp-page.ts`,
+  - the `nginx.conf` location, `security-headers-mcp-frame.conf` and its Dockerfile step,
+  - the `check-dist` and `csp-hash` exceptions,
+  - the `llms.txt` line,
+
+  and mark ADR-0009 superseded. The endpoint, its tools and `ui://portfolio/app` stay unchanged. The view changes of tasks 2 and 3 (focus, Back label, comment stripping) are independent and can stay.
