@@ -2,35 +2,53 @@
 
 ## Context
 
-Issue mctlhq/portfolio#273 asks for a résumé that a visitor can download as a PDF from `dmitriimashkov.com`. The build generates the file from data in the repository, so the PDF cannot drift from the site. The summary and "What I do" text are reused verbatim from `src/i18n/ui.ts`. The facts the site deliberately does not show (employers, years, education, certifications, languages) live in a new data file that only the PDF generator reads. The home page's contact section gets one link to the file. `llms.txt` lists the file, and the MCP tool `portfolio_get_profile` returns its URL and nothing else about it.
+Issue mctlhq/portfolio#273 asks for a résumé that a visitor can download as a PDF from `dmitriimashkov.com`. The build generates the file from data in the repository, so it cannot drift from the site:
 
-This matters because the site is a verifiable artifact of the DevLoop (ADR-0001). A recruiter-facing document that is typed by hand would be the one place where the site's "every fact comes from data in the repository" property does not hold. The issue also draws a hard privacy line: employer names appear in the PDF and nowhere else. That line has to be enforced by a test, not by convention.
+- The summary and "What I do" text are reused verbatim from `src/i18n/ui.ts`.
+- The facts the site deliberately does not show (employers, years, education, certifications, languages) live in a new data file that only the PDF generator and tests read.
+- The home page's contact section gets one link to the file.
+- `public/llms.txt` lists the file.
+- The MCP tool `portfolio_get_profile` returns the file's URL and nothing else about it.
+
+This matters because the site is a verifiable artifact of the DevLoop (ADR-0001). A recruiter-facing document typed by hand would be the one place where "every fact comes from data in the repository" does not hold. The issue also draws a hard privacy line: employer names appear in the PDF and nowhere else. A test has to enforce that line; convention is not enough.
+
+The prerequisite in the issue ("Run after mctlhq/portfolio#272 is closed") is met: #272 is closed, and the clone's head is `190c696` at release 0.1.72.
 
 ## User stories
 
 - AS a recruiter visiting `dmitriimashkov.com` I WANT to download a one-page PDF résumé from the contact section SO THAT I can file it in an applicant tracking system that expects a document.
-- AS the site owner I WANT the PDF to be generated from repository data at build time SO THAT its summary and capabilities can never disagree with the home page.
-- AS the site owner I WANT employer names to appear only in the PDF SO THAT the pages, `llms.txt` and the MCP server keep the current anonymised wording.
-- AS an AI assistant connected to the public MCP server I WANT `portfolio_get_profile` to return the résumé's URL SO THAT I can point a user to it without scraping the page.
+- AS the site owner I WANT the PDF generated from repository data at build time SO THAT its summary and capabilities can never disagree with the home page.
+- AS the site owner I WANT employer names to appear only in the PDF SO THAT the pages, `llms.txt` and the MCP server keep their current anonymised wording.
+- AS an AI assistant connected to the public MCP server I WANT `portfolio_get_profile` to return the résumé's URL SO THAT I can point a person to it without scraping the page.
 
 ## Acceptance criteria (EARS)
 
 ### The file
 
 - R1. WHEN `npm run build` completes THE SYSTEM SHALL have written exactly one PDF, `dist/dmitrii-mashkov-resume.pdf`, and no other `.pdf` file under `dist/`.
-- R2. THE SYSTEM SHALL produce that PDF with A4 pages (595.28 x 841.89 pt), at most two pages, at most 204800 bytes (200 KiB), the document language `en`, the Info `Title` `Dmitrii Mashkov — Résumé` and the Info `Author` `Dmitrii Mashkov`.
-- R3. THE SYSTEM SHALL render all text in the PDF as real text, with embedded Onest fonts and a ToUnicode map, so that the text can be selected and extracted. No text is rendered as an image or as outlines.
-- R4. THE SYSTEM SHALL generate the PDF inside the existing builder stage of `Dockerfile` (currently `node:26-alpine`) with no system fonts, no headless browser and no native or platform-gated package. The only fonts are `scripts/fonts/onest-latin-400-normal.ttf` and `scripts/fonts/onest-latin-700-normal.ttf`, which `npm run vendor` already produces from the pinned `@fontsource/onest` tarball.
-- R5. THE SYSTEM SHALL add exactly one build-time dependency, `pdfkit`, pinned to the exact version `0.21.0` in `devDependencies`. It is pure JavaScript and has no `optionalDependencies`. `package-lock.json` SHALL be regenerated with `npm install --package-lock-only`. A new ADR, `src/content/adr/0010-pdf-resume-with-pdfkit.md`, SHALL record why this dependency was chosen.
+- R2. THE SYSTEM SHALL produce that PDF with these properties:
+  - A4 pages (595.28 x 841.89 pt), at most two pages;
+  - at most 204800 bytes (200 KiB);
+  - document language `en`;
+  - Info `Title` `Dmitrii Mashkov — Résumé` and Info `Author` `Dmitrii Mashkov`.
+- R3. THE SYSTEM SHALL render all text in the PDF as real text, with embedded subsets of the Onest fonts and a ToUnicode map, so that the text can be selected and extracted. No text is rendered as an image or as outlines.
+- R4. THE SYSTEM SHALL generate the PDF inside the existing builder stage of `Dockerfile`, with no system fonts, no headless browser and no native or platform-gated package. That stage is currently `node:26-alpine@sha256:c6ad9e…`; see Open questions. The only fonts are `scripts/fonts/onest-latin-400-normal.ttf` and `scripts/fonts/onest-latin-700-normal.ttf`, which `npm run vendor` already produces from the pinned `@fontsource/onest` tarball. `Dockerfile` does not change.
+- R5. THE SYSTEM SHALL add exactly one build-time dependency, `pdfkit`, pinned to the exact version `0.21.0` in `devDependencies`. It is pure JavaScript, and neither it nor its dependency tree declares `optionalDependencies`, `os` or `cpu`.
+  - `package-lock.json` SHALL be regenerated with `npm install --package-lock-only`.
+  - A new ADR, `src/content/adr/0010-pdf-resume-with-pdfkit.md`, SHALL record why this dependency was chosen.
 - R6. IF any character to be drawn in the PDF has no glyph in the Onest font used for it THEN THE SYSTEM SHALL fail the build with a message naming the character and the string that contains it.
 
 ### Content and order
 
 - R7. THE SYSTEM SHALL lay out the PDF content in this order: header; `Summary`; `Experience`; `What I do`; `Education`; `Certifications`; `Languages`.
-- R8. The header SHALL consist of the name `Dmitrii Mashkov`, the role `Senior Platform Engineer`, the location `Podgorica, Montenegro`, and then the `text` of each of the four `ui.contactItems.en` entries in their existing order. Each contact text links to that entry's `href`.
+- R8. The header SHALL consist of the following, in this order:
+  - the name `Dmitrii Mashkov`;
+  - the role `Senior Platform Engineer`;
+  - the location `Podgorica, Montenegro`;
+  - the `text` of each of the four `ui.contactItems.en` entries, in their existing order, each linking to that entry's `href`.
 - R9. The `Summary` section SHALL consist of the three strings of `ui.aboutParagraphs.en`, verbatim and in order.
 - R10. The `What I do` section SHALL consist of the three `ui.capabilityItems.en` entries, verbatim and in order. Each entry is rendered as its `term` followed by its `body`.
-- R11. The `Experience`, `Education`, `Certifications` and `Languages` sections, and the header's name, role and location, SHALL come from the new data file `src/data/resume.json`. Its values SHALL match the following copy character for character:
+- R11. The header's name, role and location, and the `Experience`, `Education`, `Certifications` and `Languages` sections, SHALL come from the new data file `src/data/resume.json`. Its values SHALL match the following copy character for character:
 
   Header: `Dmitrii Mashkov` / `Senior Platform Engineer` / `Podgorica, Montenegro`
 
@@ -60,14 +78,21 @@ This matters because the site is a verifiable artifact of the DevLoop (ADR-0001)
 
   Section headings: `Summary`, `Experience`, `What I do`, `Education`, `Certifications`, `Languages`.
 
-  The year ranges in Experience use U+2013 EN DASH surrounded by single spaces. The education range `2005–2010` uses U+2013 with no spaces. Every other dash above is U+2014 EM DASH surrounded by single spaces.
-- R12. THE SYSTEM SHALL draw no text on the PDF pages other than the strings named in R8 to R11. That excludes separators, bullets drawn as glyphs, labels, page numbers, footers and dates.
-- R13. WHEN `npm run build` runs THE SYSTEM SHALL execute a test that extracts the text of `dist/dmitrii-mashkov-resume.pdf` with an extractor independent of `pdfkit`. The test SHALL fail if any line of the copy in R11, any `aboutParagraphs.en` paragraph, any `capabilityItems.en` term or body, or any `contactItems.en` text is missing, altered or out of order, and if the PDF contains text that is in none of those sources.
+  Dash characters in this copy:
+  - The year ranges in Experience use U+2013 EN DASH with a single space on each side.
+  - The education range `2005–2010` uses U+2013 with no spaces.
+  - Every other dash above is U+2014 EM DASH with a single space on each side.
+- R12. THE SYSTEM SHALL draw no text on the PDF pages other than the strings named in R8 to R11. That excludes separators, bullets drawn as glyphs, labels, page numbers, footers and dates. Document metadata (R2) is not text on the page.
+- R13. WHEN `npm run build` runs THE SYSTEM SHALL execute a test that extracts the text of `dist/dmitrii-mashkov-resume.pdf` with an extractor that does not use `pdfkit` or `fontkit`. The test SHALL fail if:
+  - any line of the copy in R11, any `aboutParagraphs.en` paragraph, any `capabilityItems.en` term or body, or any `contactItems.en` text is missing, altered or out of order; or
+  - the PDF contains text that is in none of those sources.
 
 ### Nowhere else
 
-- R14. WHILE the site is built THE SYSTEM SHALL keep employer names, years of employment, education, certifications and languages out of every page, `llms.txt` and every MCP tool result. `src/data/resume.json` SHALL be read only by the PDF generator and by tests.
-- R15. WHEN `npm run build` runs THE SYSTEM SHALL execute a test that fails if `Libertex` or `Magnit`, or `ITM` as a whole word, appears in any `dist/**/*.html` file, in `dist/mcp-catalog.json` or in `dist/llms.txt`. The test SHALL also fail if any of those files contains a certification line, the education line or a language line from `src/data/resume.json`.
+- R14. WHILE the site is built THE SYSTEM SHALL keep employer names, years of employment, education, certifications and languages out of every page, `llms.txt` and every MCP tool result. Only the PDF generator and tests SHALL read `src/data/resume.json`.
+- R15. WHEN `npm run build` runs THE SYSTEM SHALL execute a test over every `dist/**/*.html` file, `dist/mcp-catalog.json` and `dist/llms.txt`. The test SHALL fail if any of those files contains:
+  - `Libertex` or `Magnit`, or `ITM` as a whole word; or
+  - a certification line, the education line or a language line from `src/data/resume.json`.
 
 ### The link on the home page
 
@@ -78,38 +103,83 @@ This matters because the site is a verifiable artifact of the DevLoop (ADR-0001)
   | `resumeLinkLabel` | Download résumé (PDF) | Скачать резюме (PDF) |
   | `resumeLinkNote` | One page, in English. | Одна страница, на английском. |
 
-- R17. THE SYSTEM SHALL render in the home page's `<section id="contact">` exactly one `<a>` with `href="/dmitrii-mashkov-resume.pdf"` and the `download` attribute. Its content is the `resumeLinkLabel` `.l.en` / `.l.ru` pair, followed by the `resumeLinkNote` pair. The link works with JavaScript disabled, and no other part of the home page changes.
-- R18. WHILE `scripts/check-dist.mjs` runs THE SYSTEM SHALL keep the `class="l en"` / `class="l ru"` parity, the 40960-byte cap on `dist/index.html`, the link check (`scripts/check-links.mjs`), the header check and the CSP checks passing. No new script is shipped to the browser.
+- R17. THE SYSTEM SHALL render exactly one `<a>` with `href="/dmitrii-mashkov-resume.pdf"` and the `download` attribute in the home page's `<section id="contact">`.
+  - Its content is the `resumeLinkLabel` `.l.en` / `.l.ru` pair, and the `resumeLinkNote` pair follows it.
+  - The link works with JavaScript disabled.
+  - No other part of the home page changes.
+- R18. WHILE `scripts/check-dist.mjs` runs THE SYSTEM SHALL keep these checks passing:
+  - the `class="l en"` / `class="l ru"` parity;
+  - the 40960-byte cap on `dist/index.html`;
+  - the link check (`scripts/check-links.mjs`);
+  - the header check;
+  - the CSP checks.
+
+  No new script is shipped to the browser.
 
 ### llms.txt and MCP
 
-- R19. THE SYSTEM SHALL add to `public/llms.txt`, under `## Get in touch` and directly after the Telegram line, the line `- [Download résumé (PDF)](https://dmitriimashkov.com/dmitrii-mashkov-resume.pdf): One page, in English.`. It is built from `resumeLinkLabel.en` and `resumeLinkNote.en`, and `test/llms-txt.test.ts` asserts it.
-- R20. WHEN `portfolio_get_profile` is called with any valid `lang` THE SYSTEM SHALL return a new top-level output property `resume_url` with the value `https://dmitriimashkov.com/dmitrii-mashkov-resume.pdf`, the same in both languages, and no other new property. The tool's `outputSchema` in `scripts/mcp-tool-schemas.mjs` SHALL declare `resume_url: z.string()`.
-- R21. BEFORE changing `tools/list`, THE SYSTEM SHALL record the current release's `tools/list` with `node scripts/record-mcp-fixtures.mjs --current` into `test/fixtures/mcp-<package.json version>/`, and `test/mcp-compat.test.ts` SHALL pass against every recorded fixture (ADR-0007 compatibility rule).
+- R19. THE SYSTEM SHALL add the following line to `public/llms.txt`, under `## Get in touch` and directly after the Telegram line:
+
+  `- [Download résumé (PDF)](https://dmitriimashkov.com/dmitrii-mashkov-resume.pdf): One page, in English.`
+
+  The line is built from `resumeLinkLabel.en` and `resumeLinkNote.en`, and `test/llms-txt.test.ts` asserts it.
+- R20. WHEN `portfolio_get_profile` is called with any valid `lang` (or none) THE SYSTEM SHALL return a new top-level output property `resume_url`.
+  - Its value is `https://dmitriimashkov.com/dmitrii-mashkov-resume.pdf` in both languages.
+  - No other new property is added.
+  - The tool's `outputSchema` in `scripts/mcp-tool-schemas.mjs` SHALL declare `resume_url: z.string()`.
+  - The tool's description, input schema and every other tool stay unchanged.
+- R21. BEFORE changing `tools/list`, THE SYSTEM SHALL record the current release's `tools/list` into `test/fixtures/mcp-0.1.72/` (or `mcp-<package.json version>` at implementation time) with `node scripts/record-mcp-fixtures.mjs --current`. `test/mcp-compat.test.ts` SHALL pass against every recorded fixture (the ADR-0007 compatibility rule).
+- R22. WHERE a recorded fixture's output schema declares `additionalProperties: false`, THE SYSTEM SHALL validate the current results against that schema with `additionalProperties` ignored and every other constraint kept. This applies to the result-validation step of `test/mcp-compat.test.ts`. It is the reading of ADR-0007's own "a release may add … output properties" that this proposal takes; see Open questions. Specifically:
+  - Removing or retyping a recorded output property still fails the test.
+  - Dropping a required output property still fails the test.
+  - Adding a new output property passes.
+  - ADR-0007's compatibility paragraph SHALL gain the sentence given in design.md section 6, in EN and RU.
+- R23. WHILE `test/mcp-app-compat.test.ts` compares the current `tools/list` with the 0.1.68 fixture byte for byte, THE SYSTEM SHALL remove `resume_url` from `portfolio_get_profile`'s output `properties` and `required` before comparing, as that test already removes `_meta`, and the comparison SHALL otherwise stay byte for byte. Its `tools/call` replay against the frozen 0.1.68 catalog SHALL still answer the recorded bytes. To keep that true, the Worker SHALL pass `resume_url` through from the catalog and SHALL NOT supply a default when the catalog lacks it.
 
 ### dist checks
 
-- R22. IF `dist/` contains a `.pdf` file other than `dist/dmitrii-mashkov-resume.pdf`, or that file is missing, or larger than 204800 bytes, or does not start with `%PDF-` THEN `scripts/check-dist.mjs` SHALL report a problem and exit non-zero.
-- R23. THE SYSTEM SHALL keep `/dmitrii-mashkov-resume.pdf` out of the sitemap and SHALL NOT attach `noindex` to it. That rules out an `X-Robots-Tag` header for it in `nginx.conf` and any robots rule against it in `public/robots.txt`. `scripts/check-dist.mjs`'s sitemap check continues to fail on any unexpected sitemap URL.
+- R24. IF any of the following holds THEN `scripts/check-dist.mjs` SHALL report a problem and exit non-zero:
+  - `dist/` contains a `.pdf` file other than `dist/dmitrii-mashkov-resume.pdf`;
+  - that file is missing;
+  - that file is larger than 204800 bytes;
+  - that file does not start with `%PDF-`.
+- R25. THE SYSTEM SHALL keep `/dmitrii-mashkov-resume.pdf` out of the sitemap and SHALL NOT attach `noindex` to it. That rules out an `X-Robots-Tag` header for it in `nginx.conf` and any robots rule against it in `public/robots.txt`. The sitemap check in `scripts/check-dist.mjs` continues to fail on any unexpected sitemap URL.
 
 ### Journal
 
-- R24. THE SYSTEM SHALL add this cycle's journal entry under `src/content/journal/` in the existing shape. Neither the entry nor the ADR names an employer, a certification, the university or the years of employment.
+- R26. THE SYSTEM SHALL add this cycle's journal entry under `src/content/journal/` in the existing shape. Neither the entry nor any ADR text names an employer, a certification, the university or the years of employment.
 
 ## Out of scope
 
 - A résumé page on the site, a Russian version of the PDF, and months in dates.
 - Showing employer names on any page, in `llms.txt` or in any MCP result.
 - Any change to the home page other than the one link (with its note) in the contact section.
-- Changes to the Worker (`worker/`) other than the `resume_url` field of `portfolio_get_profile`. That includes no change to the tool's description, input schema or any other tool.
+- Changes to the Worker (`worker/`) other than the `resume_url` field of `portfolio_get_profile`. That includes no change to tool descriptions, input schemas or other tools.
+- Making the output schemas of all tools open-ended for future releases, for example by emitting them without `additionalProperties: false`. See Open questions.
 - A link to the PDF from any page other than the home page, or from the MCP App view.
-- Changes to `nginx.conf` caching or headers for the PDF.
+- Changes to `nginx.conf` caching or headers for the PDF, and any change to `Dockerfile`.
 
 ## Open questions
 
-- The issue requires the PDF to be generated "on the existing `node:24-alpine` image", but `Dockerfile`'s builder stage is `node:26-alpine@sha256:c6ad9e…`. This proposal reads the criterion as "the existing builder image, whatever its tag" and changes nothing in `Dockerfile`.
-- The issue requires the document title and author to be set but does not give their values. This proposal uses Title `Dmitrii Mashkov — Résumé` and Author `Dmitrii Mashkov`, both stored in `src/data/resume.json`. They are document metadata, not text on the page, so R12 does not cover them.
-- The issue asks the test to fail if `ITM` "appears". A plain substring search would also match unrelated uppercase runs, for example inside a base64 or hash value. This proposal matches `ITM` as a whole word (`/\bITM\b/`), and `Libertex` and `Magnit` as plain substrings.
-- The issue says the contact links are "the four of `contactItems`" without saying which field is printed. The PDF prints each entry's `text` (the label would be extra text not allowed by R12) and makes it a link to the entry's `href`.
-- The issue puts the `llms.txt` line "under Get in touch" without copy. This proposal composes the line only from `resumeLinkLabel.en` and `resumeLinkNote.en` (R19), so no new prose is introduced.
-- Whether the home page stays under its 40960-byte cap after the link is added can only be measured after a build. If it does not, the cycle stops and asks for a decision rather than raising the cap.
+- **Blocking conflict between AC 6 of the issue and ADR-0007 as enforced today. A clarification question has been filed.**
+  - The 0.1.68 fixture's `portfolio_get_profile` output schema (`test/fixtures/mcp-0.1.68/tools-list.json`) has `"additionalProperties": false` at the top level, because zod's `z.object` emits it.
+  - `test/mcp-compat.test.ts` validates every current result against each fixture's output schema. A top-level `resume_url` therefore fails that test as it is written today. The same is true of the 0.1.72 fixture this cycle records.
+  - No change that adds a field can pass the test unmodified.
+  - ADR-0007 says both "a release may add … output properties" and "the results … must still validate against that release's output schemas". With strict zod schemas, these two sentences contradict each other.
+  - This proposal resolves the contradiction in favour of the first sentence (R22): validation ignores `additionalProperties` and keeps every other constraint, and ADR-0007 is amended to say so.
+  - The cost is a real one. An MCP client that cached the old `tools/list` and validates strictly will reject `portfolio_get_profile` results until it lists the tools again.
+  - The alternatives are below. If the owner prefers one of them, the proposal has to be revised before approval.
+    - Put the URL somewhere that already validates, for example as a fifth `contacts.items` entry. This breaks the issue's "a new field `resume_url`" and `test/mcp-profile.test.ts`'s equality with `ui.contactItems`.
+    - Ship no MCP change in this cycle.
+- The issue says "the existing `node:24-alpine` image", but `Dockerfile`'s builder stage is `node:26-alpine@sha256:c6ad9e…`. This proposal reads the criterion as "the existing builder image, whatever its tag" and does not change `Dockerfile`.
+- The issue requires the document title and author to be set but does not give their values.
+  - This proposal uses Title `Dmitrii Mashkov — Résumé` and Author `Dmitrii Mashkov`, stored in `src/data/resume.json`.
+  - They are document metadata, not text on the page.
+  - `Résumé` appears only in the metadata, so the Onest glyph check (R6) does not need to cover it. The Onest latin subset does contain `é` anyway.
+- The issue's test must fail if `ITM` "appears". A plain substring search would also match unrelated uppercase runs, such as base64 or hash values in built HTML. This proposal matches `ITM` as a whole word (`/\bITM\b/`), and `Libertex` and `Magnit` as plain substrings.
+- The issue says the contact links are "the four of `contactItems`" without naming the field to print.
+  - The PDF prints each entry's `text` and links it to the entry's `href`.
+  - Printing the `label` as well would be extra text, which R12 rules out.
+- The issue puts the `llms.txt` line under "Get in touch" without giving its copy. This proposal composes the line only from `resumeLinkLabel.en` and `resumeLinkNote.en` (R19), so no new prose is introduced.
+- The issue's file list allows `src/content/adr/` "only if a dependency is added". A dependency is added, so ADR-0010 is written. The one-sentence amendment to ADR-0007 (R22) is also in that directory, and the owner should confirm it.
+- Whether `dist/index.html` stays under its 40960-byte cap after the link is added can only be measured after a build. If it does not, the implementer stops and reports instead of raising the cap.
