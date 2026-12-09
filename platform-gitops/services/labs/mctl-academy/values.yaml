@@ -42,6 +42,7 @@ env:
   ACADEMY_STUDY_PLAN_WEB: "on"
   ACADEMY_MCP_STUDY_PLAN: "on"
   ACADEMY_SESSIONS: "on"
+  ACADEMY_REVIEWER_LOGIN: on
 ingress:
   enabled: true
   hosts:
@@ -88,6 +89,9 @@ externalSecret:
     - secretKey: BETTER_AUTH_URL
       remoteKey: teams/labs/mctl-academy
       property: BETTER_AUTH_URL
+    - secretKey: ACADEMY_REVIEWER_PASSWORD
+      remoteKey: teams/labs/mctl-academy
+      property: ACADEMY_REVIEWER_PASSWORD
 extraContainers: []
 # One-shot operator Jobs for the personal-MCP pilot (mctl-academy
 # docs/mcp-pilot-operator-runbook.md). Nothing here runs by default: every Job is
@@ -213,9 +217,9 @@ extraObjects:
         metadata:
           labels: *oauthOpsLabels
         spec:
-          <<: *oauthOpsPod
+          !!merge <<: *oauthOpsPod
           containers:
-            - <<: *oauthOpsContainer
+            - !!merge <<: *oauthOpsContainer
               args:
                 - create
                 - --client-id=academy-verify-2026-12
@@ -239,9 +243,9 @@ extraObjects:
         metadata:
           labels: *oauthOpsLabels
         spec:
-          <<: *oauthOpsPod
+          !!merge <<: *oauthOpsPod
           containers:
-            - <<: *oauthOpsContainer
+            - !!merge <<: *oauthOpsContainer
               args:
                 - create
                 - --client-id=academy-verify-2026-12
@@ -279,9 +283,9 @@ extraObjects:
         metadata:
           labels: *oauthOpsLabels
         spec:
-          <<: *oauthOpsPod
+          !!merge <<: *oauthOpsPod
           containers:
-            - <<: *oauthOpsContainer
+            - !!merge <<: *oauthOpsContainer
               args:
                 - disable
                 - --client-id=academy-verify-2026-12
