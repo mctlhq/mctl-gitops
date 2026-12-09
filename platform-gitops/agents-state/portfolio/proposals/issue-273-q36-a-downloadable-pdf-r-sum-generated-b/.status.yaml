@@ -1,5 +1,5 @@
-status: implemented
-updated_at: '2026-12-09T22:10:11Z'
+status: rejected
+updated_at: '2026-12-09T22:24:45Z'
 updated_by: mctl-agents[bot]
 execution:
   context_id: ex-6aad4c730b2a1f68
@@ -47,14 +47,4 @@ completion:
       required_total: 4
       optional_total: 2
   primary_observed: true
-refusals: 2
-refusals_head: bbf2c01ae7fc4c8789e9d1103cf77eaae91be3da
-notes: 'implementer declined to act: Both findings (Reviewer text 1 and 2) are one
-  claim: the PR carries only task 1 (MCP 0.1.72 fixtures) but its body says Closes
-  mctlhq/portfolio#273. The fixtures commit is deliberately the first, standalone
-  step of the proposal (tasks.md task 1: Commit the result on its own), so the diff
-  is correct for that step. The defect is the closing keyword in the PR body, which
-  the implementer cannot edit (the PR is opened from a fixed template). Remedy for
-  a human/orchestrator: change the body to Refs mctlhq/portfolio#273 so merging does
-  not close the issue. Tasks 2-13 and T1-T6 (pdfkit generator, resu'
-harness_failures: 1
+notes: PR was closed without merging.
