@@ -42,7 +42,7 @@ env:
   ACADEMY_STUDY_PLAN_WEB: "on"
   ACADEMY_MCP_STUDY_PLAN: "on"
   ACADEMY_SESSIONS: "on"
-  ACADEMY_REVIEWER_LOGIN: on
+  ACADEMY_REVIEWER_LOGIN: "on"
 ingress:
   enabled: true
   hosts:
