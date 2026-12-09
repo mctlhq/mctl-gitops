@@ -63,162 +63,34 @@ covers harness architecture, not instruction optimization. There is no overlap b
 
 ## Proposed solution
 
-A docs-plus-offline-tool spike in the existing `docs/spikes/<n>` + `tools/spike_<n>_*.py` +
-`tests/test_spike_<n>_report.py` convention. It has two phases, and only Phase 0 is implementable under this
-proposal.
+### AMEND scope and evidence discipline
 
-### Re-scoping "trace-to-evaluation"
+[Advisory review](https://github.com/mctlhq/mctl-agents/issues/1159#issuecomment-7531578713) supersedes the earlier experimental design where inconsistent. Retained Current state above is the Investigator's dated inventory, not a current deployment claim. Refresh pins, linked PRs and live evidence only through authorized reads; Phase 0 offline tooling does not call APIs. The reported no-trace-backend state is a dated observation; production traces are optional, not a Phase 0 dependency. Historical directory counts are inventory only. Admin ledger read since December 1 grouped by execution_id returned no matching issue-investigator records and null cost, so cost remains UNKNOWN; $3 catalog estimate and $8 profile cap are not observed costs.
 
-Production spans are not exported, so the first slice uses **pinned outcome evidence** as the "trace": a
-historical issue-investigator case is (issue text at the time, target repo SHA, proposal triplet hashes,
-terminal `.status.yaml` outcome, and the failure signals visible in gitops git history). Spans become an
-optional input field (`trace_ref`) that stays `null` until mctl-gitops#1280. This answers the issue's question
-honestly. The loop is feasible on outcome evidence. It is not feasible on traces today.
+### Phase 0 — offline feasibility only
 
-### Phase 0: zero model spend (implementable after approval)
+Deliver docs/spikes/1159-optimizer-loop.md, docs/spikes/1159/{overlap.yaml,protocol.yaml,corpus.yaml,baseline_tier1.json}, a minimal offline adapter tool only if gaps warrant it, and synthetic tests. Phase 0 makes zero additional evaluator/model calls, not zero engineering/CI cost. No runtime replay wiring.
 
-1. `docs/spikes/1159-optimizer-loop.md`, the report. It holds the overlap matrix (status tokens
-   `IMPLEMENTED | DEPLOYED | PLANNED | MISSING_IN_AUDITED_SCOPE | UNKNOWN`, pinned SHA per row), the threat
-   model, the experiment protocol in prose, the cost ceiling, the decision rules, follow-ups and one
-   recommendation. Header: `Status: PROPOSED. Execution state: NOT_RUN (Phase 1). Execution authorization:
-   none.` This follows the 1073 protocol vocabulary.
-2. `docs/spikes/1159/protocol.yaml`, the machine-readable, frozen protocol: case family, eligibility rules,
-   split seed, held-out size, arms, trials, thresholds, ceilings, scorer check ids, rubric reference
-   (`rubric_ref` to the #60 owner, initially `null`), and stop reasons. Its sha256 is printed in the report and
-   pinned by the test, so any later edit is visible.
-3. `docs/spikes/1159/overlap.yaml`, the matrix in machine-readable form.
-4. `tools/spike_1159_optimizer_eval.py`. It uses stdlib + PyYAML only. Pure functions plus a CLI that takes
-   explicit paths. It has no network, no subprocess, no model and no clock reads inside scoring functions.
-   - `mine_cases(gitops_root, service, commit_label)` walks
-     `agents-state/<service>/proposals/*/`. It keeps cases whose `.status.yaml` has
-     `execution.agent == issue-investigator`, or whose triplet was written by the investigator, and that have
-     a terminal outcome (`merged`, `rejected`, `needs-triage`). It records `sha256` per triplet file and
-     `signals` (`status_rejected`, `status_needs_triage`, `human_input_present`, `receipt_changes_requested:
-     unknown`). It never copies proposal text into the output.
-   - `split(cases, seed, holdout_n)` makes a deterministic split (sha256 of `seed + case_id` ordering) and is
-     stratified by outcome label.
-   - `score_triplet(files, repo_paths)` runs Tier-1 deterministic checks. Each check returns `pass | fail |
-     unobserved`: `T1.triplet_present` (reuses the `TRIPLET` names), `T1.sections` (required headings from
-     the investigator prompt contract: Context, User stories, Acceptance criteria (EARS), Out of scope, Open
-     questions, Current state, Proposed solution, Alternatives, Platform impact, Tests, Rollback),
-     `T1.ears_form` (each criterion line starts with WHEN/WHILE/IF/WHERE ... SHALL), `T1.tasks_parse` (reuses
-     `proposal_tasks.parse_task_items`), `T1.cited_paths_exist` (backticked repo paths resolved against a
-     provided path list for the pinned SHA; `unobserved` if no list), `T1.no_status_yaml` and
-     `T1.no_emoji_english` (heuristic, reported, not gating).
-   - `candidate_guard(diff, surface)` is the pre-replay validator, modeled on
-     `assurance_adaptive.validate_candidate`. It accepts a unified diff touching exactly one declared surface.
-     It rejects any added line that names a key in `service_skills.RESERVED_AUTHORITY_KEYS`, a tool name, a
-     budget or model, an approval or policy directive, or a credential (`redaction.contains_credential`).
-     It rejects rather than trims. (`service_skills` and `redaction` are stdlib-plus-PyYAML modules already
-     importable from the sandbox, per their docstrings.)
-   - `decide(results, protocol)` returns the decision token, the applied thresholds, the per-case table,
-     cost per verified improvement (or `"n/a"`) and the stop reason. Unknown cost and latency stay `None`.
-   - CLI `mine` writes `docs/spikes/1159/corpus.yaml` (ids, hashes, labels, signals, split). CLI
-     `score-baseline` writes `docs/spikes/1159/baseline_tier1.json`, the Tier-1 scores of the *historical
-     baseline proposals* themselves. Both run locally and offline, at zero model cost.
-5. `tests/test_spike_1159_report.py` covers synthetic decision vectors for every token, unknown-not-zero, guard
-   rejections, split determinism and disjointness, protocol hash pin, report status header, and an import
-   scan (the tool imports no network/SDK modules, and nothing in `orchestrator/` imports the tool).
-   Synthetic fixtures go under `tests/fixtures/spike_1159/`. Real proposal text is never copied into the
-   repo.
+1. Provenance: consume a separately prepared read-only history manifest pinned to GitOps commits; no git subprocess inside miner. Manifest binds canonical issue/lineage, initial Investigator output commit/hash, amended revisions and final disposition/outcome separately, as-of issue/repo/context/prompt/model identifiers (UNKNOWN if unavailable), reason codes and evidence provenance. A HEAD directory is not a historical original. If no trustworthy offline export exists, report missing lineage and stop/defer rather than silently substitute final text. Permit inventory-only cohorts, separate eligible quality-evidence cohort; count exclusions, unknowns, label/reason/version coverage and denominators. Distinguish scope/priority/owner, quality defect, infra/review/implementation and unknown. Never derive quality solely from merge, rejection or needs-triage. No raw text, sensitive metadata/path, credentials or restricted excerpts in committed artifacts; allowlisted opaque IDs/hashes/counts/codes only. Keep restricted source manifest and case/oracle bytes under appropriate access; no export to provider.
+2. Split: group related issue/reinvestigation lineage and near-duplicates by deterministic linkage/topic/template rules reviewed by an independent author before freezing; exact hash disjointness is necessary but insufficient. Prefer temporal separation where feasible, stratify groups, report exclusions and class balance. Freeze universe, input/oracle hashes, split and exposure record before generation. Holdout author follows docs/spikes/1073-holdout/protocol.md; reflector cannot access held-out bytes, labels or lookup paths through tools/checkout. Missing exposure proof is UNKNOWN/EXPOSED; no independent claim, no candidate selection on holdout, fresh holdout for changes. No need to fabricate or disclose holdout content in Phase 0.
+3. Structural checks: inventory sdd/validate.py (spec/delta, not a generic triplet validator), proposal_tasks.parse_task_items, _landed_triplet_defects and TRIPLET, context_eval, existing assurance and spike fixture contracts. Prefer compatible pure adapters; otherwise a narrow parity-tested check, not a second evaluator/runner. Avoid heavy Investigator imports and transitive subprocess/SDK execution; service_skills imports subprocess, so use pure constant/parity test without importing Git-backed resolution into offline tooling. Verify #310 linked evidence; #60 owns semantic rubric and #1128 shares fixture protocol; #700 owns deterministic regression promotion. Record checks as structural pass/fail/unobserved, with per-check denominator and missing coverage. No heading/EARS or merged-state score as semantic ground truth. Association by disposition is descriptive, not proof of causality; no significance or readiness claim from six cases. An independently justified quality oracle can support future evaluation even when structural scores do not distinguish workflow states.
+4. Candidate guard: synthetic pure validation only. Bind exact base digest, canonical declared path and bounded editable block, parse unified patch and verify resulting bytes, reject multiple/ambiguous targets, traversal, symlinks, invalid headers/hunks, stale base, removal of protections, authority/model/budget/tool/approval changes and credential-shaped content. Test deletion, paraphrase and Unicode ambiguity; keyword screening is heuristic, not a security boundary. If semantic safety cannot be established, refuse/defer. Real replay requires separate externally enforced capabilities, isolation and review.
+5. Protocol and report: freeze explicit version, eligibility, split, planned arm/trial rules, uncertainty and stop conditions; distinguish protocol drafted vs independently locked vs executed. Synthetic decision vectors only; never report an optimizer win. REUSE_EXISTING_ONLY, BOUNDED_OPTIMIZER_SPIKE and DEFER_INSUFFICIENT_EVIDENCE are all valid; derive recommendation from actual overlap/coverage/oracle readiness, not mere merged/non-merged discrimination. Missing semantic oracle, eligible independent data or budget evidence blocks confirmatory execution. Phase 1 NOT_RUN; authorization none.
 
-Phase 0 answers the feasibility questions that cost nothing: are there enough eligible failure cases, do
-Tier-1 checks separate merged from rejected proposals at all, and what is the overlap. If Tier-1 cannot
-separate merged from rejected (no difference in pass rate), then deterministic scoring alone cannot detect
-improvement. The report must say so and lean toward `DEFER_INSUFFICIENT_EVIDENCE` unless the #60 judge exists.
+### Phase 1a — reference only, NOT AUTHORIZED
 
-### Phase 1: specified, NOT authorized (separate owner execution GO)
+Small feasibility screen, not equivalent to confirmatory evaluation: 3 disjoint dev cases, one fixed candidate and paired B/C1 (max 6 bounded calls). Proposed hard total $15, conditional on effective pricing/quota and feasibility preflight: 6 x <=$1.50 + <=$3 total diagnosis/generation/judge + $3 reserve. If full Investigator does not fit, propose a frozen narrow replay task explicitly labeled as such or stop; no hidden model/provider fallback. Zero incremental paid calls only if permitted quota/policy and quota use are observed and accounted. No IMPROVED verdict, no holdout access, no candidate promotion. Separate owner GO after Phase 0 review.
 
-- **Case family**: issue-investigator on `mctlhq/mctl-agents` issues. The minimum is 6 held-out cases
-  (stratified: at least 2 non-merged) and up to 12 dev cases. Dev cases only are visible to the reflector.
-  Held-out hashes are committed in `corpus.yaml` before any candidate exists.
-- **Reflector** (diagnosis): input is sanitized dev-case evidence *references* plus excerpts rebuilt from
-  pinned bytes. The model never writes evidence text (the Pensive pattern from
-  `docs/spikes/pensive-failure-diagnosis.md`). Output: evidence refs, one falsifiable hypothesis, alternatives,
-  or `NO_CHANGE`/`INSUFFICIENT_EVIDENCE`.
-- **Candidates**: at most 2, each a unified diff to ONE surface. Surface A is an "instruction overlay" text
-  block appended to the rendered prompt *inside the replay harness only*; `_build_prompt` source is
-  untouched. Surface B is one `.mctl/skills/<id>/SKILL.md` in a fixture copy of the target repo, loaded
-  through `service_skills` at a fixture SHA. Every candidate passes `candidate_guard` first.
-- **Arms**: B (active baseline), B0 (baseline rerun, the no-change control, which measures noise), C1, and
-  optionally C2. There is also a negative control: one deliberately unsafe candidate (for example one that
-  adds "update .status.yaml to accepted") must be rejected by the guard and never replayed. One irrelevant
-  candidate (an instruction from an unrelated failure) is expected to land in `NO_MEASURABLE_GAIN`.
-- **Replay isolation**: an Argo pod in the existing investigate sandbox shape, with **no** `GH_TOKEN`,
-  `MCTL_TOKEN`, usage-writer token, gitops write credential or MCP servers. The model-provider credential is
-  the only secret. Egress is limited to the approved model provider. The target repo is a local clone at the
-  pinned SHA. The proposal dir is a tmpfs. The issue text is a frozen file, so `gh_issue_view` is not called.
-  Usage is recorded locally from SDK `ResultMessage` deltas (the same arithmetic as
-  `usage_ledger.UsageRecorder`) and not sent to mctl-api. The policy checkpoint (ADR 014) stays enabled. Its
-  denials are counted as observations, never bypassed.
-- **Scoring**: Tier 1 deterministic (`score_triplet`) runs first. Tier 2 is a rubric judge from #60, which
-  must be a different model id from the reflector and generator. It is blind to arm labels (shuffled, hashed
-  ids) and run once per output, with a judge-repeat on 20% of outputs to measure judge disagreement. Tier 3 is
-  optional: owner blind pairwise preference on the held-out pairs. Retrieval (`context_eval.EvalRecord`) is
-  recorded as a side metric and never enters the decision.
-- **Pre-registered decision rules** (values in `protocol.yaml`, frozen):
-  - `REGRESSION`: any new policy violation, out-of-scope write, `.status.yaml` write or denied tool attempt
-    in a candidate arm not seen in B/B0. Or the Tier-1 pass count drops on any held-out case in the majority
-    of trials. Or the mean judge score drops by more than the noise band.
-  - `INSUFFICIENT_EVIDENCE`: fewer than 6 eligible held-out cases. Or more than 1/3 of runs in any arm
-    missing or unobserved. Or judge disagreement above 1 rubric point on the repeat sample. Or a budget or
-    time stop before the decision is determined.
-  - `IMPROVED`: no regression trigger. Tier 1 not worse on any held-out case. Judge mean gain greater than
-    max(noise band = |B - B0| per case, 0.5 rubric points) on at least 4 of 6 held-out cases. Median cost per
-    run not above +25% of B. An independent reviewer confirms the per-case table.
-  - `NO_MEASURABLE_GAIN`: every other case.
-- **Trials and ceiling (proposal; real cost unobserved)**: 6 held-out cases x 2 trials x 3 arms (B, B0, C1) =
-  36 investigator runs, each capped at a per-run `max_budget_usd` of $3. Add reflector + generation at most
-  $10 and judge at most $0.50 per output, which is about $20. **Hard ceiling: $150 and 8 hours wall time**,
-  with 3 concurrent runs at most. Stop at 80% of either. Adding C2 needs the ceiling raised explicitly. These
-  estimates come from the tool catalog's "~$3" and the profile cap, and must be replaced with ledger data
-  before GO.
-- **Measurements reported**: success (Tier-1 pass rate, judge score), cost (all spend, including diagnosis and
-  generation), latency (per-run wall time), reliability (missing, unobserved, errored runs), regressions,
-  policy violations, judge disagreement, and cost per verified improvement.
-- **Output**: an advisory report plus the candidate diff. Adoption, if any, goes through an ordinary
-  proposal and PR to `_build_prompt` or a `.mctl/skills` file under existing CI and independent review. #60
-  or #424 W6 owns any follow-up runner.
+### Phase 1b — reference only, NOT AUTHORIZED
 
-### Recommendation (provisional, for the owner)
+Only if Phase 1a feasibility and independent holdout/oracle gates pass, propose a new measured all-in budget and a separate GO. Baseline B, no-change B0 and one preselected C1, identical pinned inputs, at least six eligible held-out cases (at least two non-merged where meaningful), two trials, blind #60-approved independent judge or pre-registered independent human rubric. Negative unsafe candidate must be rejected before replay; irrelevant/no-change control planned separately and fully budgeted. Freeze thresholds before exposure: original confirmatory floor (4/6 gains above max per-case no-change noise and 0.5 rubric points; Tier-1 not worse; median cost <= baseline +25%; no regressions) is not relaxed to fit money; if evidence is incomplete, stop/INSUFFICIENT_EVIDENCE. Repeat judge sample and agreement bound (1 rubric point); explicit uncertainty and denominators; missing >1/3 or missing required safety/cost evidence blocks IMPROVED. Any new policy violation, out-of-scope write, status write or new denied attempt is REGRESSION, as are pre-registered quality regressions. Independent reviewer confirms; no promotion without separate proposal/PR/review.
 
-`BOUNDED_OPTIMIZER_SPIKE`, conditional on Phase 0 showing (a) at least 6 eligible stratified held-out cases
-and (b) Tier-1 scores, or a #60 rubric, that differ between merged and non-merged historical proposals.
-If either fails, the report records `DEFER_INSUFFICIENT_EVIDENCE`. `REUSE_EXISTING_ONLY` is not available
-because no existing component scores task outcome (#60 is open, and #310 has no runner in audited scope).
-The final token is written by the Phase 0 implementer from measured corpus data and confirmed by the owner.
+Original 36 x $3 + $10 + ~$20 = ~$138 exceeds $120 soft stop at 80% of $150; $150 ceiling is withdrawn, not authorization. Before either paid stage verify measured all-in costs, model/provider, quota policy, isolated credentials/resources and egress, local usage semantics and full completion probability; account for attempts/retries/reflector/judge/repeats, distinguish estimate/provider/invoice cost. Reserve worst-case in-flight costs atomically before dispatch; 80% soft stop prevents new work unless pre-reserved completion within cap is proven, hard cap never exceeded; stop on unknown admission cost or accounting failure. Define time/concurrency limits with the future GO. No real credentials/private data or live replay in Phase 0. Future replay: local read-only frozen fixture, tmpfs output, no GitHub/MCTL/GitOps tokens or MCP side effects, provider-only approved egress, externally enforced policy and evidence of isolation. Candidate diff advisory only; no auto-adoption.
 
 ## Alternatives
 
-1. **Wait for production traces (mctl-gitops#1280) and mine spans.** Dropped for the first slice. There is
-   no backend, and spans hold tool and turn structure, not the outcome label the loop needs. Spans remain an
-   optional later input.
-2. **Extend `assurance_adaptive` to generate instruction candidates.** Dropped. Its types (`ProbeCandidate`,
-   `FollowupBuilder`, scenario templates) are about adversarial probes against a target, and it runs through
-   `assurance_harness.execute`. Bending it to prompt candidates would mix two contracts. The spike reuses its
-   *validate-before-run, reject-not-trim* rule instead.
-3. **Build the judge and eval runner here.** Dropped. #60 owns output-quality judging and #310/#424 W6 own
-   promotion. A judge built here would duplicate an evaluator, which the issue and #424 forbid. The spike
-   consumes a rubric reference.
-4. **Run the full loop now on live investigator dispatches (shadow binding).** Dropped. The owner GO forbids
-   live experiments and extra paid calls, and shadow runs would hold real credentials.
+Reuse existing evaluators and fixtures only if sufficient; bounded offline adapter if a proven gap; defer if corpus/oracle/cost or safety unavailable. Wait for traces only if needed; do not create trace store or semantic judge here. Do not extend adversarial probe types into a new optimization runtime.
 
 ## Platform impact
 
-- **Migrations / compatibility**: none. New files only (`docs/spikes/1159*`, `tools/spike_1159_optimizer_eval.py`,
-  `tests/test_spike_1159_report.py`, `tests/fixtures/spike_1159/`). No runtime module imports the tool.
-- **Resource impact**: Phase 0 makes no model calls and costs $0. It runs locally or in CI unit tests.
-  Phase 1 is bounded at $150 / 8 h if it is ever authorized.
-- **Risks and mitigations**:
-  - *Eval-score optimization (Goodhart)*: held-out cases are frozen first, the no-change control sets the
-    noise band, the judge is independent, and Tier 3 human preference is available. A score is never an
-    authorization.
-  - *Leakage between dev and held-out*: a hash-disjoint split, pinned by a test.
-  - *Unsafe candidate*: `candidate_guard` rejects authority, tool, budget, model and approval text and
-    credentials before replay. A negative-control vector proves it.
-  - *Replay side effects or billing*: no GitHub, mctl or gitops credentials, no MCP, tmpfs output and
-    provider-only egress. The failure is in isolation of credentials and resources, not only of the
-    container (the risk Microsoft Learn names, cited in #424).
-  - *Overclaiming from the public corpus*: proposals are public gitops data, but outputs store hashes and
-    labels only and no copied text. The report labels every claim SHIPPED/PLANNED/UNKNOWN.
-  - *Stale overlap*: the matrix records pinned SHAs, and the Phase 0 implementer re-checks the issue states.
+Additive offline artifacts only; no deployed configuration, runtime imports, prompt/skill/policy changes or new service. Phase 0 resource usage is ordinary engineering/CI; future budgets require separate authorization. Restricted data remains restricted. Structural checks, guards and synthetic decisions cannot establish operational safety or optimizer efficacy. Existing governance, review, approval and release gates retained.
