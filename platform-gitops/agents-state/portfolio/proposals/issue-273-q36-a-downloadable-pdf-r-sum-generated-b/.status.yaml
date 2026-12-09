@@ -1,5 +1,5 @@
 status: implemented
-updated_at: '2026-12-09T21:55:05Z'
+updated_at: '2026-12-09T22:10:11Z'
 updated_by: mctl-agents[bot]
 execution:
   context_id: ex-6aad4c730b2a1f68
@@ -57,3 +57,4 @@ notes: 'implementer declined to act: Both findings (Reviewer text 1 and 2) are o
   the implementer cannot edit (the PR is opened from a fixed template). Remedy for
   a human/orchestrator: change the body to Refs mctlhq/portfolio#273 so merging does
   not close the issue. Tasks 2-13 and T1-T6 (pdfkit generator, resu'
+harness_failures: 1
