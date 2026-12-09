@@ -69,8 +69,8 @@ Input schemas are A4's (issue-707 `design.md:1007-1028`), strict, `mode` narrowe
 | `academy_submit_answer` | app | no / no | `practice.read`, `practice.write` | write |
 | `academy_finish_session` | app | no / yes | `practice.read`, `practice.write` | write |
 
-Three builders (not eligible, which is today's; eligible read; eligible read and write) are
-prebuilt at boot and one is picked per request after the bearer check. `mountPersonalMcp` runs
+Three builders (today's; read; read and write) are prebuilt at boot and picked per request after
+the bearer check. `mountPersonalMcp` runs
 before the session service exists (`server/app.mjs:157` versus `:215`), so it moves after it.
 
 View 1.0.0 moves byte for byte from `tests/session-app/session-widget.html` into
@@ -176,7 +176,8 @@ All are read at boot; the window is evaluated per request from the clock.
 
 The client id is a URL, so it goes through Vault (plain env values drop anything containing
 `:`). A `claude.ai` client with C unset is `invalid`. The global `ACADEMY_WEB_PRACTICE_SESSIONS`
-stays off; the per-account list is how the owner's web uses sessions. "Pilot off" means no
+stays off; the per-account list is how the owner's web uses sessions. A Vault value's boot state
+reads `missing (unset or not synced)`; activation checks the ExternalSecret sync first. "Pilot off" means no
 eligible request and no practice scope; a redeploy that drops values is safe.
 
 Date parsing: match `^\d{4}-\d{2}-\d{2}$`, compute `Date.UTC(y, m - 1, d)`, and require that
@@ -201,7 +202,8 @@ Under decision T:
 2. Nothing proves a human chose a recorded answer (O1).
 3. Text sent to a host stays under the host's terms; Academy cannot delete it (O2).
 4. The host model can read the stem and options in `structuredContent` before the answer.
-5. A refused refresh (R14) costs the host its progress reads until re-authorization.
+5. A refused authorize or refresh (R14) rejects the whole request: a host that keeps asking for
+   practice scopes after the window loses progress reads until it asks without them.
 
 ## Activation record
 
@@ -214,13 +216,14 @@ login or email. The server reads none of it.
 Pilot attempts are ordinary attempts; nothing removes them selectively. `answered_via` and the
 client id persist until Clear history, account deletion or the opportunistic purge
 (`PRIVACY.md:18`), plus about 14 days of backups. Disconnect keeps sessions (A4 D10).
-`PRIVACY.md:64-65` are false for a practice grant; PR2 needs the owner's new wording, including
+`PRIVACY.md:16` (purpose) and `:64-65` are false for a practice grant; PR2 needs the owner's new wording, including
 that a write grant lets the app record answers.
 
 ## Rollout and rollback
 
 1. Release PR1 to PR4, all flags off; the latch release is the rollback floor (A4 D11).
-2. The owner approves the 30 ids; PR6 merges the list.
+2. The owner approves the 30 ids; PR6 merges the list and is released; the boot log shows it
+   `loaded`.
 3. Activation comment (D); set D, the Vault user and client, and
    `ACADEMY_WEB_PRACTICE_SESSIONS_USERS` to the owner's account (Vault); latch and READ on;
    acceptance R.

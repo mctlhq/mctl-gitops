@@ -11,7 +11,7 @@ removed or mutated, then green with it restored. Every new test file is added to
 
 - [ ] 0.1 Independent review of this proposal; P1/P2 resolved.
 - [ ] 0.2 Owner GO on #746 bound to a fresh content digest of this directory. The GO comment also
-  records decisions T and W (`requirements.md`), so D2-P and D3-P take effect only through it.
+  records decisions T and WIN (`requirements.md`), so D2-P and D3-P take effect only through it.
 - [ ] 0.3 Manifest dependency `a4` (#707) done, checked on GitHub. The mctlhq/.github change that
   adds `a4-mcp` to `a5.dependsOn` (O5) merges with or after 0.2, never before.
 
@@ -26,10 +26,10 @@ removed or mutated, then green with it restored. Every new test file is added to
 - **PR3** pilot config and reads: value parsing, window and host, pilot-pair check, builders and
   mount order, get and results, view moved into `server/`, MCP projection, allowlist loader,
   digest and lint rule, `content` templates, timing line; the production-unchanged test is
-  rewritten for non-eligible byte identity, not deleted. T1-T4, T11-T13 (reads), T15.
+  rewritten for non-eligible byte identity, not deleted. T1-T4, T11, T12 (reads), T13 (reads), T15.
 - **PR4** per-account web switch. T14.
 - **PR5** writes: three app-only tools behind WRITE, consent lock, token re-check, view receipts;
-  submit p95 at or below 200 ms through the real handler. T8, T9, T12, T13 (writes).
+  submit p95 at or below 200 ms through the real handler. T8, T9, T12 (writes), T13 (writes).
 - **PR6** the 30 approved ids, and a `LEGAL.md` and `content/LICENSE` note naming D3-P without
   dates or account identifiers. T11 (lint on the real list).
 
@@ -52,7 +52,8 @@ removed or mutated, then green with it restored. Every new test file is added to
   calls of one connection refuses the second and unlists the tools. Controls: compute the phase at
   boot; cache the effective scopes per connection.
 - T5 No practice scope at any of the four hook points for another user, another client, or the
-  pilot pair outside the phase; such a refresh fails with `invalid_scope`, consent unchanged.
+  pilot pair outside the phase; such an authorize or refresh fails as a whole with `invalid_scope`,
+  consent unchanged.
   `revoke-practice` changes nothing in dry run and, applied, removes the practice scopes from a
   seeded consent, revokes its token and reports 1. Controls: per point, skip the pilot-pair check;
   a `revoke-practice` that matches no row.
@@ -63,8 +64,10 @@ removed or mutated, then green with it restored. Every new test file is added to
   `practice.write` only after a stored read grant and in the write phase. Control: add
   `practice.write` without the stored-read check.
 - T8 Consent lock: a concurrent revoke, narrowing to read only, deletion or clear-history during
-  a write records nothing and does not deadlock.
-  Controls: lock with the token's scopes; run `authorizeWrite` after the session lock.
+  a write records nothing and does not deadlock; an access token revoked through `/oauth2/revoke`
+  between the bearer check and the write, consent intact, gives `invalid_token`, nothing recorded.
+  Controls: lock with the token's scopes; run `authorizeWrite` after the session lock; skip the
+  token re-read.
 - T9 A missing, forged, foreign (any bound field) or expired receipt gives `stale_item` with a
   fresh receipt; an exact replay returns the recorded result.
   Control: skip the receipt check.
@@ -87,7 +90,7 @@ removed or mutated, then green with it restored. Every new test file is added to
   signed-out, empty and malformed answers equal the baseline, also with the session store failing
   and the list unset; with the list valid and non-empty and the lookup throwing, 503.
   Controls: answer true to every signed-in user; return the baseline body when the lookup throws.
-- T15 No log line carries a learner id, client id, argument, question, answer, receipt or token.
+- T15 No log line the pilot adds carries a learner id, client id, argument, question, answer, receipt or token.
   Control: add the learner id to the timing line.
 - T16 Privacy parity: consent copy and `PRIVACY.md` both state the practice-grant terms of R30.
   Control: remove the practice paragraph from `PRIVACY.md`.
@@ -95,11 +98,13 @@ removed or mutated, then green with it restored. Every new test file is added to
 ## Acceptance (the owner's account; ChatGPT, then Claude)
 
 - R (read, step 3): re-authorization shows `practice.read` as new; the tool list; the model
-  cannot call results; another account sees today's tool list; the card on a web session shows
-  only `content_not_permitted`. R-stepup records whether the host steps up from the 403.
+  cannot call results; another account sees today's tool list; with a web practice session of the
+  course started first, the tool result carries `error.code: content_not_permitted`, no snapshot
+  or bank text, and the card shows its generic error. R-stepup records whether the host steps up from the 403.
 - R-card (after the first MCP start of W, WRITE then off): the card shows a listed stem and
   options, no excerpt, and no key before the answer.
-- W (write): first end any active web practice session of the course (it holds unlisted items,
+- W (write): first, re-authorization (step-up or fallback, as recorded) shows `practice.write`
+  as new with its own label, and the token holds it before the first start. Then end any active web practice session of the course (it holds unlisted items,
   so an MCP start would resume it and be refused) and check that the owner's `remaining` pool of
   listed items is non-empty; MCP starts use A4's defaults (`remaining`, size 10). Then start,
   answer, feedback and next question with no model call; finish and open results; the web shows
@@ -118,5 +123,5 @@ Each needs its own owner action after Gate 0: the owner items of `design.md`; th
 fallback flag (only after R-stepup); any re-listed or added question; anything beyond the pilot's
 account, client, host, course, mode or window; publication (#824); closing #746 or #708.
 
-Proposed, confirmed by the GO: `a4-mcp` is done when acceptances R, W and End pass on both hosts
-(on ChatGPT only if C is never set) and the owner closes #746 with that record.
+Proposed, confirmed by the GO: `a4-mcp` is done when R, R-card and W pass on each host used (ChatGPT, then
+Claude if C is set), End passes on the last host, and the owner closes #746 with that record.

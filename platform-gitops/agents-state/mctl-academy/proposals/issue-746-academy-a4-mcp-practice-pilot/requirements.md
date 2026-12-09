@@ -19,7 +19,7 @@ amended only in `design.md`. Nothing is authorized before Gate 0 (`tasks.md`).
 | O4 | Create `academy:practice.read` and `academy:practice.write`; amend A4 D5; the consent-request fallback is allowed for the pilot pair | same |
 | O5 | Publish as the #746 proposal; add `a4-mcp` to `a5.dependsOn` | same |
 | T | Deploy access (Vault values, gitops values, merge to mctl-academy `main`) is the trusted boundary; the server enforces the limits from deploy-time values and fails closed; defence against a deploy-access holder is out of scope | Owner, 2026-12-09; recorded by the GO comment |
-| W | One 30-day window covers both hosts in sequence, ChatGPT first | same |
+| WIN | One 30-day window covers both hosts in sequence, ChatGPT first | same |
 
 None is in force before Gate 0. D2 and D3 stay in force for everything else.
 
@@ -68,7 +68,7 @@ Scopes and consent
 - R14. IF the signed-in user and the requesting client are not the pilot pair, or the matching
   phase is not effective, THEN THE SYSTEM SHALL refuse a practice scope at authorize, at consent
   continuation, at code issue and at refresh, also when an existing consent covers it. A refused
-  refresh fails as a whole, so the host loses progress reads too until it re-authorizes without
+  authorize or refresh fails as a whole, so the host loses progress reads too until it re-authorizes without
   practice scopes (accepted, owner's account only).
 - R15. THE SYSTEM SHALL grant no practice scope without a consent screen that names it with its
   own label and copy; no write is pre-granted.
@@ -114,8 +114,8 @@ Web resume
   THE SYSTEM SHALL answer 503, never the baseline body.
 
 Logs and limits
-- R28. THE SYSTEM SHALL log no learner id, client id, tool argument, question, answer, receipt or
-  token; the pilot timing line SHALL carry only `event` (`academy_mcp_pilot`), `tool`, `outcome`
+- R28. No line the pilot adds SHALL log a learner id, client id, tool argument, question, answer,
+  receipt or token (the existing `mcp_request` vendor client label is unchanged); the pilot timing line SHALL carry only `event` (`academy_mcp_pilot`), `tool`, `outcome`
   and `ms`.
 - R29. THE SYSTEM SHALL keep the existing `/mcp/me` limits and the `mcp` daily caps of A4 D7
   (20 sessions, 200 items).
