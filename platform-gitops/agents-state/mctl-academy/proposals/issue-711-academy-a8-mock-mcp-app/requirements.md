@@ -27,7 +27,9 @@ D2 holds unless A5a has produced useful host evidence. The proposal stays
 
 Evidence is pinned to mctl-academy main
 `56bcf97607274d3a1e93f1bd09fcb019afd5c7e8`. The A1 and A3 views are
-merged (`server/academy/catalog-widget.html`, `dashboard-widget.html`).
+merged (`server/academy/catalog-widget.html`, `dashboard-widget.html`). The
+amendment of 2026-12-08 pins what it adds to mctl-academy
+`071c6ad7048602bc3334dfdcb2d2ee7de21d3340` (`design.md`).
 
 ## User stories
 
@@ -49,8 +51,13 @@ MCP mock read shape (delivered here, needs #746)
 - THE SYSTEM SHALL add to the #746 read tools only the optional `position`
   argument and the A7 mock projections, behind the default-off flag
   `ACADEMY_MCP_MOCK_READ` (exactly `on`, requires `ACADEMY_MCP_SESSION_READ`).
-- AN MCP read SHALL NOT finalize an expired mock; it SHALL report it expired and
-  pending with no score or feedback (A7-D3).
+- WHEN an MCP read names a mock past its deadline that is not finalized THE
+  SYSTEM SHALL NOT finalize it (A7-D3) and SHALL return it as the A7 policy
+  projects it: `status: "finished"`, `finishedReason: "expired"`, `counts`
+  without `correct` or `skipped`, and results with `score: null`,
+  `finishedAt: null` and no `domains`, so no score, feedback or domain result.
+  `status: "finished"` without `counts.correct` is the server's report that the
+  mock is not finalized; the read SHALL NOT present it as a recorded result.
 - WHILE D3 holds THE SYSTEM SHALL send no Academy question-bank payload over
   this shape without written permission. The only exception is a separately
   approved pilot on a small, explicitly licensed set whose questions pass the
@@ -74,14 +81,16 @@ Timer and recovery
 - THE CARD SHALL NOT poll.
 
 Disclosure
-- UNTIL the server reports the mock finalized THE CARD SHALL show no correctness,
-  score, explanation or inference of them.
+- UNTIL the server reports the mock finalized (its `counts` carry `correct`)
+  THE CARD SHALL show no correctness, score, explanation or inference of them.
 - IF a mock is expired but not finalized THEN THE CARD SHALL say the result is
   not yet recorded and show no score.
 
 Availability and results
-- IF a course's mock is unavailable THEN THE CARD SHALL show the server's reason
-  and per-domain need and eligible count, offer practice, and offer no mock.
+- IF a course's mock is unavailable THEN THE CARD SHALL say so and show the
+  server's reason as the need and eligible count of each domain deficit it
+  reports (none for `quota_mismatch`), never the reason code as text, offer
+  practice, and offer no mock.
 - IF availability cannot be read THEN THE CARD SHALL say unknown.
 - WHEN finalized THE CARD SHALL show correct, incorrect, unanswered, withdrawn
   and totals per domain equal to the web results of the same session, where a
