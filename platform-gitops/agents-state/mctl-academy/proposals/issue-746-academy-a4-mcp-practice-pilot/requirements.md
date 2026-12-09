@@ -3,9 +3,8 @@
 ## Context
 
 mctlhq/mctl-academy#746 (epic #634, work item `a4-mcp`) asks for the session tools over MCP.
-A4 D2 (no scored writes over MCP) and A4 D3 (no bank text to AI hosts without written permission)
-rule out the full scope, so this is a narrow pilot, decided in principle on 2026-12-09: **the owner's own account, one host at a time (ChatGPT, then Claude), practice only,
-one 30-day window, 30 listed questions of `agentic-ai-builder`**, in the existing session view.
+A4 D2 and A4 D3 rule out the full scope, so this is a narrow pilot (owner, 2026-12-09) in the
+existing session view, scoped by D2-P and D3-P (`design.md`).
 
 Evidence is pinned to mctl-academy `9259ca5` (release 0.1.147). "A4" is the issue-707 proposal,
 amended only in `design.md`. Nothing is authorized before Gate 0 (`tasks.md`).
@@ -22,8 +21,7 @@ amended only in `design.md`. Nothing is authorized before Gate 0 (`tasks.md`).
 | T | Deploy access (Vault values, gitops values, merge to mctl-academy `main`) is the trusted boundary; the server enforces the limits from deploy-time values and fails closed; defence against a deploy-access holder is out of scope | Owner, 2026-12-09; recorded by the GO comment |
 | W | One 30-day window covers both hosts in sequence, ChatGPT first | same |
 
-O1-O5 are decisions in principle; none is in force before Gate 0. D2 and D3 stay in force for
-every other account, host, client, course and mode.
+None is in force before Gate 0. D2 and D3 stay in force for everything else.
 
 ## Requirements (EARS)
 
@@ -42,14 +40,11 @@ Eligibility
   switch date C.
 
 Window
-- R5. THE SYSTEM SHALL compute, on every request from the clock, one window from the activation
-  date D: from D 00:00:00.000 UTC inclusive to D+30 00:00:00.000 UTC exclusive, covering both
-  hosts. The last instant inside is D+29 23:59:59.999 UTC.
-- R6. THE SYSTEM SHALL allow writes only from the write date W 00:00 UTC inclusive to the window
-  end exclusive, with D <= W < D+30.
-- R7. IF a pilot value is missing, malformed or out of range THEN THE SYSTEM SHALL fail closed to
-  the "Missing" or "Malformed" column of the table in `design.md`, and the boot log SHALL name the
-  variable (never its value) and its state (`unset` or `invalid`).
+- R5. THE SYSTEM SHALL evaluate on every request one window for both hosts, from D 00:00 UTC
+  inclusive to D+30 00:00 UTC exclusive (`design.md`, "Deploy-time values").
+- R6. THE SYSTEM SHALL allow writes only from W 00:00 UTC inclusive to the window end.
+- R7. IF a pilot value is missing, malformed or out of range THEN THE SYSTEM SHALL fail closed as
+  the table in `design.md` says, and log the variable's name and state, never its value.
 
 Tools and modes
 - R8. WHILE the read phase is effective THE SYSTEM SHALL list, for eligible requests only,
@@ -72,7 +67,9 @@ Scopes and consent
   the token's scopes intersected with the stored consent.
 - R14. IF the signed-in user and the requesting client are not the pilot pair, or the matching
   phase is not effective, THEN THE SYSTEM SHALL refuse a practice scope at authorize, at consent
-  continuation, at code issue and at refresh, also when an existing consent covers it.
+  continuation, at code issue and at refresh, also when an existing consent covers it. A refused
+  refresh fails as a whole, so the host loses progress reads too until it re-authorizes without
+  practice scopes (accepted, owner's account only).
 - R15. THE SYSTEM SHALL grant no practice scope without a consent screen that names it with its
   own label and copy; no write is pre-granted.
 - R16. WHILE `ACADEMY_MCP_PRACTICE_CONSENT_FALLBACK` is exactly `on` THE SYSTEM SHALL, for the
@@ -94,8 +91,8 @@ Every call
   `stale_item` with the current snapshot and a fresh receipt; an exact replay of a recorded submit
   SHALL return its recorded result.
 - R21. THE SYSTEM SHALL store `answered_via = 'mcp'` and the client id on every item answered over
-  MCP, and `client_id` null on the web; neither app-only visibility nor the view receipt SHALL be
-  described as proof that a human chose the answer.
+  MCP, and `client_id` null on the web. Neither app-only visibility nor the receipt proves a human
+  chose the answer.
 
 Content
 - R22. THE SYSTEM SHALL send bank text over MCP only for a question that is in
@@ -105,8 +102,7 @@ Content
   with no snapshot and no bank text, and a write SHALL change nothing.
 - R24. THE SYSTEM SHALL send no source excerpt over MCP, and no correct option or explanation
   before the item is answered.
-- R25. WHEN the pilot user starts a practice session of the pilot course over MCP THE SYSTEM SHALL
-  draw only items that pass R22.
+- R25. MCP starts SHALL draw only items that pass R22.
 - R26. IF the list file is missing, unparsable, names another course, has a duplicate id, no entries
   or more than 30 entries THEN THE SYSTEM SHALL serve no bank text over MCP (fail closed).
 
@@ -114,25 +110,23 @@ Web resume
 - R27. WHERE `ACADEMY_WEB_PRACTICE_SESSIONS_USERS` lists the signed-in user THE SYSTEM SHALL report
   `webPracticeSessions: true` from `/api/sign-in-options` to that user only, with
   `Cache-Control: no-store`, and only while the session service is mounted; every other answer
-  SHALL equal the baseline, a malformed value lists no one, the session is read only when the list
-  is valid and non-empty, and a failed session read SHALL answer 503, never the baseline body.
+  SHALL equal the baseline. WHEN the list is valid and non-empty and the session lookup throws,
+  THE SYSTEM SHALL answer 503, never the baseline body.
 
 Logs and limits
 - R28. THE SYSTEM SHALL log no learner id, client id, tool argument, question, answer, receipt or
-  token; the pilot timing line SHALL use fixed keys.
+  token; the pilot timing line SHALL carry only `event` (`academy_mcp_pilot`), `tool`, `outcome`
+  and `ms`.
 - R29. THE SYSTEM SHALL keep the existing `/mcp/me` limits and the `mcp` daily caps of A4 D7
   (20 sessions, 200 items).
 
 Privacy and erasure
-- R30. BEFORE the first practice grant THE SYSTEM SHALL ship consent copy and `PRIVACY.md` text
-  saying that a practice grant lets the app read the listed questions, the learner's answers and
-  feedback; that text sent to a host cannot be deleted by Academy; that pilot attempts cannot be
-  removed selectively; and how long the origin data is kept.
+- R30. BEFORE the first practice grant, consent copy and `PRIVACY.md` SHALL say what a practice
+  grant lets the app read and record, that Academy cannot delete text sent to a host, that pilot
+  attempts cannot be removed selectively, and how long the data is kept.
 
 ## Out of scope
 
-Mock over MCP (#711), any new view version, other accounts, clients, courses or hosts at the same
-time, publication or listing (#824), the web confirmation flow of A4 D2, the real host pilot of
-A5 (A5-D5), and any defence against a deploy-access holder (decision T). The #746 acceptance runs
-under O1 and O2 only: it is not the A5-D5 pilot, does not satisfy the A5b gates and is not A5
-external-acceptance evidence.
+Mock (#711), a new view version, anything beyond D2-P and D3-P, publication (#824), the web
+confirmation flow of A4 D2, and defence against a deploy-access holder (T). The #746 acceptance
+is not the A5-D5 pilot and is not A5 evidence.
