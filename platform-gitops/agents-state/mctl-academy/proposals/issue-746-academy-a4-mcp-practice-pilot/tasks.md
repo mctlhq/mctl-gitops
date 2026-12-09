@@ -10,8 +10,8 @@ removed or mutated, then green with it restored. Every new test file is added to
 ## Gate 0
 
 - [ ] 0.1 Independent review of this proposal; P1/P2 resolved.
-- [ ] 0.2 Owner GO on #746 bound to a fresh content digest of this directory. The GO comment also
-  records decisions T and WIN (`requirements.md`), so D2-P and D3-P take effect only through it.
+- [ ] 0.2 Owner GO on #746 bound to a fresh content digest of this directory. D2-P, D3-P and the
+  decisions O1-O5, T and WIN (`requirements.md`) take effect only through it.
 - [ ] 0.3 Manifest dependency `a4` (#707) done, checked on GitHub. The mctlhq/.github change that
   adds `a4-mcp` to `a5.dependsOn` (O5) merges with or after 0.2, never before.
 

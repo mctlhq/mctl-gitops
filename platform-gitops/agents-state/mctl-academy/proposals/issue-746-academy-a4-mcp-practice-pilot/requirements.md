@@ -18,7 +18,7 @@ amended only in `design.md`. Nothing is authorized before Gate 0 (`tasks.md`).
 | O3 | Web resume through a per-account switch | same |
 | O4 | Create `academy:practice.read` and `academy:practice.write`; amend A4 D5; the consent-request fallback is allowed for the pilot pair | same |
 | O5 | Publish as the #746 proposal; add `a4-mcp` to `a5.dependsOn` | same |
-| T | Deploy access (Vault values, gitops values, merge to mctl-academy `main`) is the trusted boundary; the server enforces the limits from deploy-time values and fails closed; defence against a deploy-access holder is out of scope | Owner, 2026-12-09; recorded by the GO comment |
+| T | Deploy access (Vault values, gitops values, merge to mctl-academy `main`) is the trusted boundary; the server enforces the limits from deploy-time values and fails closed; defence against a deploy-access holder is out of scope | [#746 comment 7561491420](https://github.com/mctlhq/mctl-academy/issues/746#issuecomment-7561491420) |
 | WIN | One 30-day window covers both hosts in sequence, ChatGPT first | same |
 
 None is in force before Gate 0. D2 and D3 stay in force for everything else.
