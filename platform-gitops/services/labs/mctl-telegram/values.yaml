@@ -154,9 +154,13 @@ env:
   # domains under /r/ and /a/ for the /user_bound_custom-mcp- namespace
   # (mctl-telegram 0.139.0+). Path-prefix scoping prevents admitting arbitrary
   # Google Cloud projects (which cannot contain underscores).
+  # manus.im: Manus, an AI agent, registers over DCR with a redirect on its own
+  # host; production refused 3 attempts on 2026-12-08 with
+  # redirect_host_not_allowed. Not in ALLOWED_ORIGINS: the registration came
+  # from a server-side client, no browser Origin has been observed.
   # Loopback hosts are accepted regardless of this list. Same yq caveat as
   # ALLOWED_ORIGINS above: no colons here, but verify after any rewrite.
-  OAUTH_ALLOWED_IMPLICIT_HOSTS: "claude.ai,claude.com,chatgpt.com,grok.com,app.notion.com,ray.run,antigravity.google,oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-,oauth-redirect.googleusercontent.com/a/user_bound_custom-mcp-,oauth-redirect-sandbox.googleusercontent.com/r/user_bound_custom-mcp-,oauth-redirect-sandbox.googleusercontent.com/a/user_bound_custom-mcp-,oauth-redirect-test.googleusercontent.com/r/user_bound_custom-mcp-,oauth-redirect-test.googleusercontent.com/a/user_bound_custom-mcp-,www.cursor.com,cursor.com,www.town.com,town.com,localhost,127.0.0.1"
+  OAUTH_ALLOWED_IMPLICIT_HOSTS: "claude.ai,claude.com,chatgpt.com,grok.com,app.notion.com,ray.run,manus.im,antigravity.google,oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-,oauth-redirect.googleusercontent.com/a/user_bound_custom-mcp-,oauth-redirect-sandbox.googleusercontent.com/r/user_bound_custom-mcp-,oauth-redirect-sandbox.googleusercontent.com/a/user_bound_custom-mcp-,oauth-redirect-test.googleusercontent.com/r/user_bound_custom-mcp-,oauth-redirect-test.googleusercontent.com/a/user_bound_custom-mcp-,www.cursor.com,cursor.com,www.town.com,town.com,localhost,127.0.0.1"
   # Client ID Metadata Documents (CIMD, mctlhq/mctl-telegram#773, 0.81.0): a
   # client whose client_id is an https URL on a listed host gets its redirect
   # URIs from the document at that URL instead of registering. ADVERTISE
