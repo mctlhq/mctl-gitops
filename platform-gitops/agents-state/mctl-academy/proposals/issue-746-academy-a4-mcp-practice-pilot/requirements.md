@@ -2,29 +2,25 @@
 
 ## Context
 
-Issue mctlhq/mctl-academy#746 (epic #634, work item `a4-mcp`, split from #707) asks for the
-session tools over MCP with least-privilege read and write scopes. Under A4 D2 (no scored writes
-over MCP) and A4 D3 (no question-bank text to AI hosts without written permission) it cannot be
-done in full. This proposal defines a narrow pilot that the owner decided in principle on
-2026-12-09: **the owner's own account, one host at a time (ChatGPT, then Claude), practice only,
+mctlhq/mctl-academy#746 (epic #634, work item `a4-mcp`) asks for the session tools over MCP.
+A4 D2 (no scored writes over MCP) and A4 D3 (no bank text to AI hosts without written permission)
+rule out the full scope, so this is a narrow pilot, decided in principle on 2026-12-09: **the owner's own account, one host at a time (ChatGPT, then Claude), practice only,
 one 30-day window, 30 listed questions of `agentic-ai-builder`**, in the existing session view.
 
-Evidence is pinned to mctl-academy `main` at `9259ca5` (release 0.1.147); file:line references
-are to that commit. "A4" is the issue-707 proposal, whose files are not edited; its amendments are
-stated in `design.md`, "Amendments to A4". The proposal stays `proposed` and authorizes nothing
-until Gate 0 (`tasks.md`).
+Evidence is pinned to mctl-academy `9259ca5` (release 0.1.147). "A4" is the issue-707 proposal,
+amended only in `design.md`. Nothing is authorized before Gate 0 (`tasks.md`).
 
 ## Owner decisions this proposal implements
 
 | Id | Decision | Source |
 | --- | --- | --- |
-| O1 | A4 D2, option B: pilot exception D2-P, on the conditions in its text (`design.md`). Waives the #634 confirmation gate for this pilot only | [#746 comment 7549931772](https://github.com/mctlhq/mctl-academy/issues/746#issuecomment-7549931772) |
-| O2 | A4 D3, option b: permission D3-P for 30 listed questions, on the terms in its text (`design.md`); never source excerpts | same |
+| O1 | A4 D2, option B: pilot exception D2-P (`design.md`) | [#746 comment 7549931772](https://github.com/mctlhq/mctl-academy/issues/746#issuecomment-7549931772) |
+| O2 | A4 D3, option b: permission D3-P (`design.md`) | same |
 | O3 | Web resume through a per-account switch | same |
 | O4 | Create `academy:practice.read` and `academy:practice.write`; amend A4 D5; the consent-request fallback is allowed for the pilot pair | same |
 | O5 | Publish as the #746 proposal; add `a4-mcp` to `a5.dependsOn` | same |
-| T | The trusted boundary is deploy access. Whoever can change Vault values, gitops values or merge to mctl-academy `main` is trusted, as everywhere on the platform. The limits are enforced by the server from deploy-time values and fail closed. Defending against a malicious or careless deploy-access holder is out of scope and written down as an accepted risk | Owner, 2026-12-09, in the authoring session; recorded on #746 by the GO comment |
-| W | One 30-day window covers both hosts in sequence, ChatGPT first, then Claude; it is not 30 days per host | Owner, 2026-12-09, same session and record |
+| T | Deploy access (Vault values, gitops values, merge to mctl-academy `main`) is the trusted boundary; the server enforces the limits from deploy-time values and fails closed; defence against a deploy-access holder is out of scope | Owner, 2026-12-09; recorded by the GO comment |
+| W | One 30-day window covers both hosts in sequence, ChatGPT first | same |
 
 O1-O5 are decisions in principle; none is in force before Gate 0. D2 and D3 stay in force for
 every other account, host, client, course and mode.
@@ -36,13 +32,14 @@ Eligibility
   input SHALL carry a user field.
 - R2. THE SYSTEM SHALL treat a request as eligible only WHEN the token's user id equals
   `ACADEMY_MCP_PILOT_USER`, the token's client id equals `ACADEMY_MCP_PILOT_CLIENT`, that client's
-  origin is the host allowed at this instant (`design.md`, "Deploy-time values"), and the pilot is
-  configured. This is the **pilot pair** check.
+  origin is the host allowed at this instant, and the read phase is in effect, which includes the
+  instant being inside the window (`design.md`, "Deploy-time values"). This is the **pilot pair**
+  check.
 - R3. IF a request is not eligible THEN THE SYSTEM SHALL answer `tools/list`, `resources/list`,
-  `resources/read` and every tool call on `/mcp/me` byte for byte as release 0.1.147 does.
-- R4. THE SYSTEM SHALL admit exactly one client id at a time; a second host needs a changed
-  deploy value, and the Claude client is admitted only from the switch date, never before
-  ChatGPT's period.
+  `resources/read` and every tool call on `/mcp/me` byte for byte as the same build does with
+  every pilot value unset (the baseline).
+- R4. THE SYSTEM SHALL admit exactly one client id at a time; the Claude client only from the
+  switch date C.
 
 Window
 - R5. THE SYSTEM SHALL compute, on every request from the clock, one window from the activation
@@ -50,10 +47,9 @@ Window
   hosts. The last instant inside is D+29 23:59:59.999 UTC.
 - R6. THE SYSTEM SHALL allow writes only from the write date W 00:00 UTC inclusive to the window
   end exclusive, with D <= W < D+30.
-- R7. IF a required pilot value is missing, or any pilot value is malformed or out of range, THEN
-  THE SYSTEM SHALL treat the pilot as off: no request is eligible, no practice scope is granted,
-  and the boot log names the value and its state (`unset` or `invalid`, never merged). A missing
-  write date only keeps writes off; a missing Claude switch date only keeps the host to ChatGPT.
+- R7. IF a pilot value is missing, malformed or out of range THEN THE SYSTEM SHALL fail closed to
+  the "Missing" or "Malformed" column of the table in `design.md`, and the boot log SHALL name the
+  variable (never its value) and its state (`unset` or `invalid`).
 
 Tools and modes
 - R8. WHILE the read phase is effective THE SYSTEM SHALL list, for eligible requests only,
@@ -62,8 +58,9 @@ Tools and modes
 - R9. WHILE the write phase is effective THE SYSTEM SHALL also list `academy_start_session`,
   `academy_submit_answer` and `academy_finish_session`, app only; otherwise it SHALL list none of
   them and refuse a direct call as an unknown tool.
-- R10. IF a tool names or resolves to a session whose mode is not `practice` THEN THE SYSTEM SHALL
-  answer `mode_not_available`, with no snapshot, and write nothing. Mock is never served.
+- R10. IF a tool reaches a session by id or by resume whose mode is not `practice` THEN THE SYSTEM
+  SHALL answer `mode_not_available`, with no snapshot, and write nothing; a `mode: mock_exam`
+  argument is a schema error. Mock is never served.
 - R11. THE SYSTEM SHALL put no bank text in a result's `content`; `content` is one line from a
   fixed template per tool.
 
@@ -97,37 +94,37 @@ Every call
   `stale_item` with the current snapshot and a fresh receipt; an exact replay of a recorded submit
   SHALL return its recorded result.
 - R21. THE SYSTEM SHALL store `answered_via = 'mcp'` and the client id on every item answered over
-  MCP, and `client_id` null on the web.
-- R22. THE SYSTEM SHALL NOT describe app-only visibility or the view receipt as proof that a human
-  chose the answer.
+  MCP, and `client_id` null on the web; neither app-only visibility nor the view receipt SHALL be
+  described as proof that a human chose the answer.
 
 Content
-- R23. THE SYSTEM SHALL send bank text over MCP only for a question that is in
+- R22. THE SYSTEM SHALL send bank text over MCP only for a question that is in
   `content/mcp-pilot-allowlist.yaml`, in the server's question bank, and whose disclosure digest
   in the list equals the digest of its current fields.
-- R24. IF any item of a session fails R23 THEN THE SYSTEM SHALL answer `content_not_permitted`
+- R23. IF any item of a session fails R22 THEN THE SYSTEM SHALL answer `content_not_permitted`
   with no snapshot and no bank text, and a write SHALL change nothing.
-- R25. THE SYSTEM SHALL send no source excerpt over MCP, and no correct option or explanation
+- R24. THE SYSTEM SHALL send no source excerpt over MCP, and no correct option or explanation
   before the item is answered.
-- R26. WHEN the pilot user starts a practice session of the pilot course over MCP THE SYSTEM SHALL
-  draw only items that pass R23.
-- R27. IF the list file is missing, unparsable, names another course, has a duplicate id, no entries
+- R25. WHEN the pilot user starts a practice session of the pilot course over MCP THE SYSTEM SHALL
+  draw only items that pass R22.
+- R26. IF the list file is missing, unparsable, names another course, has a duplicate id, no entries
   or more than 30 entries THEN THE SYSTEM SHALL serve no bank text over MCP (fail closed).
 
 Web resume
-- R28. WHERE `ACADEMY_WEB_PRACTICE_SESSIONS_USERS` lists the signed-in user THE SYSTEM SHALL report
+- R27. WHERE `ACADEMY_WEB_PRACTICE_SESSIONS_USERS` lists the signed-in user THE SYSTEM SHALL report
   `webPracticeSessions: true` from `/api/sign-in-options` to that user only, with
-  `Cache-Control: no-store`; every other answer SHALL be unchanged, and a malformed value lists no
-  one.
+  `Cache-Control: no-store`, and only while the session service is mounted; every other answer
+  SHALL equal the baseline, a malformed value lists no one, and a failed session read SHALL answer
+  an error status, never the baseline body.
 
 Logs and limits
-- R29. THE SYSTEM SHALL log no learner id, client id, tool argument, question, answer, receipt or
+- R28. THE SYSTEM SHALL log no learner id, client id, tool argument, question, answer, receipt or
   token; the pilot timing line SHALL use fixed keys.
-- R30. THE SYSTEM SHALL keep the existing `/mcp/me` limits and the `mcp` daily caps of A4 D7
+- R29. THE SYSTEM SHALL keep the existing `/mcp/me` limits and the `mcp` daily caps of A4 D7
   (20 sessions, 200 items).
 
 Privacy and erasure
-- R31. BEFORE the first practice grant THE SYSTEM SHALL ship consent copy and `PRIVACY.md` text
+- R30. BEFORE the first practice grant THE SYSTEM SHALL ship consent copy and `PRIVACY.md` text
   saying that a practice grant lets the app read the listed questions, the learner's answers and
   feedback; that text sent to a host cannot be deleted by Academy; that pilot attempts cannot be
   removed selectively; and how long the origin data is kept.
@@ -136,4 +133,6 @@ Privacy and erasure
 
 Mock over MCP (#711), any new view version, other accounts, clients, courses or hosts at the same
 time, publication or listing (#824), the web confirmation flow of A4 D2, the real host pilot of
-A5 (A5-D5), and any defence against a deploy-access holder (decision T).
+A5 (A5-D5), and any defence against a deploy-access holder (decision T). The #746 acceptance runs
+under O1 and O2 only: it is not the A5-D5 pilot, does not satisfy the A5b gates and is not A5
+external-acceptance evidence.

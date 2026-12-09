@@ -1,7 +1,6 @@
 # Design: issue-746-academy-a4-mcp-practice-pilot
 
-Pinned: mctl-academy `9259ca5ab807b4d59e382ec834a1da2a9b59b27a` (release 0.1.147). A4 is the
-issue-707 proposal; its decisions are written "A4 D1" and so on. Nothing here is built.
+Pinned: mctl-academy `9259ca5ab807b4d59e382ec834a1da2a9b59b27a` (release 0.1.147).
 
 ## Pilot exception D2-P (text for the GO)
 
@@ -57,9 +56,8 @@ owner comment on #746 before it is set ("Activation record").
 5. **A4 MCP writes deferred**, `design.md:1168-1171`: its preconditions are met for this pilot
    only (O1, A5a local evidence, D2-P as the #634 waiver, O4).
 
-A4 D4 ("Advertise practice scopes only in the per-tool 403") is unchanged: the fallback adds
-scopes to the pilot pair's consent request, which advertises nothing. No tool-result challenge
-is added.
+A4 D4 (practice scopes advertised only in the per-tool 403) is unchanged: the fallback
+advertises nothing.
 
 ## Tools
 
@@ -81,7 +79,10 @@ before the session service exists (`server/app.mjs:157` versus `:215`), so it mo
 View 1.0.0 moves byte for byte from `tests/session-app/session-widget.html` into
 `server/academy/session/` with its pin. It sends `viewReceipt` on submit only (`:634`). It knows
 neither `content_not_permitted` nor `mode_not_available` and shows them as a generic refusal;
-that is accepted for the pilot. The current projection carries source excerpts
+that is accepted for the pilot. The view enables answering only on
+`_meta["ai.mctl.academy/answerable"] = true`; the server sets it on get, start and submit results
+only when the write phase is effective and the effective scopes include `practice.write`, and
+omits it otherwise. The current projection carries source excerpts
 (`policy.mjs:1291`), so an MCP projection is added that drops them and withholds the key and
 explanations before the answer. `content` is one fixed template per tool, filled only with
 numbers, the session status and an error code. `structuredContent` carries the stem and options,
@@ -89,28 +90,23 @@ which the host model can read; they are permitted fields.
 
 ## Scopes and consent
 
-Under `ACADEMY_PRACTICE_SCOPES=on`: `MCP_AUTH_INVARIANTS.scopes` (`mcp-auth.mjs:49`) stays the
-baseline, so PRM, the 401 challenge and every operator row's `specDigest` stay unchanged; a
-separate `practiceScopes` list joins the provider's `scopes`; `scopes_supported` and the default
-registration scopes stay baseline; the allowed registration scopes are the two practice scopes
-(amended A4 D5). The bearer verifier keeps `progress.read` as its SQL scope; per-tool checks use
-the token's scopes intersected with the consent row.
+Under `ACADEMY_PRACTICE_SCOPES=on` a separate `practiceScopes` list joins the provider's
+`scopes`; `MCP_AUTH_INVARIANTS.scopes` (`mcp-auth.mjs:49`), `scopes_supported` and the default
+registration scopes stay baseline, so PRM, the 401 challenge and operator `specDigest`s are
+unchanged. The bearer verifier keeps `progress.read` as its SQL scope.
 
 One better-auth before-hook runs the pilot-pair and phase checks at four points: authorize
 (`/oauth2/authorize`, which also fills a missing `scope` with the baseline), consent continuation
 (`/oauth2/consent`, `/oauth2/continue`), code issue and refresh (`/oauth2/token`). A refused
-refresh answers `invalid_scope` and touches no consent row; the learner reconnects and gets the
-baseline. PR2 confirms each hook point against the provider source.
+refresh answers `invalid_scope` and touches no consent row. PR2 confirms each hook point against
+the provider source.
 
 Step-up: an eligible request without a required scope gets the HTTP 403 `insufficient_scope`
-challenge with the union of baseline, consented and required scopes. Whether ChatGPT or Claude
-steps up from it is not verified; acceptance R1 checks it. If it does not, the operator sets
-`ACADEMY_MCP_PRACTICE_CONSENT_FALLBACK=on` (O4), which adds the practice scopes to the pilot
-pair's consent request as in R16. The consent screen still names them.
+challenge with the union of baseline, consented and required scopes. Whether a host steps up is
+unverified (acceptance R1); if not, the operator sets the consent fallback (O4, R16).
 
-The consent page knows two labels (`oauthConsent.ts:9-11`) and hides Allow on an unknown scope,
-so practice scopes fail closed until PR2 adds labels and copy. A narrowed consent revokes the pair
-(`academy_oauth_consent_narrowed`, `migrations/1755300000000_oauth-revocation.mjs:141-151`).
+The consent page hides Allow on an unknown scope (`oauthConsent.ts:9-11`) until PR2 adds labels.
+A narrowed consent revokes the pair (`migrations/1755300000000_oauth-revocation.mjs:141-151`).
 
 ## Write path
 
@@ -128,18 +124,18 @@ The service gains two optional hooks; the web adapter passes neither and behaves
   any projection or write, on get, results, start (replay, resume, create), submit and finish. The
   MCP adapter runs the content gate in it, and on a non-replayed submit the view receipt check.
 
-`client_id`: the column exists (`migrations/1755900000000_practice-sessions.mjs:111`) but no
-session code writes it and `store.answerItem` (`store.mjs:717-729`) takes none. PR1 adds it, which
-also makes `PRIVACY.md:18` ("and which app") true.
+`client_id` exists (`migrations/1755900000000_practice-sessions.mjs:111`) but nothing writes it
+(`store.mjs:717-729`); PR1 adds it, making `PRIVACY.md:18` ("and which app") true.
 
 A start purges stale rows after its own transaction, also when refused inside it; PR1 turns that
 off for channel `mcp`, so a refused MCP start deletes nothing.
 
-View receipt: `_meta["ai.mctl.academy/viewReceipt"]` on get, start and submit results;
-base64url HMAC-SHA-256 with a 32-byte key derived by HKDF-SHA-256 from `BETTER_AUTH_SECRET` (empty
-salt, info `mctl-academy/session/view-receipt/v1`), over user, client, session id, session
-version, position, question revision and an expiry 15 minutes ahead. It shows only that the
-caller held that result's `_meta`; it proves no gesture.
+View receipt: `_meta["ai.mctl.academy/viewReceipt"]` on get, start and submit results, format
+`<expiry ms base36>.<base64url MAC>`, at most 256 characters (the view drops longer ones). The MAC
+is HMAC-SHA-256 with a 32-byte key derived by HKDF-SHA-256 from `BETTER_AUTH_SECRET` (empty salt,
+info `mctl-academy/session/view-receipt/v1`) over the canonical JSON of user, client, session id,
+session version, position, question revision and the expiry (15 minutes ahead). It shows only
+that the caller held that result's `_meta`; it proves no gesture.
 
 ## Content gate and allowlist
 
@@ -157,16 +153,14 @@ The disclosure digest is SHA-256 of `canonicalJson` (`question-bank.mjs:69-99`) 
 bundle order, excerpts dropped. One function in `shared/` computes it for the lint and the
 server; a fixture test pins one digest as a literal.
 
-Per-question invalidation: the server compares the listed digest with the current fields on every
-call, so a change to a listed field refuses that question at once (R23, R24). The lint fails when a
-listed question's digest is stale, so the PR that edits a listed question removes it from the list
-in the same change. Re-listing a changed question is a new permission (owner comment on #746).
+The server compares the listed digest with the current fields on every call, so a changed field
+refuses that question at once (R22, R23). The lint fails on a stale digest, so the PR that edits a
+listed question also unlists it. Re-listing is a new permission (owner comment on #746).
 
-The lint accepts 0 to 30 unique ids of the course. The server loads the file at boot as
-`missing`, `invalid` or `loaded` (1 to 30 entries); anything but `loaded` keeps the read phase
-off. MCP starts of the pilot user draw only through a candidate filter equal to the gate's
-per-item predicate; web starts are unchanged, and a web session holding an unlisted item is
-refused in the card with `content_not_permitted`.
+The lint accepts 0 to 30 unique ids of the course; the server loads the file at boot as
+`missing`, `invalid` or `loaded` (1 to 30 entries), and only `loaded` allows the read phase. MCP
+starts draw through a candidate filter equal to the gate's per-item predicate; a web session
+holding an unlisted item is refused in the card with `content_not_permitted`.
 
 ## Deploy-time values
 
@@ -197,45 +191,37 @@ Date parsing: match `^\d{4}-\d{2}-\d{2}$`, compute `Date.UTC(y, m - 1, d)`, and 
 - window: `start(D) <= now < start(D) + 30 * DAY`;
 - allowed host: `chatgpt.com` while `now < start(C)` (or always, if C is unset), `claude.ai` while
   `now >= start(C)`; the client's origin must equal the allowed host;
-- read phase: latch and READ on, list `loaded`, all values valid, inside the window;
+- read phase: latch and READ on, session service and personal MCP mounted, list `loaded`, all
+  values valid, inside the window (a missing mount is logged at boot as a pilot-off state);
 - write phase: read phase, WRITE on, W set and `now >= start(W)`.
 
-Example: D = 2027-01-04 gives the window 2027-01-04T00:00:00.000Z inclusive to
-2027-02-03T00:00:00.000Z exclusive. UTC has no daylight saving, so `30 * DAY` is exact. Server
-clock skew of seconds is accepted.
+Example: D = 2027-01-04 gives 2027-01-04T00:00:00.000Z inclusive to 2027-02-03T00:00:00.000Z
+exclusive. UTC has no daylight saving; clock skew of seconds is accepted.
 
 ## Trust boundary and accepted risks
 
-Decision T: deploy access is the trusted boundary. The server enforces every limit from deploy-time
-values and fails closed; it does not defend against those who set them.
-
-Accepted risks:
+Under decision T:
 1. A deploy-access holder can point the pilot at another account or client, move the dates,
    re-list a changed question or restore a reverted one. Out of scope by T. Detection: the
    activation record on #746 and the boot log of pilot value states.
 2. Nothing proves a human chose a recorded answer (O1).
 3. Text sent to a host stays under the host's terms; Academy cannot delete it (O2).
-4. CIMD rows of all eight trusted origins may name the practice scopes; a defect in the pilot-pair
-   check is the residual, covered by T3 and T5.
+4. Practice scopes on all eight CIMD origins (Amendment 4); covered by T3 and T5.
 5. The host model can read the stem and options in `structuredContent` before the answer.
-6. A reverted field that matches its listed digest again restores disclosure; the lint rule and
-   the same-PR removal convention make this a deliberate act, which T covers.
+6. A field reverted to its listed digest restores disclosure; that is a deliberate act under T.
 
 ## Activation record
 
-Before each value that starts or changes the pilot is set, the owner posts a comment on #746
-stating it, like a GO: D and the list commit (read activation), W (write activation), C (the
-Claude switch), and the end. No id, login or email goes into it. The server does not read these
-comments.
+Before setting each value that starts or changes the pilot, the owner records it on #746 like a
+GO: D and the list commit, W, C, and the end; no id, login or email. The server reads none of it.
 
 ## Erasure and privacy
 
-Pilot attempts are ordinary attempts: clearing history or deleting the account removes them, and
-nothing removes them selectively. `answered_via` and the client id persist until the
-opportunistic session purge, at the earliest 90 days after the session ends (`PRIVACY.md:18`),
-plus about 14 days of backups. Disconnect keeps sessions (A4 D10). `PRIVACY.md:65` ("It cannot
-read your answers, the questions") is false for a practice grant; PR2 needs the owner's new
-wording.
+Pilot attempts are ordinary attempts; nothing removes them selectively. `answered_via` and the
+client id persist until Clear history, account deletion, or the opportunistic purge (no earlier
+than 90 days after the session ends, no guaranteed deadline; `PRIVACY.md:18`), plus about 14 days
+of backups. Disconnect keeps sessions (A4 D10). `PRIVACY.md:65` ("It cannot read your answers,
+the questions") is false for a practice grant; PR2 needs the owner's new wording.
 
 ## Rollout and rollback
 
@@ -251,15 +237,9 @@ Emergency, fastest first: disconnect in Connected apps; WRITE off; READ off; `AC
 off. Never go below the floor without revoking practice grants. Recorded attempts and text already
 sent cannot be rolled back.
 
-## What PR #838 got wrong
-
-It names only A4 D5, although creating `practice.write` changes A4 D1 too; it assumes two CIMD
-origins where the code trusts eight; it treats the web switch as a server gate; it schedules no
-`LEGAL.md` note; it takes `PRIVACY.md:18` ("which app") as true while no code writes `client_id`;
-it cites release 0.1.146.
+PR #838 is superseded; its gaps are closed by "Amendments to A4".
 
 ## Owner items still open
 
-The `PRIVACY.md` and consent wording (before PR2); approval of the 30 ids (before PR6); each
-activation and its dates D, W and C; the real host pilot of A5 (A5-D5), which is A5's own: since
-`a5` depends on `a4-mcp`, nothing in `a4-mcp` waits for it.
+`PRIVACY.md` and consent wording (before PR2); the 30 ids (before PR6); each activation (D, W, C).
+A5-D5 is A5's own; nothing in `a4-mcp` waits for it.

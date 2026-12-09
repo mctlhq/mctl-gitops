@@ -1,7 +1,7 @@
 # Tasks: issue-746-academy-a4-mcp-practice-pilot
 
-HOLD. `status: proposed`. Nothing below starts before Gate 0. No deploy, flag, scope, client,
-account or host action is authorized by this file.
+HOLD. Nothing below starts before Gate 0; this file authorizes no deploy, flag, scope, client,
+account or host action.
 
 "Fails with its control reverted" means: the PR shows the test red with the named control
 removed or mutated, then green with it restored. Every new test file is added to `test:server` or
@@ -18,18 +18,19 @@ removed or mutated, then green with it restored. Every new test file is added to
 ## PR plan
 
 - **PR1** service hooks (`authorizeWrite`, `gate`, candidate filter), `clientId` on
-  `answerItem`, no post-start purge for `mcp`; no web change.
+  `answerItem`, no post-start purge for `mcp`; no web change. T10.
 - **PR2** scopes and consent: latch, four-point hook, fallback flag, labels and copy,
   `PRIVACY.md` (owner wording), `scripts/oauth-client.mjs revoke-practice` (dry run by default).
+  T5, T6, T7, T16.
 - **PR3** pilot config and reads: value parsing, window and host, pilot-pair check, builders and
   mount order, get and results, view moved into `server/`, MCP projection, allowlist loader,
   digest and lint rule, `content` templates, timing line; the production-unchanged test is
-  rewritten for non-eligible byte identity, not deleted.
-- **PR4** per-account web switch.
+  rewritten for non-eligible byte identity, not deleted. T1-T4, T11-T13 (reads), T15.
+- **PR4** per-account web switch. T14.
 - **PR5** writes: three app-only tools behind WRITE, consent lock, token re-check, view receipts;
-  submit p95 at or below 200 ms through the real handler.
+  submit p95 at or below 200 ms through the real handler. T8, T9, T12, T13 (writes).
 - **PR6** the 30 approved ids, and a `LEGAL.md` and `content/LICENSE` note naming D3-P without
-  dates or account identifiers.
+  dates or account identifiers. T11 (lint on the real list).
 
 ## Tests (each fails with its control reverted)
 
@@ -37,7 +38,8 @@ removed or mutated, then green with it restored. Every new test file is added to
   2027-01-04T00:00:00.000Z; on at 2027-02-02T23:59:59.999Z; off at 2027-02-03T00:00:00.000Z. The
   same four instants for W (off before `start(W)`, on from it, off at the window end) and for C
   (ChatGPT client eligible until `start(C)` exclusive, Claude client from it). Control: compute
-  the end as `start(D) + 31 * DAY`, then as `<=` instead of `<`; each must go red.
+  the end as `start(D) + 31 * DAY`, then as `<=` instead of `<`; compare `now > start(W)` and
+  `now > start(C)` instead of `>=`; each must go red.
 - T2 Fail-closed parsing, one case each, all asserting no eligible request, no practice scope and
   the boot state: D missing (`unset`); D `2027-1-04`, `2027-02-30`, `2026-12-08`, `""`, with
   trailing space (`invalid`); W before D, W equal to D+30, W malformed (pilot off); W missing
@@ -45,11 +47,11 @@ removed or mutated, then green with it restored. Every new test file is added to
   (ChatGPT only); user empty, with whitespace, with a comma, 129 characters; client not a URL,
   `http://chatgpt.com/...`, with userinfo, on `https://chatgpt.com.evil.example`, on
   `https://grok.com`; READ `ON`, `true`, `on ` (off); list missing, unparsable, other course,
-  duplicate id, 0 entries, 31 entries. Control: a parser that falls back to a default instead of
-  off (for dates: accept `Date.parse` output); must go red.
-- T3 Non-eligible byte identity in both protocol eras, for another user, for the pilot user on
-  another client, and for the pilot pair outside the window. Control: pick the eligible builder
-  for every authenticated request.
+  duplicate id, 0 entries, 31 entries; READ on with `ACADEMY_SESSIONS` off. Control: a parser
+  that falls back to a default instead of off (for dates: accept `Date.parse` output); must go red.
+- T3 Byte identity with the baseline build in both protocol eras, for another user, for the pilot
+  user on another client, and for the pilot pair outside the window. Control: pick the eligible
+  builder for every authenticated request.
 - T4 Per-call checks: a token whose consent is narrowed, revoked or expired between two calls is
   refused on the second; the window end between two calls of one connection unlists the tools on
   the next `tools/list` and refuses a direct call. Control: compute the phase at boot.
@@ -77,17 +79,18 @@ removed or mutated, then green with it restored. Every new test file is added to
   no excerpt and no key or explanation before the answer, over `content`, `structuredContent` and
   `_meta`; the fixture digest equals a pinned literal; the lint fails on a stale digest. Controls:
   drop the digest comparison; keep `excerpt` in the projection.
-- T12 Mock: every tool answers `mode_not_available` for a mock session. Control: pass channel
-  `web` from the adapter.
+- T12 Mock: every tool reaching a mock session by id or resume answers `mode_not_available`;
+  `mode: mock_exam` is a schema error. Control: pass channel `web` from the adapter.
 - T13 Visibility and annotations of the five tools equal the table in `design.md`; every
-  `content` matches its template. Control: make results model-visible; put the payload JSON in
-  `content`.
+  `content` matches its template; `answerable` is absent in the read phase and `true` in the
+  write phase. Controls: make results model-visible; put the payload JSON in `content`; always
+  emit `answerable`.
 - T14 Web switch: a listed user gets `webPracticeSessions: true` with `no-store`; unlisted,
-  signed-out, empty and malformed answers equal release 0.1.147. Control: answer true to every
-  signed-in user.
+  signed-out, empty and malformed answers equal the baseline; a failed session read answers an
+  error status. Control: answer true to every signed-in user.
 - T15 No log line carries a learner id, client id, argument, question, answer, receipt or token.
   Control: add the learner id to the timing line.
-- T16 Privacy parity: consent copy and `PRIVACY.md` both state the practice-grant terms of R31.
+- T16 Privacy parity: consent copy and `PRIVACY.md` both state the practice-grant terms of R30.
   Control: remove the practice paragraph from `PRIVACY.md`.
 
 ## Acceptance (the owner's account; ChatGPT, then Claude)
@@ -95,8 +98,10 @@ removed or mutated, then green with it restored. Every new test file is added to
 - R (read): re-authorization shows `practice.read` as new; read-only card; the model cannot call
   results; no excerpt or unlisted question; another account sees today's tool list. R1 records
   whether the host steps up from the 403 challenge.
-- W (write): start, answer, feedback and next question with no model call; the web shows the
-  attempt and continues the same session; a duplicate submit gives one attempt; after disconnect a
+- W (write): first end any active web practice session of the course (it holds unlisted items,
+  so an MCP start would resume it and be refused); then start, answer, feedback and next question
+  with no model call; the web shows the attempt and continues the same session;
+  a duplicate submit gives one attempt; after disconnect a
   submit is refused; asking the model to answer records nothing; WRITE off and the card cannot
   answer; host p95 at or below 1 s over at least 100 submits; a per-submit approval prompt fails.
 - End: the day after the window, the tools are unlisted without any operator action.
@@ -104,6 +109,8 @@ removed or mutated, then green with it restored. Every new test file is added to
 ## Later and not authorized
 
 Each needs its own owner action after Gate 0: the owner items of `design.md`; the consent
-fallback flag (only after R1); any re-listed or added question; any other account, client, host,
-course or mode, mock included; any second window or extension; publication (#824); closing #746
-or #708.
+fallback flag (only after R1); any re-listed or added question; anything beyond the pilot's
+account, client, host, course, mode or window; publication (#824); closing #746 or #708.
+
+`a4-mcp` is done when acceptances R, W and End pass on both hosts (on ChatGPT only if C is never
+set) and the owner closes #746 with that record.
