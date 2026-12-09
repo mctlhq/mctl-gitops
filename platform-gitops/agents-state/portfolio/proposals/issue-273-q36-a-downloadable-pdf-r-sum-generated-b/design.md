@@ -2,105 +2,90 @@
 
 ## Current state
 
-- **Build pipeline** (`package.json`): `prebuild` runs `npm run vendor`
-  (`scripts/vendor-assets.mjs`), `npm run catalog`
-  (`scripts/build-mcp-catalog.mjs`) and `npm test`; `build` is
-  `astro build && node scripts/render-og.mjs && node --test
-  test/approach-platform.test.ts test/home-profile.test.ts`. The `Dockerfile`
-  builder (`node:26-alpine@sha256:c6ad...`, not `node:24-alpine` as the issue
-  says) runs `npm run build && node scripts/check-dist.mjs && node
-  scripts/csp-hash.mjs`. CI (`.github/workflows/build.yml`, `node-version: 26`)
-  additionally runs `node scripts/check-links.mjs` and
-  `node scripts/check-headers.mjs` against the container.
-- **Fonts**: `scripts/vendor-assets.mjs` (`woffToTtf()`, `extractOnestTtfs()`)
-  converts the WOFF1 Onest Latin 400/700 entries of the SHA-256-pinned
-  `@fontsource/onest` tarball into `scripts/fonts/onest-latin-400-normal.ttf`
-  and `onest-latin-700-normal.ttf` (32824 and 32940 bytes), committed and
-  build-only (never under `public/`, see `.gitignore`).
-  `scripts/render-og.mjs` already feeds these to `@resvg/resvg-wasm`. Both
-  have a format-4 `cmap`, `unitsPerEm` 1000, and map U+2013, U+2014, U+2019
-  and U+00E9 to real glyphs (checked with a throwaway reader of
-  `head`/`hhea`/`hmtx`/`cmap`).
-- **Strings**: `src/i18n/ui.ts` holds `heroName`
-  (`{ en: 'Dmitrii Mashkov', ... }`), `aboutParagraphs` (3 paragraphs per
-  language), `capabilityItems` (3 `{ term, body }` per language),
-  `contactHeading`, `contactIntro` and `contactItems` (4
-  `{ label, href, text }`). `test/ui.test.ts` enforces EN/RU parity of the
-  dictionary.
-- **Home page** `src/pages/index.astro`: `<section id="contact">` renders
-  `contactHeading`, `contactIntro` and a `<ul class="contact-list">` of the
-  four `contactItems` as `<Lang>` pairs. `scripts/check-dist.mjs` caps
-  `dist/index.html` at `MAX_INDEX_BYTES` (40960) and checks `l en`/`l ru`
-  parity on every page.
-- **check-dist** (`scripts/check-dist.mjs`, `run()`): walks `dist/`, allows
-  one `.js` (`mcp-app/host.js`), checks HTML pages, `checkSitemap()` (exact
-  set of expected URLs derived independently; `@astrojs/sitemap` only lists
-  pages, so a static file under `public/` or `dist/` never appears in it),
-  `checkMcpCatalog()` (`dist/mcp-catalog.json` equals the Worker's bundled
-  catalog, `dist/llms.txt` equals `public/llms.txt`). It has no `.pdf`
-  handling today.
-- **Link check** (`scripts/check-links.mjs`, `resolveInternal()`): resolves
-  internal hrefs against files present under `dist/`, so a link to
-  `/dmitrii-mashkov-resume.pdf` passes only if the file was built first.
-- **nginx** (`nginx.conf`): the PDF would be served by `location /`
-  (`Cache-Control: no-cache`, site security headers, nginx's default
-  `mime.types` gives `application/pdf`). No `X-Robots-Tag` anywhere.
-- **llms.txt** (`public/llms.txt`): `## Get in touch` section with the intro
-  line and four `- [label](href): text` rows; `test/llms-txt.test.ts` checks
-  those rows against `ui.contactItems.en` at fixed offsets from the heading.
-- **MCP**: `scripts/build-mcp-catalog.mjs` builds `catalog.profile`
-  (`about`, `capabilities`, `how_i_work`, `contacts`, `contact_note`);
-  `worker/tools.mjs` `TOOLS.portfolio_get_profile.run` projects it per `lang`;
-  `scripts/mcp-tool-schemas.mjs` declares the output schema with zod
-  `z.object(...)`, emitted as JSON Schema with `additionalProperties: false`
-  at every object level (confirmed in
-  `test/fixtures/mcp-0.1.68/tools-list.json`). `test/mcp-profile.test.ts`
-  asserts the exact key set of the result. `test/mcp-compat.test.ts` checks
-  the current `tools/list` against each `test/fixtures/mcp-*/tools-list.json`
-  via `test/support/mcp-compat.ts` `compatProblems()`, and validates every
-  current result against each fixture's `outputSchema` with
-  `@cfworker/json-schema`. Fixtures exist for 0.1.63, 0.1.67, 0.1.68; the
-  package version is 0.1.72. Between 0.1.67 and 0.1.68 only a tool was added
-  (`portfolio_get_profile`); no existing tool has gained an output property
-  since the rule was written, so this cycle is the first to do so.
-  `scripts/record-mcp-fixtures.mjs --current` records
-  `test/fixtures/mcp-<version>/{tools-list,catalog,tools-call}.json`.
-- **No leak today**: `grep -rl 'Libertex\|Magnit\|\bITM\b'` over the clone
-  finds nothing.
-- **Prerequisite**: mctlhq/portfolio#272 is CLOSED (`gh issue view 272`).
+### Build pipeline
 
-Deployed state checked:
+`package.json` (version `0.1.72`) runs these scripts:
 
-- `$MCTL_GITOPS_ROOT/services/labs/portfolio/values.yaml`: tenant `labs`,
-  service `portfolio`, `image.tag: "0.1.72"`, `service.containerPort: 8080`,
-  ingress hosts `labs-portfolio.mctl.ai` and `dmitriimashkov.com`. The
-  absolute URL `https://dmitriimashkov.com/dmitrii-mashkov-resume.pdf` matches
-  `SITE` in `scripts/build-mcp-catalog.mjs` and `site` in `astro.config.mjs`.
-- mctl MCP tools were not called; the gitops values file was sufficient for
-  the facts this design relies on (host, tag). Nothing about runtime
-  behaviour is asserted beyond what the repository's nginx config defines.
+- `prebuild`: `npm run vendor && npm run catalog && npm test`. These are source-level tests. `dist/` does not exist yet at this point.
+- `build`: `astro build && node scripts/render-og.mjs && node --test test/approach-platform.test.ts test/home-profile.test.ts`. The last step is the existing post-build test slot.
+- The `Dockerfile` builder stage runs `npm run build && node scripts/check-dist.mjs && node scripts/csp-hash.mjs`.
+- `.github/workflows/build.yml` runs `npm run build` on Node 26, then `scripts/check-links.mjs` and the other checks.
+
+The builder image is `node:26-alpine@sha256:c6ad9e9c…`. The issue says `node:24-alpine`, but the owner's decision says the existing image is the one the `Dockerfile` pins today, and the `Dockerfile` does not change.
+
+Other relevant pieces:
+
+- **Fonts.** `scripts/render-og.mjs` already reads two build-only TrueType fonts, `scripts/fonts/onest-latin-400-normal.ttf` and `scripts/fonts/onest-latin-700-normal.ttf`. Both are committed, never served, and regenerated byte-identically by `scripts/vendor-assets.mjs` (`.gitignore` comment, vendor-assets.mjs lines ~404-430). They are the Onest latin subset, which covers U+0000-00FF and U+2000-206F, so it includes the en dash, the em dash and `é`.
+- **Reading `ui.ts` from scripts.** Node 26 strips TypeScript types natively. `scripts/build-mcp-catalog.mjs` already does `await import(pathToFileURL('src/i18n/ui.ts'))` (line 133), so a build script can read `ui` the same way.
+- **Existing dependencies.** `@resvg/resvg-wasm` is the existing precedent for a pure-WASM build-time dependency (`render-og.mjs`).
+
+### Strings and the home page
+
+- `src/i18n/ui.ts` holds every user-facing string as `{ en, ru }`. The relevant keys are:
+  - `heroName.en` = `Dmitrii Mashkov`;
+  - `aboutParagraphs.en`, three strings;
+  - `capabilityItems.en`, three `{ term, body }` entries;
+  - `contactItems.en`, four `{ label, href, text }` entries;
+  - `contactHeading.en` = `Get in touch`.
+- `src/pages/index.astro` (lines 84-95) renders `<section id="contact" tabindex={contactFocusTabIndex}>` with an `<h2>`, the `contactIntro` paragraph and `<ul class="contact-list">` built from `contactItems`, each through `<Lang en ru>`.
+- `scripts/check-dist.mjs` checks the contact section's structure (lines 285-300) and caps `dist/index.html` at `MAX_INDEX_BYTES = 40 * 1024`.
+
+### `check-dist.mjs`
+
+`scripts/check-dist.mjs` walks `dist/` once (`walk()`, `run()` from line ~1290). It already has special-case allowances, for example exactly one `.js` file, `mcp-app/host.js` (`checkJsFile`). It has no rule about `.pdf` files.
+
+`checkSitemap()` already fails on any URL that is not expected in the sitemap. `@astrojs/sitemap` (`astro.config.mjs`) lists only Astro pages, so a static file under `dist/` never enters the sitemap. `test/check-dist.test.ts` runs a copy of the script against temporary trees.
+
+### MCP
+
+- `scripts/build-mcp-catalog.mjs` builds `catalog.profile` with these blocks: `about`, `capabilities`, `how_i_work`, `contacts` and `contact_note` (lines 196-202). It writes `public/mcp-catalog.json`, which is copied to `dist/mcp-catalog.json`, plus `worker/generated/protocol.mjs` (`TOOLS_LIST_RESULT`).
+- `scripts/mcp-tool-schemas.mjs` (lines 169-190) declares the `portfolio_get_profile` output schema with zod `z.object` (strict output, all keys required).
+- `worker/tools.mjs` (lines 191-206), `portfolio_get_profile.run`, builds the result field by field from `catalog.profile`.
+- `test/mcp-profile.test.ts` asserts the exact key set of the result: `['about', 'capabilities', 'contact_note', 'contacts', 'how_i_work']`.
+- `test/mcp-compat.test.ts` compares the current `tools/list` against every `test/fixtures/mcp-*/tools-list.json` with `compatProblems()` (`test/support/mcp-compat.ts`). It then validates every current result against each fixture's `outputSchema` with `@cfworker/json-schema` `Validator`. The recorded schemas carry `additionalProperties: false`, so today an added output property fails here.
+- `test/mcp-app-compat.test.ts` compares the current `tools/list`, with `_meta` removed, against `test/fixtures/mcp-0.1.68/tools-list.json` byte for byte. It replays `tools-call.json` against the frozen `catalog.json` through `createHandler`.
+- `scripts/record-mcp-fixtures.mjs --current` writes `test/fixtures/mcp-<package.json version>/{tools-list,catalog,tools-call}.json`. The existing fixtures are 0.1.63, 0.1.67 and 0.1.68.
+- ADR-0007 (`src/content/adr/0007-public-mcp-on-a-worker.md`, line 64) holds the compatibility paragraph.
+
+### Other surfaces
+
+- `public/llms.txt` has a `## Get in touch` list of four contact lines. `test/llms-txt.test.ts` asserts the whole file equals an `EXPECTED` string.
+- `src/content/journal/*.md` follows the schema in `src/content.config.ts` (`status: in_progress | complete | abandoned`). `src/content/adr/` runs 0001-0009, so the next ADR is 0010. Journal entries and ADRs render as HTML on `/colophon/`, so they are inside the leak test's scope.
+- A grep of `src`, `public`, `scripts` and `worker` for `Libertex`, `Magnit` and the whole word `ITM` finds nothing today.
+
+### Deployed state checked
+
+- `$MCTL_GITOPS_ROOT/services/labs/portfolio/values.yaml`: tenant `labs`, image tag `0.1.72`, `service.containerPort: 8080`, ingress hosts `labs-portfolio.mctl.ai` and `dmitriimashkov.com`. The new file will be served by the existing nginx `location /` block (`Cache-Control: no-cache`, site security headers, nginx's default `application/pdf` MIME type). No gitops change is needed.
+- `gh issue view 272`: state CLOSED, so the issue's prerequisite is met.
+- `npm view pdfkit` returned 0.21.0, with dependencies fontkit ^3.0.0, linebreak ^2.0.0, fflate, png-js, @noble/hashes and @noble/ciphers, and no `optionalDependencies`. `npm view fontkit@3.0.0` returned dfa, brotli, fflate, restructure, unicode-trie and unicode-properties. `npm view brotli@2` returned base64-js only.
+- `npm view pdfjs-dist` declares `optionalDependencies` `@napi-rs/canvas`. `npm view pdf-parse` depends on `@napi-rs/canvas`. `npm view unpdf` declares optional peers `pdfjs-dist` and `@napi-rs/canvas`. All three are ruled out as extractors (see Alternatives).
+- The mctl MCP tools were not called. The gitops values file answered everything this change depends on.
 
 ## Proposed solution
 
-### 1. Data: `src/data/resume.json`
+### 1. Shared constant: `src/lib/resume.mjs`
 
-English only, read by the generator and the tests, imported by no page:
+A tiny module with no dependencies:
+
+```js
+export const RESUME_FILE = 'dmitrii-mashkov-resume.pdf';
+export const RESUME_PATH = `/${RESUME_FILE}`;
+export const RESUME_MAX_BYTES = 200 * 1024; // 204800
+export const resumeUrl = (site = 'https://dmitriimashkov.com') => `${site}${RESUME_PATH}`;
+```
+
+`index.astro`, `build-mcp-catalog.mjs`, the generator, `check-dist.mjs` and the tests all use it, so the name and size limit live in one place. The module holds nothing about the résumé's content.
+
+### 2. Data file: `src/data/resume.json`
+
+The file holds only the facts that are not already on the site, plus the section headings:
 
 ```json
 {
-  "file": "dmitrii-mashkov-resume.pdf",
-  "header": {
-    "name": "Dmitrii Mashkov",
-    "role": "Senior Platform Engineer",
-    "location": "Podgorica, Montenegro"
-  },
+  "header": { "title": "Senior Platform Engineer", "location": "Podgorica, Montenegro" },
   "headings": {
-    "summary": "Summary",
-    "experience": "Experience",
-    "capabilities": "What I do",
-    "education": "Education",
-    "certifications": "Certifications",
-    "languages": "Languages"
+    "summary": "Summary", "experience": "Experience", "whatIDo": "What I do",
+    "education": "Education", "certifications": "Certifications", "languages": "Languages"
   },
   "experience": [
     { "years": "2026 – present", "employer": "mctl.ai", "title": "Creator and sole engineer" },
@@ -109,15 +94,7 @@ English only, read by the generator and the tests, imported by no page:
     { "years": "2017 – 2020", "employer": "ITM", "title": "Software Engineer" }
   ],
   "education": ["Kuban State University — Applied Mathematics, 2005–2010"],
-  "certifications": [
-    "Nebius AI Leader — 2026",
-    "Nebius Agentic AI Builder — 2026",
-    "Nebius AI CloudOps Engineer — 2026",
-    "Agentic Web Search (Nebius Academy, with Tavily) — 2026",
-    "Google Associate Cloud Engineer — 2025",
-    "PCAP, Certified Associate in Python Programming — 2022",
-    "PCEP, Certified Entry-Level Python Programmer — 2022"
-  ],
+  "certifications": [ "... the seven lines of the Copy, in order ..." ],
   "languages": [
     "English — working language: daily written and spoken use in an international team",
     "Russian — native"
@@ -125,268 +102,161 @@ English only, read by the generator and the tests, imported by no page:
 }
 ```
 
-`–` is U+2013 and `—` is U+2014, exactly as in the issue's Copy section.
-`src/data/` is not scanned by `scripts/check-no-metrics.mjs`
-(`SCAN_DIRS = src/pages, src/components, src/layouts`), and the years are
-copy, not metrics.
+All values are exactly the Copy in requirements.md. The name is not duplicated here: the header name is `ui.heroName.en`, the summary is `ui.aboutParagraphs.en`, "What I do" is `ui.capabilityItems.en`, and the contacts are `ui.contactItems.en`.
 
-### 2. Generator: `scripts/build-resume-pdf.mjs` (zero dependencies)
+`src/data/` is not imported by any page or by `build-mcp-catalog.mjs`. A source-level test asserts that, so the leak surface stays at one reader.
 
-A self-contained Node script using only `node:fs`, `node:path`, `node:url`
-and `node:zlib`. It writes a PDF 1.7 file by hand. Structure:
+### 3. Generator: `scripts/build-resume.mjs`
 
-- **Inputs**: `src/data/resume.json`; `src/i18n/ui.ts` loaded the same way
-  `scripts/build-mcp-catalog.mjs` loads it (reuse its loader by importing the
-  existing helper if it is exported, otherwise the same technique, so there is
-  one way to read `ui.ts` from a script); the two TTFs in `scripts/fonts/`.
-  It asserts `resume.header.name === ui.heroName.en`.
-- **Font reader**: parses the TTF table directory, `head.unitsPerEm`,
-  `hhea` (ascent, descent, numberOfHMetrics), `hmtx` advance widths,
-  `cmap` format 4, `OS/2` (capHeight, weight) and `post` (italicAngle), and
-  computes the bbox from `head`. Enough for widths and the font descriptor; no
-  shaping or kerning (Latin text, kerning not required).
-- **Fonts in the PDF**: each weight is a simple `/Subtype /TrueType` font with
-  `/Encoding /WinAnsiEncoding`, `/FirstChar 32 /LastChar 255`, a `/Widths`
-  array computed from `hmtx` via `cmap` for each WinAnsi code point, a
-  `/FontDescriptor` (`/Flags 32`, bbox, ascent, descent, capHeight,
-  `/StemV`), and the whole TTF as `/FontFile2` (FlateDecode, `/Length1`).
-  `/BaseFont` is `/Onest-Regular` and `/Onest-Bold`. WinAnsi covers every
-  character in the copy and the reused strings (Latin-1 plus U+2013, U+2014,
-  U+2019). A character that is not in the WinAnsi table, or that maps to glyph
-  0 in the font, throws (R5). No standard-14 font is ever referenced.
-  Rationale for not subsetting: the two fonts compress to roughly 40 KB
-  together, far under the 200 KiB cap, and subsetting is the part most likely
-  to be wrong.
-- **Layout**: A4 `[0 0 595.28 841.89]`. Starting parameters (tunable within
-  the floors in requirements "Open questions"): margins 42 pt; name 20 pt
-  bold; role and location 10 pt; section headings 10.5 pt bold with 10 pt of
-  space above; body 9.5 pt, leading 12.5 pt; paragraph gap 4 pt. The header
-  is two columns: name, role and location on the left; the four contact lines
-  (`${label}: ${text}` from `ui.contactItems.en`) right-aligned on the right.
-  Experience is one row per entry: years in a fixed left column (about
-  80 pt), employer bold in the middle column, title right-aligned; a cell
-  that is too wide wraps inside its column. "What I do" is each term (bold)
-  on its own line followed by the body paragraph. Certifications, education
-  and languages are one entry per line (wrapping if needed).
-  Wrapping is greedy at single spaces only, measured with the font widths;
-  no hyphenation, no justification, no word split.
-  Each drawn line is exactly one `Tj` inside a `BT ... ET` with absolute
-  `Tm`/`Td` positioning, in reading order of R6 (within a header or
-  experience row: left cell lines, then middle, then right).
-  The cursor is checked before each line: if the next baseline would fall
-  below the bottom margin, the script throws
-  `build-resume-pdf: content overflows the single A4 page by N pt` and exits
-  non-zero (R3). There is never a second page object.
-- **Contact link annotations** (optional, cheap): each header contact line
-  gets a `/Link` annotation with `/A << /S /URI /URI (href) >>` over its
-  bbox. Adds no drawn text.
-- **Document**: catalog with `/Lang (en-GB)`, one `/Pages` with `/Count 1`,
-  one `/Page`, content stream FlateDecode, info dictionary with
-  `/Title (Dmitrii Mashkov)`, `/Author (Dmitrii Mashkov)`, `/Producer
-  (portfolio build-resume-pdf)` and no `/CreationDate`, so the output is
-  byte-reproducible for a given input. Correct xref table and trailer with
-  `/Info` and `/Root`.
-- **Output**: `dist/dmitrii-mashkov-resume.pdf`. The script throws if the
-  result exceeds 204800 bytes, and prints the byte size and the remaining
-  vertical space on success.
-- **Wiring**: `package.json` `build` becomes
-  `astro build && node scripts/render-og.mjs && node scripts/build-resume-pdf.mjs && node --test test/approach-platform.test.ts test/home-profile.test.ts test/resume-pdf.test.ts test/resume-leak.test.ts`.
-  The generator runs before `scripts/check-dist.mjs` and
-  `scripts/check-links.mjs` in both the `Dockerfile` and CI, so the link
-  target exists when they run. No `Dockerfile` or workflow change is needed.
+- **Inputs.** Imports `pdfkit` (default export `PDFDocument`), `ui` from `src/i18n/ui.ts` (dynamic import, same as `build-mcp-catalog.mjs`), `src/data/resume.json` and `src/lib/resume.mjs`.
+- **Exports.** `resumeBlocks({ ui, resume })` returns the ordered list of text items, each `{ role, text, link? }`, where `role` is one of `name`, `title`, `location`, `contact`, `heading`, `paragraph`, `years`, `employer`, `jobTitle`, `term`, `body` or `line`. This function is the single source of render order. The test reuses it to build the expected sequence, while also asserting the data file against literal Copy strings (see Tests), so the shared function cannot hide a Copy change.
+- **Document setup.**
 
-Why the generator writes to `dist/` rather than `public/`: the file is a build
-artefact like `dist/og.png` (`scripts/render-og.mjs`), not a committed asset,
-and keeping it out of `public/` avoids a stale committed PDF.
+  ```js
+  new PDFDocument({
+    size: 'A4',
+    margins: { top: 40, bottom: 40, left: 48, right: 48 },
+    font: ONEST_400_PATH,
+    info: { Title: 'Dmitrii Mashkov — Résumé', Author: 'Dmitrii Mashkov' },
+    displayTitle: true,
+    lang: 'en',
+    autoFirstPage: true,
+    bufferPages: true,
+    compress: true,
+  })
+  ```
 
-### 3. Home page link
+  Passing `font:` makes Onest 400 the default, so pdfkit never draws text in its standard-14 Helvetica. `doc.registerFont('Onest', ONEST_400_PATH)` and `doc.registerFont('Onest-Bold', ONEST_700_PATH)` register the two faces. pdfkit embeds TrueType fonts as subsets (`/FontFile2`) with a `/ToUnicode` CMap by default, which is what the owner decision requires.
+- **Layout (single column).**
+  - Name in Onest-Bold at about 20 pt. Title and location in about 10 pt.
+  - The four contact texts, each a separate `doc.text(text, x, y, { link: href })` call. They are laid out as a two-by-two grid by position only, with no separator characters.
+  - Each section heading in Onest-Bold at about 10.5 pt, with spacing by `moveDown` only.
+  - Each summary paragraph and each capability body is one `doc.text()` call at about 8.75-9 pt with `align: 'left'`, never `justify`. Justification adds word spacing that some extractors turn into extra spaces.
+  - Each capability term in Onest-Bold.
+  - Each experience row is three separate `doc.text()` calls placed in three columns on one baseline (years, employer, title), in that order. An employer string that wraps stays inside its column.
+  - Education, certifications and languages are one `doc.text()` per line.
+  - No bullets as text. If a list marker is wanted, it is drawn as a vector shape (`doc.circle().fill()`), which adds no text.
 
-`src/i18n/ui.ts` gains, next to the contact keys:
+  The implementer tunes sizes so the page fits with margin. The budget from the string lengths is about 2,000 characters of prose plus about 30 short lines, or roughly 650 pt of 760 pt usable height at 9 pt / 12 pt leading.
+- **One-page guard.** Register `doc.on('pageAdded', () => { overflow = true; })` before drawing anything. After drawing, also check `doc.bufferedPageRange().count === 1`. On overflow, print `build-resume: content overflows one A4 page`, write nothing, and exit with code 1. Write to `dist/dmitrii-mashkov-resume.pdf` only after `doc.end()` and the check pass: stream into a `Buffer`, then `writeFile`.
+- **Size guard.** If the buffer is larger than `RESUME_MAX_BYTES`, fail with exit code 1 and write nothing. `check-dist.mjs` enforces the limit again independently.
+- **Entry guard.** Only run when executed directly, using the existing `import.meta.main` / realpath guard pattern from `build-mcp-catalog.mjs`, so tests can import `resumeBlocks` without generating anything.
+
+### 4. `package.json`
+
+- `devDependencies`: `"pdfkit": "<exact version>"`, with no `^` and no `~`. That is 0.21.0 at the time of writing, or whatever exact version is current when implemented.
+- `build`:
+
+  ```
+  astro build && node scripts/render-og.mjs && node scripts/build-resume.mjs && node --test test/approach-platform.test.ts test/home-profile.test.ts test/resume-pdf.test.ts test/resume-leak.test.ts
+  ```
+
+- `test`: add the new source-level tests `test/resume-data.test.ts` and `test/resume-lockfile.test.ts`.
+- `package-lock.json`: regenerate only with `npm install --package-lock-only`, as `AGENTS.md` requires.
+
+### 5. Home page link
+
+Add two keys to `src/i18n/ui.ts`, next to `contactItems`:
 
 ```ts
 resumeLinkLabel: { en: 'Download résumé (PDF)', ru: 'Скачать резюме (PDF)' },
 resumeLinkNote: { en: 'One page, in English.', ru: 'Одна страница, на английском.' },
 ```
 
-`src/pages/index.astro`, inside `<section id="contact">` after the
-`contact-list` `<ul>`:
+In `src/pages/index.astro`, after `</ul>` inside `<section id="contact">`:
 
 ```astro
-<p class="resume-link">
-  <a href="/dmitrii-mashkov-resume.pdf" download>
-    <Lang en={ui.resumeLinkLabel.en} ru={ui.resumeLinkLabel.ru} />
-  </a>{' '}
+<p class="contact-resume">
+  <a href={RESUME_PATH} download><Lang en={ui.resumeLinkLabel.en} ru={ui.resumeLinkLabel.ru} /></a>{' '}
   <Lang en={ui.resumeLinkNote.en} ru={ui.resumeLinkNote.ru} />
 </p>
 ```
 
-The href is root-relative and identical in both languages; the file name may
-be taken from `resume.json`'s `file` only through a tiny exported constant if
-importing the JSON into the page would bundle the employer names. Simplest and
-safe: hard-code the path string in the page and assert in a test that it
-equals `/${resume.file}`. No inline script, no new CSS required (an existing
-paragraph style is enough; if a class needs a rule it goes in
-`src/styles/site.css`, which `vendor-assets.mjs` hashes). The addition is
-about 300 bytes to `dist/index.html`, well inside the 40960-byte cap; check
-`l en`/`l ru` parity stays equal (two pairs added).
+This is plain HTML with no script. The `.l en` / `.l ru` counts stay equal: two new pairs. Styling is not required. If a style is added, it goes into `src/styles/site.css`, which is vendored as a hashed file, never inline. `scripts/check-links.mjs` resolves `/dmitrii-mashkov-resume.pdf` against `dist/` because the generator runs inside `build`.
 
-### 4. llms.txt
+### 6. MCP `resume_url`
 
-In `public/llms.txt`, after the Telegram row of `## Get in touch`:
+- **`scripts/build-mcp-catalog.mjs`.** Add `resume_url: resumeUrl(SITE)` to `profile`. It is a plain string, not bilingual. The catalog must not read `src/data/resume.json`.
+- **`scripts/mcp-tool-schemas.mjs`.** Add `resume_url: z.string()` to the `portfolio_get_profile` output object, as the last key.
+- **`worker/tools.mjs`.** In `portfolio_get_profile.run`, add `resume_url: p.resume_url` as the last key, with no default and no fallback. Against the frozen 0.1.68 catalog `p.resume_url` is `undefined`, and `JSON.stringify` drops it, so the replayed bytes are unchanged. No other Worker change.
+- **`public/llms.txt`.** Insert the line from the Copy after the Telegram line under `## Get in touch`, and update `EXPECTED` in `test/llms-txt.test.ts`.
+- **Fixtures first.** Before any MCP edit, the first commit runs `node scripts/record-mcp-fixtures.mjs --current` on the unchanged tree. That writes `test/fixtures/mcp-0.1.72/`, the current release, which matches the deployed tag `0.1.72`.
+- **`test/mcp-compat.test.ts`.** Before `new Validator(tool.outputSchema, '2020-12')`, pass the schema through a new helper `withoutAdditionalProperties(schema)` in `test/support/mcp-compat.ts`. The helper deep-clones the schema and deletes every `additionalProperties` key at any depth, recursing into `properties`, `items`, `anyOf`, `oneOf`, `allOf`, `$defs` and `definitions`. Everything else, including `required` and `type`, is kept. New synthetic cases, all against the 0.1.72 recorded `portfolio_get_profile` schema:
+  - a real current result plus an extra `added: 'x'` property at top level and inside a nested object validates;
+  - the same result with `about` deleted fails (`required` kept);
+  - the same result with `contact_note.text` set to a number fails (type kept);
+  - the unstripped schema rejects the extra property, which shows the helper is what makes it pass.
 
-```
-- [Download résumé (PDF)](https://dmitriimashkov.com/dmitrii-mashkov-resume.pdf): One page, in English.
-```
+  The existing `compatProblems` cases (removed or retyped property) stay as they are.
+- **`test/mcp-app-compat.test.ts`.** After removing `_meta`, for the tool named `portfolio_get_profile`:
+  - `delete tool.outputSchema.properties.resume_url`;
+  - remove `'resume_url'` from `tool.outputSchema.required`;
+  - first assert that both were present, so the strip cannot silently become a no-op.
 
-`test/llms-txt.test.ts` keeps its four-row check and adds one assertion that
-the next line is exactly this, built from `ui.resumeLinkLabel.en`,
-`ui.resumeLinkNote.en` and the site origin.
+  The byte comparison and the replay otherwise stay unchanged.
+- **`test/mcp-profile.test.ts`.** The expected key set gains `resume_url`. Assert `p.resume_url === 'https://dmitriimashkov.com/dmitrii-mashkov-resume.pdf'` for `en`, `ru` and the default language.
+- **ADR-0007.** Append the Copy sentence to the compatibility paragraph in both the `.l en` and `.l ru` blocks.
 
-### 5. MCP `resume_url`
+### 7. `scripts/check-dist.mjs`
 
-- `scripts/build-mcp-catalog.mjs`: `profile.resume_url =
-  \`${SITE}/dmitrii-mashkov-resume.pdf\`` (the file name read from
-  `resume.json`'s `file` key only, never anything else from that file, or a
-  shared constant).
-- `worker/tools.mjs` `portfolio_get_profile.run`: add
-  `resume_url: p.resume_url` to the returned object. Description text may
-  mention the résumé URL; no other Worker change.
-- `scripts/mcp-tool-schemas.mjs`: add `resume_url: z.string()` to the
-  `portfolio_get_profile` output schema (required, since it is always
-  returned).
-- **Compatibility (ADR-0007)**, in this order: first run
-  `node scripts/record-mcp-fixtures.mjs --current` on the unchanged tree to
-  record `test/fixtures/mcp-0.1.72/` (or whatever `package.json` says at
-  implementation time); then make the changes above.
-  Because every recorded output schema has `additionalProperties: false`, the
-  validation half of `test/mcp-compat.test.ts` would reject the added field
-  even though ADR-0007 explicitly permits added output properties. Fix the
-  test to match the rule: before building the `Validator` for a fixture's
-  `outputSchema`, deep-clone it and delete `additionalProperties` where it is
-  `false` on object schemas. Removed or retyped properties and missing
-  required properties still fail, as do `compatProblems()` findings. Add a
-  unit case to the existing synthetic checks in `test/mcp-compat.test.ts`
-  showing an added output property is accepted and a removed one rejected.
-  (`test/support/mcp-compat.ts` `compatProblems()` already treats additions as
-  compatible.)
-- `test/mcp-profile.test.ts`: the expected key set gains `resume_url`, and
-  the value is asserted equal to the absolute URL for `lang` undefined, `en`,
-  `ru`.
+Add `checkResumePdf(allFiles)`:
 
-### 6. Gates
+- the `.pdf` files under `dist/` must be exactly `[dist/dmitrii-mashkov-resume.pdf]`, otherwise report each extra or missing one;
+- its size must be at most `RESUME_MAX_BYTES`;
+- it must start with `%PDF-`.
 
-- `scripts/check-dist.mjs`: new `checkPdfFiles(allFiles)` called from
-  `run()`: every file ending `.pdf` (case-insensitive) other than
-  `dist/dmitrii-mashkov-resume.pdf` is a problem; that file missing is a
-  problem; its size over `MAX_RESUME_PDF_BYTES = 204800` is a problem; its
-  first bytes must be `%PDF-`. `checkSitemap()` already rejects any
-  unexpected URL, so a PDF in the sitemap fails without new code; add an
-  explicit assertion anyway that no `<loc>` ends in `.pdf`. Also assert
-  neither `nginx.conf` nor `security-headers*.conf` contains
-  `X-Robots-Tag` (R20). Update the module header comment and the OK message.
-  `test/check-dist.test.ts` gets cases for a stray `.pdf`, a missing résumé
-  and an oversized résumé, following its existing fixture approach.
-- `scripts/check-links.mjs` needs no change: `resolveInternal()` resolves the
-  href to the built file.
+Call it from `run()` next to the other checks and extend the final OK line. Add cases to `test/check-dist.test.ts` in its existing temporary-tree pattern: an extra `.pdf` is reported, a missing PDF is reported, an oversized PDF is reported, and the valid file passes. No sitemap change: `checkSitemap()` already fails on unexpected URLs.
 
-### 7. Tests
+### 8. Test extractor: `test/support/pdf-text.ts`
 
-- `test/resume-data.test.ts` (pre-build, added to `npm test`): pins
-  `src/data/resume.json` to the literal Copy of the issue (the expected
-  object written out in the test, character for character, including
-  U+2013/U+2014), checks `header.name === ui.heroName.en`, checks the two new
-  `ui` keys' literal EN and RU values, and checks that the `#contact` link
-  href in `src/pages/index.astro` equals `/${resume.file}`. Also asserts that
-  no file under `src/pages`, `src/components`, `src/layouts`, `src/lib`,
-  `worker/` or `scripts/` other than `scripts/build-resume-pdf.mjs` and
-  `scripts/build-mcp-catalog.mjs` references `resume.json`.
-- `test/support/pdf-text.ts`: an independent minimal reader (does not import
-  the generator): finds indirect objects, inflates FlateDecode streams with
-  `node:zlib`, tokenises the content stream, returns each `Tj` string operand
-  in order, decoded from WinAnsi (own table for 0x80-0x9F) with PDF
-  literal-string escapes handled. Also exposes page count (`/Type /Page`
-  objects), MediaBox, the Info dictionary and the font `/BaseFont` and
-  `/FontFile2` presence.
-- `test/resume-pdf.test.ts` (post-build): file exists, at most 204800
-  bytes, exactly one page, MediaBox A4, `/Title` and `/Author` present and
-  non-empty, every font is `/Onest-*` with an embedded `/FontFile2`, no
-  standard-14 font name. Then the text check (R11): build the expected unit
-  sequence (header name, role, location, four `label: text`, `Summary`, three
-  paragraphs, `Experience`, per row years/employer/title, `What I do`, per item
-  term/body, `Education`, its line, `Certifications`, seven lines,
-  `Languages`, two lines) from `resume.json` and `ui.ts`; consume the
-  extracted lines greedily, joining consecutive lines with one space until
-  they equal the unit; fail on any mismatch, on a unit not completed, or on
-  leftover lines. This proves nothing is missing, altered, reordered or
-  added.
-- `test/resume-leak.test.ts` (post-build): reads every `dist/**/*.html`,
-  `dist/mcp-catalog.json` and `dist/llms.txt` and fails if any contains
-  `Libertex`, `Magnit`, or `ITM` as a word (`/\bITM\b/`, so a substring of
-  another word does not trip it); also fails if any education,
-  certification or language string of `resume.json`, or any experience
-  `years` value paired with its employer (for example `2021 – present`),
-  appears there. Experience strings that legitimately occur on the site
-  (`mctl.ai`, `Software Engineer`) are not banned on their own.
-- Existing tests touched: `test/llms-txt.test.ts`, `test/mcp-profile.test.ts`,
-  `test/mcp-compat.test.ts`, `test/check-dist.test.ts`, `test/home.test.ts`
-  (the link, its `download` attribute and the two `<Lang>` pairs in
-  `#contact`), and whatever byte/digest expectations
-  (`test/mcp-catalog-bytes.test.ts`, `test/mcp-size.test.ts`) follow from the
-  catalog change.
+A minimal, dependency-free PDF reader for pdfkit's output. It uses only `node:zlib` and `Buffer`, never imports `pdfkit` or `fontkit`, and a test asserts that by scanning its source for imports.
 
-### 8. Journal
+1. Parse indirect objects (`N 0 obj … endobj`) and inflate `/FlateDecode` streams.
+2. For each `/Type /Font` with a `/ToUnicode` stream, parse `beginbfchar` and `beginbfrange` (both the `<lo> <hi> <dst>` and the `<lo> <hi> [ … ]` forms) into a CID-to-string map.
+3. Walk the page content stream. Track `/Fn size Tf`, and treat each `BT … ET` block as one fragment. Decode `<hex>` operands of `Tj` and `TJ` through the current font's map with 2-byte codes for Type0 fonts. Ignore numeric kerning entries.
+4. Return:
+   - `fragments: string[]` in stream order;
+   - `info: { Title, Author }`, decoding a `(…)` literal or `<…>` hex string, as UTF-16BE when it starts with BOM `FE FF`, otherwise PDFDocEncoding;
+   - `pageCount`, the number of `/Type /Page` objects;
+   - `mediaBox`;
+   - `fonts`: each font's `/Subtype`, `/BaseFont`, whether it has `/FontFile2` and `/ToUnicode`;
+   - `linkUris`: the `/URI` of each `/Annot /Link`.
 
-`src/content/journal/<date>-q36-...md` for this cycle, `visibility: public`,
-in the existing frontmatter format. Its `decided` text describes the
-downloadable résumé without naming employers or listing the résumé facts (the
-leak test scans built pages, which include the colophon). No ADR: no
-dependency is added.
+If pdfkit's output ever uses a construct this reader does not know, the test fails loudly ("unsupported operator …") rather than passing on partial text.
+
+### 9. Matching rule (`test/resume-pdf.test.ts`)
+
+`expected` is the ordered list of source strings: `resumeBlocks()` order, checked against literal Copy. Fragments are consumed greedily:
+
+- for each expected string `s`, set `rest = s`;
+- while `rest` is not empty, take the next fragment `f = fragment.trim()`; it must satisfy `rest.startsWith(f)`, then `rest = rest.slice(f.length).trimStart()`;
+- any fragment that does not fit fails as "altered or extra text", any expected string left unfinished fails as "missing", and any fragments left over fail as "text in neither source".
+
+This tolerates only line wrapping at whitespace. It catches every missing, changed, reordered or added character. pdfkit splits a wrapped paragraph into one `BT/ET` per line, and since the matcher requires each line to be a prefix of the remainder, a line spanning two sources is impossible.
 
 ## Alternatives
 
-1. **pdf-lib + @pdf-lib/fontkit** (pure JS). Mature API, handles TrueType
-   embedding and subsetting. Dropped: two packages, not one; pdf-lib's last
-   release is 1.17.1 from 2021 (unmaintained); it brings an ADR and lockfile
-   surface for roughly 300 lines of code we can own. It also does not help
-   with text extraction for the test.
-2. **Headless browser or `pdfkit` / native renderers** (Puppeteer,
-   Playwright, wkhtmltopdf, `canvas`). Excluded by the issue: headless
-   browsers and native or platform-gated packages are forbidden, and pdfkit's
-   font stack pulls in more than needed. `pdfjs-dist` for extraction in tests
-   was also dropped: recent versions declare a native `@napi-rs/canvas`
-   optional dependency, the exact lockfile hazard `AGENTS.md` warns about.
-3. **CID font (`Type0`, `Identity-H`) with a `ToUnicode` CMap and
-   subsetting.** Supports any Unicode, but needs a CMap writer and glyph
-   subsetting, and a more complex extractor in the test. Every character in
-   scope is in WinAnsi, so the simple TrueType font is sufficient; R5 makes
-   the build fail loudly if that ever stops being true.
-4. **Committing a hand-made PDF under `public/`.** Fails the "cannot drift"
-   goal and the "generated by the build" requirement.
+1. **Headless browser (Playwright or Puppeteer) printing an HTML résumé.** Rejected. It violates criterion 2 (native binaries, a platform-gated download, system fonts on Alpine) and would need a résumé HTML page, which is out of scope.
+2. **A hand-written PDF writer in `scripts/`.** Rejected by the owner: ATS text extraction must not depend on code this repository owns. pdfkit's font subsetting and ToUnicode generation are widely deployed.
+3. **A third-party extractor for the test (`pdfjs-dist`, `pdf-parse`, `unpdf`).** Rejected:
+   - `pdfjs-dist` declares `optionalDependencies` `@napi-rs/canvas`, a native, platform-gated package.
+   - `pdf-parse` 2.x depends on `@napi-rs/canvas` directly.
+   - `unpdf` has optional peers on both.
+
+   Each would break the lockfile rule or the "one dependency" scope. A ~200-line reader scoped to pdfkit's output, in `test/support/`, keeps the check independent of `pdfkit` and `fontkit` as the owner requires. It only has to read, not to lay out.
+4. **Generating the PDF in `prebuild` into `public/`.** Rejected. It would put a generated binary in the source tree, or leave a gitignored file the Astro copy depends on. Writing straight into `dist/` after `astro build`, like `render-og.mjs` does for `og.png`, keeps `public/` source-only.
+5. **Putting all résumé text, including summary and capabilities, into `resume.json`.** Rejected. The issue requires reusing `aboutParagraphs.en` and `capabilityItems.en` verbatim so the PDF cannot drift from the site.
 
 ## Platform impact
 
-- **Migrations**: none. No runtime, gitops or Worker deployment change
-  beyond the existing release flow; the Worker picks up `resume_url` from
-  the regenerated catalog in the usual release-triggered workflow.
-- **Backward compatibility**: MCP clients get one new output field; no field
-  removed or retyped. The compat test change aligns it with ADR-0007's
-  written rule (additions allowed) and keeps every other check.
-- **Resources**: image grows by the PDF (estimated 45-70 KB). Build time
-  grows by well under a second. `dist/index.html` grows by about 300 bytes.
-- **Risks and mitigations**:
-  - Content overflows A4: build fails (R3) instead of shipping a bad file;
-    tuning floors are stated in requirements. Estimate from Onest metrics:
-    about 24 wrapped body lines for summary plus capabilities at 9.5 pt, about
-    56 lines total, against about 760 pt of usable height at 12.5 pt leading.
-  - Malformed PDF (bad xref offsets) that some viewers repair silently: the
-    generator computes offsets from the bytes it writes; the test reader
-    resolves objects via the xref table, not by scanning, so wrong offsets
-    fail the test. The reviewer opens the file in a viewer (reviewer step,
-    not an acceptance criterion).
-  - Employer names leaking via the catalog, the journal or Astro bundling the
-    JSON: only two scripts may reference `resume.json` (pre-build test), and
-    the post-build leak test scans the actual outputs.
-  - Loosening the compat validation hides a real break: only
-    `additionalProperties: false` is dropped, and only on the recorded
-    fixture schemas; `compatProblems()` and required-field validation are
-    unchanged, and a synthetic test proves a removed property still fails.
+- **Migrations.** None. There are no gitops or tenant changes. nginx already serves `/dmitrii-mashkov-resume.pdf` through `location /` with `no-cache` and the site security headers.
+- **Backward compatibility (MCP).** The change is additive: one new output property, `resume_url`. Clients that validated results against a cached `tools/list` with `additionalProperties: false` will reject the new property until they list the tools again. That is documented in ADR-0007 by the new sentence. The frozen 0.1.68 replay stays byte-identical because the Worker passes the field through without a default. Fixture 0.1.72 is recorded before the change.
+- **Worker bundle.** Unchanged apart from one property access. `pdfkit` is a devDependency used only by `scripts/build-resume.mjs`. `scripts/check-worker-bundle.mjs` and the wrangler dry-run guard against it entering the bundle.
+- **Build time and image size.** The PDF adds well under a second of build time and at most 200 KiB to the nginx image. No new browser script, so the CSP hash and `csp-hash.mjs` are unchanged. `dist/index.html` grows by about 300 bytes and stays under the 40960-byte cap, which the implementer should measure.
+- **Supply chain.** About 13 new lockfile entries, all pure JavaScript or WASM-free JavaScript. `test/resume-lockfile.test.ts` pins the exact version and fails if any entry in the `pdfkit` closure declares `optionalDependencies`, `os` or `cpu`. That covers the `AGENTS.md` lockfile pitfall: there are no `-binding-<platform>` packages to prune.
+- **Risks and mitigations.**
+  - **Content overflows one page as copy evolves.** The generator fails the build. The fix is a type-size change in a later cycle, never a second page.
+  - **A missing glyph in the Onest latin subset.** The current Copy only needs U+0020-007E, U+2013 and U+2014. A missing glyph shows up as a mismatch in the extraction test.
+  - **Leak of employer names through a journal entry or ADR.** Both render on `/colophon/`. `test/resume-leak.test.ts` covers every `dist/**/*.html`, so this cycle's journal entry and ADR-0010 must name no employer. Write them generically, for example "employer names".
+  - **pdfkit output changes in a future version.** The test extractor fails loudly on unknown constructs. Dependabot bumps go through the same tests.
+  - **Non-deterministic bytes** (pdfkit's `CreationDate` and `/ID`). Nothing compares PDF bytes, only size and extracted text, so this is acceptable.
