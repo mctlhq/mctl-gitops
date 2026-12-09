@@ -82,10 +82,12 @@ neither `content_not_permitted` nor `mode_not_available` and shows them as a gen
 that is accepted for the pilot. The view enables answering only on
 `_meta["ai.mctl.academy/answerable"] = true`; the server sets it on get, start and submit results
 only when the write phase is effective and the effective scopes include `practice.write`, and
-omits it otherwise. The current projection carries source excerpts
+omits it otherwise. Get (also a `not_found` get), start and submit results carry
+`_meta["ai.mctl.academy/course"] = { id, title }` of the pilot course, course metadata and not
+bank text: the view starts the first session from it (`:331`). The current projection carries source excerpts
 (`policy.mjs:1291`), so an MCP projection is added that drops them and withholds the key and
 explanations before the answer. `content` is one fixed template per tool, filled only with
-numbers, the session status and an error code. `structuredContent` carries the stem and options,
+numbers, the session status and an error code; PR3 defines the five strings and T13 pins them. `structuredContent` carries the stem and options,
 which the host model can read; they are permitted fields.
 
 ## Scopes and consent
@@ -158,8 +160,10 @@ refuses that question at once (R22, R23). The lint fails on a stale digest, so t
 listed question also unlists it. Re-listing is a new permission (owner comment on #746).
 
 The lint accepts 0 to 30 unique ids of the course; the server loads the file at boot as
-`missing`, `invalid` or `loaded` (1 to 30 entries), and only `loaded` allows the read phase. MCP
-starts draw through a candidate filter equal to the gate's per-item predicate; a web session
+`missing` (ENOENT only), `invalid` (any other read error or bad content) or `loaded` (1 to 30
+entries), and only `loaded` allows the read phase. MCP starts draw `min(size, eligible)` items
+through a candidate filter equal to the gate's per-item predicate, and an empty pool answers the
+existing `no_eligible_questions`; a web session
 holding an unlisted item is refused in the card with `content_not_permitted`.
 
 ## Deploy-time values
@@ -177,9 +181,13 @@ All are read at boot; the window is evaluated per request from the clock.
 | `ACADEMY_MCP_PILOT_CLAUDE_FROM` (C) | env | `YYYY-MM-DD`, D < C <= D+29 | ChatGPT only | pilot off |
 | `ACADEMY_MCP_PILOT_USER` | Vault | non-empty, at most 128 characters, no whitespace or comma | pilot off | pilot off |
 | `ACADEMY_MCP_PILOT_CLIENT` | Vault | absolute `https` URL, no userinfo, origin exactly `https://chatgpt.com` or `https://claude.ai` and in `cimdTrustedOrigins` | pilot off | pilot off |
-| `ACADEMY_WEB_PRACTICE_SESSIONS_USERS` | Vault | comma-separated user ids | no one | no one |
+| `ACADEMY_WEB_PRACTICE_SESSIONS_USERS` | Vault | one or more ids joined by `,`, each by the `ACADEMY_MCP_PILOT_USER` rule, no empty element | no one | no one |
 
 The client id is a URL, so it goes through Vault: plain env values drop anything containing `:`.
+A client on `https://claude.ai` with C unset is `invalid` (pilot off). The web list is read only
+when it is valid and non-empty; otherwise no session read is made and the answer is the
+baseline. The global `ACADEMY_WEB_PRACTICE_SESSIONS` stays off during the pilot; with it on, the
+list changes nothing.
 "Pilot off" means no request is eligible, no practice scope is granted, and the boot log prints
 each pilot value as `unset`, `invalid` or `set` without the value. A redeploy that drops env
 values turns the pilot off, which is the safe direction.
@@ -220,17 +228,18 @@ GO: D and the list commit, W, C, and the end; no id, login or email. The server 
 Pilot attempts are ordinary attempts; nothing removes them selectively. `answered_via` and the
 client id persist until Clear history, account deletion, or the opportunistic purge (no earlier
 than 90 days after the session ends, no guaranteed deadline; `PRIVACY.md:18`), plus about 14 days
-of backups. Disconnect keeps sessions (A4 D10). `PRIVACY.md:65` ("It cannot read your answers,
-the questions") is false for a practice grant; PR2 needs the owner's new wording.
+of backups. Disconnect keeps sessions (A4 D10). `PRIVACY.md:64-65` are false for a practice grant, and the
+Connected apps list must say that a write grant lets the app record answers; PR2 needs the
+owner's new wording.
 
 ## Rollout and rollback
 
 1. Release PR1 to PR4, all flags off; the latch release is the rollback floor (A4 D11).
 2. The owner approves the 30 ids; PR6 merges the list.
 3. Activation comment (D); set D and the Vault user and client; latch and READ on; acceptance R.
-4. Release PR5 with WRITE off; activation comment (W); set W; WRITE on; acceptance W.
-5. Activation comment (C); set C and the Claude client; disconnect ChatGPT, connect Claude;
-   acceptances R and W again.
+4. Release PR5 with WRITE off; activation comment (W); set W; WRITE on; acceptances W and R-card.
+5. Activation comment (C); on day C (earlier would end ChatGPT at the deploy) set C and the
+   Claude client; disconnect ChatGPT, connect Claude; acceptances R, W and R-card again.
 6. At D+30 everything stops by itself; then flags off, `revoke-practice`, Vault values cleared.
 
 Emergency, fastest first: disconnect in Connected apps; WRITE off; READ off; `ACADEMY_MCP_CIMD`
@@ -241,5 +250,6 @@ PR #838 is superseded; its gaps are closed by "Amendments to A4".
 
 ## Owner items still open
 
-`PRIVACY.md` and consent wording (before PR2); the 30 ids (before PR6); each activation (D, W, C).
+`PRIVACY.md` and consent wording (before PR2); the 30 ids (before PR6); each activation (D, W, C);
+the definition of done for `a4-mcp` (pilot acceptance closes #746, `tasks.md`), decided with the GO.
 A5-D5 is A5's own; nothing in `a4-mcp` waits for it.

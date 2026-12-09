@@ -37,24 +37,27 @@ removed or mutated, then green with it restored. Every new test file is added to
 - T1 Window boundary, D = 2027-01-04: off at 2027-01-03T23:59:59.999Z; on at
   2027-01-04T00:00:00.000Z; on at 2027-02-02T23:59:59.999Z; off at 2027-02-03T00:00:00.000Z. The
   same four instants for W (off before `start(W)`, on from it, off at the window end) and for C
-  (ChatGPT client eligible until `start(C)` exclusive, Claude client from it). Control: compute
+  (ChatGPT client eligible until `start(C)` exclusive, Claude client from it; two configurations,
+one per client). Control: compute
   the end as `start(D) + 31 * DAY`, then as `<=` instead of `<`; compare `now > start(W)` and
   `now > start(C)` instead of `>=`; each must go red.
 - T2 Fail-closed parsing, one case each, all asserting no eligible request, no practice scope and
   the boot state: D missing (`unset`); D `2027-1-04`, `2027-02-30`, `2026-12-08`, `""`, with
   trailing space (`invalid`); W before D, W equal to D+30, W malformed (pilot off); W missing
   (reads on, writes off); C equal to D, C equal to D+30, C malformed (pilot off); C missing
-  (ChatGPT only); user empty, with whitespace, with a comma, 129 characters; client not a URL,
+  (ChatGPT only); C missing with a `claude.ai` client (`invalid`); user empty, with whitespace, with a comma, 129 characters; client not a URL,
   `http://chatgpt.com/...`, with userinfo, on `https://chatgpt.com.evil.example`, on
   `https://grok.com`; READ `ON`, `true`, `on ` (off); list missing, unparsable, other course,
-  duplicate id, 0 entries, 31 entries; READ on with `ACADEMY_SESSIONS` off. Control: a parser
+  duplicate id, 0 entries, 31 entries, unreadable (`invalid`); READ on with `ACADEMY_SESSIONS` off;
+READ on with `ACADEMY_MCP_AUTH` off. Control: a parser
   that falls back to a default instead of off (for dates: accept `Date.parse` output); must go red.
 - T3 Byte identity with the baseline build in both protocol eras, for another user, for the pilot
   user on another client, and for the pilot pair outside the window. Control: pick the eligible
   builder for every authenticated request.
 - T4 Per-call checks: a token whose consent is narrowed, revoked or expired between two calls is
   refused on the second; the window end between two calls of one connection unlists the tools on
-  the next `tools/list` and refuses a direct call. Control: compute the phase at boot.
+  the next `tools/list` and refuses a direct call. Controls: compute the phase at boot; cache the
+effective scopes per connection.
 - T5 No practice scope at authorize, consent continuation, code issue or refresh for a non-pilot
   user, the pilot user on another client, or the pilot pair outside the phase; a refresh carrying
   a scope no longer allowed fails with `invalid_scope` and leaves the consent row unchanged.
@@ -83,11 +86,13 @@ removed or mutated, then green with it restored. Every new test file is added to
   `mode: mock_exam` is a schema error. Control: pass channel `web` from the adapter.
 - T13 Visibility and annotations of the five tools equal the table in `design.md`; every
   `content` matches its template; `answerable` is absent in the read phase and `true` in the
-  write phase. Controls: make results model-visible; put the payload JSON in `content`; always
-  emit `answerable`.
+  write phase; the course key is on get (also `not_found`), start and submit. Controls: make
+  results model-visible; put the payload JSON in `content`; always emit `answerable`; omit the
+  course key (the card cannot start from `not_found`).
 - T14 Web switch: a listed user gets `webPracticeSessions: true` with `no-store`; unlisted,
-  signed-out, empty and malformed answers equal the baseline; a failed session read answers an
-  error status. Control: answer true to every signed-in user.
+  signed-out, empty and malformed answers equal the baseline; with the list unset and the session
+  store failing, the answer is the baseline; with a listed user and the lookup throwing, 503.
+  Controls: answer true to every signed-in user; return the baseline body when the lookup throws.
 - T15 No log line carries a learner id, client id, argument, question, answer, receipt or token.
   Control: add the learner id to the timing line.
 - T16 Privacy parity: consent copy and `PRIVACY.md` both state the practice-grant terms of R30.
@@ -95,12 +100,14 @@ removed or mutated, then green with it restored. Every new test file is added to
 
 ## Acceptance (the owner's account; ChatGPT, then Claude)
 
-- R (read): re-authorization shows `practice.read` as new; read-only card; the model cannot call
-  results; no excerpt or unlisted question; another account sees today's tool list. R1 records
-  whether the host steps up from the 403 challenge.
+- R (read, step 3): re-authorization shows `practice.read` as new; the tool list; the model
+  cannot call results; another account sees today's tool list; the card on a web session shows
+  only `content_not_permitted`. R1 records whether the host steps up from the 403 challenge.
+- R-card (after the first MCP start of W, WRITE then off): the card shows a listed stem and
+  options, no excerpt, and no key before the answer.
 - W (write): first end any active web practice session of the course (it holds unlisted items,
   so an MCP start would resume it and be refused); then start, answer, feedback and next question
-  with no model call; the web shows the attempt and continues the same session;
+  with no model call, using filter `all` over several sessions; the web shows the attempt and continues the same session;
   a duplicate submit gives one attempt; after disconnect a
   submit is refused; asking the model to answer records nothing; WRITE off and the card cannot
   answer; host p95 at or below 1 s over at least 100 submits; a per-submit approval prompt fails.

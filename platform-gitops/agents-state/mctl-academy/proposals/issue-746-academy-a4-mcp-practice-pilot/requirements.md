@@ -114,8 +114,8 @@ Web resume
 - R27. WHERE `ACADEMY_WEB_PRACTICE_SESSIONS_USERS` lists the signed-in user THE SYSTEM SHALL report
   `webPracticeSessions: true` from `/api/sign-in-options` to that user only, with
   `Cache-Control: no-store`, and only while the session service is mounted; every other answer
-  SHALL equal the baseline, a malformed value lists no one, and a failed session read SHALL answer
-  an error status, never the baseline body.
+  SHALL equal the baseline, a malformed value lists no one, the session is read only when the list
+  is valid and non-empty, and a failed session read SHALL answer 503, never the baseline body.
 
 Logs and limits
 - R28. THE SYSTEM SHALL log no learner id, client id, tool argument, question, answer, receipt or
