@@ -1,0 +1,10 @@
+status: proposed
+updated_at: '2026-12-09T17:51:38Z'
+updated_by: claude-session
+source:
+  type: github_issue
+  repo: mctlhq/mctl-academy
+  issue: 746
+  url: https://github.com/mctlhq/mctl-academy/issues/746
+control:
+  requires_human_approval: true
