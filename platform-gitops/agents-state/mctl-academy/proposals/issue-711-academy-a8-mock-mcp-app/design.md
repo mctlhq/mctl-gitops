@@ -2,7 +2,10 @@
 
 Pinned: mctl-academy `56bcf97607274d3a1e93f1bd09fcb019afd5c7e8` (view pattern merged as #730
 and #738). "A4", "A5", "A7" are those proposals; the #746 design is A4 `design.md`,
-"Tracked by #746". Nothing here is built or tested.
+"Tracked by #746". The amendment of 2026-12-08 (A8-D5 revision, expired-mock read shape, A8a
+task 5) cites mctl-academy `071c6ad7048602bc3334dfdcb2d2ee7de21d3340`: every mctl-academy file:line
+it adds refers to that commit. PR2 tasks 2 to 4 are built, test-only (mctl-academy#827 and #829,
+with P3 tails in #832); nothing else here is built or tested.
 
 ## What blocks, and what remains
 
@@ -23,8 +26,25 @@ cannot meet its acceptance while D2 holds, and the manifest keeps `a8` behind `a
 Needs #746 read tools. Additive only: optional `position` (mock only) on `academy_get_session`;
 snapshot `serverNow`, `items:[{position, answered, flagged, withdrawn, selectedOptionId}]`,
 `currentItem.selectedOptionId`; `counts` of an active mock without `correct` or `skipped`; results
-with no outcome or score while active and the A7 `summary` with domains once finalized. An MCP read
-never finalizes (A7-D3): `expired:true, finalizationPending:true`. A mock row on a pod without the
+with no outcome or score until finalized, then the A7 `summary` with domains. An MCP read never
+finalizes (A7-D3). It returns a mock past its deadline that is not finalized as the A7 policy
+projects it, in mctl-academy `server/academy/session/mock-policy.mjs` at `071c6ad`: `stateOf`
+counts an expired mock as reported (:902-907); `projectMockSnapshot` sets its status and reason
+(:978-979), keeps `correct` out of its counts (:956-958) and leaves `currentItem` null (:960-971,
+:985-986); `projectMockSummary` gives it no score (:1049); `pageMockResults` pages the snapshot
+entries (:1115). So: `status:"finished"`, `finishedReason:"expired"`, `currentItem:null`,
+`counts` without `correct` or `skipped`; results with `finishedAt:null`, `score:null`, no
+`domains`, and the snapshot's `items[]` entries as items. `status:"finished"` without
+`counts.correct` (the summary carries the same `counts`) is the server's report that a mock is not
+finalized; a finalized mock has `counts.correct`, and its summary has `finishedAt` and `score`.
+`finishedReason:"expired"` alone does not tell the two apart, because a mock finalized after
+expiry keeps it (set at :873, stored at :881, reported at :979). There is no `expired` or `finalizationPending` field. This supersedes the
+A7 wording (issue-710 `design.md:173-175`, `expired:true, finalizationPending:true`), which defers
+the shape here and is left unamended as history. The web channel does not return this shape on a
+read: a web get or results that meets an expired mock finalizes it first
+(`server/academy/session/mock-service.mjs:434` and `:450`, `service.mjs:532-535` and `:733-735`),
+so a web get returns the finalized snapshot, with `counts.correct`, and web results return the
+finalized summary, with `finishedAt`, `score` and `domains`. A mock row on a pod without the
 A7 policy answers `mode_not_available`. So does a mock row on a pod that has the A7 policy
 while `ACADEMY_MCP_SESSION_READ` is on and `ACADEMY_MCP_MOCK_READ` or `ACADEMY_MOCK_SESSIONS`
 is not `on`: a #746 read that names the mock row (by `sessionId`, or by course with
@@ -50,7 +70,9 @@ Design input only while D2 holds; nothing here is registered in production. Move
 shape from A7, on top of the deferred schemas in A4 `design.md`, "Tracked by #746":
 
 - `academy_start_session`: `mode:"mock_exam"`; `filter`, `size` and `domainId` refused for mock;
-  error `mock_unavailable` with per-domain `deficits`.
+  error `mock_unavailable` with per-domain `deficits` and a `reason`, both at the top level of the
+  error's `structuredContent` beside `error`, as the A8a harness emits it
+  (`tests/session-app/mock-harness.mjs:133-143`).
 - `academy_submit_answer`: `action` gains `clear`, `flag`, `unflag`; `optionId` only with
   `answer`; `skip` refused for mock; any item of the mock may be the target.
 - `academy_finish_session`: schema unchanged.
@@ -81,8 +103,11 @@ Screens:
   (`client/src/exam/components/MockResultsScreen.vue:49-60`), moved to a shared
   function both use; question review through paged results (10 a page, one call
   per click) with the A4 changed-content projection.
-- Expired, not finalized: "time is over, open the web to record the result"
-  (A7-D3 keeps MCP reads from finalizing), link only with `openLinks`.
+- Expired, not finalized (a `finished` mock snapshot without `counts.correct`,
+  or a summary with `score: null`, as view 2.0.0 keys it at
+  `tests/session-app/session-widget-2.0.0.html:1161`; no pending field is
+  read): "time is over, open the web to record the result" (A7-D3 keeps MCP
+  reads from finalizing), link only with `openLinks`.
 - Replaced or foreign or erased session: A6 table.
 
 ## Navigation and calls
@@ -119,8 +144,20 @@ domain grouping (A7).
 
 ## Size, verification
 
-The session view grows: budget raw at most 61,440 B, gzip -9 at most 16,384 B (A8-D5, decided;
-revisit after the first build), against 40,960/12,288 for A5. Verification: simulated host, official
+The session view grows: budget raw at most 65,536 B, gzip -9 at most 16,384 B (A8-D5, revised
+2026-12-08 after the first build), against 40,960/12,288 for A5. View 2.0.0 after
+mctl-academy#827, #829 and #832 is 61,439 B raw, 1 B under the original raw limit of 61,440 B, and
+15,076 B by gzip(1) -9 as `tests/session-app/CONFORMANCE.md` records it at `071c6ad`. The budget
+test measures zlib output with no file name in the header (`tests/session-app-view-2.test.mjs:52`)
+and gets 15,050 B, so 1,334 B of gzip headroom. Only the raw limit moved: gzip is the bound nearer
+to what is transferred (the owner's decision comment of 2026-12-08 on #711 reports that on
+production an MCP `resources/read` of the A1 catalog view was 17,262 B uncompressed and 5,123 B
+with `accept-encoding: br`), and whether hosts send `accept-encoding` has not been observed (no
+conformance row records it), so raw stays the bound for the uncompressed case. `BUDGET_V2` in
+`tests/session-app-view-2.test.mjs:20` enforces both (61,440 B raw until A8a task 5 moves it).
+Proposed with this revision, and bound only by the fresh GO on it: any later change to the view
+bytes needs its own task and an owner GO, and one that does not fit the budget also needs a new
+A8-D5 decision, never a quiet bump of `BUDGET_V2` and the pins. Verification: simulated host, official
 `AppBridge` in headless Chromium in both eras, keyboard and 320 px. Commercial hosts, fullscreen
 display mode, host timer throttling and approval prompts per call are `NOT_RUN`; fullscreen is used
 only if a host declares it and is never required.
@@ -153,7 +190,12 @@ the link returns to 1.0.0, then `ACADEMY_MCP_MOCK_READ`; no migration.
 Decided 2026-12-05 by the repository owner, recorded on mctl-academy#707
 (https://github.com/mctlhq/mctl-academy/issues/707#issuecomment-7434844193). Every row below was
 accepted as recommended, except D2 and D3 of A4, which Codex reviewed at the
-owner's request (D3 with a change). None of this approves implementation.
+owner's request (D3 with a change). None of this approves implementation. On 2026-12-08 the owner
+revised A8-D5 after the first build, choosing the first of three options put to them (raise the
+raw limit only), recorded on mctl-academy#711
+(https://github.com/mctlhq/mctl-academy/issues/711#issuecomment-7533284084); its row gives the
+revision. A fresh digest-bound GO follows. The revision authorizes no flag, scope, host
+registration or production change, and D2 and D3 are unchanged.
 
 | Id | Decision (decided) |
 | --- | --- |
@@ -161,7 +203,7 @@ owner's request (D3 with a change). None of this approves implementation.
 | A8-D2 | Do not add a summary-only host result until D1 and D3 are decided; then prefer it as the first MCP mock disclosure. D1 and D3 are now decided, so the precondition is met, but nothing was added |
 | A8-D3 | `selectedOptionId` in snapshot `items[]`, as an A7 amendment (made in the A7 proposal) |
 | A8-D4 | At zero: explicit "Show result", no automatic read |
-| A8-D5 | Adopt the size budget above, revisit after the first build |
+| A8-D5 | Revised 2026-12-08 on #711 (was: adopt raw at most 61,440 B, gzip -9 at most 16,384 B, revisit after the first build): raw at most 65,536 B, gzip -9 at most 16,384 B, as in "Size, verification" |
 | A8-D6 | Real host mock pilot: a separate GO after the A8b gates and the A5-D5 practice pilot |
 
 ## Still open
