@@ -1,5 +1,5 @@
 status: implemented
-updated_at: '2026-12-09T18:56:47Z'
+updated_at: '2026-12-09T18:59:57Z'
 updated_by: mctl-agents[bot]
 execution:
   context_id: ex-64589f1242d42e74
@@ -47,7 +47,7 @@ completion:
       required_total: 4
       optional_total: 2
   primary_observed: true
-ci_blockers_head: c9f96ec81da090d75805a6684a04742c52826bdd
+ci_blockers_head: e65ac69eed5a242880b6849ec949a7c2341bd7b0
 ci_blockers:
 - build / test
-review_attempts: 1
+review_attempts: 2
