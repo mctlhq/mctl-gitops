@@ -11,7 +11,8 @@ Two independent halves:
   1. The staged package under deploy/staged/glovo-m1 must render, stay private
      where it must, and keep the fail-closed defaults.
   2. A leak guard: no Glovo host, workload, image or assistant namespace may
-     appear in reconciled paths (platform-gitops/**, excluding agents-state/),
+     appear in reconciled paths (platform-gitops/**, excluding agents-state/
+     and the lines of the CI-only listings in LISTING_FILES),
      except an exact line listed for its exact file in ALLOWED_LINES. Each
      activation PR adds only its own lines there, as its first commit, and
      the reviewer reads that diff first (runbook "Leak guard at activation").
@@ -303,6 +304,16 @@ ALLOWED_PATHS: frozenset[str] = frozenset({
     "platform-gitops/bootstrap/templates/mctl-platform/mctl-glovo.yaml",
 })
 
+# CI-only listings under platform-gitops/ that no Argo CD Application
+# reconciles. Their lines are not leak-checked, because they must name the
+# configuration they reconcile (#3284: the public-endpoint allowlist lists
+# every rendered env var on a public MCTL host, GLOVO_* included). Exact
+# paths only. The path-name and provenance-image checks still apply to them,
+# and any sibling file in the same directory is fully checked.
+LISTING_FILES: frozenset[str] = frozenset({
+    "platform-gitops/governance/public-endpoint-dependencies.yaml",
+})
+
 
 # Files whose ALLOWED_LINES entries belong to the mctl-api control-caller
 # wiring (the C2 kill switch client), so the self-test can prove each of them.
@@ -457,6 +468,8 @@ def leak_guard(root: Path, allowed_lines: dict[str, frozenset[str]] | None = Non
         name_leak = LEAK.search(str(p.relative_to(top))) and rel not in allowed_paths
         if name_leak or any(r in text for r in repos):
             raise Refused(f"Glovo/assistants reference in reconciled path {rel}")
+        if rel in LISTING_FILES:
+            continue
         allowed = allowed_lines.get(rel, frozenset())
         for line in text.splitlines():
             if LEAK.search(line) and line not in allowed:
@@ -554,6 +567,20 @@ def selftest() -> int:
     add("provenance image in reconciled path", REFUSED,
         lambda r: (r / RECONCILED / "services/labs/x/values.yaml").write_text(
             "image:\n  repository: ghcr.io/mctlhq/glovo-provider-worker\n"))
+
+    def listing(rel: str, text: str) -> Any:
+        def write(r: Path) -> None:
+            p = r / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(text)
+        return write
+    (listing_file,) = LISTING_FILES
+    add("CI-only listing may name a Glovo variable", 0,
+        listing(listing_file, "- variable: values.env.GLOVO_LINK_RESOURCE\n"))
+    add("a sibling of the CI-only listing naming Glovo refuses", REFUSED,
+        listing("platform-gitops/governance/other.yaml", "- variable: values.env.GLOVO_LINK_RESOURCE\n"))
+    add("provenance image in the CI-only listing refuses", REFUSED,
+        listing(listing_file, "image: ghcr.io/mctlhq/glovo-provider-worker\n"))
 
     def forged(r: Path) -> None:
         # A1/A2/A3: forged approvals plus a valid reconciled provider Deployment.
@@ -756,6 +783,10 @@ def selftest() -> int:
     failed += len(unlisted_c2_files)
     for rel in unlisted_c2_files:
         print(f"FAIL c2 entries: {rel} has no listed lines in ALLOWED_LINES", file=sys.stderr)
+    listing_pinned = LISTING_FILES == {"platform-gitops/governance/public-endpoint-dependencies.yaml"}
+    failed += not listing_pinned
+    print(f"{'ok  ' if listing_pinned else 'FAIL'} listings: LISTING_FILES is exactly the #3284 allowlist",
+          file=sys.stderr)
     pinned = ALLOWED_PATHS == {svc}
     failed += not pinned
     print(f"{'ok  ' if pinned else 'FAIL'} paths: ALLOWED_PATHS is exactly the one service template",
