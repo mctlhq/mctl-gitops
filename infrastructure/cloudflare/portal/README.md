@@ -719,16 +719,21 @@ which is a narrowing. Deleting in the second case is the wrong half: it would
 fail the findings that still fire unwaived on the next run and point at the
 recipe, which for a closed schema captures them closed again.
 
-One waiver is committed today, on `tg` `missing-tool`, until 2026-12-31. The
-seven tools it names are ones the portal's sync credential can never see, so a
-re-snapshot would not add them: `prepare_send_message` is flag-gated,
-`draft_reply` and `send_reply` are core-reply-profile only, and the four
-`*_broadcast` tools need `admin:broadcast`, a scope the sync credential lacks.
-`tg` is a DCR server, so the portal re-syncs it itself (the recipe above is for
-manual-OAuth servers, and none is left). If the portal is ever granted
-`admin:broadcast`, the four broadcast tools reach the catalogue, the waiver
-becomes wider than what fires, and the nightly exits 3 until it is narrowed
-here and `catalogue.json` gains them (an exit 5 until it does).
+Three waivers are committed today, all until 2026-12-31.
+
+- `tg` `missing-tool`: eight tools the portal's sync never receives, so a
+  re-snapshot would not add them. `prepare_send_message` and the five
+  `*_dashboard_*` tools are flag-gated (production sets
+  `MCP_APPS_WORKSPACE_ONLY`); `draft_reply` and `send_reply` are
+  core-reply-profile only. `tg` is a DCR server, so the portal re-syncs it
+  itself (the recipe above is for manual-OAuth servers, and none is left).
+- `alice` `closed-input-schemas`: `alice_play_music` is closed on purpose
+  upstream.
+- `argocd` `closed-input-schemas`: thirteen tools of a third-party server whose
+  input schemas are closed upstream.
+
+If a waived finding stops firing, the nightly exits 3 until the waiver is
+narrowed or deleted here.
 
 The waived findings are printed even on a passing run, and the nightly summary
 repeats them, so a green check never reads as more than it is.

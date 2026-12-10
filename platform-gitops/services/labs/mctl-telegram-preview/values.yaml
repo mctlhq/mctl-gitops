@@ -15,8 +15,8 @@ strategy:
 
 image:
   repository: ghcr.io/mctlhq/mctl-telegram
-  tag: "main-389cb49"
-  digest: "sha256:a2071f57df5c48072e85bec9bb82f01735d5ecd0bd79b7ea402a418bb057446a"
+  tag: "main-df11cae"
+  digest: "sha256:380379bb8a63611e3e7f96fa0aa9f154e1f0eab06cc036198468e3f05c7b919f"
 imagePullSecrets:
   - name: ghcr-credentials
 service:
@@ -61,6 +61,7 @@ env:
   AUTH_MODE: local-jwt
   AUTH_REQUIRED: "true"
   ALLOW_SEND: "true"
+  MCP_APPS_ENABLED: "true"
   LOG_LEVEL: info
   PUBLIC_BASE_URL: https://tg-preview.mctl.ai
   OAUTH_ISSUER_URL: https://tg-preview.mctl.ai
@@ -295,8 +296,13 @@ env:
   # replicaCount 0, revoke the pool jti, then this flag back to "false".
   MANAGED_RUNTIME_ENABLED: "true"
   MANAGED_RUNTIME_MAX_ACCOUNTS: "1"
-  MANAGED_BUDGET_USD_PER_ACCOUNT_DAY: "1.00"
-  MANAGED_BUDGET_USD_GLOBAL_DAY: "5.00"
+  # Raised from "1.00" (owner, 2026-12-03) for the hr-recruiter pilot on a
+  # real account (mctlhq/mctl-telegram#1627).
+  MANAGED_BUDGET_USD_PER_ACCOUNT_DAY: "5.00"
+  # Raised x10 from "5.00" (owner, 2026-11-28): the global day window sums the
+  # managed ledger AND pa_usage, so it caps the PA too. Managed spend stays
+  # bounded by MANAGED_BUDGET_USD_PER_ACCOUNT_DAY x MANAGED_RUNTIME_MAX_ACCOUNTS.
+  MANAGED_BUDGET_USD_GLOBAL_DAY: "50.00"
   MANAGED_MAX_JOB_COST_USD: "0.25"
   # Personal Assistant bot (mctlhq/mctl-telegram#1318), preview only. Step G1:
   # the plain values land with PA_ENABLED "false", so nothing PA runs and the
@@ -327,6 +333,21 @@ env:
   # of PA_SERVER_TG_ENABLED, PA_EXTERNAL_TOOLS_ENABLED and PA_ENABLED was
   # turned off alone on this service, its refusal observed, and restored.
   PA_ENABLED: "true"
+  # PA budgets, x10 the code defaults (0.25 / 2 / 20; owner, 2026-11-28).
+  # Acceptance evals hit the $2 day cap while the provider billed $0.05 that
+  # day: a run appears to settle at its full reservation, not its cost
+  # (mctlhq/mctl-telegram#1519). The per-job reservation stays at 0.25.
+  # Must hold JOB <= DAY <= MONTH and JOB <= MANAGED_BUDGET_USD_GLOBAL_DAY.
+  PA_BUDGET_USD_JOB: "0.25"
+  PA_BUDGET_USD_DAY: "20"
+  PA_BUDGET_USD_MONTH: "200"
+  # Updates one principal may send per hour; commands and button presses
+  # count too. Same value as production (owner 2026-12-01,
+  # mctlhq/mctl-telegram#1603). The code default of 20 cut a full A1-A12
+  # acceptance run short on 2026-12-02 (about 20 updates went into A1-A3,
+  # A7 and the four write cards alone). Spend stays bounded by the budgets
+  # above. Rollback: delete the line.
+  PA_RATE_MESSAGES: "100"
   # Streaming (mctlhq/mctl-telegram#1431, owner GO 2026-11-24, preview
   # only): the partial answer and a fixed tool status are shown as a Telegram
   # draft while a run is in progress. The final reply is still sent once
@@ -339,15 +360,24 @@ env:
   # Each capability flag is explicit. Step G6 (owner GO) turns tools and the
   # tg server on together: an allowlisted user can link their own Telegram
   # account through the Mini App and the model may call the pinned tg READ
-  # tools, each one executed server-side. Writes stay off on preview. Rollback: PA_EXTERNAL_TOOLS_ENABLED "false" stops every
-  # tool call at the next dispatch (re-read per call), PA_SERVER_TG_ENABLED
-  # "false" also closes linking.
+  # tools, each one executed server-side. Rollback: PA_EXTERNAL_TOOLS_ENABLED
+  # "false" stops every tool call at the next dispatch (re-read per call),
+  # PA_SERVER_TG_ENABLED "false" also closes linking.
   PA_EXTERNAL_TOOLS_ENABLED: "true"
-  PA_WRITES_ENABLED: "false"
+  # Writes (mctlhq/mctl-telegram#1322, #1323; owner GO 2026-11-27, preview
+  # only, S2 gate closed on mctl-telegram fed843b5). Offered: media control,
+  # volume, light and play music on the alice server, which is the live
+  # alice.mctl.ai: an approved action reaches real devices. They need the
+  # consent to actions and an alice connection with iot:control; each call
+  # needs a tap on its card unless a standing permission covers it. Expected
+  # start line: "pa writes on ... gate=true"; a start check that refuses stops
+  # the process. Rollback: this flag back to "false".
+  PA_WRITES_ENABLED: "true"
   PA_SERVER_TG_ENABLED: "true"
   # The alice server (owner direction for the preview pilot: preview only,
-  # read scope iot:view; mctlhq/mctl-telegram#1319): an allowlisted user can link a
-  # smart-home account and the model may call the pinned alice READ tools.
+  # reads on scope iot:view, writes see PA_WRITES_ENABLED above;
+  # mctlhq/mctl-telegram#1319): an allowlisted user can link a smart-home
+  # account and the model may call the pinned alice READ tools.
   # An alice account is not a Telegram identity, so the link is bound to
   # whoever completes the sign-in on the authorization server (threat model
   # T1, S1-L14); this environment runs with that residual. Startup
@@ -404,7 +434,7 @@ env:
   # admits the client, only a profile limits it. Add one entry per server name.
   OAUTH_CIMD_ACCEPT: "true"
   OAUTH_CIMD_ADVERTISE: "true"
-  OAUTH_CIMD_ALLOWED_HOSTS: "agentspodium.com/oauth/mcp/clients/standard-hermes-4f9957/,chatgpt.com,claude.ai,vscode.dev,www.town.com"
+  OAUTH_CIMD_ALLOWED_HOSTS: "agentspodium.com/oauth/mcp/clients/standard-hermes-4f9957/,antigravity.google,chatgpt.com,claude.ai,vscode.dev,www.town.com"
   # Scope ceilings for the CIMD clients (mctl-telegram 0.146.0 #1426, 0.148.0
   # #1437). Each lists the five user scopes the client holds today and no
   # admin:*; a client matched by no record keeps the #1414 default (membership
@@ -415,7 +445,7 @@ env:
   # safe because a CIMD client_id is the URL the server itself fetched the
   # document from. An image older than 0.148.0 refuses the client_id_prefix
   # key and does not start: roll the record back before the image.
-  MCP_CLIENT_PROFILES: '[{"client_id":"pa-preview","profile":"core-readonly","scope_ceiling":["telegram:dialogs:read","telegram:messages:read"]},{"client_id":"https://agentspodium.com/oauth/mcp/clients/standard-hermes-4f9957/tg-preview.json","profile":"core-readonly","scope_ceiling":["telegram:dialogs:read","telegram:messages:read"]},{"client_id":"https://agentspodium.com/oauth/mcp/clients/standard-hermes-4f9957/tgpreview2.json","profile":"core-readonly","scope_ceiling":["telegram:dialogs:read","telegram:messages:read"]},{"redirect_uri":"https://claude.ai/api/mcp/auth_callback","scope_ceiling":["telegram:dialogs:read","telegram:messages:read","telegram:messages:send","telegram:messages:pin","account:manage"]},{"client_id_prefix":"https://chatgpt.com/oauth/","scope_ceiling":["telegram:dialogs:read","telegram:messages:read","telegram:messages:send","telegram:messages:pin","account:manage"]},{"client_id":"https://vscode.dev/oauth/client-metadata.json","scope_ceiling":["telegram:dialogs:read","telegram:messages:read","telegram:messages:send","telegram:messages:pin","account:manage"]}]'
+  MCP_CLIENT_PROFILES: '[{"client_id":"pa-preview","profile":"core-readonly","scope_ceiling":["telegram:dialogs:read","telegram:messages:read"]},{"client_id":"https://agentspodium.com/oauth/mcp/clients/standard-hermes-4f9957/tg-preview.json","profile":"core-readonly","scope_ceiling":["telegram:dialogs:read","telegram:messages:read"]},{"client_id":"https://agentspodium.com/oauth/mcp/clients/standard-hermes-4f9957/tgpreview2.json","profile":"core-readonly","scope_ceiling":["telegram:dialogs:read","telegram:messages:read"]},{"client_id":"https://antigravity.google/oauth/client-metadata.json","scope_ceiling":["telegram:dialogs:read","telegram:messages:read","telegram:messages:send","telegram:messages:pin","account:manage"]},{"redirect_uri":"https://claude.ai/api/mcp/auth_callback","scope_ceiling":["telegram:dialogs:read","telegram:messages:read","telegram:messages:send","telegram:messages:pin","account:manage"]},{"client_id_prefix":"https://chatgpt.com/oauth/","scope_ceiling":["telegram:dialogs:read","telegram:messages:read","telegram:messages:send","telegram:messages:pin","account:manage"]},{"client_id":"https://vscode.dev/oauth/client-metadata.json","scope_ceiling":["telegram:dialogs:read","telegram:messages:read","telegram:messages:send","telegram:messages:pin","account:manage"]}]'
 ingress:
   enabled: true
   hosts:

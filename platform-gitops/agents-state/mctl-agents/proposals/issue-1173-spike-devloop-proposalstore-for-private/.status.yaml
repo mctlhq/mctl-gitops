@@ -1,0 +1,67 @@
+status: needs-triage
+updated_at: '2026-12-02T19:10:03Z'
+updated_by: mctl-agents[bot]
+execution:
+  context_id: ex-486d528e5c8f3643
+  trace_id: f022612e9daa6dbeb8ea7eacc1135e5e
+  agent: issue-investigator
+  version: ''
+source:
+  type: github_issue
+  repo: mctlhq/mctl-agents
+  issue: 1173
+  url: https://github.com/mctlhq/mctl-agents/issues/1173
+control:
+  requires_human_approval: true
+context:
+  snapshot_id: cs-e8eb07f2cb2ee7be
+  content_hash: sha256:e8eb07f2cb2ee7befea790a453c7f4528883099eb2af2711c8a97d252040889c
+  strategy: deterministic-fixed-order
+  strategy_version: 1.0.0
+approval:
+  approved_by: dmitrii.mashkov
+  approved_at: '2026-12-02T19:03:20Z'
+  content_digest: sha256:91db0b1cc40efdd2aaea56784849176a4629b3ae58a841c48ddfb1cd47dd630b
+  digest_binding: reviewed
+  approval_ref: aar_6eaecdaaa04745568f6eed31774b8393
+attempt:
+  id: fbecc039dc3990fbc43c75980f4eb2da58355182b22b1c1a9463f082194a5cd4
+  started_at: '2026-12-02T19:09:38Z'
+  expires_at: '2026-12-02T21:19:38Z'
+  finished_at: '2026-12-02T19:10:00Z'
+failure:
+  code: refused-scope
+  stage: agent
+  message: 'tasks.md: "Planning only. Every task produces documents or research results.
+    No code, tests, modules," - the deliverable is a research report posted to public
+    surfaces, not a change to this repository.'
+notes: 'agent: tasks.md: "Planning only. Every task produces documents or research
+  results. No code, tests, modules," - the deliverable is a research report posted
+  to public surfaces, not a change to this repository.'
+refusal:
+  kind: scope
+  reason: 'tasks.md: "Planning only. Every task produces documents or research results.
+    No code, tests, modules," - the deliverable is a research report posted to public
+    surfaces, not a change to this repository.'
+  recommendation: Run the spike as a research task whose output is posted to the issue;
+    open a separate implementation proposal for the ProposalStore slice after the
+    owner gives a separate GO.
+  recorded_at: '2026-12-02T19:10:00Z'
+  attempt_id: fbecc039dc3990fbc43c75980f4eb2da58355182b22b1c1a9463f082194a5cd4
+completion:
+  api_version: completion.mctl.ai/v1alpha1
+  run_id: mctl-agents-implement-c685f46e
+  authoritative:
+    completion_id: ic-a9c082c871194df2
+    content_hash: sha256:a9c082c871194df2bd3f63c572be0f0ae990b61d0ef4fd000da4352752ca4d6e
+    proposal_digest: sha256:91db0b1cc40efdd2aaea56784849176a4629b3ae58a841c48ddfb1cd47dd630b
+    attempt_id: fbecc039dc3990fbc43c75980f4eb2da58355182b22b1c1a9463f082194a5cd4
+    step: primary
+    outcome: bounded_refusal
+    stop_reason: implement_refused
+    head_sha: null
+    verification:
+      required_passed: 0
+      required_total: 4
+      optional_total: 1
+  primary_observed: true

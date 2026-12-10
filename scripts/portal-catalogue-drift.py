@@ -524,42 +524,57 @@ KNOWN_STALE = {
         # The server filters tools/list by what the caller may use, and the
         # portal's admin sync credential is not that caller.
         #   - prepare_send_message: registered only with MCP_APPS_ENABLED=true
-        #     (the MCP Apps prototype, mctlhq/mctl-telegram#569), which
-        #     production does not set. Disabled in the allowlist. Confirmed
-        #     after tg moved to DCR: synced 2026-09-26 07:19, still absent.
+        #     and MCP_APPS_WORKSPACE_ONLY off (the MCP Apps prototype,
+        #     mctlhq/mctl-telegram#569), which production does not do.
+        #     Disabled in the allowlist. Confirmed after tg moved to DCR:
+        #     synced 2026-09-26 07:19, still absent.
         #   - draft_reply, send_reply: offered only to a connection whose OAuth
         #     client is bound to the core-reply tool profile; the shared portal
         #     carries no profile. Disabled in the allowlist.
-        #   - prepare_broadcast, list_broadcasts, get_broadcast,
-        #     cancel_broadcast: need the admin:broadcast scope
-        #     (mctlhq/mctl-telegram 4f048db, 2026-10-20); the portal's sync
-        #     credential has no such scope, so they dropped out of the
-        #     catalogue on the next sync (mctl-gitops 495ba1d, 2026-10-24).
-        #     They stay `enabled: true` in tg.json, so they are exposed the
-        #     moment a sync can see them. If the portal is ever granted the
-        #     scope they stop firing as missing, this waiver becomes wider
-        #     than what fires, and the nightly asks for it to be narrowed
-        #     (exit 3).
-        #   - set_pa_principal_disabled, get_pa_principal_status (tg 0.142.0,
-        #     mctlhq/mctl-telegram#1318): Personal Assistant admin tools that
-        #     need the admin:users scope (the read one also accepts
-        #     admin:users:read), which the sync credential lacks. Both are
-        #     `enabled: false` in tg.json (mctl-gitops#2884), so nothing is
-        #     exposed on the shared portal; operators call them on the tg
-        #     server directly. Found 2026-11-22 when the nightly went red
-        #     after the release. The first guess was a re-snapshot, which
-        #     would have taken tg down and made every portal user
-        #     re-authorize, and would have added nothing.
+        #   - list_dashboard_templates, get_dashboard_template,
+        #     save_dashboard_template, delete_dashboard_template,
+        #     prepare_dashboard_action: the legacy MCP Apps dashboard, which
+        #     the server registers only with MCP_APPS_ENABLED=true AND
+        #     MCP_APPS_WORKSPACE_ONLY off (legacyAppsEnabled); production sets
+        #     both to "true". Disabled in the allowlist. Red since
+        #     2026-11-25.
+        # The four *_broadcast and two *_pa_principal_* tools were listed here
+        # while the sync could not see them. It sees them now (they are in
+        # catalogue.json), so they are no longer excused.
         "tools": ["prepare_send_message", "draft_reply", "send_reply",
-                  "prepare_broadcast", "list_broadcasts", "get_broadcast",
-                  "cancel_broadcast", "set_pa_principal_disabled",
-                  "get_pa_principal_status"],
-        "why": "not visible to the portal's sync credential: flag-gated "
-               "(prepare_send_message, mctlhq/mctl-telegram#569), core-reply "
-               "profile only (draft_reply, send_reply), or needing an admin "
-               "scope the sync credential lacks (the four *_broadcast tools "
-               "need admin:broadcast, the two *_pa_principal_* tools need "
-               "admin:users); a re-snapshot cannot add them",
+                  "list_dashboard_templates", "get_dashboard_template",
+                  "save_dashboard_template", "delete_dashboard_template",
+                  "prepare_dashboard_action"],
+        "why": "not registered for the portal's sync: flag-gated "
+               "(prepare_send_message and the five dashboard tools, "
+               "mctlhq/mctl-telegram#569; production sets "
+               "MCP_APPS_WORKSPACE_ONLY) or core-reply profile only "
+               "(draft_reply, send_reply); a re-snapshot cannot add them",
+    },
+    ("alice", "closed-input-schemas"): {
+        "until": "2026-12-31",
+        # Deliberate upstream: mctlhq/mctl-alice src/tools/definitions.ts
+        # declares additionalProperties:false, and the handler refuses any
+        # argument besides 'device' and 'query'.
+        "tools": ["alice_play_music"],
+        "why": "closed on purpose upstream: alice_play_music accepts only "
+               "'device' and 'query'",
+    },
+    ("argocd", "closed-input-schemas"): {
+        "until": "2026-12-31",
+        # argocd has no owning allowlist repo (a third-party MCP server), and
+        # its published input schemas are closed. There is no release of ours
+        # that opens them and a re-snapshot captures them closed again.
+        "tools": ["get_application", "get_application_events",
+                  "get_application_managed_resources",
+                  "get_application_resource_tree",
+                  "get_application_sync_windows",
+                  "get_application_workload_logs", "get_appproject",
+                  "get_appproject_sync_windows", "get_resource_actions",
+                  "get_resource_events", "get_resources",
+                  "list_applications", "list_clusters"],
+        "why": "closed upstream in a third-party server; a re-snapshot "
+               "captures them closed again",
     },
 }
 

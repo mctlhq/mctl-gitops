@@ -57,6 +57,9 @@ SECRET_SHAPED = re.compile(r"(ghp_|github_pat_|hvs\.|AKIA|-----BEGIN)")
 # neighbouring line without a Glovo or assistants reference (an ingress
 # `paths:` entry such as `- /mcp`) needs no entry, and listing one would be a
 # dead entry. The self-test pins this both ways.
+# Only a line that matches LEAK needs an entry (see leak_guard below): lines of
+# a listed file that do not name the connector pass without one, so an entry
+# set is normally much smaller than the diff that introduced it.
 ALLOWED_LINES: dict[str, frozenset[str]] = {
     # Step D1: the Basket canary managed roles (mctlhq/mctl-api#1006).
     "platform-gitops/infra-components/data/cnpg/shared/cluster.yaml": frozenset({
@@ -110,6 +113,11 @@ ALLOWED_LINES: dict[str, frozenset[str]] = {
         '# The Glovo basket approval page (mctl-api#1006): an MCP client shows the',
         '# basket owner a link to api.mctl.ai/glovo/basket/approvals/{id}, and the',
         'resource "zitadel_application_oidc" "mctl_api_glovo_basket" {',
+        # The self-service access page client.
+        '  name       = "mctl-api-glovo-access"',
+        '  redirect_uris               = ["https://api.mctl.ai/glovo/access/callback"]',
+        '    GLOVO_ACCESS_SELF_UI_CLIENT_ID     = zitadel_application_oidc.mctl_api_access_self.client_id',
+        '    GLOVO_ACCESS_SELF_UI_CLIENT_SECRET = zitadel_application_oidc.mctl_api_access_self.client_secret',
     }),
     "platform-gitops/helm-charts/zitadel-iac/iac/tests/mctl_api.tftest.hcl": frozenset({
         '      "GLOVO_BASKET_UI_CLIENT_ID",',
@@ -132,6 +140,12 @@ ALLOWED_LINES: dict[str, frozenset[str]] = {
         '    values = { client_id = "glovo-basket-client-id", client_secret = "glovo-basket-client-secret" }',
         '# The client of the Glovo basket approval page (mctl-api#1006). The same',
         'run "glovo_basket_client_is_a_confidential_pkce_web_client" {',
+        # The self-service access page client.
+        '    condition     = zitadel_application_oidc.mctl_api_access_self.name == "mctl-api-glovo-access"',
+        '    condition     = zitadel_application_oidc.mctl_api_access_self.redirect_uris == tolist(["https://api.mctl.ai/glovo/access/callback"])',
+        '      "GLOVO_ACCESS_SELF_UI_CLIENT_ID",',
+        '      "GLOVO_ACCESS_SELF_UI_CLIENT_SECRET",',
+        '    condition     = nonsensitive(kubernetes_secret_v1_data.mctl_api_oidc.data["GLOVO_ACCESS_SELF_UI_CLIENT_ID"]) == "access-self-client-id" && nonsensitive(kubernetes_secret_v1_data.mctl_api_oidc.data["GLOVO_ACCESS_SELF_UI_CLIENT_SECRET"]) == "access-self-client-secret"',
     }),
     "platform-gitops/helm-charts/zitadel-iac/values.yaml": frozenset({
         '#   Glovo basket approval page, in the MCTL API project): no new action; a',
@@ -139,6 +153,9 @@ ALLOWED_LINES: dict[str, frozenset[str]] = {
     }),
     # Step W1: inert runtime DB env and the mctl-api ExternalSecrets.
     "platform-gitops/bootstrap/templates/mctl-platform/mctl-api.yaml": frozenset({
+        # The repository name on the orchestrator DevLoop allow-list
+        # (mctlhq/mctl-api#963). A name only: it enables nothing in the product.
+        '              mctlhq/mctl-glovo,',
         '            - mctl-api-glovo-runtime-db',
         '            GLOVO_DB_MIGRATION_ROLE: glovo_migrator',
         '            GLOVO_DB_RUNTIME_ROLE: glovo_runtime',
@@ -158,15 +175,18 @@ ALLOWED_LINES: dict[str, frozenset[str]] = {
         '            GLOVO_C2_KILLSWITCH_ENABLED: "true"',
         # C2 link step: the product host joins the CIMD allowlist, so the link
         # helper's client document is accepted (no per-owner registration).
-        '            OAUTH_CIMD_ALLOWED_HOSTS: "chatgpt.com,claude.ai,vscode.dev,glovo.mctl.ai"',
+        '            OAUTH_CIMD_ALLOWED_HOSTS: "antigravity.google,chatgpt.com,claude.ai,vscode.dev,glovo.mctl.ai"',
         # C2 owner-only cutover wiring (mctlhq/mctl-gitops#2777): mctl-api's
         # consent routes and the shared cohort size, behind apiConsent.
         '            {{- if .Values.mctlGlovo.apiConsent }}',
         '            GLOVO_CONSENT_ENABLED: "true"',
+        # The self-service access page: its switch and its chart slot.
+        '            GLOVO_ACCESS_SELF_UI_ENABLED: "true"',
+        '          glovoAccessSelfUISecret: mctl-api-oidc-zitadel',
         '            GLOVO_C2_CAPACITY: "{{ int .Values.mctlGlovo.capacity }}"',
         '            GLOVO_ACCESS_REQUIRED: "true"',
         '            GLOVO_ACCESS_NOTIFY_ENABLED: "true"',
-        '            GLOVO_GOOGLE_ONLY_MODE: shadow',
+        '            GLOVO_GOOGLE_ONLY_MODE: enforce',
         '            - mctl-api-glovo-consent',
         # The link resource of the account-link token (this PR), behind linkLogin.
         '            {{- if .Values.mctlGlovo.linkLogin }}',

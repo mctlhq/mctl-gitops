@@ -1,0 +1,38 @@
+status: merged
+updated_at: '2026-11-29T20:19:03Z'
+updated_by: mctl-agents[bot]
+execution:
+  context_id: ex-a1348ccf7cf9d850
+  trace_id: 98c60b79ba48ca640eb96e660ba8fdfe
+  agent: implementer
+  version: ''
+source:
+  type: github_issue
+  repo: mctlhq/mctl-academy
+  issue: 647
+  url: https://github.com/mctlhq/mctl-academy/issues/647
+control:
+  requires_human_approval: true
+context:
+  snapshot_id: cs-03d881467760db13
+  content_hash: sha256:03d881467760db13e25b3c3bab316dab422f1f5c0fbea32e92173744374c4a73
+  strategy: deterministic-fixed-order
+  strategy_version: 1.0.0
+approval:
+  approved_by: dmitrii.mashkov
+  approved_at: '2026-11-29T18:02:20Z'
+  content_digest: sha256:d539d13465413e3fe6056f82475ad1fa0364da6b5876b8dc53b437832540ca1d
+  digest_binding: reviewed
+  approval_ref: aar_31fb8544dbd64c55b6b29844fe095d6d
+attempt:
+  id: d40422384002612d09a211098c019650e3deea35434e5e9d4a419fc0f7b7ce27
+  started_at: '2026-11-29T18:04:03Z'
+  expires_at: '2026-11-29T20:14:03Z'
+  finished_at: '2026-11-29T18:10:05Z'
+pr: https://github.com/mctlhq/mctl-academy/pull/648
+github:
+  state: merged
+  head_sha: 3054dee03ab00e331983c00b0b4f24d707fc6303
+  observed_at: '2026-11-29T20:19:03Z'
+merged_at: '2026-11-29T20:19:03Z'
+merge_commit: 4872b4dc1853fe5efe5338ff17b4099548d68b3a

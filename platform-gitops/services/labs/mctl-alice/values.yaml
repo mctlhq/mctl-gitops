@@ -5,8 +5,8 @@
 
 image:
   repository: ghcr.io/mctlhq/mctl-alice
-  tag: "2.19.0"
-  digest: "sha256:7dd3a7f1be32c1112b78264b52cde4d8d3d3f7665ea7f2e3f8f922c381720432"
+  tag: "2.22.1"
+  digest: "sha256:433974074a49617c20eb0dbd0e4ad3179e13f95cfb047f1656109d6f698aa012"
 imagePullSecrets:
   - name: ghcr-credentials
 service:
@@ -56,9 +56,22 @@ env:
   NODE_ENV: production
   PUBLIC_BASE_URL: https://alice.mctl.ai
   AUTH_REQUIRED: "true"
+  # OAuth client hosts allowed to register or authorize (mctlhq/mctl-alice#225).
+  # Same hosts as mctl-telegram, plus opencode.ai (its client metadata
+  # document; live client on 2026-12-03), plus exact callbacks of the Cloudflare MCP
+  # portal and of the Personal Assistant (prod and preview). Loopback is always
+  # accepted. Ignored by images without the feature. A refusal is logged as
+  # "oauth client refused" with the host. Rollback: delete this value.
+  OAUTH_ALLOWED_REDIRECT_HOSTS: "claude.ai,claude.com,chatgpt.com,grok.com,opencode.ai,vscode.dev,insiders.vscode.dev,antigravity.google,www.cursor.com,cursor.com,cursor://anysphere.cursor-mcp/oauth/callback,app.notion.com,ray.run,www.town.com,town.com,oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-,oauth-redirect.googleusercontent.com/a/user_bound_custom-mcp-,oauth-redirect-sandbox.googleusercontent.com/r/user_bound_custom-mcp-,oauth-redirect-sandbox.googleusercontent.com/a/user_bound_custom-mcp-,oauth-redirect-test.googleusercontent.com/r/user_bound_custom-mcp-,oauth-redirect-test.googleusercontent.com/a/user_bound_custom-mcp-,https://mcp.mctl.ai/servers-callback,https://dash.cloudflare.com/6a09f637d20e1f66a8e9d45ebe778058/one/access-controls/ai-controls/mcp-server/oauth-callback/alice,https://tg.mctl.ai/pa/oauth/callback/alice,https://tg-preview.mctl.ai/pa/oauth/callback/alice"
   # Starts the separate /metrics listener (mctlhq/mctl-alice#93); keep in
   # sync with metrics.port above. Ignored by images without it.
   METRICS_PORT: "9464"
+  # Socket watchdog (mctlhq/mctl-alice#230): keeps one smart socket of the
+  # operator's account on and exports its state; alerts in
+  # vm-rules/mctl-alice-alerts.yaml. For maintenance on the powered host set
+  # "observe" (readings only, nothing is sent). Account and device ids come
+  # from the Secret below, never from this file. Ignored by images without it.
+  DEVICE_WATCHDOG_MODE: "keep-on"
   # Rate-limit key for anonymous clients (mctl-alice >= 2.2.9). Traefik
   # rewrites X-Forwarded-For to the Cloudflare edge address, so the client is
   # only visible in CF-Connecting-IP, which Cloudflare overwrites on every
@@ -91,17 +104,40 @@ ingress:
     - secretName: mctl-alice-tls
       hosts:
         - alice.mctl.ai
+# Bump to restart the pod after the watchdog Secret changes: envFrom is read at
+# start only, and nothing in the cluster rolls a Deployment on a Secret change.
+podAnnotations:
+  mctl.ai/watchdog-secret-revision: "1"
 envFrom:
   - secretRef:
       name: mctl-alice-secrets
   - secretRef:
       name: labs-mctl-alice-db-creds
+  # Optional: without it the watchdog stays off (and
+  # MctlAliceWatchdogAbsent fires); the service itself starts either way.
+  - secretRef:
+      name: mctl-alice-watchdog
+      optional: true
 # PostgreSQL storage backend: SQLite data (oauth.db & telemetry.db) from the
 # dedicated 10Gi PVC was backed up out-of-band prior to cutover. Dedicated
 # volume persistence is removed in favor of shared-pg in platform-db.
 dbSecret:
   vaultPath: teams/labs/mctl-alice/database
   secretName: labs-mctl-alice-db-creds
+# A Secret of its own, so a missing watchdog entry in Vault cannot stop the
+# service's main Secret from syncing. Default store (tenant-store): the path is
+# under teams/labs/, which the cluster-wide vault-backend role may not read
+# (403 on the first sync).
+extraExternalSecrets:
+  labs-mctl-alice-watchdog:
+    targetSecret: mctl-alice-watchdog
+    data:
+      - secretKey: DEVICE_WATCHDOG_USER_ID
+        remoteKey: teams/labs/mctl-alice/watchdog
+        property: user_id
+      - secretKey: DEVICE_WATCHDOG_DEVICE_ID
+        remoteKey: teams/labs/mctl-alice/watchdog
+        property: device_id
 externalSecret:
   targetSecret: mctl-alice-secrets
   data:

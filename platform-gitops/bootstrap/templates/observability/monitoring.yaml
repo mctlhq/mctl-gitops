@@ -620,6 +620,22 @@ spec:
                   - receiver: "null"
                     matchers:
                       - alertname =~ "InfoInhibitor|Watchdog"
+                  # Edge classification (#3280, vm-rules/edge-classification-alerts.yaml).
+                  # Hard rule (ADR 0005): the steering signal classifies slowness
+                  # only. No inhibit_rules use it, and no alert on failing public
+                  # requests resolves to "null". scripts/check-no-steering-inhibition.py
+                  # checks the effective routing of every such alert with amtool.
+                  # EdgeDegradation is a warning with no page by design.
+                  - receiver: "null"
+                    matchers:
+                      - alertname = "EdgeDegradation"
+                  # The failure classes page an operator directly. They say where
+                  # a public failure is (edge path, service, direct path), which
+                  # mctl-agent cannot repair; PublicEndpointDown and the
+                  # per-service alerts still reach it through their own routes.
+                  - receiver: telegram
+                    matchers:
+                      - alertname =~ "PublicAccessOutage|ServiceOutage|OriginDirectPathFailure"
                   # Kept namespace-wide on purpose. A failed vault-backup pod
                   # sits in Waiting (init container errored) and would pin this
                   # alert, but KubeContainerWaiting adds nothing there:
@@ -1085,6 +1101,11 @@ spec:
                   # query-result label (project, namespace, job) needs a CASES
                   # entry in that script to be covered.
                   #
+                  # PromtailNotDelivering is excluded for another reason: it is
+                  # critical but self-labelled and must reach no agent (a
+                  # restart of that pod loses the lines it has not delivered).
+                  # The mctl_agent_self route further down pages it.
+                  #
                   # The ArgoCD platform-app route is not excluded: both of its
                   # alerts are severity=warning, and excluding them by name
                   # would also drop tenant-project apps, which that route does
@@ -1096,12 +1117,12 @@ spec:
                     continue: true
                     matchers:
                       - severity = "critical"
-                      - alertname !~ "MctlTelegramCanary.*|AccessLogin.*|MctlTelegramToolAvailabilityFastBurn|MctlTelegramOAuthAvailabilityFastBurn|MctlTelegramSessionBorrowFastBurn|MctlAgentDeadLetter|MctlAgentActionsExecutingStuck|MctlAgentClaudeUsageLimit|MctlApi.*|SharedPg.*"
+                      - alertname !~ "MctlTelegramCanary.*|AccessLogin.*|MctlTelegramToolAvailabilityFastBurn|MctlTelegramOAuthAvailabilityFastBurn|MctlTelegramSessionBorrowFastBurn|MctlAgentDeadLetter|MctlAgentActionsExecutingStuck|MctlAgentClaudeUsageLimit|MctlApi.*|SharedPg.*|PromtailNotDelivering"
                   # paged twin (see the canary route above)
                   - receiver: mctl-agent-paged
                     matchers:
                       - severity = "critical"
-                      - alertname !~ "MctlTelegramCanary.*|AccessLogin.*|MctlTelegramToolAvailabilityFastBurn|MctlTelegramOAuthAvailabilityFastBurn|MctlTelegramSessionBorrowFastBurn|MctlAgentDeadLetter|MctlAgentActionsExecutingStuck|MctlAgentClaudeUsageLimit|MctlApi.*|SharedPg.*"
+                      - alertname !~ "MctlTelegramCanary.*|AccessLogin.*|MctlTelegramToolAvailabilityFastBurn|MctlTelegramOAuthAvailabilityFastBurn|MctlTelegramSessionBorrowFastBurn|MctlAgentDeadLetter|MctlAgentActionsExecutingStuck|MctlAgentClaudeUsageLimit|MctlApi.*|SharedPg.*|PromtailNotDelivering"
                   # The alerting path itself pages regardless of severity:
                   # when Alertmanager, vmalert or mctl-agent is what broke, the
                   # alert about it must not depend on it. Critical ones are
@@ -1361,6 +1382,11 @@ spec:
     - repoURL: https://github.com/mctlhq/mctl-gitops.git
       targetRevision: main
       path: platform-gitops/infra-components/observability/alertmanager-access
+
+    # Loki's NetworkPolicy: the list of its in-cluster clients.
+    - repoURL: https://github.com/mctlhq/mctl-gitops.git
+      targetRevision: main
+      path: platform-gitops/infra-components/observability/loki-access
 
     - repoURL: https://github.com/mctlhq/mctl-gitops.git
       targetRevision: main

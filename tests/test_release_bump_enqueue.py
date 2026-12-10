@@ -170,7 +170,9 @@ def script_cases(script_text=None):
         ("APPROVED with no approval on this head waits", lambda: idle(on_head=0), True),
         ("a pending check waits", lambda: idle(runs=pending), True),
         ("a pending auto-merge run is not ignored", lambda: idle(runs=green() + [run_for("auto-merge", "in_progress", None)]), True),
-        ("a missing required check waits", lambda: idle(runs=[r for r in green() if r["name"] != "validate"]), True),
+        # One case per required check: each alone keeps the wait waiting.
+        *[(f"a missing required {n} waits", lambda n=n: idle(runs=[r for r in green() if r["name"] != n]), True)
+          for n in REQ.split(",")],
         ("a failed check is refused", lambda: refused(runs=green() + [run_for("trivy", conclusion="failure")]), True),
         ("an unreadable check list is refused", lambda: refused(runs_ok=False), True),
         ("a truncated check list is refused", lambda: refused(total=len(green()) + 3), True),
@@ -180,6 +182,9 @@ def script_cases(script_text=None):
 
 
 SCRIPT_MUTANTS = {
+    "cloudflare-plan not required": ("REQUIRED_CHECKS=cloudflare-plan,", "REQUIRED_CHECKS=", "a missing required cloudflare-plan waits"),
+    "reserved-hosts not required": (",reserved-hosts,validate\n", ",validate\n", "a missing required reserved-hosts waits"),
+    "validate not required": (",reserved-hosts,validate\n", ",reserved-hosts\n", "a missing required validate waits"),
     "author check dropped": ('[ "$author" = "$APP_LOGIN" ] ||', 'true ||', "a human author is refused"),
     "fork check dropped": ('[ "$head_repo" = "$REPO" ] ||', 'true ||', "a head in a fork is refused"),
     "branch check dropped": ("case \"$head_ref\" in release-bump/?*) ;;", "case \"$head_ref\" in *) ;;", "a branch outside release-bump/ is refused"),
@@ -361,15 +366,15 @@ WIRING_MUTANTS = [
      "      - name: Enqueue the judged head with the App token\n        if: steps.ready.outputs.ready == 'true'\n",
      "      - name: Enqueue the judged head with the App token\n"),
     ("wait step gets the App key", GB,
-     "        id: ready\n        env:\n          GH_TOKEN: ${{ github.token }}\n",
-     "        id: ready\n        env:\n          GH_TOKEN: ${{ github.token }}\n          KEY: ${{ secrets.GITOPS_PR_APP_PRIVATE_KEY }}\n"),
+     "      - name: Wait for the approval and the required checks on the bump head\n        id: ready\n        env:\n          GH_TOKEN: ${{ github.token }}\n",
+     "      - name: Wait for the approval and the required checks on the bump head\n        id: ready\n        env:\n          GH_TOKEN: ${{ github.token }}\n          KEY: ${{ secrets.GITOPS_PR_APP_PRIVATE_KEY }}\n"),
     ("environment dropped", RD, "    if: needs.publish-pr.result == 'success'\n    runs-on: ubuntu-latest\n    environment: app-gitops-pr\n",
      "    if: needs.publish-pr.result == 'success'\n    runs-on: ubuntu-latest\n"),
     ("job token gets write", GB,
      "    timeout-minutes: 50\n    permissions:\n      contents: read\n      pull-requests: read\n",
      "    timeout-minutes: 50\n    permissions:\n      contents: write\n      pull-requests: write\n"),
-    ("scripts from the caller's ref", RD, "          ref: main\n          persist-credentials: false\n\n      - name: Wait for the approval",
-     "          ref: ${{ github.sha }}\n          persist-credentials: false\n\n      - name: Wait for the approval"),
+    ("scripts from the caller's ref", RD, "          ref: main\n          persist-credentials: false\n\n      - name: Wait for the approval and the required checks",
+     "          ref: ${{ github.sha }}\n          persist-credentials: false\n\n      - name: Wait for the approval and the required checks"),
     ("refused enqueue ignored", GB, 'was refused: ${out}"\n            exit 1', 'was refused: ${out}"\n            exit 0'),
     ("the two jobs drift apart", RD, "    timeout-minutes: 50\n", "    timeout-minutes: 55\n"),
 ]
@@ -413,6 +418,8 @@ def main():
     # (tests/test_required_check_job_ids.py pins check name == job id).
     m = re.search(r"^REQUIRED_CHECKS=([a-z,-]+)$", src, re.M)
     assert m and m.group(1) == REQ, "REQUIRED_CHECKS drifted from the ruleset list"
+    window = (ROOT / "scripts/release-window-enqueue-wait.sh").read_text()
+    assert re.findall(r"^REQUIRED_CHECKS=([a-z,-]+)$", window, re.M) == [REQ], "the two wait scripts disagree"
     for wf, jobs in (("validate-manifests.yml", ["validate", "reserved-hosts"]), ("cloudflare-plan.yml", ["cloudflare-plan"])):
         have = yaml.safe_load(texts[wf])["jobs"]
         for j in jobs:

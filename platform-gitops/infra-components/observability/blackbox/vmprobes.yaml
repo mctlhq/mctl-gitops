@@ -264,3 +264,226 @@ spec:
     staticConfig:
       targets:
         - http://redloop-redloop-synthetic-staging-base-service.redloop.svc.cluster.local/healthz
+---
+# mctl-academy MCP probes (mctlhq/mctl-academy#634, #683). While a flag is off
+# the personal probes record probe_success=0 (the paths answer 404); the alerts
+# in vm-rules/mctl-academy-mcp-alerts.yaml are gated on the flag gauges, so
+# nothing fires. One request per minute per probe, far under the 60/min limits.
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMProbe
+metadata:
+  name: academy-mcp
+  namespace: monitoring
+spec:
+  jobName: academy-mcp
+  interval: 60s
+  module: http_mcp_tools_list
+  vmProberSpec:
+    url: blackbox-exporter.monitoring.svc.cluster.local:9115
+  targets:
+    staticConfig:
+      targets:
+        - https://academy.mctl.ai/mcp
+---
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMProbe
+metadata:
+  name: academy-mcp-me
+  namespace: monitoring
+spec:
+  jobName: academy-mcp-me
+  interval: 60s
+  module: http_bearer_challenge
+  vmProberSpec:
+    url: blackbox-exporter.monitoring.svc.cluster.local:9115
+  targets:
+    staticConfig:
+      targets:
+        - https://academy.mctl.ai/mcp/me
+---
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMProbe
+metadata:
+  name: academy-mcp-prm
+  namespace: monitoring
+spec:
+  jobName: academy-mcp-prm
+  interval: 60s
+  module: http_2xx
+  vmProberSpec:
+    url: blackbox-exporter.monitoring.svc.cluster.local:9115
+  targets:
+    staticConfig:
+      targets:
+        - https://academy.mctl.ai/.well-known/oauth-protected-resource/mcp/me
+---
+# Cloudflare edge location (#3280): two probes of the edge's own trace
+# endpoint. See modules http_cf_trace_valid / http_cf_trace_near for how
+# off-region, near and unknown are derived. They classify slowness only and
+# must never be used to suppress a failing-request alert (ADR 0005).
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMProbe
+metadata:
+  name: cf-edge-colo
+  namespace: monitoring
+spec:
+  jobName: cf-edge-colo
+  interval: 60s
+  module: http_cf_trace_near
+  vmProberSpec:
+    url: blackbox-exporter.monitoring.svc.cluster.local:9115
+  targets:
+    staticConfig:
+      targets:
+        - https://mctl.ai/cdn-cgi/trace
+---
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMProbe
+metadata:
+  name: cf-edge-trace
+  namespace: monitoring
+spec:
+  jobName: cf-edge-trace
+  interval: 60s
+  module: http_cf_trace_valid
+  vmProberSpec:
+    url: blackbox-exporter.monitoring.svc.cluster.local:9115
+  targets:
+    staticConfig:
+      targets:
+        - https://mctl.ai/cdn-cgi/trace
+---
+# Observer canary for the origin-direct probes (#3280). The exporter probes
+# its own Service with the same module: DNS, kube-proxy and the CNI on the
+# observer's side. While this fails, a failing origin-direct probe says
+# nothing about the service, so ServiceOutage and OriginDirectPathFailure
+# stay quiet and EdgeClassificationObserverDown fires instead.
+#
+# All of these probes share ONE in-cluster vantage (one blackbox-exporter).
+# They are not independent observers; per-node and external vantages are
+# separate work (#3144, #2220, #1638).
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMProbe
+metadata:
+  name: origin-direct-observer
+  namespace: monitoring
+spec:
+  jobName: origin-direct-observer
+  interval: 60s
+  module: http_origin_direct
+  vmProberSpec:
+    url: blackbox-exporter.monitoring.svc.cluster.local:9115
+  targets:
+    staticConfig:
+      targets:
+        - http://blackbox-exporter.monitoring.svc.cluster.local:9115/-/healthy
+---
+# Origin-direct twin of the public probe for https://tg.mctl.ai/healthz: same path minus the
+# Cloudflare edge and Traefik (#3280). public_instance is the public probe's
+# exact `instance`, so rules can join the two. Not named `service`: the alerts
+# set their own service label. Service names and ports were read from the
+# cluster on 2026-12-06; namespace monitoring is already admitted by the
+# allow-ingress-from-monitoring NetworkPolicy in labs and admins, and by
+# allow-mctl-api-ingress in mctl-api, so no new policy is needed.
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMProbe
+metadata:
+  name: origin-direct-mctl-telegram
+  namespace: monitoring
+spec:
+  jobName: origin-direct
+  interval: 60s
+  module: http_origin_direct
+  vmProberSpec:
+    url: blackbox-exporter.monitoring.svc.cluster.local:9115
+  targets:
+    staticConfig:
+      targets:
+        - http://labs-mctl-telegram-base-service.labs.svc.cluster.local:8080/healthz
+      labels:
+        public_instance: https://tg.mctl.ai/healthz
+---
+# Origin-direct twin of the public probe for https://alice.mctl.ai/healthz: same path minus the
+# Cloudflare edge and Traefik (#3280). public_instance is the public probe's
+# exact `instance`, so rules can join the two. Not named `service`: the alerts
+# set their own service label. Service names and ports were read from the
+# cluster on 2026-12-06; namespace monitoring is already admitted by the
+# allow-ingress-from-monitoring NetworkPolicy in labs and admins, and by
+# allow-mctl-api-ingress in mctl-api, so no new policy is needed.
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMProbe
+metadata:
+  name: origin-direct-mctl-alice
+  namespace: monitoring
+spec:
+  jobName: origin-direct
+  interval: 60s
+  module: http_origin_direct
+  vmProberSpec:
+    url: blackbox-exporter.monitoring.svc.cluster.local:9115
+  targets:
+    staticConfig:
+      targets:
+        - http://labs-mctl-alice-base-service.labs.svc.cluster.local:8080/healthz
+      labels:
+        public_instance: https://alice.mctl.ai/healthz
+---
+# Origin-direct twin of the public probe for https://api.mctl.ai/healthz (#3280). See the
+# mctl-telegram twin above for the label contract.
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMProbe
+metadata:
+  name: origin-direct-mctl-api
+  namespace: monitoring
+spec:
+  jobName: origin-direct
+  interval: 60s
+  module: http_origin_direct
+  vmProberSpec:
+    url: blackbox-exporter.monitoring.svc.cluster.local:9115
+  targets:
+    staticConfig:
+      targets:
+        - http://mctl-api.mctl-api.svc.cluster.local:8080/healthz
+      labels:
+        public_instance: https://api.mctl.ai/healthz
+---
+# Origin-direct twin of the public probe for https://mctl.ai/ (#3280). See the
+# mctl-telegram twin above for the label contract.
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMProbe
+metadata:
+  name: origin-direct-mctl-web
+  namespace: monitoring
+spec:
+  jobName: origin-direct
+  interval: 60s
+  module: http_origin_direct
+  vmProberSpec:
+    url: blackbox-exporter.monitoring.svc.cluster.local:9115
+  targets:
+    staticConfig:
+      targets:
+        - http://admins-mctl-web-base-service.admins.svc.cluster.local/
+      labels:
+        public_instance: https://mctl.ai/
+---
+# Origin-direct twin of the public probe for https://docs.mctl.ai/ (#3280). See the
+# mctl-telegram twin above for the label contract.
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMProbe
+metadata:
+  name: origin-direct-mctl-docs
+  namespace: monitoring
+spec:
+  jobName: origin-direct
+  interval: 60s
+  module: http_origin_direct
+  vmProberSpec:
+    url: blackbox-exporter.monitoring.svc.cluster.local:9115
+  targets:
+    staticConfig:
+      targets:
+        - http://admins-mctl-docs-base-service.admins.svc.cluster.local/
+      labels:
+        public_instance: https://docs.mctl.ai/
