@@ -38,7 +38,7 @@
 
   The 24h shadow route of task 8 is allowed only through an explicit, dated allow-list entry that task 11 removes. DoD: the selftest proves both the reject and the accept paths.
 - [ ] 10. (optional, depends on 6) Add a Grafana dashboard ConfigMap under `infra-components/observability/grafana-dashboards/` showing edge off-region, public versus origin-direct success and duration per instance. DoD: the dashboard renders in Grafana.
-- [ ] 11. (depends on 8, after 24h with no false `ServiceOutage`) Open a follow-up PR that routes `PublicAccessOutage|ServiceOutage` to `telegram` and removes the shadow allow-list entry. DoD: merged, and the guard runs with no allow-list.
+- [x] 11. (depends on 8, after 24h with no false `ServiceOutage`) Open a follow-up PR that routes `PublicAccessOutage|ServiceOutage` to `telegram` and removes the shadow allow-list entry. DoD: merged, and the guard runs with no allow-list.
 - [ ] 12. (follow-up, separate issue) Once mctl-rules#7 publishes its storage metric, add an `ExternalDependencyOutage` rule with `class: external-dependency-outage`. Also extend origin-direct to secrets, app, ops, grafana, agent, auth and git. DoD: an issue is filed and linked to epic mctlhq/.github#462 and #3144.
 - [ ] 13. Comment on #3144's pending proposal that its item 3 is replaced by #3280's classes, and link this proposal. DoD: the comment is posted.
 
