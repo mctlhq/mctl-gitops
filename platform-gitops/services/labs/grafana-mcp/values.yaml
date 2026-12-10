@@ -10,11 +10,17 @@
 # Grafana credential is a Viewer service account.
 #
 # Same shape as argocd-mcp (read-only, Vault-backed token, in-cluster upstream
-# call, one public host), with one deliberate difference in front of it: the
-# upstream server cannot verify a Cloudflare Access assertion, so the public host
-# is protected by mcp-grafana's own caller token (MCP_GRAFANA_SERVER_TOKEN, a
-# bearer the client must send) instead of an Access application. It is not on the
-# mcp.mctl.ai portal for the same reason.
+# call), with one deliberate difference: it is in-cluster only (owner decision,
+# 2026-12-10). The upstream server cannot verify a Cloudflare Access assertion,
+# so a public host would be protected by one static bearer alone. There is no
+# Ingress, public host or certificate, and it is not on the mcp.mctl.ai portal.
+#
+# Callers use http://labs-grafana-mcp-base-service.labs.svc.cluster.local:8000/mcp
+# and send MCP_GRAFANA_SERVER_TOKEN as a bearer. The labs tenant policy
+# (helm-charts/tenant/templates/networkpolicy.yaml) denies by default and admits
+# pods in labs plus the kube-system, traefik and monitoring namespaces. Policies
+# are additive, so one here could not narrow that. A caller in another namespace
+# needs its own rule, scoped to its pod and port 8000.
 image:
   # Docker Hub image, pinned by the multi-arch index digest of 2.5.0 (released
   # 2026-12-02). The image's ENTRYPOINT is
@@ -26,11 +32,12 @@ image:
 args:
   - -t
   - streamable-http
-  # Host/Origin validation covers every route on the MCP listener. Only the public
-  # host is allowed; the in-cluster Service name is not, so nothing reaches the
-  # server except through the Ingress.
+  # Host/Origin validation covers every route on the MCP listener. Only the names
+  # of the in-cluster Service are allowed. The match is exact and includes the
+  # port, so keep them in step with service.port.
   - --allowed-hosts
-  - grafana-mcp.mctl.ai
+  - "labs-grafana-mcp-base-service:8000,labs-grafana-mcp-base-service.labs.svc:8000,\
+    labs-grafana-mcp-base-service.labs.svc.cluster.local:8000"
   # /healthz on its own listener, which skips Host validation, so the kubelet can
   # probe the pod IP. The MCP listener (8000) still validates Host and requires
   # the caller token.
@@ -117,17 +124,7 @@ probes:
     port: 8081
     initialDelaySeconds: 15
     periodSeconds: 15
+# In-cluster only, see the header. The chart default is also false; it is set here
+# so that turning it on is a visible change to this decision.
 ingress:
-  enabled: true
-  # MCP endpoint: https://grafana-mcp.mctl.ai/mcp. The generated labs- name is
-  # deliberately NOT here (same reasoning as argocd-mcp): only the host the Host
-  # allow list names should route to the pod. `*.mctl.ai` is a proxied wildcard,
-  # so no DNS record is needed.
-  hosts:
-    - grafana-mcp.mctl.ai
-  annotations:
-    cert-manager.io/cluster-issuer: letsencrypt-prod
-  tls:
-    - secretName: grafana-mcp-tls
-      hosts:
-        - grafana-mcp.mctl.ai
+  enabled: false
