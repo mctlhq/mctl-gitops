@@ -184,8 +184,8 @@
       "recorded": "2026-09-25"
     },
     "tg": {
-      "tools_total": 59,
-      "tools_enabled": 51,
+      "tools_total": 63,
+      "tools_enabled": 53,
       "enabled_tools": [
         "cancel_broadcast",
         "delete_fork",
@@ -199,6 +199,7 @@
         "get_broadcast",
         "get_connect_audience_report",
         "get_media",
+        "get_message_context",
         "get_messages",
         "get_my_audit_log",
         "get_my_identity",
@@ -230,6 +231,7 @@
         "send_message",
         "set_account_mode",
         "set_account_send",
+        "set_dialog_state",
         "set_my_notification_preferences",
         "set_pa_principal_disabled",
         "set_reaction",
@@ -241,7 +243,7 @@
       ],
       "prompts_total": 0,
       "prompts_enabled": 0,
-      "recorded": "2026-11-29"
+      "recorded": "2026-12-10"
     },
     "argocd": {
       "tools_total": 13,
