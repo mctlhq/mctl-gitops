@@ -1,4 +1,4 @@
-# Agentic data foundation, unified knowledge graph and governed semantic layer: R4 research decision package (spike, research only)
+# Agentic data foundation, unified knowledge graph and governed semantic layer: R4.1 research decision package (spike, research only)
 
 ## Context
 
@@ -20,6 +20,9 @@ corrections (R4-P3-01 to R4-P3-05) from the external technical reviews on PR mct
 Those reviews are not formal proposal receipts, and nothing here claims they have passed. The
 implementer grant for this proposal, if the owner approves it, covers Slice S0 only. Every later
 slice needs its own proposal and approval.
+
+
+**R4.1 amendment (drafted by ChatGPT, owner GO_AMEND_R4.1).** Base R4 3f336aa73559008c6d420ef54ed93078750bf234; R3 normative text restored from f87e69b0d5bc61e1ade2309c66990ab7efe21548. Prior versions are provenance, not normative dependencies. Carried to main on 2026-12-10 by owner decision, together with fixes for the six P3 findings from the review of mctl-gitops#3128. Only the three proposal digest documents change; .status.yaml remains the historical R4 investigator record, not the provenance or approval of R4.1, and the proposal stays `proposed`. Landing this text is not a grant: no new grant or formal receipt exists for it. S0 documentation only; S1+ separately approved; no production data/runtime, external model calls or paid experiments; all tests PLANNED and results UNMEASURED; graph and semantic DEFER.
 
 ## User stories
 
@@ -104,8 +107,7 @@ slice needs its own proposal and approval.
   a PASS.
 - THE SYSTEM SHALL compare candidates on the set of queries applicable to all of them, and SHALL
   report unsupported use cases in a separate table.
-- A CAPABILITY_GAP SHALL NOT by itself select a graph or semantic outcome. Adoption requires a
-  hard-gate or budget result measured on an applicable query.
+- A CAPABILITY_GAP SHALL NOT alone select adoption. Owners SHALL confirm required cases and budgets before measurement; missing required incumbent capability prevents REUSE, evaluate applicable alternatives or DEFER. Replacement requires demonstrated coverage and measured gates/budgets.
 
 ### Candidate E: governed semantic layer (R3, R4-P2-06)
 - THE SYSTEM SHALL compare these variants: E0-as-is (the existing deterministic MCP tools, SQL and
@@ -120,7 +122,7 @@ slice needs its own proposal and approval.
   different grain (`stats.go:812-820` and `stats.go:990-995`).
 - THE SYSTEM SHALL evaluate E0-as-is, E0c, E1, E2 and E3 against the same frozen metric ground truth.
 - THE SYSTEM SHALL NOT select ADAPT_COMPONENTS on the strength of gaps that E0c closes. ADAPT_COMPONENTS
-  requires E0c to fail a hard gate or a measured answerability requirement that E1 or E2 passes.
+  requires E1/E2 to demonstrate coverage of a required use case E0c fails or lacks, plus measured gates/budgets. E0c never adds tenant capability.
 - THE SYSTEM SHALL compare E on shared metric, lineage and answerability scenarios and on separate
   semantic compilation tests. It SHALL NOT compare E on OWL, SPARQL or temporal-memory parity.
 - THE SYSTEM SHALL build a synthetic MCTL-shaped PostgreSQL metric fixture covering execution cost,
@@ -162,9 +164,7 @@ slice needs its own proposal and approval.
   names no existing work item, or whose tenant join cannot be verified as UNATTRIBUTED.
 - THE SYSTEM SHALL treat UNATTRIBUTED rows as global and admin-only, matching the existing
   admin-only ledger read (`internal/api/handlers_usage.go:99-110`).
-- WHEN a tenant-sliced cost question is asked and any row in its window is UNATTRIBUTED THE SYSTEM
-  SHALL answer UNKNOWN or `incomplete`. The answer SHALL include no unattributed amount, count,
-  share, bound or other aggregate hint.
+- WHEN a full-ledger tenant cost question is asked THE SYSTEM SHALL return uniform UNKNOWN for all windows until an owner-authorized tenant-local completeness contract exists. No global flag, timing, count or amount hint. A distinct verified-attributed-only metric may report own-tenant rows, fixed scope label, never a full-ledger total. N15 paired fixtures and adaptive windows test noninterference.
 - THE SYSTEM SHALL test orphan, empty, mismatched-tenant and cross-tenant join cases in M1, M10 and
   N15.
 
@@ -176,10 +176,7 @@ slice needs its own proposal and approval.
   SHALL have no `pg_auth_members` row in either direction, and SHALL own no object.
 - THE SYSTEM SHALL NOT use any user-mutable setting (a GUC, `SET`, `set_config` or
   `current_setting`) as tenant authority.
-- THE SYSTEM SHALL expose data only through `security_invoker` views, or through separately scoped
-  per-tenant views, over base tables that have row-level security ENABLED and FORCED. The policies
-  SHALL key on `session_user`, and SHALL require `current_user = session_user`. The base tables
-  SHALL be owned by a separate NOLOGIN owner role. No reader SHALL have a privilege on a base table.
+- THE SYSTEM SHALL use PostgreSQL 15+ invoker views over enumerated RLS-protected safe fixture relations. Constant per-authenticated-role policies, session_user/current_user equality, FORCE RLS and NOLOGIN owner; explicit global admin policy only for distinct admin reader. No role lookup/GUC. SELECT on required safe base columns is permitted and tenant-filtered; raw sources/admin-only data ungranted to tenants. Owner materializes verified usage attribution via work_items; unverified rows admin-only. Test exact grants and parser bypass; no non-invoker/SECURITY DEFINER fallback.
 - WHEN the SQL boundary starts THE SYSTEM SHALL verify these properties from the catalog before the
   first query. The checks follow the precedent of `proveRole` in `internal/glovo/control/prove.go`.
   IF any check fails THEN THE SYSTEM SHALL refuse to run queries.
@@ -232,7 +229,7 @@ slice needs its own proposal and approval.
 - THE SYSTEM SHALL apply the hostname denylist (`.svc`, `cluster.local`, `shared-pg`, `platform-db`,
   `mctl-api`, `mctl-lifecycle`) and private-range checks as defense in depth only.
 - IF `TEST_DATABASE_URL`, `TEST_DB_URL`, any `*_DB_URL`, `KUBECONFIG`, `VAULT_ADDR`, `VAULT_TOKEN`,
-  `DEFAULT_MODELS_API_KEY`, `NVIDIA_API_KEY` or any `*_API_KEY` that the harness did not mint is
+  `DEFAULT_MODELS_API_KEY`, `NVIDIA_API_KEY`, `DOCKER_HOST`, `DOCKER_CONTEXT`, `DOCKER_TLS*`, `DOCKER_CERT_PATH` or any `*_API_KEY` outside the exact current-run minted set is
   present THEN THE SYSTEM SHALL refuse to start. The one exception is a generic `TEST_DATABASE_URL`
   that passes every address, database name, role, `system_identifier` and sentinel check.
 - WHILE a run is active THE SYSTEM SHALL enforce per-container CPU, memory, PID and wall-clock
@@ -251,8 +248,7 @@ slice needs its own proposal and approval.
   consent revocation and deletion; and duplicate and out-of-order replay.
 - THE SYSTEM SHALL include RDF tests RDF-01 to RDF-04: an explicit OWL entailment subset, SHACL
   conformance with invalid shapes and instances, unsupported features reported as unsupported, and
-  zero triples entailed across tenants. Where a candidate lacks native OWL or SHACL support, a pinned
-  external layer SHALL be used and its time, memory and operations burden charged to that candidate.
+  zero triples entailed across tenants. For RDF-track candidates only, missing native OWL/SHACL requires pinned external layer charged to the candidate. A/B/D non-RDF supplemental tests N/A; shared Q parity retained.
 - WHEN a query needs an authority read that is stale, revoked or unreachable THE SYSTEM SHALL fail
   closed.
 - THE SYSTEM SHALL record per candidate, size and query: exact answers and false positives;
@@ -264,12 +260,12 @@ slice needs its own proposal and approval.
 ### Assertion identity, unkeyed observations and replay fences (R2 P1 via PR #3063, R4-P2-04)
 - THE SYSTEM SHALL key a stable assertion as `(tenant, trust_domain, source_ref, subject_id,
   predicate, source_fact_id)`, where `source_fact_id` is a stable fact or edge id native to the
-  source, or a documented stable slot. The key SHALL NOT be `(source_ref, predicate)`, a mutable
+  source, or a documented slot proven by Q10a-c/N8 to identify one concurrent fact independently of value/arrival and preserve siblings; otherwise unkeyed. The key SHALL NOT be `(source_ref, predicate)`, a mutable
   object value or an arrival time.
 - THE SYSTEM SHALL derive a revision identity from the key, the source version and a domain-separated
   canonical payload digest that covers object, validity and supersedes.
 - IF a source has no stable fact id THEN THE SYSTEM SHALL record each distinct payload in a separate
-  unkeyed observation namespace, addressed by content, and flag it AMBIGUOUS_LINEAGE. It SHALL NOT
+  unkeyed observation namespace, addressed by domain-separated JCS typed framing including tenant/trust/source/payload with subject/predicate, and flag it AMBIGUOUS_LINEAGE. Maintain a subject-to-observation index keyed by (tenant, trust_domain, subject), including object references, and erase its entries across every trust_domain of the tenant on a tenant-wide forget. It SHALL NOT
   infer correction, supersession or merge identity there. Exact byte-identical duplicates SHALL be
   idempotent. Distinct payloads SHALL remain distinct facts.
 - WHEN replaying THE SYSTEM SHALL deduplicate only an exact replay of key, version and digest. It
@@ -277,9 +273,7 @@ slice needs its own proposal and approval.
   be no last-writer-wins and no upsert on source and predicate.
 - THE SYSTEM SHALL address corrections and tombstones to explicit keys or revisions, and SHALL NOT
   let a stale replay resurrect a deleted fact.
-- THE SYSTEM SHALL prefer replay fences at source level: a per (tenant, source_ref) monotonic
-  watermark or epoch recorded at forget time, with stale replay below it rejected. Such a fence holds
-  no subject identifier, no subject-derived hash and nothing reversible or guessable.
+- THE SYSTEM SHALL suspend replay/rebuild on forget until authoritative proof of safe sanitized state including above-floor re-emission and immutable history; floor/epoch alone is not authorization. Threat-model small-source timing and correlation; retain only lawful non-identifying source-wide safety state or fail closed. N20 covers above-floor replay, immutable rebuild, missing proof, restart and expiry.
 - IF a keyed fence (for example HMAC of a subject) is proposed THEN THE SYSTEM SHALL threat-model it
   for linkability, low-entropy guessing, key lifecycle, retention and erasure, and SHALL state how
   replay is still denied after the key is deleted. HMAC SHALL NOT be assumed anonymous. Destroying a
@@ -315,8 +309,7 @@ slice needs its own proposal and approval.
 - THE SYSTEM SHALL recommend a graph store only if B fails a hard requirement or an owner-set
   absolute budget on an applicable query, and the graph candidate passes every gate with a
   non-overlapping confidence interval on the deciding metric.
-- THE SYSTEM SHALL recommend a semantic outcome beyond REUSE only if E0c fails a hard gate or a
-  measured answerability requirement that a later variant passes.
+- THE SYSTEM SHALL recommend a semantic outcome beyond REUSE only when a required capability is absent/fails in E0c and a later variant demonstrates coverage and measured gates/budgets. REUSE requires all required cases.
 - IF a benchmark has not run THEN THE SYSTEM SHALL recommend DEFER and list the blockers and the
   reproduction plan. THE SYSTEM SHALL NOT state any production SLO, token saving or model quality
   that was not measured.
@@ -335,7 +328,10 @@ slice needs its own proposal and approval.
   resources on the existing MCP server (`internal/mcp`). An optional inspector SHALL reuse the
   existing MCP App pattern (`internal/mcp/stats.go`).
 
-### Review gate (R2-6, R4)
+### R4.1 preservation and review binding
+- The package SHALL contain full Q1-Q11/Q10a-c, RDF-01..04, M1-M12, field definitions, threat model, kill criteria, measurement protocol, task 5b/5c/7, traceability and negative tests without normative dependency on superseded R3. Verify all R2/R3/R4 requirements retained or explicitly corrected, no widening S0. Unverified source lines/pins remain historical or UNKNOWN until rechecked.
+- Canonical proposal digest SHALL reuse mctl-agents orchestrator/proposal_state.py content_digest_of at cbecc067: SHA-256 of ordered requirements.md, design.md, tasks.md, proposed-content.md; for present file UTF-8 name + newline + decimal byte length + newline + raw bytes, absent name + newline + "-" + newline; no invented parallel digest; .status.yaml excluded. Candidate commit and computed digest are technical review subject; active R4 grant is not transferable. An actual independent receipt needs canonical new subject/approval_ref after governed supersession. No fabricated execution.version.
+### Review gate (R2-6, R4.1)
 - THE SYSTEM SHALL deliver an R4 traceability matrix that maps each R4-P2 and R4-P3 item, and each
   retained R2 and R3 item (including Q10a-c and N8), to requirement, design, task, negative test and
   expected evidence.
@@ -343,8 +339,7 @@ slice needs its own proposal and approval.
   it.
 - THE SYSTEM SHALL stop at proposed.
 - THE SYSTEM SHALL request a full-document Claude technical review and a full-document Agy technical
-  review against the exact R4 revision and digest. A diff-only review SHALL NOT satisfy this. The R3
-  verdict SHALL NOT be reused.
+  review against the exact R4.1 candidate revision and digest. A diff-only review SHALL NOT satisfy this. No R3/R4 verdict SHALL be reused.
 - THE SYSTEM SHALL claim no formal independent PASS until an enrolled independent reviewer has
   recorded a version-bound receipt and the Review Gate is satisfied.
 - THE SYSTEM SHALL promote no manual assertion to independent, merge no PR and start no implementer
