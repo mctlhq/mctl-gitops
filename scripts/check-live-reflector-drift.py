@@ -33,7 +33,7 @@ SOURCES = [("database", "object-storage-credentials"), ("database", "postgres-cr
            ("database", "tenant-bootstrap-secret")]
 REVERT = set()      # test seam only, see module docstring
 def rev(n): return n in REVERT
-_R = "reflection" + "-"      # spelled in pieces so the repo guard never sees a literal key here
+_R = "reflection-"
 SRC = re.compile(r"^[^/\s|]+/[^/\s|]+$")
 
 HEADER = re.compile(r"#CLUSTER context=([A-Za-z0-9._:/@%+\-\[\]]+) server=([A-Za-z0-9._:/@%+\-\[\]]+)")

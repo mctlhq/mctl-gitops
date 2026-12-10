@@ -287,7 +287,7 @@ for lab, a, w in (("GREEN", [CONVERGED], "GREEN (exit 0)"), ("RED", RED["N1"][1]
 print("== collect-reflector-metadata.sh: argv captured, JSONPath evaluated on synthetic Secrets, then fed to D2 ==")
 import json
 import re as _re
-DOM = "reflector.v1.k8s." + "emberstack.com"      # assembled at run time so the repo guard sees no literal key here
+DOM = "reflector.v1.k8s.emberstack.com"
 RP = "reflection-"
 ESC = DOM.replace(".", "\\.")                      # kubectl JSONPath: a dot inside a map key is written \.
 ANNO = lambda k: "{.metadata.annotations." + ESC + "/" + k + "}"

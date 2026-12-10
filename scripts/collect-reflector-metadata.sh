@@ -18,7 +18,7 @@ srv=$(kubectl --context "$ctx" config view --minify -o 'jsonpath={.clusters[0].c
 case "$ctx$srv" in
   ""|*[[:space:]]*) echo "collector: empty or whitespace-containing context/server name" >&2; exit 1 ;;
 esac
-# Spelled in pieces so scripts/validate-reflector-sources.py never sees a literal annotation key in this file.
+# Annotation keys, as JSONPath fragments.
 # kubectl JSONPath: a dot inside a map key must be written \. (dot notation below). Bracket form with unescaped
 # dots does NOT address the key and silently returns empty, which a checker would read as "no annotation".
 # tests/test_live_reflector_drift.py pins the exact argv and checks the template against the real kubectl.
