@@ -234,9 +234,10 @@ entries:
     workload: Application/admins-mctl-agent
     variable: values.env.WEBHOOK_CALLBACK_URL
     destination: https://agent.mctl.ai
-    class: oauth-redirect
+    class: link-generation
     owner: platform
-    reason: OAuth redirect/callback URI registered with the identity provider; the browser follows it, the pod never fetches https://agent.mctl.ai.
+    evidence: 'mctl-agent cmd/agent/main.go:238@2.10.1 passes it to telegram.SetWebhook, its only use besides a log line.'
+    reason: Base of the bot webhook URL registered with Telegram; Telegram calls it from outside the cluster and the pod never fetches it.
   - source: platform-gitops/bootstrap/values.yaml
     workload: Application/admins-mctl-api
     variable: values.env.ARGOCD_URL
@@ -689,18 +690,18 @@ entries:
     workload: Deployment/admins-mctl-support-base-service
     variable: containers.base-service.env.MCTL_AUTH_ISSUER
     destination: https://api.mctl.ai
-    class: pending-migration
+    class: oidc-issuer
     owner: admins/mctl-support
-    tracked_by: mctlhq/mctl-gitops#3279
-    reason: 'Baseline: containers.base-service.env.MCTL_AUTH_ISSUER points at public https://api.mctl.ai; owner to move it to an internal <DEP>_INTERNAL_URL under #3279, or reclassify with evidence (link generation, audience, issuer never fetched).'
+    evidence: 'mctl-support src/mctl_support/agent_card.py:34,77,80-81@0.4.1 only writes it into the protected-resource metadata and the agent card; the REST and MCP clients use MCTL_API_URL.'
+    reason: Issuer identifier advertised to external A2A clients; the pod never fetches from it.
   - source: platform-gitops/services/admins/mctl-support/values.yaml
     workload: Deployment/admins-mctl-support-base-service
     variable: containers.base-service.env.SUPPORT_PUBLIC_URL
     destination: https://support.mctl.ai
-    class: pending-migration
+    class: link-generation
     owner: admins/mctl-support
-    tracked_by: mctlhq/mctl-gitops#3279
-    reason: 'Baseline: containers.base-service.env.SUPPORT_PUBLIC_URL points at public https://support.mctl.ai; owner to move it to an internal <DEP>_INTERNAL_URL under #3279, or reclassify with evidence (link generation, audience, issuer never fetched).'
+    evidence: 'mctl-support src/mctl_support/agent_card.py:27,49@0.4.1 only writes it into the agent card and the protected-resource metadata URL.'
+    reason: Own public URL advertised to external A2A clients; the pod never fetches from it.
   - source: platform-gitops/services/admins/mctl-web/values.yaml
     workload: Deployment/admins-mctl-web-base-service
     variable: containers.base-service.env.NUXT_PUBLIC_FRONT_BASE
@@ -1037,10 +1038,9 @@ entries:
     workload: CronJob/labs-mctl-telegram-canary
     variable: containers.canary.env.CANARY_BASE_URL
     destination: https://tg.mctl.ai
-    class: pending-migration
+    class: outside-in-probe
     owner: labs/mctl-telegram
-    tracked_by: mctlhq/mctl-gitops#3279
-    reason: 'Baseline: containers.canary.env.CANARY_BASE_URL points at public https://tg.mctl.ai; owner to move it to an internal <DEP>_INTERNAL_URL under #3279, or reclassify with evidence (link generation, audience, issuer never fetched).'
+    reason: The canary on purpose probes tg.mctl.ai through the public edge, the path a connector takes (OAuth metadata, login path, /mcp); it is an outside-in check, not a service dependency.
   - source: platform-gitops/services/labs/mctl-telegram/values.yaml
     workload: Deployment/labs-mctl-telegram-base-service
     variable: containers.base-service.env.ALLOWED_ORIGINS
