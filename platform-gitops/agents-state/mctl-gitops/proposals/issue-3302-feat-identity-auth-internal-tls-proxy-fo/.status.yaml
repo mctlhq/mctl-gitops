@@ -1,5 +1,5 @@
-status: implemented
-updated_at: '2026-12-06T19:25:41Z'
+status: merged
+updated_at: '2026-12-06T21:46:29Z'
 updated_by: mctl-agents[bot]
 execution:
   context_id: ex-4e4d03e6db559caa
@@ -50,3 +50,9 @@ completion:
 ci_blockers_head: af91126fef1072de85e424e0ff4478a55739e66c
 ci_blockers:
 - Validate Manifests / validate
+github:
+  state: merged
+  head_sha: af91126fef1072de85e424e0ff4478a55739e66c
+  observed_at: '2026-12-06T21:46:29Z'
+merged_at: '2026-12-06T21:46:29Z'
+merge_commit: dc06e67941c1f498c1ec0f51e79df00a17b0fbf5

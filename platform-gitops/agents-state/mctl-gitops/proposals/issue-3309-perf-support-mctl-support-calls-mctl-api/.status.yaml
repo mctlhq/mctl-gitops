@@ -1,10 +1,10 @@
-status: accepted
-updated_at: '2026-12-06T19:41:38Z'
+status: merged
+updated_at: '2026-12-06T21:46:32Z'
 updated_by: mctl-agents[bot]
 execution:
-  context_id: ex-be0a94464395137b
-  trace_id: 57606554a6b93090354b54ffab3a92f6
-  agent: issue-investigator
+  context_id: ex-35da6188fd7b65a2
+  trace_id: ae0aca528578f7ca57913317a9fd599a
+  agent: implementer
   version: ''
 source:
   type: github_issue
@@ -19,8 +19,37 @@ context:
   strategy: deterministic-fixed-order
   strategy_version: 1.0.0
 approval:
-  approved_by: 'dmitrii.mashkov'
+  approved_by: dmitrii.mashkov
   approved_at: '2026-12-06T19:41:38Z'
-  content_digest: 'sha256:4d5b50646f775fdafc0f05beeac395814cb5fe9953dfe15e6d4b1e826e6d3a92'
-  digest_binding: 'reviewed'
-  approval_ref: 'aar_b433e3fd864a43a18cc5bdf6edbb7eab'
+  content_digest: sha256:4d5b50646f775fdafc0f05beeac395814cb5fe9953dfe15e6d4b1e826e6d3a92
+  digest_binding: reviewed
+  approval_ref: aar_b433e3fd864a43a18cc5bdf6edbb7eab
+attempt:
+  id: df523a2943aaf25469208fd5b0c9b725e21b03af37fddc5bc5bed7bd1d10775c
+  started_at: '2026-12-06T19:53:06Z'
+  expires_at: '2026-12-06T22:03:06Z'
+  finished_at: '2026-12-06T19:53:57Z'
+pr: https://github.com/mctlhq/mctl-gitops/pull/3318
+completion:
+  api_version: completion.mctl.ai/v1alpha1
+  run_id: mctl-agents-implement-eed8de3a
+  authoritative:
+    completion_id: ic-189b9829c0ca07fa
+    content_hash: sha256:189b9829c0ca07fa877c15da15589a2eb9bbbb6f8dad2f36d6f190e54bad750e
+    proposal_digest: sha256:4d5b50646f775fdafc0f05beeac395814cb5fe9953dfe15e6d4b1e826e6d3a92
+    attempt_id: df523a2943aaf25469208fd5b0c9b725e21b03af37fddc5bc5bed7bd1d10775c
+    step: primary
+    outcome: complete
+    stop_reason: gates_passed
+    head_sha: 0971db5245b3a4a1213163536f1087472a00919c
+    verification:
+      required_passed: 4
+      required_total: 4
+      optional_total: 2
+  primary_observed: true
+github:
+  state: merged
+  head_sha: 0971db5245b3a4a1213163536f1087472a00919c
+  observed_at: '2026-12-06T21:46:32Z'
+merged_at: '2026-12-06T21:46:32Z'
+merge_commit: 99ae2c95a16e9a5c1b5bc2cadf3a0dbb95e91675

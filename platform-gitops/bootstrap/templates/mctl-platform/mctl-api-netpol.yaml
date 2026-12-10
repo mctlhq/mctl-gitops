@@ -51,10 +51,27 @@ spec:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: admins
+    # Backstage backend (work-items, tenant-backend, sign-in resolution,
+    # custom-domains) calls the Service directly (#3279 C1). Separate element
+    # so the ports restriction applies only to this peer. Namespace AND pod in
+    # one peer: no other backstage pod, no hostNetwork pod. This also makes
+    # /metrics (clusterOnly telemetry) reachable from the pod, as it already is
+    # from argo-workflows, admins and monitoring.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: backstage
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: backstage
+              app.kubernetes.io/component: backstage
+      ports:
+        - protocol: TCP
+          port: 8080
     # mctl-telegram and its preview (labs) poll human input and fetch the
     # assistant catalog over the Service (#3279 PR F, M7/M8). Both pods
     # only, port 8080 only; a separate element so the port limit does not
-    # apply to the rule above. pa-server has no mctl-api client and is not
+    # apply to the first rule. pa-server has no mctl-api client and is not
     # admitted. This also exposes mctl-api /metrics to these two pods.
     - from:
         - namespaceSelector:

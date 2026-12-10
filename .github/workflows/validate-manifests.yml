@@ -97,7 +97,7 @@ jobs:
           fetch-depth: 0
 
       - name: Install Helm
-        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.0
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v4.3.0
         with:
           version: "v3.16.4"
 
@@ -167,7 +167,7 @@ jobs:
           fetch-depth: 0
 
       - name: Install Helm
-        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.0
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v4.3.0
         with:
           version: "v3.16.4"
 
@@ -632,7 +632,7 @@ jobs:
           fetch-depth: 0
 
       - name: Install Helm
-        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.0
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v4.3.0
         with:
           version: "v3.16.4"
 
@@ -980,6 +980,7 @@ jobs:
         # and assert-attempt names the real cause instead of blaming quota.
         run: |
           python3 tests/test_cwft_notify_telegram_deadline.py
+          python3 tests/test_cwft_notify_incident_internal_url.py
           python3 tests/test_cwft_implement_no_commits_skips_fallback.py
 
       - name: Unit-test the portal tool catalogue drift detector
@@ -1135,7 +1136,7 @@ jobs:
           fetch-depth: 0
 
       - name: Install Helm
-        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.0
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v4.3.0
         with:
           version: "v3.16.4"
 
@@ -1335,6 +1336,10 @@ jobs:
           set -euo pipefail
           scripts/check-vm-rules.sh --selftest
           scripts/check-vm-rules.sh
+          # Hard rule of #3280 (ADR 0005): edge steering never suppresses a
+          # public-failure alert. Checks effective routing with amtool.
+          python3 scripts/check-no-steering-inhibition.py --selftest
+          python3 scripts/check-no-steering-inhibition.py
 
       - name: Unit-test the investigate CWFT's optional work-context argv
         # The omit-both argv is a cross-repo compatibility contract, not a
@@ -1619,7 +1624,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
       - name: Install Helm
-        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.0
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v4.3.0
         with:
           version: "v3.16.4"
 
@@ -1674,7 +1679,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
       - name: Install Helm
-        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.0
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v4.3.0
         with:
           version: "v3.16.4"
 
@@ -1710,7 +1715,7 @@ jobs:
           tofu_wrapper: false
 
       - name: Set up Helm
-        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.0
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v4.3.0
         with:
           version: "v3.16.4"
 
@@ -1861,7 +1866,7 @@ jobs:
           tofu_wrapper: false
 
       - name: Set up Helm
-        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.0
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v4.3.0
         with:
           version: "v3.16.4"
 
@@ -1904,7 +1909,7 @@ jobs:
           tofu_wrapper: false
 
       - name: Set up Helm
-        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.0
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v4.3.0
         with:
           version: "v3.16.4"
 
