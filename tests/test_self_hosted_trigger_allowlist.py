@@ -39,17 +39,20 @@ ALLOWED_PUSH_BRANCHES = ["main"]
 EXTERNAL_REUSABLE = {
     "mctlhq/.github/.github/workflows/agent-trailer.yml": {"verdict": "hosted"},
     "mctlhq/.github/.github/workflows/claude-review.yml": {"verdict": "hosted"},
-    # Runs on [self-hosted, agy-reviewer]. Its job `if:` requires, for the
-    # non-formal path, `github.event.pull_request.head.repo.full_name ==
-    # github.repository`, so pull requests from forks never reach the runner;
-    # only branches pushed by collaborators with write access do. The guard
-    # reads `github.event.pull_request`, which only a pull_request caller
-    # provides, hence the single allowed event. Residual risk: the callee is
-    # referenced by `@main`, so a change to that guard in mctlhq/.github is not
-    # visible to this offline test; it is reviewed in that repository.
-    "mctlhq/.github/.github/workflows/agy-review.yml": {
+    # Runs on [self-hosted, codex-reviewer] (agy retired 2026-12-10). Guards,
+    # read on mctlhq/.github main: the job refuses any event but
+    # pull_request_target, fails a PR whose head repository is not this one
+    # (forks) or whose author is not on its fixed trusted list, never checks out
+    # or runs PR code (it fetches the diff through the API as data), and runs
+    # Codex in an empty directory with a read-only sandbox and a scrubbed
+    # environment. pull_request_target is the only allowed caller event because
+    # it reads this caller file from main, so a PR cannot rewrite `uses:` or the
+    # conventions text. Residual risk: the callee is referenced by `@main`, so a
+    # change to those guards in mctlhq/.github is not visible to this offline
+    # test; it is reviewed in that repository.
+    "mctlhq/.github/.github/workflows/codex-review.yml": {
         "verdict": "fork-guarded",
-        "callers": {"agy-review.yml": {"events": {"pull_request"}, "ref": "main"}},
+        "callers": {"codex-review.yml": {"events": {"pull_request_target"}, "ref": "main"}},
     },
 }
 
@@ -201,18 +204,18 @@ def test_rejects():
     caller = {"on": {"pull_request": None}, "jobs": {"c": {"uses": "./.github/workflows/callee.yml"}}}
     callee = {"on": {"workflow_call": None}, "jobs": {"x": {"runs-on": "self-hosted"}}}
     assert violations({"caller.yml": caller, "callee.yml": callee}), "self-hosted callee under pull_request accepted"
-    # The fork-guarded agy exception stays narrow: other caller file, extra or
+    # The fork-guarded codex exception stays narrow: other caller file, extra or
     # different event, or another ref are all refused.
-    agy = "mctlhq/.github/.github/workflows/agy-review.yml"
+    codex = "mctlhq/.github/.github/workflows/codex-review.yml"
     narrow = {
-        "other caller file": ("other.yml", {"pull_request": None}, "main"),
-        "issue_comment caller": ("agy-review.yml", {"issue_comment": None}, "main"),
-        "pull_request_target caller": ("agy-review.yml", {"pull_request_target": None}, "main"),
-        "extra event": ("agy-review.yml", {"pull_request": None, "workflow_run": {"workflows": ["a"]}}, "main"),
-        "other ref": ("agy-review.yml", {"pull_request": None}, "feature"),
+        "other caller file": ("other.yml", {"pull_request_target": None}, "main"),
+        "pull_request caller": ("codex-review.yml", {"pull_request": None}, "main"),
+        "issue_comment caller": ("codex-review.yml", {"issue_comment": None}, "main"),
+        "extra event": ("codex-review.yml", {"pull_request_target": None, "workflow_run": {"workflows": ["a"]}}, "main"),
+        "other ref": ("codex-review.yml", {"pull_request_target": None}, "feature"),
     }
     for name, (fname, on, ref) in narrow.items():
-        doc = {"on": on, "jobs": {"j": {"uses": f"{agy}@{ref}"}}}
+        doc = {"on": on, "jobs": {"j": {"uses": f"{codex}@{ref}"}}}
         assert violations({fname: doc}), f"fork-guarded exception widened: {name}"
 
 
@@ -225,8 +228,8 @@ def test_accepts():
         "reviewed external": {"on": {"pull_request": None}, "jobs": {"j": {"uses": "mctlhq/.github/.github/workflows/claude-review.yml@abc"}}},
         "hosted matrix with include": wf({"pull_request": None}, "${{ matrix.os }}", strategy={"matrix": {"os": ["ubuntu-latest"], "include": [{"os": "macos-latest", "x": 1}, {"x": 2}]}}),
     }
-    agy_ok = {"on": {"pull_request": {"types": ["opened"]}}, "jobs": {"j": {"uses": "mctlhq/.github/.github/workflows/agy-review.yml@main"}}}
-    assert not violations({"agy-review.yml": agy_ok}), "the reviewed agy caller must be accepted"
+    codex_ok = {"on": {"pull_request_target": {"types": ["opened"]}}, "jobs": {"j": {"uses": "mctlhq/.github/.github/workflows/codex-review.yml@main"}}}
+    assert not violations({"codex-review.yml": codex_ok}), "the reviewed codex caller must be accepted"
     for name, doc in good.items():
         found = violations({"w.yml": doc})
         assert not found, f"rejected but must accept: {name}: {found}"
