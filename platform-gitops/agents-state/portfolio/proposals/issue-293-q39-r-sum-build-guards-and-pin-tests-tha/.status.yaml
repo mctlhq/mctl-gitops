@@ -1,5 +1,5 @@
-status: proposed
-updated_at: '2026-12-10T20:08:43Z'
+status: accepted
+updated_at: '2026-12-10T20:22:28Z'
 updated_by: mctl-agents[bot]
 execution:
   context_id: ex-c4c3d991ed5492d0
@@ -18,3 +18,9 @@ context:
   content_hash: sha256:f84c241b26dc0c77c0d37bbc9c056033c504e6900bec42a8c9468add07cca703
   strategy: deterministic-fixed-order
   strategy_version: 1.0.0
+approval:
+  approved_by: 'dmitrii.mashkov'
+  approved_at: '2026-12-10T20:22:28Z'
+  content_digest: 'sha256:1cef8a210d892c05180b701836ad84be1e9795218c80ed54ddd269fd3252aa80'
+  digest_binding: 'reviewed'
+  approval_ref: 'aar_0b172a907d7f4f6c83340b81a7f5bf39'
