@@ -629,11 +629,11 @@ spec:
                   - receiver: "null"
                     matchers:
                       - alertname = "EdgeDegradation"
-                  # SHADOW, dated: until 2026-12-10T00:00Z only (the expiry lives
-                  # in EdgeClassificationShadowOverdue, which fires after it, and
-                  # the CI guard fails after it). #3280 task 11 then routes these
-                  # to telegram and deletes this entry.
-                  - receiver: "null"
+                  # The failure classes page an operator directly. They say where
+                  # a public failure is (edge path, service, direct path), which
+                  # mctl-agent cannot repair; PublicEndpointDown and the
+                  # per-service alerts still reach it through their own routes.
+                  - receiver: telegram
                     matchers:
                       - alertname =~ "PublicAccessOutage|ServiceOutage|OriginDirectPathFailure"
                   # Kept namespace-wide on purpose. A failed vault-backup pod
