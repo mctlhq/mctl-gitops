@@ -33,43 +33,11 @@ entries:
   - source: platform-gitops/argo-workflows/cluster-templates/cwft-mctl-agents-implement.yaml
     workload: ClusterWorkflowTemplate/mctl-agents-implement
     variable: templates.notify-telegram.script.source
-    destination: https://api.mctl.ai/api/v1/incidents
-    class: pending-migration
-    owner: platform
-    tracked_by: mctlhq/mctl-gitops#3279
-    reason: 'Baseline: templates.notify-telegram.script.source points at public https://api.mctl.ai/api/v1/incidents; owner to move it to an internal <DEP>_INTERNAL_URL under #3279, or reclassify with evidence (link generation, audience, issuer never fetched).'
-  - source: platform-gitops/argo-workflows/cluster-templates/cwft-mctl-agents-implement.yaml
-    workload: ClusterWorkflowTemplate/mctl-agents-implement
-    variable: templates.notify-telegram.script.source
-    destination: https://api.mctl.ai/api/v1/incidents/resolve-by-fingerprint
-    class: pending-migration
-    owner: platform
-    tracked_by: mctlhq/mctl-gitops#3279
-    reason: 'Baseline: templates.notify-telegram.script.source points at public https://api.mctl.ai/api/v1/incidents/resolve-by-fingerprint; owner to move it to an internal <DEP>_INTERNAL_URL under #3279, or reclassify with evidence (link generation, audience, issuer never fetched).'
-  - source: platform-gitops/argo-workflows/cluster-templates/cwft-mctl-agents-implement.yaml
-    workload: ClusterWorkflowTemplate/mctl-agents-implement
-    variable: templates.notify-telegram.script.source
     destination: https://workflows.mctl.ai/workflows/argo-workflows/${WORKFLOW_NAME}
     class: pending-migration
     owner: platform
     tracked_by: mctlhq/mctl-gitops#3279
     reason: 'Baseline: templates.notify-telegram.script.source points at public https://workflows.mctl.ai/workflows/argo-workflows/${WORKFLOW_NAME}; owner to move it to an internal <DEP>_INTERNAL_URL under #3279, or reclassify with evidence (link generation, audience, issuer never fetched).'
-  - source: platform-gitops/argo-workflows/cluster-templates/cwft-mctl-agents-investigate.yaml
-    workload: ClusterWorkflowTemplate/mctl-agents-investigate
-    variable: templates.notify-telegram.script.source
-    destination: https://api.mctl.ai/api/v1/incidents
-    class: pending-migration
-    owner: platform
-    tracked_by: mctlhq/mctl-gitops#3279
-    reason: 'Baseline: templates.notify-telegram.script.source points at public https://api.mctl.ai/api/v1/incidents; owner to move it to an internal <DEP>_INTERNAL_URL under #3279, or reclassify with evidence (link generation, audience, issuer never fetched).'
-  - source: platform-gitops/argo-workflows/cluster-templates/cwft-mctl-agents-investigate.yaml
-    workload: ClusterWorkflowTemplate/mctl-agents-investigate
-    variable: templates.notify-telegram.script.source
-    destination: https://api.mctl.ai/api/v1/incidents/resolve-by-fingerprint
-    class: pending-migration
-    owner: platform
-    tracked_by: mctlhq/mctl-gitops#3279
-    reason: 'Baseline: templates.notify-telegram.script.source points at public https://api.mctl.ai/api/v1/incidents/resolve-by-fingerprint; owner to move it to an internal <DEP>_INTERNAL_URL under #3279, or reclassify with evidence (link generation, audience, issuer never fetched).'
   - source: platform-gitops/argo-workflows/cluster-templates/cwft-mctl-agents-investigate.yaml
     workload: ClusterWorkflowTemplate/mctl-agents-investigate
     variable: templates.notify-telegram.script.source
@@ -89,22 +57,6 @@ entries:
   - source: platform-gitops/argo-workflows/cluster-templates/cwft-mctl-agents-run.yaml
     workload: ClusterWorkflowTemplate/mctl-agents-run
     variable: templates.notify-telegram.script.source
-    destination: https://api.mctl.ai/api/v1/incidents
-    class: pending-migration
-    owner: platform
-    tracked_by: mctlhq/mctl-gitops#3279
-    reason: 'Baseline: templates.notify-telegram.script.source points at public https://api.mctl.ai/api/v1/incidents; owner to move it to an internal <DEP>_INTERNAL_URL under #3279, or reclassify with evidence (link generation, audience, issuer never fetched).'
-  - source: platform-gitops/argo-workflows/cluster-templates/cwft-mctl-agents-run.yaml
-    workload: ClusterWorkflowTemplate/mctl-agents-run
-    variable: templates.notify-telegram.script.source
-    destination: https://api.mctl.ai/api/v1/incidents/resolve-by-fingerprint
-    class: pending-migration
-    owner: platform
-    tracked_by: mctlhq/mctl-gitops#3279
-    reason: 'Baseline: templates.notify-telegram.script.source points at public https://api.mctl.ai/api/v1/incidents/resolve-by-fingerprint; owner to move it to an internal <DEP>_INTERNAL_URL under #3279, or reclassify with evidence (link generation, audience, issuer never fetched).'
-  - source: platform-gitops/argo-workflows/cluster-templates/cwft-mctl-agents-run.yaml
-    workload: ClusterWorkflowTemplate/mctl-agents-run
-    variable: templates.notify-telegram.script.source
     destination: https://workflows.mctl.ai/workflows/argo-workflows/${WORKFLOW_NAME}
     class: pending-migration
     owner: platform
@@ -118,22 +70,6 @@ entries:
     owner: platform
     tracked_by: mctlhq/mctl-gitops#3279
     reason: 'Baseline: templates.notify-telegram.script.source points at public https://workflows.mctl.ai/workflows/argo-workflows/${WORKFLOW_NAME}; owner to move it to an internal <DEP>_INTERNAL_URL under #3279, or reclassify with evidence (link generation, audience, issuer never fetched).'
-  - source: platform-gitops/argo-workflows/cluster-templates/cwft-mctl-agents-shepherd.yaml
-    workload: ClusterWorkflowTemplate/mctl-agents-shepherd
-    variable: templates.notify-telegram.script.source
-    destination: https://api.mctl.ai/api/v1/incidents
-    class: pending-migration
-    owner: platform
-    tracked_by: mctlhq/mctl-gitops#3279
-    reason: 'Baseline: templates.notify-telegram.script.source points at public https://api.mctl.ai/api/v1/incidents; owner to move it to an internal <DEP>_INTERNAL_URL under #3279, or reclassify with evidence (link generation, audience, issuer never fetched).'
-  - source: platform-gitops/argo-workflows/cluster-templates/cwft-mctl-agents-shepherd.yaml
-    workload: ClusterWorkflowTemplate/mctl-agents-shepherd
-    variable: templates.notify-telegram.script.source
-    destination: https://api.mctl.ai/api/v1/incidents/resolve-by-fingerprint
-    class: pending-migration
-    owner: platform
-    tracked_by: mctlhq/mctl-gitops#3279
-    reason: 'Baseline: templates.notify-telegram.script.source points at public https://api.mctl.ai/api/v1/incidents/resolve-by-fingerprint; owner to move it to an internal <DEP>_INTERNAL_URL under #3279, or reclassify with evidence (link generation, audience, issuer never fetched).'
   - source: platform-gitops/argo-workflows/cluster-templates/cwft-mctl-agents-shepherd.yaml
     workload: ClusterWorkflowTemplate/mctl-agents-shepherd
     variable: templates.notify-telegram.script.source
@@ -467,14 +403,6 @@ entries:
     tracked_by: mctlhq/mctl-gitops#3282
     reason: 'Baseline: values.backstage.appConfig.oidcProvider.zitadel.issuer points at the public ZITADEL host https://auth.mctl.ai; OIDC discovery/JWKS/token fetches stay public until #3282 decides internal URL or justified exception.'
   - source: platform-gitops/bootstrap/values.yaml
-    workload: Application/admins-mctl-portal
-    variable: values.backstage.appConfig.workItems.baseUrl
-    destination: https://api.mctl.ai
-    class: pending-migration
-    owner: platform
-    tracked_by: mctlhq/mctl-gitops#3279
-    reason: 'Baseline: values.backstage.appConfig.workItems.baseUrl points at public https://api.mctl.ai; owner to move it to an internal <DEP>_INTERNAL_URL under #3279, or reclassify with evidence (link generation, audience, issuer never fetched).'
-  - source: platform-gitops/bootstrap/values.yaml
     workload: Application/argo-workflows
     variable: values.server.sso.issuer
     destination: https://auth.mctl.ai
@@ -757,14 +685,6 @@ entries:
     class: outside-in-probe
     owner: platform
     reason: Blackbox probe on purpose measures auth.mctl.ai from outside through the public edge; it is an outside-in check, not a service dependency.
-  - source: platform-gitops/services/admins/mctl-support/values.yaml
-    workload: Deployment/admins-mctl-support-base-service
-    variable: containers.base-service.env.MCTL_API_URL
-    destination: https://api.mctl.ai
-    class: pending-migration
-    owner: admins/mctl-support
-    tracked_by: mctlhq/mctl-gitops#3279
-    reason: 'Baseline: containers.base-service.env.MCTL_API_URL points at public https://api.mctl.ai; owner to move it to an internal <DEP>_INTERNAL_URL under #3279, or reclassify with evidence (link generation, audience, issuer never fetched).'
   - source: platform-gitops/services/admins/mctl-support/values.yaml
     workload: Deployment/admins-mctl-support-base-service
     variable: containers.base-service.env.MCTL_AUTH_ISSUER
