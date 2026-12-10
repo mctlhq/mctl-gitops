@@ -1,27 +1,27 @@
-name: Agy PR review
+name: Codex PR review
+
+# Blocking Codex review (replaces agy, retired 2026-12-10). The reviewer, its
+# safety model and the repository-rules context live in
+# mctlhq/.github/.github/workflows/codex-review.yml.
+#
+# pull_request_target on purpose: this file, and the conventions below, are
+# then read from the default branch, so a pull request cannot rewrite them.
+# PR code is never checked out. No workflow-level concurrency: the reusable
+# job has its own group.
 
 on:
-  pull_request:
+  pull_request_target:
     types: [opened, reopened, synchronize, ready_for_review]
-
-# No workflow-level concurrency here on purpose: a caller-level group governs
-# the whole run, including the job that `uses:` the reusable workflow, so
-# `cancel-in-progress: true` here would kill in-flight reviews on every push
-# before the callee's own per-repo group (cancel-in-progress: false) applies.
-# Concurrency for agy lives in the reusable workflow.
 
 permissions: {}
 
 jobs:
-  agy-review:
-    uses: mctlhq/.github/.github/workflows/agy-review.yml@main
+  codex-review:
+    uses: mctlhq/.github/.github/workflows/codex-review.yml@main
     permissions:
       contents: read
       pull-requests: write
     with:
-      # Staged rollout: Agy evidence is reviewed manually until proposal #240
-      # delivers exact-head markers, backfill, and repository-level gating.
-      blocking: false
       conventions: |
         This repository is the GitOps source of truth: Helm charts and service
         values under platform-gitops/, Argo Workflows cluster templates, ArgoCD
