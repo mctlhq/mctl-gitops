@@ -1,6 +1,13 @@
-# Design: issue-891-spike-auth-inference-evaluate-siwc-as-en
+# Design: local SIWC and independent MCTL review
 
 ## Current state
+
+### Already-operational Codex/MCTL Bridge (new comparison baseline)
+
+- [`mctl-claude-remote/docs/chatgpt-orchestrator-bridge.md`](https://github.com/mctlhq/mctl-claude-remote/blob/main/docs/chatgpt-orchestrator-bridge.md) documents Gate 1 passed on 2026-11-03: Codex daemon app-server control socket, `thread/resume`, `turn/start`, `turn/completed` and cross-client history. Validate *current* revision/release when running the spike; a historic proof is not a present runtime measurement.
+- [`plugin/mctl-bridge/README.md`](https://github.com/mctlhq/mctl-claude-remote/blob/main/plugin/mctl-bridge/README.md) describes a working Valkey bridge, `src/appserver.ts`, `src/waker.ts` and `mctl-codex say`, with claims, correlation, fencing, audit and recovery. Reuse this baseline rather than prototyping a second orchestrator.
+- Existing Codex app-server with its normal authenticated thread (baseline A) is **not** the same as launching a scratch Codex server with an externally acquired SIWC token (original experiment E). Keep these separate in the report.
+- A successful fresh SIWC Responses call cannot target/wake this particular existing standard ChatGPT web conversation. Verify any claimed exception using supported, dated product documentation; do not test scraping or session-cookie approaches.
 
 ### `cli/mctl` (mctlhq/mctl-gitops), read from the checkout at `/workdir/mctl-gitops/cli/mctl`
 
@@ -27,116 +34,40 @@
 - `$MCTL_GITOPS_ROOT/services/` lists tenants `admins`, `karabu`, `labs` and `namax66`. No service references OpenAI or ChatGPT credentials. This was checked by grep over the mctl-support and mctl-agents-worker values only, not every service.
 - `/workdir/mctl-gitops/.github/workflows/`: no workflow references `cli/mctl`.
 - The mctl MCP tools were not called. The gitops files above were enough for this proposal, and no runtime state of the CLI exists on the platform.
-- The SIWC source page (https://developers.openai.com/siwc/token-sharing-open-source, read 2026-10-29) says:
+- The SIWC source page (https://developers.openai.com/siwc/token-sharing-open-source, originally read 2026-10-29; rechecked 2026-11-22 with dedicated subpages) says:
   - It covers "open-source and locally hosted apps".
   - Each `client_id` is bound to one user and workspace.
   - Several hosts (a laptop, a self-hosted VM) may share a `client_id`, each with its own opaque `ext_agent_host_id` (JWK thumbprint URI recommended).
   - Re-sign-in does not create a new host.
   - Paid or remotely hosted offerings need the interest form.
   - Responses calls use bearer, `store: false`, `stream: true`.
-  - It does not state scope names, the model-discovery endpoint, revocation, or the rules on another user's activity, proxying, pooling or background automation. Those are open questions.
+  - The dedicated [sign-in](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) page **does state** the scopes including `chatgpt.tokens.use.direct`; the [Codex app-server page](https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server) states child-env `ACCESS_TOKEN` and token-refresh process restart. Other restrictions remain scope- and source-specific; unsupported shared/hosted patterns are not allowed by default.
 
-## Proposed solution
+## Local execution
 
-The deliverable is a spike: evidence, an isolated experiment, a fake-auth CI fixture and one recommendation. Nothing ships to `cli/mctl` or to the workers in this change.
+Keep SIWC in the existing cli/mctl module with its own auth commands and keychain namespace. Browser consent binds the issued client ID to the selected Personal workspace. Verified OpenAI identity and MCTL principal are different authorities. Direct HTTPS uses only the documented OpenAI endpoints. A smoke invocation discovers the account catalog, selects the requested slug and accepts only a completed SSE response containing the expected synthetic text. Phase 1 uses a stable local host ID and a serialized Keychain update for rotating refresh tokens. Revocation clears local tokens and keeps the registration metadata for later sign-in. An explicit command must also be able to forget the registration, so a disconnected app or a changed account cannot lock the user out.
 
-### 1. Experiment: `experiments/siwc-cli-891/` (Go module, mirrors `cli/mctl`)
+The running Codex bridge is a documentary comparison baseline. The app-server experiment, the tool round trip and multi-turn continuation are deferred (requirements.md, owner decision of 2026-12-07). No app-server launch, Kubernetes, Vault or Workload Identity Federation is needed for the local smoke. This flow has no supported access to a specific existing ChatGPT web conversation.
 
-It is written in Go so the measured delta transfers one-to-one to `cli/mctl`. Package layout:
+## Pre-approval review gate (target design)
 
-- `internal/siwcauth/`
-  - `hostid.go`: creates and persists an opaque `ext_agent_host_id` (JWK thumbprint URI of a locally generated Ed25519 key, or UUIDv4 URN as fallback) in `<UserConfigDir>/mctl/openai-host-id.json`, mode 600. The ID never contains user-identifying data.
-  - `login.go`: SIWC discovery, then dynamic client registration (only when no `client_id` is stored), then a loopback `127.0.0.1:0` authorization-code flow with PKCE S256, state and nonce. `awaitLoopbackCode`, `callbackResult`, `randomToken` and `launchBrowser` are copied verbatim from `cli/mctl/internal/auth/zitadel.go`, with a header citing the source commit. The ID token is verified and the granted scopes are checked for plan usage before anything is written.
-  - `store.go`: `storedSIWC{Issuer, ClientID, HostID, AccountID, Workspace, Token}` in `<UserConfigDir>/mctl/openai-siwc.json` (`MCTL_OPENAI_SIWC_FILE`), through a copied `writeOwnerOnly`. The file is separate from `api-token.json`, so the existing `GetToken` order is unchanged.
-  - `refresh.go`: `Token()` and `refresh()` under a copied `lockTokenFile`. After taking the lock it re-reads the file, the same double-check as `refreshAPIToken`.
-  - `logout.go`: deletes tokens and attempts revocation if a documented endpoint exists, returning `revokeErr` in the same shape as `APILogout`. It keeps `client_id` and `host-id` unless `--forget-client` is given.
-- `internal/openai/`
-  - `models.go`: account-specific model discovery. Reason codes: `ok`, `not-eligible`, `empty-catalog`, `model-unavailable`, `rate-limited`, `usage-limit`, `auth-expired`, `auth-revoked`.
-  - `responses.go`: streaming Responses client (`store: false`, `stream: true`, consumed to `response.completed`). It keeps conversation history on the client, so nothing depends on server-side storage.
-  - `tools.go`: a local tool loop. Model-proposed function calls run only if they appear in an allowlist loaded from the fixture's `required_tools`. A call listed in `disallowed_tools`, or any other unknown call, gets `not-eligible` back without running, using the same vocabulary as #746. This is where MCTL policy stays authoritative.
-- `cmd/siwc-spike/`: a cobra binary whose command tree matches the proposed CLI UX, so UX and step counts are measured and not guessed:
-  - `siwc-spike auth openai login [--no-browser]`
-  - `siwc-spike auth openai status`
-  - `siwc-spike auth openai logout [--forget-client]`
-  - `siwc-spike auth status`: two sections, "MCTL identity" (the fake `whoami`) and "Inference identity (OpenAI/ChatGPT)" (account, workspace, host ID suffix, expiry, entitlement). It never shows a token.
-  - `siwc-spike models --provider openai`
-  - `siwc-spike run --fixture <path> [--engine responses|codex]`
-- `internal/codexbridge/`, for option E. It launches `codex app-server` as a child with stdio JSON-RPC, gives it a scratch `CODEX_HOME`, and hands over the access token only over the JSON-RPC channel (never argv, env file or `auth.json`). It records whether app-server accepts external tokens at all, then refresh behaviour, thread/resume, and whether shell, MCP and child-agent capabilities can be narrowed to the fixture allowlist. If the handoff needs Codex's own login or a persisted `auth.json`, the result is `CODEX_OWNS_CREDENTIAL` and option 2 fails invariants 4 and 5. Live only. In CI it is a skipped test with a reason.
-- `testdata/fake/`: in-process fakes started by `httptest`.
-  - Fake SIWC authorization server: discovery, registration, authorize, token with rotating refresh tokens and reuse detection (a reused refresh token revokes the family), revocation, plus an ID token signed with a test key.
-  - Fake model catalog with switchable variants: eligible, empty, model removed.
-  - Fake Responses SSE stream: plain answer, function call, 429 rate limit, usage-limit, 401 expired, 401 revoked.
-  - Fake MCTL `whoami` returning `{isAdmin:false, groups:[]}`.
+mctl-api already sees the DevLoop approval grant being created, with the target `service/slug` and content digest, keeps a GitOps checkout and owns the review store. It therefore produces the review request itself, and this design needs no mctl-agents change. Before it stages any evidence or offers a job, it applies the data-sharing boundary: for a private repository that is not listed, no job is offered, no text leaves mctl-api and the gate is `unobservable`. A visibility or allowlist read that fails or is indeterminate counts as not shareable and the gate is `unknown`. The same rule holds for every input of the gate: a missing, empty or unreadable value never permits sharing, never means review is not required and never clears an approval.
 
-### 2. Fixture
+- The review host is a separate machine identity that can only claim a job, upload findings and report a failure. A claim returns a short-lived `review` token for one job. In `observe` mctl-api seals the receipt itself from the findings upload; the host submits no receipt and the existing worker receipt route stays disabled. Findings upload and failure reporting also require that job token, so the host identity alone cannot change another job. The host holds no admin or service credential, and no other agent runs under its OS user.
+- The reviewer execution belongs to a separate review work item, so it cannot block DevLoop resume or join the author's lineage. Attaching it from the claim route changes the reviewer-eligibility contract: document it and security-review it before ingestion is enabled.
+- Limits are reserved by the server at claim: one concurrent job, three per day, a 300-second deadline, no retry, no model fallback.
+- Findings text is stored privately next to the review store, never in GitOps or GitHub, and is shown on the decision page as escaped plain text. The issue text needed by the rubric is not covered by the content digest, so mctl-api records its hash itself when it stages the job. A receipt is accepted only after the findings for that job are stored, and findings cannot change afterwards. At decision time the gate compares that hash with the current issue text: a difference is `stale`, and a failed read is `unknown`.
+- Requirement marks are sticky per repository and issue. A failed label read means the requirement is unknown and gates with override.
+- Any gate read error is `unknown`, never "not required" or "no findings".
+- The check applies to every approve path, break-glass included, and writes a clearance record (receipt or override reason) with the decision. In `enforce`, grant spending refuses a required target without that record and does not re-run the gate; grants decided before enforce was switched on are exempt, so every decision record stores the gate mode it was taken in. Records that predate the gate are backfilled as `off`; a missing mode on any other record is not exempt. In `off` and `observe` nothing is refused at decision or at spend. Deny, abandon and re-sending an approved grant are never blocked.
+- Modes are `off`, `observe` and `enforce`, default off. #908 places the setting in worker Helm values, while this gate runs in mctl-api: `observe` uses an mctl-api setting; reconcile #908 before `enforce`.
 
-`docs/spikes/891/fixtures/` copies the #791 `investigation` and `tool-use` fixture format (same keys, new `id`s, sha256 recomputed) and adds `multi-turn/fixture.yaml`. Only the methodology is reused. No model-quality claims are made.
+Reuse the #986 request and receipt contract and its store. The #986 producer must not open a second request for a binding that mctl-api already owns; record this in #1177.
 
-### 3. CI: `.github/workflows/spike-891-siwc.yml`
+## Review execution
 
-It triggers on `pull_request` for paths `experiments/siwc-cli-891/**` and on `workflow_dispatch`. It runs `go vet` and `go test -race ./...` against the fakes, with `permissions: contents: read`, `persist-credentials: false`, no secrets and no artifact upload. A final step greps the test log for JWT- or refresh-token-shaped strings and fails if it finds one.
+Reuse the canonical review-worker, sealed request, rubric and private execution evidence. The local launcher may pull one current job only for the enrolled principal and tenant. ChatGPT sees the approved read-only evidence and trusted rubric, with no tools. MCTL receives validated findings and execution evidence. The result carries no human decision or GitHub write authority.
 
-### 4. Live owner dogfood (manual, local, not CI)
+mctl-api derives reviewer identity and lineage from its execution-bound review token. It checks current request binding and nonce. The pilot must add intake checks for lease, current policy, exact material SHA/digest, rubric and the digest of staged evidence, and fence writes when any check fails. Record requested model and provider-reported model, when present, in private execution evidence alongside the digest. Validate the requested model against the job and bind returned metadata to the authenticated execution. A local runtime observation of the returned model is provenance metadata. It does not establish provider attestation or authorization. Keep the receipt schema authoritative for identity, subject and rubric and add no client-supplied identity fields.
 
-`experiments/siwc-cli-891/LIVE.md` documents a run on the owner's laptop. Only safe metadata goes into `docs/spikes/891/measurements/live-owner.json`: model IDs, counts, latencies, reason codes, RSS, step counts and the delta of the plan quota indicator if one is exposed. The JSON schema has no field that could hold a token or an email. Every live-only result is labelled `owner-dogfood-only`.
-
-### 5. Report: `docs/spikes/891-siwc-byos.md`
-
-Sections:
-1. Current-state map (above, refreshed at the implementation SHA).
-2. End-user journey with a step count. The expected count is 4 steps from a logged-in CLI: run `auth openai login`, press "Continue with ChatGPT", run `models`, run the operation. The spike measures it.
-3. Policy matrix (10 shapes).
-4. Measurements table (every metric in the issue; `UNMEASURED` where needed).
-5. Option comparison (options 1 to 4).
-6. Use-case scoring (7 use cases).
-7. Credential lifecycle and storage recommendation.
-8. Integration points.
-9. Follow-ups.
-10. `## Decision`.
-
-Provisional policy matrix, to be confirmed against the linked SIWC pages during the spike:
-
-| # | Shape | Provisional class | Basis |
-|---|---|---|---|
-| 1 | User laptop, `mctl` CLI, own account | ALLOWED | "locally hosted apps", per-user `client_id` |
-| 2 | User laptop, CLI launches local Codex app-server | ALLOWED (credential-handoff caveat) | same runtime and user |
-| 3 | User laptop, #746 adapter | ALLOWED | same runtime and user |
-| 4 | User-controlled self-hosted VM | ALLOWED | source names self-hosted VM with own host ID |
-| 5 | Owner, same generic flow | ALLOWED | identical to 1 |
-| 6 | Owner grant consumed by remote DevLoop cluster (`admins` workers) | NEEDS_OPENAI_HOSTED/COMMERCIAL_ACCESS | "remotely hosted" requires interest form |
-| 7 | Shared MCTL SaaS / tenant runtime | NEEDS_OPENAI_HOSTED/COMMERCIAL_ACCESS | same |
-| 8 | mctl-support | NOT_ALLOWED | one tenant's action would consume another account's plan (invariant 7); `UNSOURCED` until OpenAI rule found |
-| 9 | Paid MCTL tiers exposing SIWC | NEEDS_OPENAI_HOSTED/COMMERCIAL_ACCESS | "paid ... app" requires interest form |
-| 10 | User-authorized background automation | NOT_ALLOWED until sourced | conservative default (requirements: unsourced is never ALLOWED) |
-
-Consequences for integration points, also provisional:
-- SIWC stays local to the CLI. Proposed follow-up packages in `cli/mctl`: `internal/openai/siwc` and `internal/openai/responses`, plus `cmd/auth_openai.go` and `cmd/models.go`.
-- The #824 seam (`config/model_policy.py`) is not extended. A Responses provider there would put a user credential into the shared worker env (shapes 6 and 7).
-- Personal DevLoop (use case 2) runs on the user's host and calls governed MCTL tools through the existing API token. It does not run through mctl-agents workers.
-- mctl-support stays on its provider key.
-- The decision rules in the issue are applied exactly as written, and the token is chosen from measurements. The spike predetermines no outcome.
-
-### Proposed CLI UX, recorded in the report and to be confirmed
-
-- The command group is `mctl auth openai login|status|logout`, not `mctl auth login --openai`. The existing `--zitadel` flag picks an alternative credential for the same purpose (calling mctl-api). SIWC is a different identity with a different purpose (inference), and a subcommand namespace keeps `mctl auth logout` from ever touching the ChatGPT grant, and the other way round.
-- `mctl auth status` gains a second section. Its exit code still reflects only the MCTL sign-in, so existing scripts do not break.
-- `mctl models --provider openai` takes the catalog from the user's grant only.
-- Storage is a 0600 file under the same directory, with the same lock pattern. OS-keychain work is recommended as a follow-up only if the spike shows that the rotating SIWC refresh token needs stronger protection than the existing MCTL refresh token already has. Both are long-lived rotating credentials of the same class today.
-
-## Alternatives
-
-1. Put the proof directly in `mctlhq/mctl-gitops/cli/mctl` behind a hidden command. Dropped for the spike: it changes a user-facing binary before the owner records a verdict, against "no production rollout" and `Refs` not `Closes`. It also crosses into a repo whose CLI has no CI. The experiment copies `internal/auth` patterns and the report states the exact delta for a follow-up PR.
-2. Route SIWC through the #824 provider seam (`api: openai-responses` in `config/model_policy.py`). Dropped. The seam injects a server-side `credential_env` into Claude Agent SDK children running in shared `admins` workers. That is shapes 6 and 7, and the credential would leave the user's control (invariant 6). It would also need a Responses-to-Messages protocol shim.
-3. Build the experiment in Python next to the #746 baseline, or start from the thin adapter. Dropped. The target integration surface is the Go CLI, a Python proof would not measure the real delta, and #746 is an MCP bridge with no proven inference job. It is reused only if section F proves a need, otherwise `NO_ADAPTER_NEEDED_FOR_SIWC`.
-4. Reuse Codex's own login (`~/.codex/auth.json`). Rejected by invariant 4.
-
-## Platform impact
-
-- Migrations and backward compatibility: none. The change adds new files under `experiments/siwc-cli-891/`, `docs/spikes/891*` and one opt-in workflow. No worker, profile, chart or `cli/mctl` change.
-- Resources: CI only. A Go test job of about 1 to 2 minutes on `ubuntu-latest`, triggered by path. No cluster resources.
-- Risks and mitigations:
-  - Token leak through logs or artifacts. The fakes issue tokens with a recognisable prefix, a CI grep step fails on any token-shaped output, no artifact is uploaded, and the live JSON schema has no token field. Live runs are local only.
-  - Inference running outside policy. The tool loop executes only allowlisted tools, and the `tool-use` fixture's disallowed `mctl_deploy_service` must come back `not-eligible`.
-  - Policy misread. Unsourced rules default conservatively. The verdict stays with the owner.
-  - Owner-specific shortcuts. A test asserts that the flow succeeds against a non-admin fake `whoami`, and a source grep test asserts there is no `isAdmin`/owner branching in `experiments/siwc-cli-891/`.
-  - Drift from `cli/mctl` patterns. Copied functions carry their source path and commit, so the follow-up PR can diff them.
+Use owner triage and the existing off → observe → enforce flow. Before `enforce`, recheck the accepted ADOPT verdict and applicable policy matrix rows under #910, readiness of #986 and worker ingestion, and all #908 authorization dependencies. Under `enforce`, recheck before each job and before accepting its results. In `observe` the owner's periodic re-check of the terms applies (requirements.md, 2026-12-08). An unreadable or withdrawn policy fails closed. Revocation, lease loss and downgrade fence in-flight effects. Read the authoritative receipt before retrying an uncertain submission.

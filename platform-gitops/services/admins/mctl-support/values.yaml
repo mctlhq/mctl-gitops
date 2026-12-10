@@ -83,7 +83,12 @@ env:
   SUPPORT_ALLOWED_TENANTS: namax66,karabu
   SUPPORT_TASKS_PER_DAY: "200"
   SUPPORT_PUBLIC_URL: https://support.mctl.ai
-  MCTL_API_URL: https://api.mctl.ai
+  # Internal transport for the REST and MCP clients: the mctl-api Service
+  # (plaintext, owner decision 2026-12-06, runbook row M12, #3279). Always set
+  # explicitly: the code default is the public URL. MCTL_AUTH_ISSUER stays
+  # public because it is only an advertised identifier, never fetched.
+  # Rollback: set back to https://api.mctl.ai.
+  MCTL_API_URL: "http://mctl-api.mctl-api.svc.cluster.local:8080"
   MCTL_AUTH_ISSUER: https://api.mctl.ai
   # The Hetzner models (verification steps 2-3 of mctlhq/mctl-gitops#2262,
   # 2026-10-29) are a non-production fallback: MODEL_PROVIDER hetzner,

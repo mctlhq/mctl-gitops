@@ -24,10 +24,26 @@ on:
   # the `changes` job alone.
   pull_request:
     types: [opened, synchronize, reopened, labeled, unlabeled]
+  # The merge queue (mctlhq/.github#351) tests the exact commit main will get
+  # and requires this same context on it. Inert until the ruleset enables the
+  # queue. The payload has no pull request, so the base comes from
+  # merge_group.base_sha and the root-removal label is read from the API and
+  # bound to the queued commit (.github/scripts/merge-group-pr-labels.sh).
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
 
 # Nothing here writes to the GitHub API — the plan summary goes to
 # GITHUB_STEP_SUMMARY, not to a PR comment.
+# A new head or a label change supersedes the previous run of the same PR
+# (mctlhq/mctl-gitops#2993). Merge-group and manual runs get a per-run group and
+# are never cancelled: the queue check must report on exactly the queued commit.
+concurrency:
+  group: >-
+    ${{ github.event_name == 'pull_request'
+        && format('cloudflare-plan-pr-{0}', github.event.pull_request.number)
+        || format('cloudflare-plan-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 
@@ -35,16 +51,20 @@ jobs:
   changes:
     name: detect changes
     runs-on: ubuntu-latest
+    # pull-requests: read only for the merge_group label lookup below.
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       changed: ${{ steps.diff.outputs.changed }}
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
         with:
           fetch-depth: 0
 
       - id: diff
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
         run: |
           set -euo pipefail
           if [ -z "${BASE:-}" ]; then
@@ -134,9 +154,14 @@ jobs:
       # loses its backend, or configuration is added that no root covers.
       - name: Guard root coverage
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           LABELS: ${{ toJson(github.event.pull_request.labels.*.name) }}
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_REF: ${{ github.event.merge_group.head_ref }}
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           # workflow_dispatch carries neither payload field, and an early
@@ -263,6 +288,14 @@ jobs:
 
           [ -n "$problems" ] || { echo "every root at $BASE is still discovered, backed and complete"; exit 0; }
 
+          # A merge_group payload carries no labels. Read them for the queued
+          # pull request only now that one is needed; a failed or unbound read
+          # exits non-zero here (plain assignment under set -e), so the guard
+          # fails rather than treating "could not read" as "not labelled".
+          if [ "$EVENT_NAME" = merge_group ]; then
+            LABELS=$(.github/scripts/merge-group-pr-labels.sh)
+          fi
+
           if jq -e 'if type == "array" then index("cloudflare-root-removal") else null end' \
                <<< "${LABELS:-[]}" > /dev/null; then
             echo "::notice::acknowledged by the cloudflare-root-removal label"
@@ -283,7 +316,7 @@ jobs:
       roots: ${{ steps.find.outputs.roots }}
       count: ${{ steps.find.outputs.count }}
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
       # A root is any directory holding versions.tf. Discovering them keeps this
       # workflow unchanged as zones are added one import slice at a time.
@@ -417,7 +450,7 @@ jobs:
       TF_VAR_email_routing_destination_moonqua: ${{ (matrix.root == 'infrastructure/cloudflare/zones/mctl-ai' || matrix.root == 'infrastructure/cloudflare/account') && secrets.CF_MCTL_AI_EMAIL_MOONQUA || '' }}
 
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
       # RUNNER_TEMP, exported here rather than declared in the job's env block:
       # the runner context does not exist at that level (only github, needs,
@@ -604,7 +637,7 @@ jobs:
     name: self-test the apply guards
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
         with:
           persist-credentials: false
       - name: Root guard
@@ -622,6 +655,10 @@ jobs:
         env:
           CLOUDFLARE_GUARD_SELF_TEST: '1'
         run: .github/scripts/cloudflare-ai-gateway-custom-providers.sh
+      # Proven both ways: labels only when bound to the queued commit, and a
+      # failure (never []) on a failed, malformed or mismatched read.
+      - name: Merge-group label lookup
+        run: scripts/test-merge-group-pr-labels.sh
 
   # The single stable context to mark required in the branch ruleset. It runs on
   # every pull request, including ones that touch nothing here, so it always has

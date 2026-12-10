@@ -91,6 +91,27 @@ spec:
     name: shared-pg
   databaseReclaimPolicy: retain
 ---
+# Backs the Agent Connect collaboration store (mctl-api internal/collab,
+# mctlhq/.github#453), read from COLLAB_DB_URL. Its own database, not
+# mctl-api's: it holds who may act on whose project, so an audit-log restore,
+# vacuum or retention job on mctl-api must not be able to reach it. Owned by
+# its own role, which the store needs for CREATE TABLE IF NOT EXISTS at
+# startup. databaseReclaimPolicy retain: removing this resource never drops
+# the data.
+#
+# Same ordering rule as mctl-lifecycle above: the Database goes Ready in its
+# own merge, and only then is COLLAB_DB_URL set on mctl-api in a LATER one.
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: mctl-collab-db
+spec:
+  name: "mctl_collab"
+  owner: "mctl_collab"
+  cluster:
+    name: shared-pg
+  databaseReclaimPolicy: retain
+---
 apiVersion: postgresql.cnpg.io/v1
 kind: Database
 metadata:
@@ -287,6 +308,19 @@ metadata:
 spec:
   name: "admins-mctl-support"
   owner: "admins-mctl-support"
+  cluster:
+    name: shared-pg
+  databaseReclaimPolicy: retain
+---
+# C2 cluster service: ciphertext-only token store. Owned by the migrator
+# role; the runtime role is granted DML by the migration Job.
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: mctl-glovo-db
+spec:
+  name: "mctl-glovo"
+  owner: "glovo_c2_migrator"
   cluster:
     name: shared-pg
   databaseReclaimPolicy: retain

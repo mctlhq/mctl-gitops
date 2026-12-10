@@ -5,15 +5,15 @@
       "repo": "mctlhq/mctl-alice",
       "path": "docs/portal-allowlist.json",
       "ref": "main",
-      "sha": "6ee023f9c1627e9b9a445fa5b02aaf63fff94e5d",
-      "vendored_at": "2026-09-25T17:30:54Z"
+      "sha": "02197e684d6c18c99f05c7757cfc358432e36da3",
+      "vendored_at": "2026-11-29T15:39:11Z"
     },
     "api": {
       "repo": "mctlhq/mctl-api",
       "path": "docs/portal-allowlist.json",
       "ref": "main",
-      "sha": "4ddd99590b8718bc9428f350025ae14494e9ad70",
-      "vendored_at": "2026-11-06T22:05:52Z"
+      "sha": "7789cca5a663462d77792d97901c2eb80c6da739",
+      "vendored_at": "2026-11-27T09:31:51Z"
     },
     "coolify": {
       "repo": "mctlhq/mctl-coolify-mcp",
@@ -40,8 +40,8 @@
       "repo": "mctlhq/mctl-telegram",
       "path": "docs/portal-allowlist.json",
       "ref": "main",
-      "sha": "c56b57033ff00e4eefe8ff9ee9197c2c567fed83",
-      "vendored_at": "2026-11-01T12:15:01Z"
+      "sha": "c7c31f6bd13210bc312015d3781ed494a405da73",
+      "vendored_at": "2026-11-29T15:59:36Z"
     }
   }
 }

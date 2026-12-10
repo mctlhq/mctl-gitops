@@ -1,0 +1,74 @@
+status: needs-triage
+updated_at: '2026-12-06T17:29:28Z'
+updated_by: mctl-agents[bot]
+execution:
+  context_id: ex-5768fe223260f33c
+  trace_id: 9bbc48a8ef0454d014abe826a686f9ee
+  agent: issue-investigator
+  version: ''
+source:
+  type: github_issue
+  repo: mctlhq/mctl-gitops
+  issue: 3282
+  url: https://github.com/mctlhq/mctl-gitops/issues/3282
+control:
+  requires_human_approval: true
+context:
+  snapshot_id: cs-6239c4c4da4e5ecc
+  content_hash: sha256:6239c4c4da4e5ecc5b0f39274cfe6b073654671c23ad8eada7dcefdceb925e74
+  strategy: deterministic-fixed-order
+  strategy_version: 1.0.0
+approval:
+  approved_by: dmitrii.mashkov
+  approved_at: '2026-12-06T17:27:15Z'
+  content_digest: sha256:14cee328dfc67c70bab4a2d27f5b2d3ee313fe99048f9757df2af69e302bf7af
+  digest_binding: reviewed
+  approval_ref: aar_f672dd01ece74d81b1324f1ab317484f
+attempt:
+  id: 0b25bd3be0cf93639bbddb978bbfc4f2617728f5b887a18bd4d84ecf64b69da9
+  started_at: '2026-12-06T17:28:59Z'
+  expires_at: '2026-12-06T19:38:59Z'
+  finished_at: '2026-12-06T17:29:25Z'
+failure:
+  code: refused-blocked
+  stage: agent
+  message: 'tasks.md task 1: a read-only live probe of ZITADEL (port-forward svc/zitadel,
+    header variants) must be run by the lead or owner, not the implementer; task 3
+    (proxy header set) and all later tasks depend on its result, and task 0 needs
+    a merged zitadel-iac client. If no variant matches, no further task proceeds.
+    Header set and chart Service name/port are unknown, so the proxy cannot be written
+    safely.'
+notes: 'agent: tasks.md task 1: a read-only live probe of ZITADEL (port-forward svc/zitadel,
+  header variants) must be run by the lead or owner, not the implementer; task 3 (proxy
+  header set) and all later tasks depend on its result, and task 0 needs a merged
+  zitadel-iac client. If no variant matches, no further task proceeds. Header set
+  and chart Service name/port are unknown, so the proxy cannot be written safely.'
+refusal:
+  kind: blocked
+  reason: 'tasks.md task 1: a read-only live probe of ZITADEL (port-forward svc/zitadel,
+    header variants) must be run by the lead or owner, not the implementer; task 3
+    (proxy header set) and all later tasks depend on its result, and task 0 needs
+    a merged zitadel-iac client. If no variant matches, no further task proceeds.
+    Header set and chart Service name/port are unknown, so the proxy cannot be written
+    safely.'
+  recommendation: Complete tasks 0 and 1 (probe results in docs/runbooks/zitadel-internal-endpoint.md),
+    then re-run the implementer for task 3 onward, one PR per task.
+  recorded_at: '2026-12-06T17:29:25Z'
+  attempt_id: 0b25bd3be0cf93639bbddb978bbfc4f2617728f5b887a18bd4d84ecf64b69da9
+completion:
+  api_version: completion.mctl.ai/v1alpha1
+  run_id: mctl-agents-implement-c990c19b
+  authoritative:
+    completion_id: ic-cd3a3710befe7c4d
+    content_hash: sha256:cd3a3710befe7c4d0cdcc78eb6f893f4f219f7080afeff225afeddfdbeb01b18
+    proposal_digest: sha256:14cee328dfc67c70bab4a2d27f5b2d3ee313fe99048f9757df2af69e302bf7af
+    attempt_id: 0b25bd3be0cf93639bbddb978bbfc4f2617728f5b887a18bd4d84ecf64b69da9
+    step: primary
+    outcome: bounded_refusal
+    stop_reason: implement_refused
+    head_sha: null
+    verification:
+      required_passed: 0
+      required_total: 4
+      optional_total: 1
+  primary_observed: true

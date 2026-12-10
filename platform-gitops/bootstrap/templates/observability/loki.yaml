@@ -61,6 +61,13 @@ spec:
                 active_index_directory: /data/loki/index
                 cache_location: /data/loki/index_cache
                 shared_store: s3
+                # R2 bills Class A operations in whole blocks of 1M above the
+                # free 1M per cycle: the 2026-10-22..11-21 cycle used 1.08M
+                # and was charged $4.50 for the 79.6k over. The default 5m
+                # resync lists every daily index table on each pass. This is
+                # a single-replica Loki, so no other writer's index needs to
+                # be picked up faster than the ingester serves it itself.
+                resync_interval: 15m
               # Migrated 2026-07 from self-hosted MinIO to Cloudflare R2.
               # Bucket recreated on R2 as "loki" with a defensive lifecycle
               # rule, `backstop-expire-after-60-days` (read through the
@@ -118,7 +125,11 @@ spec:
             compactor:
               working_directory: /data/loki/compactor
               shared_store: s3
-              compaction_interval: 10m
+              # 10m -> 1h (same R2 Class A reason as resync_interval above):
+              # every pass walks all ~18 index tables, and retention is
+              # applied on the same cadence by default. Retention only has to
+              # keep up with 336h/720h, so hourly is ample.
+              compaction_interval: 1h
               retention_enabled: true
               retention_delete_delay: 2h
               retention_delete_worker_count: 150
@@ -139,6 +150,53 @@ spec:
               # log volume grew with mctl-agents proposals and agent sessions.
               # 256Mi gives 2x cushion; cluster-wide cost is +384Mi (3 nodes).
               memory: 256Mi
+          # Positions (#1664). SELinux is enforcing on the nodes and a
+          # container may not use the chart's default hostPath /run/promtail
+          # (container_var_run_t), so Promtail could neither read nor write its
+          # positions and every restart replayed all node logs. The directory
+          # below is labelled container_file_t on each node:
+          #   semanage fcontext -a -t container_file_t '/var/lib/promtail(/.*)?'
+          #   mkdir -p /var/lib/promtail && restorecon -R /var/lib/promtail
+          # A new node needs the same two lines (docs/runbooks/promtail.md).
+          # DirectoryOrCreate keeps logs shipping on a node that lacks them;
+          # only positions fail there. Helm replaces lists, so containers and
+          # pods restate the chart's defaults.
+          defaultVolumes:
+            - name: run
+              hostPath:
+                path: /var/lib/promtail
+                type: DirectoryOrCreate
+            - name: containers
+              hostPath:
+                path: /var/lib/docker/containers
+            - name: pods
+              hostPath:
+                path: /var/log/pods
+          # Files the container creates take its SELinux level. With the
+          # per-pod categories a replacement pod could not read its
+          # predecessor's positions, so the level is fixed.
+          podSecurityContext:
+            seLinuxOptions:
+              level: s0
+          # Kubernetes API audit log (#871, SOC F20). k3s writes it on the
+          # control-plane node only (kube.tf: audit-log-path), so it never
+          # left that disk. The chart's default tolerations already let
+          # promtail run on the control-plane node. The DaemonSet mounts the
+          # same hostPath everywhere: DirectoryOrCreate makes the kubelet
+          # create an empty directory on the workers, so the glob below
+          # matches nothing there and promtail stays quiet.
+          # Read-only. What the log holds is set by audit-policy.yaml:
+          # Metadata for everything including Secrets, bodies only for
+          # authorization reviews, so no Secret value or token is shipped.
+          extraVolumes:
+            - name: k3s-audit
+              hostPath:
+                path: /var/lib/rancher/k3s/server/logs
+                type: DirectoryOrCreate
+          extraVolumeMounts:
+            - name: k3s-audit
+              mountPath: /var/log/k3s-audit
+              readOnly: true
           config:
             clients:
               - url: http://loki-stack:3100/loki/api/v1/push
@@ -157,6 +215,20 @@ spec:
             # scrape-annotation opt-out and the mctl.ai/team and
             # mctl.ai/component labels — are re-added under extraRelabelConfigs.
             snippets:
+              # The audit log is JSON lines, not CRI, so it gets no pipeline
+              # stages: the pod pipeline below is not applied to extra jobs.
+              # The glob is the live file only. lumberjack renames it to
+              # audit-<timestamp>.log on rotation; promtail keys positions
+              # by path, so matching those copies would re-ship every event
+              # from offset 0 under a new filename label.
+              extraScrapeConfigs: |
+                - job_name: kube-apiserver-audit
+                  static_configs:
+                    - targets: [localhost]
+                      labels:
+                        job: kube-apiserver-audit
+                        app: kube-apiserver
+                        __path__: /var/log/k3s-audit/audit.log
               pipelineStages:
                 # k3s writes CRI-format logs; the old block said `docker: {}`,
                 # which would have mangled every line had it ever been applied.
@@ -210,6 +282,131 @@ spec:
                             type: Counter
                             description: "DevLoopWorkflow claims abandoned without a landed write"
                             source: lifecycle_claim_abandoned
+                            config:
+                              match_all: false
+                              action: inc
+                # mctl-academy release-readiness signals (mctlhq/mctl-academy#634,
+                # #672, #677). The app writes fixed-shape JSON lines through one
+                # allow-listed writer (server/academy/runtime-report.mjs: no
+                # user, client or token id can be added), and exposes no
+                # /metrics for them. A SEPARATE match block, so the counters of
+                # the block above keep their scope.
+                #  - academy_runtime: heartbeat every 60 s per pod. The three
+                #    gauges below are one series per pod (Promtail drops an
+                #    idle series after max_idle_duration), so a pod that runs
+                #    an image without the heartbeat is visible as MISSING, and
+                #    missing is never read as "off".
+                #  - oauth_fence_outcome / outcome=refused: an upper bound on
+                #    request-fence refusals (any 5xx on a fenced path counts).
+                #  - oauth_db_conflict / outcome=failed: a deadlock or
+                #    serialization failure that survived its one retry.
+                - match:
+                    selector: '{namespace="labs", pod=~"labs-mctl-academy-.*"}'
+                    stages:
+                      - match:
+                          selector: '{namespace="labs"} |= "\"msg\":\"academy_runtime\""'
+                          stages:
+                            - json:
+                                expressions:
+                                  academy_mcp_on: mcp_on
+                                  academy_mcp_auth_on: mcp_auth_on
+                                  academy_fence: fence
+                                  academy_attempts_index: attempts_index
+                            # mctl-academy#696: the heartbeat carries a state word and the
+                            # gauge needs a number: 0 = valid or off, 1 = invalid, absent or
+                            # mismatch, 2 = unknown (the read failed). NO Go-template braces
+                            # here: this file is rendered by the bootstrap chart and the
+                            # promtail chart passes the config through tpl, so an action
+                            # (a Go-template action) is evaluated by Helm and arrives empty
+                            # (the gauge never appeared after 0.1.115). Constant templates
+                            # inside match stages need no braces. An image without the
+                            # field matches none of them, so the series does not exist
+                            # (never 0).
+                            # Default first: any non-empty state word, including one this
+                            # file does not know, is 1 (not valid). The stages below only
+                            # override it for the known words.
+                            - match:
+                                selector: '{namespace="labs"} |~ "\"attempts_index\":\"[^\"]+\""'
+                                stages:
+                                  - template:
+                                      source: academy_attempts_index_code
+                                      template: "1"
+                            - match:
+                                selector: '{namespace="labs"} |~ "\"attempts_index\":\"(valid|off)\""'
+                                stages:
+                                  - template:
+                                      source: academy_attempts_index_code
+                                      template: "0"
+                            - match:
+                                selector: '{namespace="labs"} |= "\"attempts_index\":\"unknown\""'
+                                stages:
+                                  - template:
+                                      source: academy_attempts_index_code
+                                      template: "2"
+                            - metrics:
+                                academy_runtime_mcp_on:
+                                  type: Gauge
+                                  description: "ACADEMY_MCP flag as reported by the pod's heartbeat (1 = on)"
+                                  source: academy_mcp_on
+                                  config:
+                                    action: set
+                                academy_runtime_mcp_auth_on:
+                                  type: Gauge
+                                  description: "ACADEMY_MCP_AUTH flag as reported by the pod's heartbeat (1 = on)"
+                                  source: academy_mcp_auth_on
+                                  config:
+                                    action: set
+                                academy_runtime_fence:
+                                  type: Gauge
+                                  description: "1 when the pod's image contains the OAuth request fence"
+                                  source: academy_fence
+                                  config:
+                                    action: set
+                                academy_runtime_attempts_index_code:
+                                  type: Gauge
+                                  description: "attempts index state per pod (0 valid or off, 1 invalid/absent/mismatch, 2 unknown)"
+                                  source: academy_attempts_index_code
+                                  config:
+                                    action: set
+                      - regex:
+                          expression: '(?P<academy_fence_refused>"msg":"oauth_fence_outcome".*"outcome":"refused")'
+                      - metrics:
+                          academy_oauth_fence_refused_total:
+                            type: Counter
+                            description: "mctl-academy fenced OAuth requests answered 5xx or server_error (upper bound on refusals)"
+                            source: academy_fence_refused
+                            config:
+                              match_all: false
+                              action: inc
+                      - regex:
+                          expression: '(?P<academy_conflict_failed>"msg":"oauth_db_conflict".*"outcome":"failed")'
+                      - metrics:
+                          academy_oauth_db_conflict_failed_total:
+                            type: Counter
+                            description: "mctl-academy deadlock or serialization failures that survived their retry"
+                            source: academy_conflict_failed
+                            config:
+                              match_all: false
+                              action: inc
+                      # The progress tool's only failure line, and the rate limiter's
+                      # refusals on the two MCP paths (no identity in either).
+                      - regex:
+                          expression: '(?P<academy_progress_unavailable>\[mcp\] academy_get_progress: progress_unavailable)'
+                      - metrics:
+                          academy_mcp_progress_unavailable_total:
+                            type: Counter
+                            description: "mctl-academy academy_get_progress answered progress_unavailable"
+                            source: academy_progress_unavailable
+                            config:
+                              match_all: false
+                              action: inc
+                      - regex:
+                          expression: '(?P<academy_rate_limited>\[rate-limit\] rejected [A-Z]+ /mcp)'
+                      - metrics:
+                          academy_mcp_rate_limited_total:
+                            type: Counter
+                            description: "mctl-academy MCP requests refused by the rate limiter (/mcp and /mcp/me)"
+                            source: academy_rate_limited
                             config:
                               match_all: false
                               action: inc
@@ -291,6 +488,37 @@ spec:
                             type: Counter
                             description: "shadow compare: no answer from the old mechanism (not a divergence)"
                             source: lifecycle_shadow_legacy_unknown
+                            config:
+                              match_all: false
+                              action: inc
+                # shared-pg refusing a role at its connectionLimit (#3242):
+                # CNPG writes each Postgres log record as one JSON line. The
+                # pattern is anchored on the start of the "message" value, so
+                # query text that merely quotes the phrase cannot match: a
+                # logged statement's message starts with "duration:" and its
+                # quotes are JSON-escaped. Read by SharedPgRoleConnectionRefused
+                # in vm-rules/shared-pg-alerts.yaml. pg_role is bounded by the
+                # roles in cluster.yaml, since only an existing role has a limit.
+                - match:
+                    selector: '{namespace="platform-db", container="postgres"} |= "too many connections for role"'
+                    stages:
+                      # A Promtail without its positions (a new node, a lost
+                      # file) replays whole log files. Without this a replay
+                      # recounted weeks-old refusals and fired the alert for
+                      # four roles (#1664). The window matches the alert's.
+                      - drop:
+                          older_than: 30m
+                          drop_counter_reason: shared_pg_refusal_replayed
+                      - regex:
+                          expression: '"message":"too many connections for role \\"(?P<pg_role>[A-Za-z0-9_-]+)\\""'
+                      - labels:
+                          pg_role:
+                      - metrics:
+                          shared_pg_role_connection_refused_total:
+                            type: Counter
+                            description: "shared-pg connections refused at a role's connectionLimit"
+                            source: pg_role
+                            max_idle_duration: 5m
                             config:
                               match_all: false
                               action: inc

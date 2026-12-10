@@ -5,7 +5,8 @@
 
 image:
   repository: ghcr.io/mctlhq/mctl-academy
-  tag: "0.1.76"
+  tag: "0.1.155"
+  digest: "sha256:7171c00757b7f3e118b59fdd11298f5fb0fa7a47356fb1f5b186f116d248a9ec"
 imagePullSecrets:
   - name: ghcr-credentials
 service:
@@ -32,6 +33,21 @@ resources:
 env:
   APP_ENV: production
   MCTL_ACADEMY_STATS_ADMINS: mashkovd
+  ACADEMY_MCP: "on"
+  ACADEMY_MCP_AUTH: "on"
+  ACADEMY_MCP_CIMD: "on"
+  ACADEMY_MCP_APPS: "on"
+  ACADEMY_WEB_APP_SHOWCASE: "on"
+  ACADEMY_MCP_DASHBOARD: "on"
+  ACADEMY_MCP_MOCK_AVAILABILITY: "on"
+  ACADEMY_STUDY_PLAN_WEB: "on"
+  ACADEMY_MCP_STUDY_PLAN: "on"
+  ACADEMY_SESSIONS: "on"
+  ACADEMY_PRACTICE_SCOPES: "on"
+  ACADEMY_MCP_SESSION_READ: "on"
+  ACADEMY_MCP_PILOT_START: "2026-12-14"
+  ACADEMY_REVIEWER_LOGIN: "on"
+  ACADEMY_OPENAI_APPS_CHALLENGE: zRSh2b04f1CG_4HzsGw5-eQnJ7wqiDuYBVuNtNaWeYE
 ingress:
   enabled: true
   hosts:
@@ -78,4 +94,229 @@ externalSecret:
     - secretKey: BETTER_AUTH_URL
       remoteKey: teams/labs/mctl-academy
       property: BETTER_AUTH_URL
+    - secretKey: ACADEMY_REVIEWER_PASSWORD
+      remoteKey: teams/labs/mctl-academy
+      property: ACADEMY_REVIEWER_PASSWORD
+    - secretKey: ACADEMY_MCP_PILOT_USER
+      remoteKey: teams/labs/mctl-academy
+      property: ACADEMY_MCP_PILOT_USER
+    - secretKey: ACADEMY_MCP_PILOT_CLIENT
+      remoteKey: teams/labs/mctl-academy
+      property: ACADEMY_MCP_PILOT_CLIENT
+    - secretKey: ACADEMY_WEB_PRACTICE_SESSIONS_USERS
+      remoteKey: teams/labs/mctl-academy
+      property: ACADEMY_WEB_PRACTICE_SESSIONS_USERS
 extraContainers: []
+# One-shot operator Jobs for the personal-MCP pilot (mctl-academy
+# docs/mcp-pilot-operator-runbook.md). Nothing here runs by default: every Job is
+# gated by a flag below ("true" renders it) and each flag is flipped by its own
+# reviewed PR, so the arguments, the actor and the moment are in git history.
+# Each Job is an Argo CD PostSync hook, so it starts only after the app is
+# Healthy (the provider seeds oauthResource at boot, which `create` needs), is
+# recreated at the next sync while its flag is still "true" (BeforeHookCreation),
+# and is garbage-collected after a day (logs stay in Loki). The script is
+# idempotent (create: created then unchanged, disable: repeatable) and prints
+# only receipts and aggregates, never a credential. The image must carry
+# scripts/oauth-client.mjs (mctl-academy 0.1.116 or later); on an older image the
+# Job fails at once and changes nothing.
+#
+# Privileges: the Job uses the application's own database role (the owner of the
+# OAuth tables) because the script calls the revoke functions; a narrower role is
+# a separate cluster change. The read-only Jobs (list, createDryRun) additionally
+# run in a read-only database session (PGOPTIONS), so they cannot write whatever the
+# role may do. Only DATABASE_URL and PUBLIC_BASE_URL are injected: none of
+# BETTER_AUTH_SECRET or the GitHub client secret reaches these pods.
+# DO NOT write double braces anywhere in these objects except the renderIf, the trigger
+# ConfigMap data and the image line: Helm evaluates them (see the observability loki.yaml note).
+oauthOps:
+  list: "false"
+  createDryRun: "false"
+  create: "false"
+  disable: "false"
+# Argo CD runs a PostSync hook only inside a sync, and a change that touches only
+# hook resources never makes the app OutOfSync, so flipping a flag alone starts
+# nothing (observed on gitops#3210: merged, app Synced, no Job). This plain
+# ConfigMap records the flag state, so a flip is a real diff, the auto-sync fires
+# and the hooks below run. Nothing mounts it: no pod restarts.
+extraObjects:
+  - apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: labs-mctl-academy-oauth-ops-trigger
+      labels:
+        app.kubernetes.io/name: mctl-academy
+        app.kubernetes.io/part-of: mctl-platform
+        mctl.me/component: oauth-ops
+    data:
+      list: '{{ .Values.oauthOps.list }}'
+      createDryRun: '{{ .Values.oauthOps.createDryRun }}'
+      create: '{{ .Values.oauthOps.create }}'
+      disable: '{{ .Values.oauthOps.disable }}'
+  - renderIf: '{{ eq (.Values.oauthOps.list | toString) "true" }}'
+    apiVersion: batch/v1
+    kind: Job
+    metadata:
+      name: labs-mctl-academy-oauth-ops-list
+      labels: &oauthOpsLabels
+        app.kubernetes.io/name: mctl-academy
+        app.kubernetes.io/part-of: mctl-platform
+        mctl.me/component: oauth-ops
+      annotations: &oauthOpsHook
+        argocd.argoproj.io/hook: PostSync
+        argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 120
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels: *oauthOpsLabels
+        spec: &oauthOpsPod
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          imagePullSecrets:
+            - name: ghcr-credentials
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - &oauthOpsContainer
+              name: oauth-ops
+              image: "{{ .Values.image.repository }}@{{ .Values.image.digest }}"
+              workingDir: /app
+              command: ["bun", "scripts/oauth-client.mjs"]
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  cpu: 200m
+                  memory: 256Mi
+              args: ["list"]
+              env:
+                - name: DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: labs-mctl-academy-db-creds
+                      key: DATABASE_URL
+                - name: PUBLIC_BASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: mctl-academy-secrets
+                      key: PUBLIC_BASE_URL
+                - name: PGAPPNAME
+                  value: academy-oauth-ops
+                - name: PGOPTIONS
+                  value: "-c default_transaction_read_only=on -c statement_timeout=15000 -c lock_timeout=5000 -c idle_in_transaction_session_timeout=15000"
+  - renderIf: '{{ eq (.Values.oauthOps.createDryRun | toString) "true" }}'
+    apiVersion: batch/v1
+    kind: Job
+    metadata:
+      name: labs-mctl-academy-oauth-ops-create-dry-run
+      labels: *oauthOpsLabels
+      annotations: *oauthOpsHook
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 120
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels: *oauthOpsLabels
+        spec:
+          !!merge <<: *oauthOpsPod
+          containers:
+            - !!merge <<: *oauthOpsContainer
+              args:
+                - create
+                - --client-id=academy-verify-2026-12
+                - --name=Academy verification run
+                - --redirect-uri=http://127.0.0.1:8765/callback
+                - --redirect-uri=http://localhost:8765/callback
+                - --actor=gitops-oauth-ops
+                - --dry-run
+  - renderIf: '{{ eq (.Values.oauthOps.create | toString) "true" }}'
+    apiVersion: batch/v1
+    kind: Job
+    metadata:
+      name: labs-mctl-academy-oauth-ops-create
+      labels: *oauthOpsLabels
+      annotations: *oauthOpsHook
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 120
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels: *oauthOpsLabels
+        spec:
+          !!merge <<: *oauthOpsPod
+          containers:
+            - !!merge <<: *oauthOpsContainer
+              args:
+                - create
+                - --client-id=academy-verify-2026-12
+                - --name=Academy verification run
+                - --redirect-uri=http://127.0.0.1:8765/callback
+                - --redirect-uri=http://localhost:8765/callback
+                - --actor=gitops-oauth-ops
+              env:
+                - name: DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: labs-mctl-academy-db-creds
+                      key: DATABASE_URL
+                - name: PUBLIC_BASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: mctl-academy-secrets
+                      key: PUBLIC_BASE_URL
+                - name: PGAPPNAME
+                  value: academy-oauth-ops
+                - name: PGOPTIONS
+                  value: "-c statement_timeout=15000 -c lock_timeout=5000 -c idle_in_transaction_session_timeout=15000"
+  - renderIf: '{{ eq (.Values.oauthOps.disable | toString) "true" }}'
+    apiVersion: batch/v1
+    kind: Job
+    metadata:
+      name: labs-mctl-academy-oauth-ops-disable
+      labels: *oauthOpsLabels
+      annotations: *oauthOpsHook
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 180
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels: *oauthOpsLabels
+        spec:
+          !!merge <<: *oauthOpsPod
+          containers:
+            - !!merge <<: *oauthOpsContainer
+              args:
+                - disable
+                - --client-id=academy-verify-2026-12
+                - --actor=gitops-oauth-ops
+                - --reason=verification run finished
+              env:
+                - name: DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: labs-mctl-academy-db-creds
+                      key: DATABASE_URL
+                - name: PUBLIC_BASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: mctl-academy-secrets
+                      key: PUBLIC_BASE_URL
+                - name: PGAPPNAME
+                  value: academy-oauth-ops
+                - name: PGOPTIONS
+                  value: "-c statement_timeout=60000 -c lock_timeout=5000 -c idle_in_transaction_session_timeout=30000"

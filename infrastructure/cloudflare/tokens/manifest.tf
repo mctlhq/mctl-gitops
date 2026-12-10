@@ -32,6 +32,7 @@ locals {
   # IDs only: Cloudflare renames groups from time to time, and a rename does not
   # change what a token can do.
   pg = {
+    account_analytics_read        = "b89a480218d04ceb98b4fe57ca29dc1f"
     account_api_tokens_read       = "eb56a6953c034b9d97dd838155666f06"
     account_settings_read         = "c1fde68c7bcc44588cbb6ddbc16d6480"
     ai_gateway_read               = "4dc8917b4b40457d88d3035d5dadb054"
@@ -54,6 +55,7 @@ locals {
     email_routing_addresses_write = "e4589eb09e63436686cd64252a3aebeb"
     email_routing_rules_read      = "1b600d9d8062443e986a973f097e728a"
     email_routing_rules_write     = "79b3ec0d10ce4148a8f8bdc0cc5f97f2"
+    individual_workers_editor     = "7e79ec33834341f28dd431ab73884400"
     mcp_portals_read              = "b84a912ebb4a418888fec65f65c8ff3b"
     mcp_portals_write             = "db3d398df73946acb755c05b69edfc30"
     pages_write                   = "8d28297797f24fb8a0c332fe0866ec89"
@@ -80,6 +82,8 @@ locals {
     zone_read                     = "c8fed203ed3043cba015a93ad1616f1f"
     zone_settings_read            = "517b21aee92c4d89936c976ba6e4be55"
     zone_settings_write           = "3030687196b94b638145a3953da2b699"
+    zone_transform_rules_read     = "211a4c0feb3e43b3a2d41f1443a433e7"
+    zone_transform_rules_write    = "0ac90a90249747bca6b047d97f0803e9"
     zone_waf_read                 = "dbc512b354774852af2b5a5f4ba3d470"
     zone_waf_write                = "fb6778dc191143babbfaa57993f1d275"
   }
@@ -97,6 +101,11 @@ locals {
     local.pg.zone_settings_write,
     local.pg.zone_waf_write,
   ]
+
+  # noindex.tf (gitops#2791) is the only zone root that manages a
+  # http_response_headers_transform ruleset, so only the mctl.ai apply token
+  # carries Transform Rules write. mctl.me and mctl.ru keep the shared list.
+  zone_apply_groups_mctl_ai = concat(local.zone_apply_groups, [local.pg.zone_transform_rules_write])
 
   # One entry per token. Names are not unique on Cloudflare (the dashboard's
   # R2 "Create API token" names every token "R2 Account Token"), so entries are
@@ -137,6 +146,7 @@ locals {
           local.pg.workers_routes_read,
           local.pg.zone_read,
           local.pg.zone_settings_read,
+          local.pg.zone_transform_rules_read,
           local.pg.zone_waf_read,
         ]
         resources = {
@@ -151,6 +161,13 @@ locals {
     {
       name     = "mctl-gitops-portal-read (CF_PORTAL_READ_TOKEN)"
       policies = [{ permission_groups = [local.pg.mcp_portals_read], resources = { (local.account) = "*" } }]
+    },
+    # r2-ops-budget CronJob (infra-components/observability/blackbox/
+    # r2-ops-budget.yaml): reads the GraphQL Analytics API for the cycle's R2
+    # operation counts. Value in Vault at platform/r2-ops-budget (api-token).
+    {
+      name     = "r2-ops-budget (mctl-gitops r2-ops-budget CronJob, read-only analytics)"
+      policies = [{ permission_groups = [local.pg.account_analytics_read], resources = { (local.account) = "*" } }]
     },
     # CF_APPLY_TOKEN_PORTAL (environment cloudflare-apply): apply of ../portal
     # and cloudflare-portal-health's re-snapshot job.
@@ -179,7 +196,7 @@ locals {
     # CF_APPLY_TOKEN_MCTL_AI / _MCTL_ME / _MCTL_RU: apply of ../zones/*.
     {
       name     = "mctl-gitops-apply-mctl-ai (cloudflare-iac #1111)"
-      policies = [{ permission_groups = local.zone_apply_groups, resources = { (local.zone.mctl_ai) = "*" } }]
+      policies = [{ permission_groups = local.zone_apply_groups_mctl_ai, resources = { (local.zone.mctl_ai) = "*" } }]
     },
     {
       name     = "mctl-gitops-apply-mctl-me (cloudflare-iac #1111)"
@@ -310,6 +327,33 @@ locals {
     {
       name     = "mctl-telegram-ai-gateway-run (Vault platform/mctl-telegram/ai-gateway)"
       policies = [{ permission_groups = [local.pg.ai_gateway_run], resources = { (local.account) = "*" } }]
+    },
+    # mctl-glovo landing-worker.yml: `wrangler deploy` of the glovo-landing
+    # script (repository secret CLOUDFLARE_API_TOKEN). Scripts only: its
+    # route is owned by ../zones/mctl-ai/workers.tf, not by the deploy.
+    {
+      name     = "mctl-glovo-landing-worker deploy (mctl-glovo CLOUDFLARE_API_TOKEN)"
+      policies = [{ permission_groups = [local.pg.workers_scripts_write], resources = { (local.account) = "*" } }]
+    },
+    # mctlhq/portfolio: `wrangler deploy` of the portfolio-mcp script, which
+    # serves dmitriimashkov.com/mcp (portfolio#231; secret
+    # CLOUDFLARE_API_TOKEN of the cloudflare-production environment). Editor
+    # on that one Worker and nothing else: no zone, DNS or route permission.
+    # Its two routes live on the non-IaC zone and are owner-managed, not part
+    # of the deploy. The API nests the script under the account
+    # (`com.cloudflare.edge.worker.script.<tag> = *`); the provider cannot
+    # represent a nested resource map (5.24.0 returned another token's R2
+    # bucket for this one), so this entry declares `resources = null`, which
+    # check.tf reads as "scope not observable". The single-Worker scope is NOT
+    # verified here: only the name, status and permission group are. A
+    # per-Worker scope is nested by nature, so unlike `Edit zone DNS` below it
+    # cannot be re-issued flat; check.tf reports it as unverified on every run.
+    {
+      name = "portfolio-mcp-deploy (portfolio #231)"
+      policies = [{
+        permission_groups = [local.pg.individual_workers_editor]
+        resources         = null
+      }]
     },
     {
       name = "pelican-catalog-worker CI deploy"

@@ -40,10 +40,11 @@ def repo_with(mutate=None, script=SCRIPT, pre=None):
     d = pathlib.Path(tempfile.mkdtemp())
     git(d, "init", "-q")
     gate = yaml.safe_load((ROOT / GATE).read_text())
-    files = [GATE] + [p for g in gate["gates"] for p in g["paths"]]
+    files = [GATE] + [p for g in gate["gates"] for p in g["paths"]] + [h["file"] for h in gate["version_holds"]]
     for f in files:
         (d / f).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / f, d / f)
+    legacy_fixture(d, gate["gates"][0]["paths"])
     if pre:
         pre(d, gate["gates"][0]["paths"])
     git(d, "add", "-A")
@@ -60,6 +61,27 @@ def diff(d, base, head, script=SCRIPT):
     r = subprocess.run([sys.executable, str(script), "--root", str(d), "diff", "--base", base, "--head", head],
                        capture_output=True, text=True)
     return r.returncode, r.stderr
+
+
+FIXTURE_TAG = "1.117.0"
+FIXTURE_REF = f"ghcr.io/mctlhq/mctl-agents:{FIXTURE_TAG}@sha256:{'a' * 64}"
+
+
+def legacy_fixture(tmp, paths):
+    """Put the copied group into one fixed legacy shape (tag, no digest, prepull.ref on that tag).
+
+    The live tree moves through legacy -> staged -> settled during every pre-pulled
+    deploy; the scenarios below are written against legacy, so they must not depend
+    on which step the real deploy is at when CI runs.
+    """
+    for p in paths:
+        v = tmp / p
+        txt = re.sub(r'(\n  tag: )"[^"]*"', lambda m: f'{m.group(1)}"{FIXTURE_TAG}"', v.read_text(), count=1)
+        txt = re.sub(r'\n  digest: "[^"]*"', "", txt.split("prepull:")[0], count=1) + (
+            "prepull:" + txt.split("prepull:", 1)[1] if "prepull:" in txt else "")
+        if "prepull:" in txt:
+            txt = re.sub(r'(\n  ref: )"[^"]*"', lambda m: f'{m.group(1)}"{FIXTURE_REF}"', txt, count=1)
+        v.write_text(txt)
 
 
 def retag(tmp, paths, tag="9.9.9"):

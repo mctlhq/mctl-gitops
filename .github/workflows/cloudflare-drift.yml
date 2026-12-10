@@ -26,7 +26,7 @@ jobs:
       roots: ${{ steps.find.outputs.roots }}
       count: ${{ steps.find.outputs.count }}
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
       - id: find
         run: |
           set -euo pipefail
@@ -124,71 +124,8 @@ jobs:
     defaults:
       run:
         working-directory: ${{ matrix.root }}
-    env:
-      # Per root, because one credential no longer covers them all. The
-      # repository-wide read token is zone-scoped ("read-only across the four
-      # zones", All zones, no account permission -- checked against the live
-      # token list), and infrastructure/cloudflare/portal describes an
-      # account-level surface, so it would answer 10000 Authentication error
-      # there on every run and never once compare anything.
-      #
-      # CF_PORTAL_READ_TOKEN is Account -> MCP Portals -> Read on this account
-      # alone: verified at mint time to read a server, to be refused on a PUT,
-      # and to see zero zones. An expression rather than a lookup because
-      # secrets cannot be indexed by a variable -- same explicit chain as
-      # cloudflare-apply.yml, and it is also the allowlist.
-      #
-      # infrastructure/cloudflare/account is account-level for the same reason
-      # and now holds an Access application, which the zone credential cannot
-      # even read: it answers 1010 auth.forbidden on the refresh, so the root
-      # fails before it can compare anything. CF_ACCOUNT_READ_TOKEN is
-      # Account -> Access: Apps and Policies -> Read and Access: Identity
-      # Providers -> Read (since 2026-10-04, #1500) on this account alone;
-      # account/access-idps-read.tf fails the plan if the second is lost.
-      #
-      # infrastructure/cloudflare/tokens gets the same token: it reads the
-      # account's API token list (`Account API Tokens Read`, held by
-      # CF_ACCOUNT_READ_TOKEN since 2026-10-16) and fails the plan when it
-      # differs from tokens/manifest.tf. Read-only, and it reads metadata
-      # only: Cloudflare never returns a token's value after creation.
-      # Absent, the chain falls back to the zone credential and that root keeps
-      # failing visibly rather than being skipped.
-      CLOUDFLARE_API_TOKEN: >-
-        ${{ matrix.root == 'infrastructure/cloudflare/portal'
-         && secrets.CF_PORTAL_READ_TOKEN
-         || matrix.root == 'infrastructure/cloudflare/account'
-         && secrets.CF_ACCOUNT_READ_TOKEN
-         || matrix.root == 'infrastructure/cloudflare/tokens'
-         && secrets.CF_ACCOUNT_READ_TOKEN
-         || secrets.CLOUDFLARE_API_TOKEN }}
-      # Drift only reads. It uses the same Object-Read-only state credential as
-      # the plan workflow, which is why it also passes -lock=false: taking the
-      # lock would be a write this credential cannot perform.
-      #
-      # An apply job now exists (cloudflare-apply.yml), and this job was
-      # deliberately NOT changed to exclude it — see the concurrency comment
-      # above. Drift and apply may overlap: apply takes OpenTofu's lock and this
-      # job takes none, and R2 object writes are atomic, so a plan reading
-      # mid-apply sees the old state or the new one, never a torn one. The cost
-      # is a possible spurious drift alert during the minutes an apply runs,
-      # which fails closed. The alternative was blocking the detector for the
-      # length of a human approval, which is worse.
-      AWS_ACCESS_KEY_ID: ${{ secrets.R2_PLAN_ACCESS_KEY_ID }}
-      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_PLAN_SECRET_ACCESS_KEY }}
-      # Personal addresses kept out of this public repository, each scoped to
-      # the one root that declares it: the account root's pilot addresses
-      # (account/portal-mcp-apps.tf) and the mctl.ai forward destinations,
-      # declared as addresses in the account root (account/email-routing.tf)
-      # and forwarded to from zones/mctl-ai/email.tf, so both roots get them.
-      # Empty for every other root, and an unset secret leaves its root
-      # without a value, which fails the plan rather
-      # than planning an empty policy or a forward to nowhere.
-      TF_VAR_portal_pilot_emails: ${{ matrix.root == 'infrastructure/cloudflare/account' && secrets.CF_PORTAL_PILOT_EMAILS || '' }}
-      TF_VAR_email_routing_destination: ${{ (matrix.root == 'infrastructure/cloudflare/zones/mctl-ai' || matrix.root == 'infrastructure/cloudflare/account') && secrets.CF_MCTL_AI_EMAIL_DESTINATION || '' }}
-      TF_VAR_email_routing_destination_obukhov: ${{ (matrix.root == 'infrastructure/cloudflare/zones/mctl-ai' || matrix.root == 'infrastructure/cloudflare/account') && secrets.CF_MCTL_AI_EMAIL_OBUKHOV || '' }}
-      TF_VAR_email_routing_destination_moonqua: ${{ (matrix.root == 'infrastructure/cloudflare/zones/mctl-ai' || matrix.root == 'infrastructure/cloudflare/account') && secrets.CF_MCTL_AI_EMAIL_MOONQUA || '' }}
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
       # RUNNER_TEMP, exported here rather than declared in the job's env block:
       # the runner context does not exist at that level (only github, needs,
@@ -239,6 +176,26 @@ jobs:
       # against — and a later release matching ~> 5.0 can change behaviour
       # under a root nobody re-reviewed.
       - name: Init
+        # Secrets are set per step, never in a job-level env: a job env reaches
+        # every step, including the third-party actions above and the Telegram
+        # notify container at the end of this job. Each value is written once
+        # and anchored (&name); later steps that need it repeat it with an
+        # alias (*name). Init and every `tofu` read of state need the R2 pair.
+        env:
+          # Drift only reads. It uses the same Object-Read-only state credential as
+          # the plan workflow, which is why it also passes -lock=false: taking the
+          # lock would be a write this credential cannot perform.
+          #
+          # An apply job now exists (cloudflare-apply.yml), and this job was
+          # deliberately NOT changed to exclude it — see the concurrency comment
+          # above. Drift and apply may overlap: apply takes OpenTofu's lock and this
+          # job takes none, and R2 object writes are atomic, so a plan reading
+          # mid-apply sees the old state or the new one, never a torn one. The cost
+          # is a possible spurious drift alert during the minutes an apply runs,
+          # which fails closed. The alternative was blocking the detector for the
+          # length of a human approval, which is worse.
+          AWS_ACCESS_KEY_ID: &r2_key_id ${{ secrets.R2_PLAN_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: &r2_secret ${{ secrets.R2_PLAN_SECRET_ACCESS_KEY }}
         run: tofu init -input=false -lockfile=readonly
 
       # -detailed-exitcode: 0 = no changes, 1 = error, 2 = drift.
@@ -262,6 +219,56 @@ jobs:
         # later scheduled run to re-execute whatever its name contains.
         env:
           ROOT: ${{ matrix.root }}
+          # Per root, because one credential no longer covers them all. The
+          # repository-wide read token is zone-scoped ("read-only across the four
+          # zones", All zones, no account permission -- checked against the live
+          # token list), and infrastructure/cloudflare/portal describes an
+          # account-level surface, so it would answer 10000 Authentication error
+          # there on every run and never once compare anything.
+          #
+          # CF_PORTAL_READ_TOKEN is Account -> MCP Portals -> Read on this account
+          # alone: verified at mint time to read a server, to be refused on a PUT,
+          # and to see zero zones. An expression rather than a lookup because
+          # secrets cannot be indexed by a variable -- same explicit chain as
+          # cloudflare-apply.yml, and it is also the allowlist.
+          #
+          # infrastructure/cloudflare/account is account-level for the same reason
+          # and now holds an Access application, which the zone credential cannot
+          # even read: it answers 1010 auth.forbidden on the refresh, so the root
+          # fails before it can compare anything. CF_ACCOUNT_READ_TOKEN is
+          # Account -> Access: Apps and Policies -> Read and Access: Identity
+          # Providers -> Read (since 2026-10-04, #1500) on this account alone;
+          # account/access-idps-read.tf fails the plan if the second is lost.
+          #
+          # infrastructure/cloudflare/tokens gets the same token: it reads the
+          # account's API token list (`Account API Tokens Read`, held by
+          # CF_ACCOUNT_READ_TOKEN since 2026-10-16) and fails the plan when it
+          # differs from tokens/manifest.tf. Read-only, and it reads metadata
+          # only: Cloudflare never returns a token's value after creation.
+          # Absent, the chain falls back to the zone credential and that root keeps
+          # failing visibly rather than being skipped.
+          CLOUDFLARE_API_TOKEN: &cf_token >-
+            ${{ matrix.root == 'infrastructure/cloudflare/portal'
+             && secrets.CF_PORTAL_READ_TOKEN
+             || matrix.root == 'infrastructure/cloudflare/account'
+             && secrets.CF_ACCOUNT_READ_TOKEN
+             || matrix.root == 'infrastructure/cloudflare/tokens'
+             && secrets.CF_ACCOUNT_READ_TOKEN
+             || secrets.CLOUDFLARE_API_TOKEN }}
+          AWS_ACCESS_KEY_ID: *r2_key_id
+          AWS_SECRET_ACCESS_KEY: *r2_secret
+          # Personal addresses kept out of this public repository, each scoped to
+          # the one root that declares it: the account root's pilot addresses
+          # (account/portal-mcp-apps.tf) and the mctl.ai forward destinations,
+          # declared as addresses in the account root (account/email-routing.tf)
+          # and forwarded to from zones/mctl-ai/email.tf, so both roots get them.
+          # Empty for every other root, and an unset secret leaves its root
+          # without a value, which fails the plan rather
+          # than planning an empty policy or a forward to nowhere.
+          TF_VAR_portal_pilot_emails: ${{ matrix.root == 'infrastructure/cloudflare/account' && secrets.CF_PORTAL_PILOT_EMAILS || '' }}
+          TF_VAR_email_routing_destination: ${{ (matrix.root == 'infrastructure/cloudflare/zones/mctl-ai' || matrix.root == 'infrastructure/cloudflare/account') && secrets.CF_MCTL_AI_EMAIL_DESTINATION || '' }}
+          TF_VAR_email_routing_destination_obukhov: ${{ (matrix.root == 'infrastructure/cloudflare/zones/mctl-ai' || matrix.root == 'infrastructure/cloudflare/account') && secrets.CF_MCTL_AI_EMAIL_OBUKHOV || '' }}
+          TF_VAR_email_routing_destination_moonqua: ${{ (matrix.root == 'infrastructure/cloudflare/zones/mctl-ai' || matrix.root == 'infrastructure/cloudflare/account') && secrets.CF_MCTL_AI_EMAIL_MOONQUA || '' }}
         run: |
           set +e
           # stderr into its own file, replayed into the log after the plan:
@@ -356,6 +363,7 @@ jobs:
         working-directory: ${{ github.workspace }}
         env:
           DETAILED_EXITCODE: '1'
+          CLOUDFLARE_API_TOKEN: *cf_token
         run: .github/scripts/cloudflare-ai-gateway-custom-providers.sh plan infrastructure/cloudflare/account/ai-gateway-custom-providers.json
 
       # The one field OpenTofu cannot watch. `auth_credentials` is write-only:
@@ -370,6 +378,12 @@ jobs:
       - name: Check the write-only OAuth registration
         id: creds
         if: success() && matrix.root == 'infrastructure/cloudflare/portal'
+        # `tofu show` reads state (R2); the detector reads the live server
+        # with the Cloudflare token.
+        env:
+          CLOUDFLARE_API_TOKEN: *cf_token
+          AWS_ACCESS_KEY_ID: *r2_key_id
+          AWS_SECRET_ACCESS_KEY: *r2_secret
         run: |
           set -uo pipefail
           # `set +e` explicitly, and it has to be a separate statement.
@@ -460,6 +474,47 @@ jobs:
           permission-contents: read
           permission-metadata: read
 
+      # What each open allowlist bump PR (portal-allowlist/<id>-<sha7>, from
+      # this repository -- a fork's branch cannot be read here and is not a
+      # bump PR) would vendor, as {id: [[tool names of one PR], ...]}, for the
+      # catalogue check's --pending. One list per PR, never a union: two
+      # partial PRs together do not carry a lag. A
+      # catalogue lag whose every live tool is already named there is waiting
+      # on review, not drift: the check exits 6, the job stays green and the
+      # land job names the PR. Written only when every listing and every read
+      # succeeded -- a bump PR this run could not observe covers nothing, so
+      # the lag stays exit 5 and red.
+      - name: Collect the tools named by open allowlist bump PRs
+        id: pending
+        if: matrix.root == 'infrastructure/cloudflare/portal' && steps.plan.conclusion == 'success' && !cancelled()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          out="$RUNNER_TEMP/pending.json"
+          rm -f "$out"
+          limit=500
+          if ! prs=$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --limit "$limit" --json headRefName,isCrossRepository \
+                       --jq '[.[] | select(.isCrossRepository | not) | .headRefName]') \
+             || ! total=$(jq -e 'if type == "array" then length else error("not a list") end' <<<"$prs") \
+             || [ "$total" -ge "$limit" ]; then
+            echo "::warning::could not list open PRs completely; no catalogue lag counts as awaiting review"
+            exit 0
+          fi
+          doc='{}'
+          for br in $(jq -r '.[] | select(test("^portal-allowlist/[a-z0-9-]+-[0-9a-f]{7}$"))' <<<"$prs"); do
+            sid=$(sed -E 's#^portal-allowlist/(.*)-[0-9a-f]{7}$#\1#' <<<"$br")
+            if ! names=$(gh api -H 'Accept: application/vnd.github.raw' \
+                           "repos/${GITHUB_REPOSITORY}/contents/infrastructure/cloudflare/portal/allowlists/${sid}.json?ref=${br}" \
+                         | jq -ce '[.tools[].name | strings]'); then
+              echo "::warning::could not read ${sid}.json on ${br}; no catalogue lag counts as awaiting review"
+              exit 0
+            fi
+            doc=$(jq -c --arg s "$sid" --argjson n "$names" '.[$s] = ((.[$s] // []) + [$n])' <<<"$doc")
+          done
+          printf '%s\n' "$doc" > "$out"
+          echo "open bump PRs name tools for: $(jq -r 'to_entries | map("\(.key) (\(.value | length) PR)") | join(", ")' "$out")"
+
       - name: Check the tool catalogue against the upstreams
         id: catalogue
         if: matrix.root == 'infrastructure/cloudflare/portal' && steps.plan.conclusion == 'success' && !cancelled()
@@ -467,6 +522,11 @@ jobs:
           # Read by scripts/portal-catalogue-drift.py for the private
           # upstreams only; the public three are still fetched anonymously.
           ALLOWLIST_TOKEN: ${{ steps.allowlist_token.outputs.token }}
+          # `tofu show` reads state (R2); the detector reads the live
+          # catalogue with the Cloudflare token.
+          CLOUDFLARE_API_TOKEN: *cf_token
+          AWS_ACCESS_KEY_ID: *r2_key_id
+          AWS_SECRET_ACCESS_KEY: *r2_secret
         run: |
           set -uo pipefail
           set +e
@@ -483,8 +543,10 @@ jobs:
           # "known stale:" line -- which the script prints FIRST, deliberately
           # -- is held until exit and lands at the bottom of the captured
           # block, detached from the section it qualifies.
+          pending=()
+          if [ -f "$RUNNER_TEMP/pending.json" ]; then pending=(--pending "$RUNNER_TEMP/pending.json"); fi
           PYTHONUNBUFFERED=1 tofu show -json \
-            | { PYTHONUNBUFFERED=1 "$GITHUB_WORKSPACE/scripts/portal-catalogue-drift.py" --lag-out "$RUNNER_TEMP/catalogue-lag.json" 2>&1; } \
+            | { PYTHONUNBUFFERED=1 "$GITHUB_WORKSPACE/scripts/portal-catalogue-drift.py" --lag-out "$RUNNER_TEMP/catalogue-lag.json" "${pending[@]}" 2>&1; } \
             | tee catalogue.txt
           code=${PIPESTATUS[1]}
           set -e
@@ -540,10 +602,15 @@ jobs:
                  grep -q 'which this exit status does not name' catalogue.txt \
                    && echo "> Other findings also fired tonight and this status does not name them — read the block above."
                  true; } >> "$GITHUB_STEP_SUMMARY" ;;
+            6) { echo "### \`portal\` — committed catalogue lags the portal; its bump PR is open, awaiting review";
+                 echo; echo '```'; cat catalogue.txt; echo '```';
+                 echo "> Not paged: every lagging server's live tools are already named by an open allowlist bump PR. Merge it (recording any widening in baseline.json) and run cloudflare-apply. The land job names the PR."; } >> "$GITHUB_STEP_SUMMARY" ;;
             *) { echo "### \`portal\` — catalogue check could not run, or a server is serving no tools (exit $code)";
                  echo; echo '```'; cat catalogue.txt 2>/dev/null || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY" ;;
           esac
           rm -f catalogue.txt
+          # 6 is reported (summary above, land job's message), not failed.
+          if [ "$code" = 6 ]; then exit 0; fi
           exit "$code"
 
       # The vendored allowlists against the repos that own them
@@ -619,8 +686,9 @@ jobs:
           rm -f vendor.txt
           exit "$code"
 
-      # Exit 5 only: the portal is fine and catalogue.json lags it. The job
-      # stays red. The `land` job below proposes the update in a PR when it
+      # Exit 5 or 6: the portal is fine and catalogue.json lags it. On 5 the
+      # job stays red; on 6 an open bump PR already carries the lag and the
+      # job stays green. Either way the `land` job below proposes the update in a PR when it
       # cannot widen exposure (#2416); merging and cloudflare-apply stay with
       # people. The write token lives in that job's own environment, so this
       # step only hands over what the catalogue check found. It runs for every
@@ -635,7 +703,7 @@ jobs:
           set -eu
           mkdir -p "$RUNNER_TEMP/landing"
           printf '%s\n' "${CATALOGUE_CODE:-none}" > "$RUNNER_TEMP/landing/code"
-          if [ "${CATALOGUE_CODE:-}" = 5 ]; then
+          if [ "${CATALOGUE_CODE:-}" = 5 ] || [ "${CATALOGUE_CODE:-}" = 6 ]; then
             cp "$RUNNER_TEMP/catalogue-lag.json" "$RUNNER_TEMP/landing/catalogue-lag.json"
           fi
 
@@ -676,7 +744,7 @@ jobs:
 
       - name: Notify Telegram
         if: failure()
-        uses: appleboy/telegram-action@390cf7345777cd821dba28c72f436a78bce19cc5 # master 2026-05
+        uses: docker://ghcr.io/appleboy/telegram-action@sha256:64d32cc2b1fe4c7792c849fa84d42f959cc95041d73d605ff92585fda8ddb2b0 # appleboy/telegram-action v1.1.2 (68ac04bd), image tag 1.1.2
         with:
           to: ${{ secrets.TELEGRAM_CHAT_ID }}
           token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
@@ -697,7 +765,7 @@ jobs:
             ${{ steps.creds.outputs.code && steps.creds.outputs.code != '0'
              && format('OAuth registration check exit <code>{0}</code> (1 = drifted, 2 = could not run). The plan was clean; this field is invisible to it.', steps.creds.outputs.code) || '' }}
             ${{ steps.catalogue.outputs.code && steps.catalogue.outputs.code != '0'
-             && format('Tool catalogue check exit <code>{0}</code> (1 = stale, re-snapshot; 2 = could not run, or a server holds no tools at all and serves nothing; 3 = a waiver matches nothing or is wider than what fires, delete or narrow it; 4 = an upstream is missing from the portal; 5 = allowlists/catalogue.json lags the portal, update it in a PR). The plan was clean; the catalogue is invisible to it.', steps.catalogue.outputs.code) || '' }}
+             && format('Tool catalogue check exit <code>{0}</code> (1 = stale, re-snapshot; 2 = could not run, or a server holds no tools at all and serves nothing; 3 = a waiver matches nothing or is wider than what fires, delete or narrow it; 4 = an upstream is missing from the portal; 5 = allowlists/catalogue.json lags the portal, update it in a PR; 6 = that lag is already carried by an open bump PR, not paged on its own). The plan was clean; the catalogue is invisible to it.', steps.catalogue.outputs.code) || '' }}
             ${{ steps.vendor.outputs.code && steps.vendor.outputs.code != '0'
              && format('Vendored allowlist check exit <code>{0}</code> (1 = a vendored copy was edited here, tampered; 3 = the owning repo has a newer allowlist not yet vendored; 2 = could not run).', steps.vendor.outputs.code) || '' }}
             ${{ (steps.creds.outputs.code == '' || steps.creds.outputs.code == '0')
@@ -708,7 +776,7 @@ jobs:
              && format('<b>Your decision may be what this waits on.</b> Open allowlist bump PR: {0}. Do you accept what it enables on the portal? If yes, record that in baseline.json in the PR, merge it and run cloudflare-apply.', steps.bump_prs.outputs.links) || '' }}
             ${{ steps.bump_prs.outputs.state == 'unknown'
              && 'Could not list open allowlist bump PRs, so one may be waiting on a decision.' || '' }}
-            ${{ steps.catalogue.outputs.code == '5' && github.ref == 'refs/heads/main'
+            ${{ (steps.catalogue.outputs.code == '5' || steps.catalogue.outputs.code == '6') && github.ref == 'refs/heads/main'
              && 'A follow-up job (land) tries to propose the catalogue update in a PR and posts its own message with the outcome. If that message does not arrive, catalogue.json needs a PR by hand.' || '' }}
             ${{ steps.catalogue.outputs.code == '5' && github.ref != 'refs/heads/main'
              && 'Not a main run, so no catalogue update is proposed; catalogue.json needs a PR by hand.' || '' }}
@@ -723,7 +791,10 @@ jobs:
   land:
     name: land catalogue update
     needs: drift
-    if: ${{ always() && github.ref == 'refs/heads/main' && needs.drift.result == 'failure' }}
+    # Also on a green drift run: a catalogue lag already carried by an open
+    # bump PR (exit 6) does not fail the portal leg, and this job is what
+    # names that PR. A green run with nothing to land decides `skip`, silently.
+    if: ${{ always() && github.ref == 'refs/heads/main' && (needs.drift.result == 'failure' || needs.drift.result == 'success') }}
     runs-on: ubuntu-latest
     environment: app-gitops-pr
     # Its own group, not cloudflare-tofu-<root>: two overlapping portal runs
@@ -738,7 +809,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
       - name: Download the catalogue result
         id: download
@@ -762,7 +833,7 @@ jobs:
           if [ "$DOWNLOAD" = success ] && [ -s "$dir/code" ]; then
             code=$(tr -d '[:space:]' < "$dir/code")
             case "$code" in
-              5) if [ -s "$dir/catalogue-lag.json" ]; then state=land; fi ;;
+              5|6) if [ -s "$dir/catalogue-lag.json" ]; then state=land; fi ;;
               none|[0-9]|[0-9][0-9]) state=skip ;;
             esac
           fi
@@ -794,7 +865,7 @@ jobs:
 
       - name: Notify Telegram
         if: always() && !cancelled() && steps.decide.outputs.state != 'skip'
-        uses: appleboy/telegram-action@390cf7345777cd821dba28c72f436a78bce19cc5 # master 2026-05
+        uses: docker://ghcr.io/appleboy/telegram-action@sha256:64d32cc2b1fe4c7792c849fa84d42f959cc95041d73d605ff92585fda8ddb2b0 # appleboy/telegram-action v1.1.2 (68ac04bd), image tag 1.1.2
         with:
           to: ${{ secrets.TELEGRAM_CHAT_ID }}
           token: ${{ secrets.TELEGRAM_BOT_TOKEN }}

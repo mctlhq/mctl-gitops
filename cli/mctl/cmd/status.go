@@ -26,9 +26,9 @@ Shows:
 }
 
 var (
-	statusTeam    string
-	statusName    string
-	statusJSON    bool
+	statusTeam string
+	statusName string
+	statusJSON bool
 )
 
 func init() {

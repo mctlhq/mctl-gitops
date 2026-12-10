@@ -35,6 +35,11 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = REPO_ROOT / ".github" / "deploy-signal.yaml"
 SERVICES_GLOB = "platform-gitops/services/*/*/values.yaml"
+# First-party images whose tag is inline in an Argo CD Application (#1292).
+# There is no values.yaml for these, so SERVICES_GLOB cannot see them.
+BOOTSTRAP_GLOB = "platform-gitops/bootstrap/templates/mctl-platform/*.yaml"
+BOOTSTRAP_IMAGE_RE = re.compile(
+    r"^\s*repository:\s*(?:ghcr\.io/)?mctlhq/\S+\s*\n\s*tag:", re.M)
 
 # A release needs time to become a deployment: image build, the gitops commit,
 # then Argo CD picking it up (3 min poll + jitter + refs cache, ~8 min at the
@@ -78,6 +83,63 @@ def read_manifest(path=MANIFEST):
     return services
 
 
+def read_bootstrap(path=MANIFEST):
+    """The `bootstrap:` entries of the manifest, validated; [] when absent.
+
+    Absent is a legitimate manifest, and bootstrap_on_disk() then reports every
+    first-party template as uncovered. Only `unmapped` is accepted here: reading
+    an inline tag out of a string-in-YAML is not implemented (#1292 option 1),
+    so a kind that implied watching would claim cover nobody provides.
+    """
+    doc = yaml.safe_load(path.read_text())
+    entries = doc.get("bootstrap") if isinstance(doc, dict) else None
+    if entries is None:
+        return []
+    if not isinstance(entries, list):
+        raise Drift(f"{path}: bootstrap must be a list, got {type(entries).__name__}")
+    for i, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            raise Drift(f"{path}: bootstrap entry #{i + 1} is a {type(entry).__name__}, not a mapping")
+        if not entry.get("path"):
+            raise Drift(f"{path}: bootstrap entry #{i + 1} has no path: {entry_repr(entry)}")
+    return entries
+
+
+def bootstrap_on_disk():
+    """Bootstrap templates that deploy a first-party (mctlhq) image by inline tag."""
+    out = []
+    for path in REPO_ROOT.glob(BOOTSTRAP_GLOB):
+        if BOOTSTRAP_IMAGE_RE.search(path.read_text()):
+            out.append(str(path.relative_to(REPO_ROOT)))
+    return sorted(out)
+
+
+def check_bootstrap(entries):
+    """Problems with bootstrap coverage. Unmapped-with-reason is reported, not red."""
+    problems = []
+    declared = [e["path"] for e in entries]
+    if len(declared) != len(set(declared)):
+        dupes = sorted({p for p in declared if declared.count(p) > 1})
+        problems.append(f"bootstrap lists the same template twice: {', '.join(dupes)}")
+    for e in entries:
+        extra = [k for k in e if k not in ("path", "unmapped")]
+        reason = e.get("unmapped")
+        if extra or not (isinstance(reason, str) and reason.strip()):
+            problems.append(
+                f"bootstrap entry {e['path']}: must be path + a non-empty unmapped reason "
+                f"(found {entry_repr(e)}); inline-tag watching is not implemented"
+            )
+    on_disk = set(bootstrap_on_disk())
+    for missing in sorted(on_disk - set(declared)):
+        problems.append(
+            f"{missing} deploys a first-party image by inline tag but has no entry under "
+            "bootstrap: in .github/deploy-signal.yaml — add one with an unmapped reason"
+        )
+    for stale in sorted(set(declared) - on_disk):
+        problems.append(f"bootstrap entry {stale} names a template that no longer deploys a first-party inline tag")
+    return problems
+
+
 def image_block(doc):
     """The image mapping of a parsed values.yaml, or {} for anything else.
 
@@ -117,15 +179,44 @@ def services_on_disk():
     return sorted(out)
 
 
+SEMVER_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
+
+
+def pick_latest(releases):
+    """Highest-semver published release of a releases listing, or None.
+
+    The repository's "Latest" flag is not used: it is a manual setting that
+    drifts (mctl-agents kept it on 1.117.0 while 1.117.5 was released and
+    deployed, so this check reported a release "never reached the cluster"
+    that had). Drafts and prereleases are skipped, as /releases/latest skips
+    them. Releases that exist but none of whose tags is X.Y.Z are not "no
+    release": that is an error, so a tag scheme this check cannot order never
+    reads as nothing to deploy.
+    """
+    published = [r for r in releases if not r.get("draft") and not r.get("prerelease")]
+    if not published:
+        return None
+    best = None
+    for r in published:
+        m = SEMVER_RE.match(r["tag_name"])
+        if m and (best is None or tuple(map(int, m.groups())) > best[0]):
+            best = (tuple(map(int, m.groups())), r)
+    if best is None:
+        raise Drift("releases exist but none has an X.Y.Z tag, so the newest cannot be determined")
+    r = best[1]
+    return r["tag_name"], datetime.fromisoformat(r["published_at"].replace("Z", "+00:00"))
+
+
 def latest_release(repo, token):
-    """Latest published release of a repo, or None when it publishes none.
+    """Newest published release of a repo (see pick_latest), or None when it
+    publishes none.
 
     None is a fact about the repository, not a reason to pass: the caller
     reports it as a manifest error, because an entry claiming a release_repo
     that has no releases can never fire and would sit here looking like cover.
     """
     req = urllib.request.Request(
-        f"https://api.github.com/repos/{repo}/releases/latest",
+        f"https://api.github.com/repos/{repo}/releases?per_page=100",
         headers={
             "Accept": "application/vnd.github+json",
             "User-Agent": "deploy-signal",
@@ -137,21 +228,21 @@ def latest_release(repo, token):
             body = json.load(resp)
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
-            # /releases/latest is narrower than it looks: it answers only with a
-            # published, non-prerelease, non-draft release, so a 404 means
-            # either "no releases at all" or "only prereleases and drafts".
-            # The caller reports the difference, because a repository that
-            # releases only prereleases needs a different manifest entry, not
-            # the same "publishes no releases" note.
+            # A 404 on the listing is a missing or inaccessible repository,
+            # which the caller reports as "publishes no accessible releases".
             return None
-        raise Drift(f"{repo}: GitHub API returned {exc.code} for the latest release")
+        raise Drift(f"{repo}: GitHub API returned {exc.code} for the release list")
     except urllib.error.URLError as exc:
         # Fail, do not skip. An unreachable API means this run learned nothing
         # about whether the platform is deployed, and a check that reports
         # "fine" when it could not look is the same no-op as no check at all.
         raise Drift(f"{repo}: could not reach the GitHub API ({exc.reason})")
-    published = datetime.fromisoformat(body["published_at"].replace("Z", "+00:00"))
-    return body["tag_name"], published
+    if not isinstance(body, list):
+        raise Drift(f"{repo}: release list is not a list")
+    return pick_latest(body)
+
+
+REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 
 
 def check(services, token, grace_minutes, now=None):
@@ -176,6 +267,28 @@ def check(services, token, grace_minutes, now=None):
                 "Resolution below is by fixed priority, so a second kind would be silently "
                 "ignored and the service would read as covered while never being checked."
             )
+            continue
+        # The kind's VALUE must mean that kind. `tracks_main: false` counted
+        # as the one kind above, skipped the main branch below and then
+        # crashed with a KeyError on release_repo it does not have.
+        kind = kinds[0]
+        value = svc[kind]
+        bad = None
+        if kind == "tracks_main" and value is not True:
+            bad = f"tracks_main is {value!r}; it can only be true (otherwise use another kind)"
+        elif kind == "release_repo" and not (
+                isinstance(value, str) and REPO_RE.match(value)):
+            bad = f"release_repo is {value!r}; it must be an owner/repo string"
+        elif kind == "pinned_to" and (
+                isinstance(value, bool) or not isinstance(value, (str, int, float)) or not str(value).strip()):
+            bad = f"pinned_to is {value!r}; it must be a non-empty tag"
+        elif kind == "unmapped" and not (isinstance(value, str) and value.strip()):
+            bad = f"unmapped is {value!r}; it must be a non-empty reason"
+        elif "sha_only" in svc and (kind != "tracks_main" or not isinstance(svc["sha_only"], bool)):
+            bad = f"sha_only is {svc['sha_only']!r}; it is a boolean and only applies to tracks_main"
+        if bad:
+            malformed.add(svc.get("path"))
+            problems.append(f"{svc.get('path', '<no path>')}: {bad}")
 
     on_disk = set(services_on_disk())
     for missing in sorted(on_disk - set(declared)):
@@ -300,6 +413,32 @@ def self_test():
                 "exactly one of",
             ),
             (
+                "tracks_main: false (a kind whose value means nothing)",
+                [{"path": "a/values.yaml", "tracks_main": False}, {"path": "b/values.yaml", "unmapped": "x"}],
+                "it can only be true",
+            ),
+            (
+                "an empty release_repo",
+                [{"path": "a/values.yaml", "release_repo": ""}, {"path": "b/values.yaml", "unmapped": "x"}],
+                "owner/repo string",
+            ),
+            (
+                "a null pinned_to",
+                [{"path": "a/values.yaml", "pinned_to": None}, {"path": "b/values.yaml", "unmapped": "x"}],
+                "non-empty tag",
+            ),
+            (
+                "an unmapped entry with no reason",
+                [{"path": "a/values.yaml", "unmapped": ""}, {"path": "b/values.yaml", "unmapped": "x"}],
+                "non-empty reason",
+            ),
+            (
+                "sha_only on a release_repo entry",
+                [{"path": "a/values.yaml", "release_repo": "o/r", "sha_only": True},
+                 {"path": "b/values.yaml", "unmapped": "x"}],
+                "only applies to tracks_main",
+            ),
+            (
                 "the same service declared twice",
                 [
                     {"path": "a/values.yaml", "unmapped": "x"},
@@ -370,6 +509,49 @@ def self_test():
         print("  stays silent while a fresh release is still deploying")
     finally:
         g["services_on_disk"], g["deployed_tag"], g["latest_release"] = real_disk, real_tag, real_release
+
+    # #1292: bootstrap templates with inline first-party tags. Covered by an
+    # unmapped entry is green; a new template with no entry, a stale entry and
+    # an entry without a reason are red.
+    real_boot = bootstrap_on_disk
+    try:
+        g["bootstrap_on_disk"] = lambda: ["t/a.yaml", "t/b.yaml"]
+        ok_entries = [{"path": "t/a.yaml", "unmapped": "r"}, {"path": "t/b.yaml", "unmapped": "r"}]
+        boot_cases = [
+            ("a bootstrap template with no entry", ok_entries[:1], "has no entry under bootstrap"),
+            ("a stale bootstrap entry", ok_entries + [{"path": "t/gone.yaml", "unmapped": "r"}],
+             "no longer deploys"),
+            ("a bootstrap entry with no reason", [ok_entries[0], {"path": "t/b.yaml", "unmapped": ""}],
+             "non-empty unmapped reason"),
+            ("a bootstrap entry claiming a watched kind",
+             [ok_entries[0], {"path": "t/b.yaml", "release_repo": "o/r"}], "non-empty unmapped reason"),
+            ("a bootstrap template listed twice", ok_entries + [ok_entries[0]], "same template twice"),
+        ]
+        for name, entries, expected in boot_cases:
+            problems = check_bootstrap(entries)
+            if not any(expected in p for p in problems):
+                print(f"SELF-TEST FAILED: {name}: expected {expected!r}, got {problems}")
+                return 1
+            print(f"  detects {name}")
+        if check_bootstrap(ok_entries):
+            print(f"SELF-TEST FAILED: converged bootstrap coverage must be silent, got {check_bootstrap(ok_entries)}")
+            return 1
+        print("  stays silent when every bootstrap template is declared")
+    finally:
+        g["bootstrap_on_disk"] = real_boot
+
+    # The detector's own pattern must match a real inline first-party tag and
+    # ignore upstream chart versions, or the coverage claim is hollow.
+    for name, body, want in (
+        ("a ghcr first-party image", 'image:\n  repository: ghcr.io/mctlhq/x\n  tag: "1.0.0"\n', True),
+        ("a bare mctlhq repository", "image:\n  repository: mctlhq/x\n  tag: 1.0.0\n", True),
+        ("an upstream chart version", "chart: x\ntargetRevision: 12.4.2\n", False),
+        ("a third-party image", 'image:\n  repository: docker.io/other/x\n  tag: "1"\n', False),
+    ):
+        if bool(BOOTSTRAP_IMAGE_RE.search(body)) != want:
+            print(f"SELF-TEST FAILED: bootstrap detection on {name} should be {want}")
+            return 1
+    print("  recognises inline first-party tags and ignores upstream versions")
 
     # A chart can disable a component with a bare `image:`, which YAML reads as
     # None. services_on_disk decides what coverage is measured against, so it
@@ -442,6 +624,29 @@ def self_test():
     finally:
         urllib.request.urlopen = real_urlopen
 
+    rel = lambda t, ts, **k: {"tag_name": t, "published_at": ts, **k}
+    got = pick_latest([
+        rel("1.117.0", "2026-11-03T08:41:21Z"),
+        rel("1.117.5", "2026-11-29T20:09:51Z"),
+        rel("1.117.4", "2026-11-29T16:53:15Z"),
+        rel("1.118.0", "2026-12-01T00:00:00Z", prerelease=True),
+        rel("1.119.0", "2026-12-02T00:00:00Z", draft=True),
+    ])
+    if got is None or got[0] != "1.117.5":
+        print(f"SELF-TEST FAILED: newest release picked as {got!r}, want 1.117.5 (flag order, prereleases and drafts must not matter)")
+        return 1
+    if pick_latest([]) is not None or pick_latest([rel("2.0.0", "2026-01-01T00:00:00Z", draft=True)]) is not None:
+        print("SELF-TEST FAILED: no published release must be None")
+        return 1
+    try:
+        pick_latest([rel("main-abc123", "2026-01-01T00:00:00Z")])
+    except Drift:
+        pass
+    else:
+        print("SELF-TEST FAILED: releases with no X.Y.Z tag must be an error, not None")
+        return 1
+    print("  picks the highest semver, not the Latest flag")
+
     print("self-test passed")
     return 0
 
@@ -459,6 +664,8 @@ def main():
     try:
         services = read_manifest()
         problems, watched, unmapped = check(services, token, args.grace_minutes)
+        bootstrap = read_bootstrap()
+        problems += check_bootstrap(bootstrap)
     except Drift as exc:
         # Everything this script refuses to continue past is a finding about
         # the platform or its own configuration, and a finding deserves a
@@ -472,6 +679,11 @@ def main():
         for svc in services:
             if "unmapped" in svc:
                 print(f"  {svc['path']}: {svc['unmapped']}")
+
+    if bootstrap:
+        print(f"bootstrap (inline tags, not watched): {len(bootstrap)}")
+        for e in bootstrap:
+            print(f"  {e['path']}: {e.get('unmapped')}")
 
     if problems:
         print()

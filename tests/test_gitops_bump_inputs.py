@@ -26,7 +26,14 @@ WORKER = "platform-gitops/services/admins/mctl-agents-worker/values.yaml"
 CWFT = "platform-gitops/argo-workflows/cluster-templates/cwft-x.yaml"
 TEMPLATE = "platform-gitops/bootstrap/templates/mctl-platform/mctl-x.yaml"
 SPLIT = "platform-gitops/services/labs/split/values.yaml"
+APP = "platform-gitops/bootstrap/templates/mctl-platform/mctl-app.yaml"
 OTHER_IMAGE = "ghcr.io/mctlhq/app"
+# An Argo CD Application that parses as YAML and keeps its Helm values inline,
+# the shape of mctl-platform/mctl-agent.yaml.
+APP_TEXT = (
+    "apiVersion: argoproj.io/v1alpha1\nkind: Application\nspec:\n  source:\n    helm:\n      values: |\n"
+    f"        image:\n          repository: {OTHER_IMAGE}\n          tag: \"1.0.0\"\n"
+    "        env:\n          A: b\n")
 VALUES = f'replicaCount: 1\nimage:\n  repository: {OTHER_IMAGE}\n  tag: "1.0.0"\nenv:\n  A: b\n'
 failures = []
 
@@ -37,6 +44,19 @@ def check(name, cond, detail=""):
         failures.append(f"{name}: {str(detail)[:300]}")
 
 
+
+def trust_policy(tmp):
+    """The bump steps read the gate policy from origin/main (--policy-rev): give the
+    scratch checkout an origin/main that carries its policy file."""
+    def git(*a):
+        subprocess.run(["git", "-C", str(tmp), "-c", "user.name=t", "-c", "user.email=t@t", *a],
+                       check=True, capture_output=True)
+    git("init", "-q")
+    git("add", "platform-gitops/release-gates.yaml")
+    git("commit", "-qm", "policy", "--no-gpg-sign")
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
+
+
 def fixture(tmp):
     def w(rel, text):
         (tmp / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -44,6 +64,7 @@ def fixture(tmp):
     w(OTHER, VALUES)
     w(SPLIT, "image:\n  registry: ghcr.io\n  repository: mctlhq/app\n  tag: 1.0.0\n")
     w(CWFT, f"      - name: agent_image\n        value: {OTHER_IMAGE}:1.0.0\n      - image: {OTHER_IMAGE}:1.0.0\n")
+    w(APP, APP_TEXT)
     w(TEMPLATE, "{{- if .Values.x }}\n" + f"image: {OTHER_IMAGE}:1.0.0\n" + "{{- end }}\n")
     (tmp / "scripts").mkdir()
     shutil.copy(ROOT / "scripts/release-gate.py", tmp / "scripts/release-gate.py")
@@ -54,6 +75,10 @@ def fixture(tmp):
         for p in g["paths"]:
             (tmp / p).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / p, tmp / p)
+    for h in gate["version_holds"]:
+        (tmp / h["file"]).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / h["file"], tmp / h["file"])
+    trust_policy(tmp)
 
 
 def bump(tag="1.2.3", image=OTHER_IMAGE, path=OTHER, glob="", script=BUMP, prepare=None):
@@ -63,7 +88,7 @@ def bump(tag="1.2.3", image=OTHER_IMAGE, path=OTHER, glob="", script=BUMP, prepa
         if prepare:
             prepare(tmp)
         src = script.replace("/tmp/gitops-bump-changed-files.txt", str(tmp / "changed.txt"))
-        before = {str(p.relative_to(tmp)): p.read_bytes() for p in tmp.rglob("*") if p.is_file()}
+        before = {str(p.relative_to(tmp)): p.read_bytes() for p in tmp.rglob("*") if p.is_file() and ".git" not in p.parts}
         r = subprocess.run([sys.executable, "-c", src], cwd=tmp, capture_output=True, text=True,
                            env={**os.environ, "IMAGE_NAME": image, "NEW_TAG": tag,
                                 "VALUES_PATH": path, "VALUES_GLOB": glob})
@@ -74,7 +99,8 @@ def bump(tag="1.2.3", image=OTHER_IMAGE, path=OTHER, glob="", script=BUMP, prepa
 
 def validate(**kw):
     env = {"INPUT_IMAGE_NAME": OTHER_IMAGE, "INPUT_IMAGE_TAG": "1.2.3",
-           "INPUT_VALUES_PATH": OTHER, "INPUT_VALUES_GLOB": ""}
+           "INPUT_VALUES_PATH": OTHER, "INPUT_VALUES_GLOB": "",
+           "INPUT_IMAGE_DIGEST": ""}
     env.update({f"INPUT_{k.upper()}": v for k, v in kw.items()})
     return subprocess.run(["bash", "-e", "-c", VALIDATE], env={**os.environ, **env},
                           capture_output=True, text=True).returncode
@@ -160,7 +186,12 @@ def broken_gate(tmp):
 
 
 def no_gate(tmp):
+    # The policy is read from origin/main: it must be gone there too.
     (tmp / GATE).unlink()
+    for a in (["rm", "-q", "--cached", GATE], ["commit", "-qm", "no policy", "--no-gpg-sign"],
+              ["update-ref", "refs/remotes/origin/main", "HEAD"]):
+        subprocess.run(["git", "-C", str(tmp), "-c", "user.name=t", "-c", "user.email=t@t", *a],
+                       check=True, capture_output=True)
 
 
 rc, changed, _, _ = bump(prepare=broken_gate)
@@ -180,6 +211,11 @@ rc, changed, contents, out = bump(path="", glob="platform-gitops/argo-workflows/
 check("a CWFT glob bumps both forms", rc == 0 and contents[CWFT].count(":1.2.3") == 2, out)
 rc, changed, contents, out = bump(path=TEMPLATE)
 check("a Helm template that is not YAML bumps", rc == 0 and f"{OTHER_IMAGE}:1.2.3" in contents[TEMPLATE], out)
+# mctl-agent 2.9.6 was refused here (exit 7) on 2026-11-23: the tag sits inside
+# the inline values string, and the parsed comparison saw one changed string.
+rc, changed, contents, out = bump(path=APP)
+check("an Application with inline Helm values bumps", rc == 0 and changed == [APP], (rc, out))
+check("only the inline tag changed", contents.get(APP) == APP_TEXT.replace('"1.0.0"', '"1.2.3"'))
 for tag in ("1042", "1234567", "1e5", "1.0", "1.10", "2.0.0"):
     rc, changed, contents, out = bump(path=SPLIT, tag=tag)
     parsed = yaml.safe_load(contents.get(SPLIT, "{}")) or {}
@@ -192,13 +228,18 @@ for good in ("1.35.0", "1.35.0-rc.1", "main-4ccb257", "0.1.0-r2", "staging-110",
     check(f"an ordinary tag ({good[:20]}) is accepted", bump(tag=good)[0] == 0 and validate(image_tag=good) == 0)
 check("validate accepts a glob alone", validate(values_path="", values_glob="platform-gitops/argo-workflows/cluster-templates/cwft-*.yaml") == 0)
 check("validate accepts a tag and path of real shape", validate() == 0)
+check("validate accepts a sha256 digest", validate(image_digest="sha256:" + "0" * 64) == 0)
+for label, digest in [("a short hex", "sha256:" + "0" * 63), ("uppercase", "sha256:" + "A" * 64),
+                      ("another algorithm", "sha512:" + "0" * 64), ("a newline", "sha256:" + "0" * 64 + "\nx: y"),
+                      ("a trailing space", "sha256:" + "0" * 64 + " ")]:
+    check(f"validate refuses a digest with {label}", validate(image_digest=digest) != 0)
 
 # Structure.
 m = re.search(r"ALLOWED_PREFIXES=\((.*?)\)", VALIDATE, re.S)
 shell_prefixes = re.findall(r'"([^"]+)"', m.group(1))
 py_prefixes = re.findall(r'"([^"]+/)"', re.search(r"ALLOWED_PREFIXES = \((.*?)\)", BUMP, re.S).group(1))
 check("the two prefix lists match", shell_prefixes == py_prefixes, (shell_prefixes, py_prefixes))
-check("bump waits for validation", WF["jobs"]["bump"]["needs"] == "validate-inputs")
+check("bump waits for validation", "validate-inputs" in WF["jobs"]["bump"]["needs"])
 check("validation holds no permissions", WF["jobs"]["validate-inputs"]["permissions"] == {})
 check("validation has no environment or checkout",
       "environment" not in WF["jobs"]["validate-inputs"] and "uses" not in str(WF["jobs"]["validate-inputs"]["steps"]))
@@ -252,6 +293,22 @@ SHORT = BUMP.replace("n = n1 + n2 + n3 + n4\n", "out = out.replace('A: b', 'A: x
 assert SHORT != BUMP
 rc, changed, _, _ = bump(tag="1", script=SHORT)
 check("a value merely containing a short tag is still refused", rc == 7 and not changed, rc)
+
+# The same refusals hold inside inline Helm values.
+rc, changed, _, _ = bump(path=APP, script=SWAP)
+check("a changed unrelated value inside inline values is refused", rc == 7 and not changed, rc)
+rc, changed, _, _ = bump(path=APP, tag="1", script=SHORT)
+check("inside inline values, a value merely containing a short tag is refused", rc == 7 and not changed, rc)
+# Mutant: accept any changed block string without looking inside it.
+INNER_RULE = "return isinstance(inner_a, (dict, list)) and same_but_tags(inner_a, inner_b)"
+assert SHORT.count(INNER_RULE) == 1
+rc, changed, _, _ = bump(path=APP, tag="1", script=SHORT.replace(INNER_RULE, "return True"))
+check("mutant caught: block strings accepted blind, the unrelated value is written", rc == 0 and changed == [APP], rc)
+# Mutant: the fix removed, the ordinary Application bump is refused again.
+NO_INNER = BUMP.replace('if isinstance(a, str) and isinstance(b, str) and "\\n" in a:', "if False:")
+assert NO_INNER != BUMP
+rc, changed, _, _ = bump(path=APP, script=NO_INNER)
+check("mutant caught: without the inline rule the Application bump is refused", rc == 7 and not changed, rc)
 
 print()
 if failures:

@@ -1,0 +1,32 @@
+# Scrape the PRODUCTION managed-runtime pool worker (mctlhq/mctl-telegram#1627).
+# The preview workers are scraped by mctl-telegram-agent-preview-monitor.yaml,
+# the production PA worker by mctl-telegram-pa-worker-monitor.yaml.
+#
+# Only the families this worker writes are kept. It serves the whole shared
+# mctl-telegram metrics registry, and several alerts over mctl_agent_* in
+# infra-components/observability/vm-rules/mctl-telegram-ops.yaml have no
+# service selector, so it must not feed them zero-valued server series.
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMServiceScrape
+metadata:
+  name: mctl-telegram-managed-worker
+  namespace: monitoring
+  labels:
+    release: monitoring
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: labs-agent-worker-managed
+      app.kubernetes.io/name: base-service
+  namespaceSelector:
+    matchNames:
+      - labs
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 30s
+      scrapeTimeout: 10s
+      metricRelabelConfigs:
+        - sourceLabels: [__name__]
+          regex: "mctl_agent_(credential_domain|usage_cost_usd_total|job_cost_usd_total|claude_result_errors_total)"
+          action: keep

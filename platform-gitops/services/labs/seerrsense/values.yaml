@@ -5,7 +5,8 @@
 
 image:
   repository: ghcr.io/mctlhq/seerrsense
-  tag: "1.14.1"
+  tag: "1.15.0"
+  digest: "sha256:b98dff03357a07bfb6f27c903de437a6767e2da960b0fee17303116840db024e"
 imagePullSecrets:
   - name: ghcr-credentials
 service:

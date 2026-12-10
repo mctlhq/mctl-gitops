@@ -380,8 +380,9 @@ tests:
 
   # Per-role budget: summed across pods, datname and state, compared with 80%
   # of each role's connectionLimit. mctl-api 52 > 51 fires (three pods of a
-  # rolling update), temporal at exactly 112 does not (strictly above), and
-  # backstage 81 > 80 fires. A role the rule does not list (forgejo, 90) stays
+  # rolling update), temporal at exactly 112 does not (strictly above),
+  # backstage 81 > 80 fires, labs-mctl-alice 37 > 36 fires, and labs-mctl-telegram
+  # at exactly 28 does not. A role the rule does not list (forgejo, 90) stays
   # quiet even though it is above every threshold.
   - interval: 1m
     name: a role above 80% of its connectionLimit fires SharedPgRoleConnectionsHigh
@@ -396,6 +397,10 @@ tests:
         values: '12x30'
       - series: 'cnpg_backends_total{namespace="platform-db",pod="shared-pg-1",datname="backstage",usename="backstage",state="idle"}'
         values: '81x30'
+      - series: 'cnpg_backends_total{namespace="platform-db",pod="shared-pg-1",datname="labs-mctl-alice",usename="labs-mctl-alice",state="active"}'
+        values: '37x30'
+      - series: 'cnpg_backends_total{namespace="platform-db",pod="shared-pg-1",datname="labs-mctl-telegram",usename="labs-mctl-telegram",state="active"}'
+        values: '28x30'
       - series: 'cnpg_backends_total{namespace="platform-db",pod="shared-pg-1",datname="forgejo",usename="forgejo",state="idle"}'
         values: '90x30'
     alert_rule_test:
@@ -421,3 +426,62 @@ tests:
               description: >-
                 Role backstage holds 81 connections, over 80% of its connectionLimit. New connections for this role start failing at the limit even though shared-pg has free slots.
                 Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/shared-pg.md#sharedpgroleconnectionshigh
+          - exp_labels:
+              severity: warning
+              service: shared-pg
+              usename: labs-mctl-alice
+            exp_annotations:
+              summary: "shared-pg role labs-mctl-alice is above 80% of its connectionLimit"
+              description: >-
+                Role labs-mctl-alice holds 37 connections, over 80% of its connectionLimit. New connections for this role start failing at the limit even though shared-pg has free slots.
+                Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/shared-pg.md#sharedpgroleconnectionshigh
+
+  - interval: 1m
+    name: labs-mctl-alice at exactly 80% of its limit stays quiet
+    input_series:
+      - series: 'cnpg_backends_total{namespace="platform-db",pod="shared-pg-1",datname="labs-mctl-alice",usename="labs-mctl-alice",state="active"}'
+        values: '36x30'
+    alert_rule_test:
+      - {eval_time: 15m, alertname: SharedPgRoleConnectionsHigh, exp_alerts: []}
+
+  - interval: 1m
+    name: labs-kuptsi-app above 80% of its limit fires
+    input_series:
+      - series: 'cnpg_backends_total{namespace="platform-db",pod="shared-pg-1",datname="labs-kuptsi-app",usename="labs-kuptsi-app",state="active"}'
+        values: '29x30'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: SharedPgRoleConnectionsHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: shared-pg
+              usename: labs-kuptsi-app
+            exp_annotations:
+              summary: "shared-pg role labs-kuptsi-app is above 80% of its connectionLimit"
+              description: >-
+                Role labs-kuptsi-app holds 29 connections, over 80% of its connectionLimit. New connections for this role start failing at the limit even though shared-pg has free slots.
+                Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/shared-pg.md#sharedpgroleconnectionshigh
+
+  # The counter is absent until a refusal, appears at 1, and Promtail drops it
+  # after 5 idle minutes: a lone refusal must fire, then clear 30m later.
+  - interval: 1m
+    name: a lone refusal fires SharedPgRoleConnectionRefused and clears
+    input_series:
+      - series: 'shared_pg_role_connection_refused_total{namespace="platform-db",pod="shared-pg-1",pg_role="labs-mctl-telegram"}'
+        values: '_x10 1 1 1 1 1 stale _x60'
+    alert_rule_test:
+      - {eval_time: 5m, alertname: SharedPgRoleConnectionRefused, exp_alerts: []}
+      - eval_time: 12m
+        alertname: SharedPgRoleConnectionRefused
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: shared-pg
+              pg_role: labs-mctl-telegram
+            exp_annotations:
+              summary: "shared-pg refused connections for role labs-mctl-telegram"
+              description: >-
+                Postgres logged "too many connections for role" for labs-mctl-telegram in the last 30 minutes: that role hit its connectionLimit.
+                Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/shared-pg.md#sharedpgroleconnectionrefused
+      - {eval_time: 60m, alertname: SharedPgRoleConnectionRefused, exp_alerts: []}

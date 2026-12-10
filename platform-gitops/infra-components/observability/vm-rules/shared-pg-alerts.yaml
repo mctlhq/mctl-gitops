@@ -145,7 +145,8 @@ spec:
           # while shared-pg as a whole still has room. Thresholds are 80% of
           # each role's connectionLimit in
           # infra-components/data/cnpg/shared/cluster.yaml (mctl-api 64,
-          # temporal 140, backstage 100); change both together. rolconnlimit
+          # temporal 140, backstage 100, labs-mctl-alice 45,
+          # labs-kuptsi-app 35, labs-mctl-telegram 35); change both together. rolconnlimit
           # is not exported, so the limits are mirrored here. Summed across
           # pods because only the primary serves these roles.
           expr: |
@@ -154,6 +155,12 @@ spec:
             (sum by (usename) (cnpg_backends_total{namespace="platform-db", pod=~"shared-pg-[0-9]+", usename="temporal"}) > 112)
               or
             (sum by (usename) (cnpg_backends_total{namespace="platform-db", pod=~"shared-pg-[0-9]+", usename="backstage"}) > 80)
+              or
+            (sum by (usename) (cnpg_backends_total{namespace="platform-db", pod=~"shared-pg-[0-9]+", usename="labs-mctl-alice"}) > 36)
+              or
+            (sum by (usename) (cnpg_backends_total{namespace="platform-db", pod=~"shared-pg-[0-9]+", usename="labs-kuptsi-app"}) > 28)
+              or
+            (sum by (usename) (cnpg_backends_total{namespace="platform-db", pod=~"shared-pg-[0-9]+", usename="labs-mctl-telegram"}) > 28)
           for: 10m
           labels:
             severity: warning
@@ -163,6 +170,25 @@ spec:
             description: >-
               Role {{ $labels.usename }} holds {{ $value }} connections, over 80% of its connectionLimit. New connections for this role start failing at the limit even though shared-pg has free slots.
               Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/shared-pg.md#sharedpgroleconnectionshigh
+        - alert: SharedPgRoleConnectionRefused
+          # The refusal itself, for every role. SharedPgRoleConnectionsHigh
+          # samples a gauge every 30s and missed bursts that Postgres refused
+          # (#3242). The counter comes from the Promtail metrics stage on the
+          # shared-pg log streams (bootstrap/templates/observability/loki.yaml).
+          # It exists only while refusals are recent: Promtail drops it after 5
+          # idle minutes and recreates it at 1, so increase() would miss a lone
+          # refusal. Presence within the window is the signal.
+          expr: |
+            max by (pg_role) (max_over_time(shared_pg_role_connection_refused_total{namespace="platform-db"}[30m])) > 0
+          for: 0m
+          labels:
+            severity: warning
+            service: shared-pg
+          annotations:
+            summary: "shared-pg refused connections for role {{ $labels.pg_role }}"
+            description: >-
+              Postgres logged "too many connections for role" for {{ $labels.pg_role }} in the last 30 minutes: that role hit its connectionLimit.
+              Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/shared-pg.md#sharedpgroleconnectionrefused
         - alert: SharedPgVolumeFillingUp
           expr: |
             kubelet_volume_stats_used_bytes{namespace="platform-db", persistentvolumeclaim=~"shared-pg-[0-9]+"} / kubelet_volume_stats_capacity_bytes{namespace="platform-db", persistentvolumeclaim=~"shared-pg-[0-9]+"} > 0.8

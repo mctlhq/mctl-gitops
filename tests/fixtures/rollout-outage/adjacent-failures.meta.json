@@ -1,0 +1,7 @@
+{
+  "run_id": "synthetic-t16",
+  "window": {"start": "2000-01-01T11:59:55.000Z", "end": "2000-01-01T12:00:10.000Z"},
+  "probe": {"max_gap_s": 5.5, "precision_target_s": 2.0},
+  "clock": {"offset_s": 0.0, "uncertainty_s": 0.05, "max_error_s": 0.5, "evidence": "synthetic"},
+  "vantages": {"ext": {"kind": "synthetic", "asn": null, "region": null, "trust": "external"}}
+}

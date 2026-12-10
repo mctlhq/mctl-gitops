@@ -1,0 +1,110 @@
+# Service: mctl-getmatch
+# Team: labs
+
+# Chart: base-service
+
+image:
+  repository: ghcr.io/mctlhq/mctl-getmatch
+  tag: "0.23.0"
+imagePullSecrets:
+  - name: ghcr-credentials
+service:
+  port: 8080
+backstage:
+  kubernetesId: mctl-getmatch
+resources:
+  requests:
+    cpu: 200m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+env:
+  APP_ENV: production
+  PUBLIC_URL: https://gm.mctl.ai
+  # The old host answers 308 to PUBLIC_URL (mctl-getmatch >= 0.9.0). Drop it,
+  # with its ingress and reservedPlatformHosts entries, after the transition.
+  REDIRECT_HOSTS: getmatch.mctl.ai
+  GOOGLE_CLIENT_ID: 509726463121-2k7ig8omd2djdk56rog1ssn2anhq5t36.apps.googleusercontent.com
+  TRUST_CF_CONNECTING_IP: "true"
+  NEBIUS_MODEL: openai/gpt-oss-120b
+  # The layout the owner publishes with /share is saved here (one small JSON
+  # file), so it survives restarts and deploys. Needs mctl-getmatch >= 0.4.0;
+  # older images ignore it.
+  STATE_DIR: /data
+# One replica with a ReadWriteOnce volume: the old pod must stop before the
+# new one mounts it. maxSurge 0 / maxUnavailable 1 does that for one replica.
+# Not Recreate: flipping a live Deployment to Recreate fails Argo CD's
+# server-side diff ("rollingUpdate: Forbidden") before Replace=true can run,
+# so the app sat at sync status Unknown (2026-11-29).
+strategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxSurge: 0
+    maxUnavailable: 1
+persistence:
+  state:
+    size: 1Gi
+extraVolumeMounts:
+  - name: pvc-state
+    mountPath: /data
+# gm.mctl.ai is the public host (concept demo); DNS is the *.mctl.ai wildcard
+# and the host is reserved for this namespace in bootstrap/values.yaml
+# (reservedPlatformHosts). getmatch.mctl.ai is kept only to redirect: the demo
+# no longer carries a third-party brand in its host name.
+# labs-mctl-getmatch.mctl.ai stays as the canonical host.
+ingress:
+  enabled: true
+  hosts:
+    - gm.mctl.ai
+    - getmatch.mctl.ai
+    - labs-mctl-getmatch.mctl.ai
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+  tls:
+    - secretName: mctl-getmatch-tls
+      hosts:
+        - gm.mctl.ai
+        - getmatch.mctl.ai
+        - labs-mctl-getmatch.mctl.ai
+# Non-root on a read-only root filesystem. The image pins its user to
+# uid/gid 10001 (Dockerfile); the only writable path besides /tmp is the
+# /data volume, which fsGroup makes writable for that group.
+podSecurityContext:
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+containerSecurityContext:
+  runAsUser: 10001
+  runAsGroup: 10001
+  runAsNonRoot: true
+  readOnlyRootFilesystem: true
+probes:
+  liveness:
+    path: /healthz
+  readiness:
+    path: /readyz
+# Session signing key, Google OAuth client secret, the LLM key and the
+# read-only Telegram worker token (aud mcp-worker-ro, messages:read).
+envFrom:
+  - secretRef:
+      name: mctl-getmatch-secrets
+externalSecret:
+  targetSecret: mctl-getmatch-secrets
+  data:
+    - secretKey: SESSION_SECRET
+      remoteKey: teams/labs/mctl-getmatch
+      property: SESSION_SECRET
+    - secretKey: GOOGLE_CLIENT_SECRET
+      remoteKey: teams/labs/mctl-getmatch
+      property: GOOGLE_CLIENT_SECRET
+    - secretKey: NEBIUS_API_KEY
+      remoteKey: teams/labs/mctl-getmatch
+      property: NEBIUS_API_KEY
+    - secretKey: TG_WORKER_TOKEN
+      remoteKey: teams/labs/mctl-getmatch
+      property: TG_WORKER_TOKEN
+    - secretKey: ADMIN_GOOGLE_EMAIL
+      remoteKey: teams/labs/mctl-getmatch
+      property: ADMIN_GOOGLE_EMAIL
+extraContainers: []
