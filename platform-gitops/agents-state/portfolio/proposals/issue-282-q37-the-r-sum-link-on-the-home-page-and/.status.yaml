@@ -1,10 +1,10 @@
-status: accepted
-updated_at: '2026-12-10T06:47:13Z'
+status: implemented
+updated_at: '2026-12-10T07:02:18Z'
 updated_by: mctl-agents[bot]
 execution:
-  context_id: ex-46af3d8933b69399
-  trace_id: 45a177ba4e79c324161eca154364999d
-  agent: issue-investigator
+  context_id: ex-bed4b477b55132ef
+  trace_id: 1a0f122d255873c21f2e537ba9919ab8
+  agent: implementer
   version: ''
 source:
   type: github_issue
@@ -19,8 +19,31 @@ context:
   strategy: deterministic-fixed-order
   strategy_version: 1.0.0
 approval:
-  approved_by: 'dmitrii.mashkov'
+  approved_by: dmitrii.mashkov
   approved_at: '2026-12-10T06:47:13Z'
-  content_digest: 'sha256:0a86bd857c45311ffb42595eb83ca9928c0c09c70d511554dc0e419c095459f0'
-  digest_binding: 'reviewed'
-  approval_ref: 'aar_f892f7e7d5864de7b0eda3514a04fe3a'
+  content_digest: sha256:0a86bd857c45311ffb42595eb83ca9928c0c09c70d511554dc0e419c095459f0
+  digest_binding: reviewed
+  approval_ref: aar_f892f7e7d5864de7b0eda3514a04fe3a
+attempt:
+  id: 9eabb4266dc3bac4c4efdee2e05ca0d2f31ba34096401e7cbcc7ea8258725c44
+  started_at: '2026-12-10T06:49:10Z'
+  expires_at: '2026-12-10T08:59:10Z'
+  finished_at: '2026-12-10T07:02:15Z'
+pr: https://github.com/mctlhq/portfolio/pull/287
+completion:
+  api_version: completion.mctl.ai/v1alpha1
+  run_id: mctl-agents-implement-beaaa1b7
+  authoritative:
+    completion_id: ic-ae93b7065f9d33f2
+    content_hash: sha256:ae93b7065f9d33f2138121a04a378a7eaacd13334ecb80714987fc33f218ae8b
+    proposal_digest: sha256:0a86bd857c45311ffb42595eb83ca9928c0c09c70d511554dc0e419c095459f0
+    attempt_id: 9eabb4266dc3bac4c4efdee2e05ca0d2f31ba34096401e7cbcc7ea8258725c44
+    step: primary
+    outcome: complete
+    stop_reason: gates_passed
+    head_sha: 70ee24e81da3dd1c275e8a367ba41143b27aa5cb
+    verification:
+      required_passed: 4
+      required_total: 4
+      optional_total: 2
+  primary_observed: true
