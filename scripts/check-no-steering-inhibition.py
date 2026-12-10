@@ -15,10 +15,8 @@ Checks:
      reads a public probe job (a VMProbe in blackbox/vmprobes.yaml whose
      targets are all https URLs). Each is routed with its static labels and
      again with the job and instance of every public target it reads, so a
-     route scoped on job or instance is seen too. Exceptions:
-       - NULL_BY_DESIGN (EdgeDegradation: it classifies slowness only);
-       - SHADOW_ALERTS, only until the expiry read from the
-         EdgeClassificationShadowOverdue rule; after it this check fails.
+     route scoped on job or instance is seen too. The only exception is
+     NULL_BY_DESIGN (EdgeDegradation: it classifies slowness only).
   2. No inhibit rule can be sourced by the steering alert: its source
      matchers are evaluated against EdgeDegradation's labels (a catch-all
      source matches it too), and no inhibit rule mentions the steering
@@ -29,8 +27,8 @@ Checks:
      probe target, and its job is covered by every class alert.
 
 --selftest re-opens each bypass the review of #3280 named (regex, catch-all,
-label-only, nested, job-scoped, class and catch-all inhibits, an expired
-shadow, a broken inventory, the steering signal in a failure class, a new
+label-only, nested, job-scoped, class and catch-all inhibits, a failure class
+muted again, a broken inventory, the steering signal in a failure class, a new
 public alert nobody listed) and asserts each is caught, after asserting the
 real config passes.
 
@@ -41,7 +39,6 @@ Run: python3 scripts/check-no-steering-inhibition.py [--selftest]
 from __future__ import annotations
 
 import copy
-import datetime
 import importlib.util
 import re
 import sys
@@ -65,8 +62,6 @@ STEERING_SERIES = ("cf_edge", "cf-edge")
 # Inputs of the classification: https targets, but not public-failure probes.
 EDGE_INPUT_JOBS = {"cf-edge-colo", "cf-edge-trace"}
 NULL_BY_DESIGN = {STEERING_ALERT: "classifies slowness only (ADR 0005)"}
-SHADOW_ALERTS = {"PublicAccessOutage", "ServiceOutage", "OriginDirectPathFailure"}
-SHADOW_RULE = "EdgeClassificationShadowOverdue"
 INVENTORY_RULE = "EdgeClassificationInputMissing"
 INVENTORY_JOBS = ("cf-edge-colo", "cf-edge-trace", "origin-direct-observer")
 # Alerts whose job regex must cover every origin-direct pair's public job.
@@ -134,14 +129,6 @@ def rule(model: dict, name: str) -> dict | None:
     return next((r for r in model["rules"] if r["name"] == name), None)
 
 
-def shadow_expiry(model: dict) -> datetime.datetime | None:
-    r = rule(model, SHADOW_RULE)
-    m = re.search(r"time\(\)\)?\s*>\s*(\d+)", r["expr"]) if r else None
-    if not m:
-        return None
-    return datetime.datetime.fromtimestamp(int(m.group(1)), datetime.timezone.utc)
-
-
 # ----------------------------------------------------------- matcher logic
 
 MATCHER = re.compile(r'^\s*([A-Za-z_][A-Za-z0-9_]*)\s*(=~|!~|!=|=)\s*(.*?)\s*$')
@@ -194,13 +181,9 @@ class CachedRouter:
 
 
 def problems(config: dict, model: dict, router: CachedRouter,
-             now: datetime.datetime, verbose: bool = False) -> list[str]:
+             verbose: bool = False) -> list[str]:
     found: list[str] = []
     jobs = public_jobs(model)
-    expiry = shadow_expiry(model)
-    if expiry is None:
-        found.append(f"{SHADOW_RULE} with `time() > <epoch>` not found in "
-                     f"{EDGE_RULES_FILE}: the shadow window has no expiry")
 
     # 1. Effective routing of every protected alert.
     protected = [(r, jobs_read(r["expr"], jobs)) for r in model["rules"]]
@@ -223,19 +206,9 @@ def problems(config: dict, model: dict, router: CachedRouter,
                 continue
             if r["name"] in NULL_BY_DESIGN:
                 continue
-            if r["name"] in SHADOW_ALERTS and expiry and now < expiry:
-                continue
-            why = ("its shadow window expired on " + expiry.isoformat()
-                   if r["name"] in SHADOW_ALERTS and expiry else
-                   "an alert on failing public requests must reach a person")
             found.append(f"{r['file']}:{r['name']} {labels} resolves to "
-                         f"\"null\" only; {why}")
-    for name in sorted(SHADOW_ALERTS):
-        r = rule(model, name)
-        if r and any(x != "null" for x in router.receivers(r["labels"])):
-            found.append(f"{name} no longer resolves to \"null\": the shadow is "
-                         f"over, so drop it from SHADOW_ALERTS and delete "
-                         f"{SHADOW_RULE}")
+                         f"\"null\" only; an alert on failing public requests "
+                         f"must reach a person")
     if verbose:
         print(f"  {len(protected)} protected alerts, {checked} label sets routed")
 
@@ -304,10 +277,9 @@ def problems(config: dict, model: dict, router: CachedRouter,
 # --------------------------------------------------------------- self-test
 
 def selftest(config: dict, model: dict, amtool: str, workdir: Path) -> int:
-    now = datetime.datetime.now(datetime.timezone.utc)
     base_router = CachedRouter(amtool, config, workdir)
     failed = 0
-    base = problems(config, model, base_router, now)
+    base = problems(config, model, base_router)
     if base:
         print("self-test FAILED: the real config already fails:", *base,
               sep="\n  ", file=sys.stderr)
@@ -344,46 +316,49 @@ def selftest(config: dict, model: dict, amtool: str, workdir: Path) -> int:
     cases = [
         ("regex null route", route_first(
             {"receiver": "null", "matchers": ['alertname =~ "Public.*"']}),
-         "PublicEndpointDown", None),
+         "PublicEndpointDown"),
         ("catch-all null route", route_first({"receiver": "null"}),
-         "PublicEndpointDown", None),
+         "PublicEndpointDown"),
         ("label-only null route", route_first(
             {"receiver": "null",
              "matchers": ['severity = "critical"', 'service = "platform"']}),
-         "PublicEndpointDown", None),
+         "PublicEndpointDown"),
         ("null child under a telegram parent", route_first(
             {"receiver": "telegram", "matchers": ['service = "platform"'],
              "routes": [{"receiver": "null",
                          "matchers": ['alertname = "PublicEndpointDown"']}]}),
-         "PublicEndpointDown", None),
+         "PublicEndpointDown"),
         ("job-scoped null route", route_first(
             {"receiver": "null", "matchers": ['job = "mctl-api-healthz"']}),
-         "mctl-api-healthz", None),
+         "mctl-api-healthz"),
         ("class-sourced inhibit", inhibit(
             {"source_matchers": ['class = "edge-degradation"'],
              "target_matchers": ['severity = "critical"']}),
-         "sourced by EdgeDegradation", None),
+         "sourced by EdgeDegradation"),
         ("regex-sourced inhibit", inhibit(
             {"source_matchers": ['alertname =~ "Edge.*"'],
              "target_matchers": ['alertname = "PublicEndpointDown"']}),
-         "sourced by EdgeDegradation", None),
+         "sourced by EdgeDegradation"),
         ("catch-all-sourced inhibit", inhibit(
             {"target_matchers": ['alertname = "PublicEndpointDown"']}),
-         "sourced by EdgeDegradation", None),
-        ("expired shadow", lambda cfg, mdl: None, "shadow window expired",
-         datetime.timedelta(days=3650)),
+         "sourced by EdgeDegradation"),
+        ("failure classes muted again", route_first(
+            {"receiver": "null", "matchers": [
+                'alertname =~ "PublicAccessOutage|ServiceOutage|'
+                'OriginDirectPathFailure"']}),
+         "OriginDirectPathFailure"),
         ("pair missing from the inventory", drop_pair_from_inventory,
-         "https://docs.mctl.ai/ is not watched", None),
+         "https://docs.mctl.ai/ is not watched"),
         ("steering signal in a failure class", steering_in_failure,
-         "reads the steering signal", None),
+         "reads the steering signal"),
         ("new public alert routed to null", new_public_alert,
-         "DocsPublicDown", None),
+         "DocsPublicDown"),
     ]
-    for name, mutate, expect, shift in cases:
+    for name, mutate, expect in cases:
         cfg, mdl = copy.deepcopy(config), copy.deepcopy(model)
         mutate(cfg, mdl)
         router = base_router if cfg == config else CachedRouter(amtool, cfg, workdir)
-        got = problems(cfg, mdl, router, now + shift if shift else now)
+        got = problems(cfg, mdl, router)
         if not any(expect in p for p in got):
             print(f"self-test FAILED: {name}: no problem mentioning {expect!r}. "
                   f"Got: {got}", file=sys.stderr)
@@ -407,7 +382,6 @@ def main(argv: list[str]) -> int:
             return selftest(config, model, amtool, workdir)
         print("== steering never suppresses a public-failure alert (#3280) ==")
         found = problems(config, model, CachedRouter(amtool, config, workdir),
-                         datetime.datetime.now(datetime.timezone.utc),
                          verbose=True)
     for p in found:
         print(f"::error::{p}")

@@ -1,5 +1,5 @@
-status: implemented
-updated_at: '2026-12-09T21:40:07Z'
+status: rejected
+updated_at: '2026-12-09T22:33:41Z'
 updated_by: mctl-agents[bot]
 execution:
   context_id: ex-6aad4c730b2a1f68
@@ -47,13 +47,8 @@ completion:
       required_total: 4
       optional_total: 2
   primary_observed: true
-refusals: 1
-refusals_head: bbf2c01ae7fc4c8789e9d1103cf77eaae91be3da
-notes: 'implementer declined to act: Both findings (Reviewer text 1 and 2) say one
-  thing: the PR body carries the closing keyword Closes mctlhq/portfolio#273 while
-  the branch holds only task 1 of 13 (the MCP 0.1.72 fixtures). The closing keyword
-  is in the PR description, which the implementer cannot edit (fixed template, per
-  AGENTS.md issue contract), so no commit can remove it. The other remedy, completing
-  tasks 2-13 (pdfkit generator, resume.json, site link, resume_url across the MCP
-  surface, ADR-0010, journal entry and six test files), does not fit this run: it
-  is a multi-file feature with lockfile regeneration and a post-buil'
+notes: PR was closed without merging.
+github:
+  state: closed
+  head_sha: bbf2c01ae7fc4c8789e9d1103cf77eaae91be3da
+  observed_at: '2026-12-09T22:33:41Z'
