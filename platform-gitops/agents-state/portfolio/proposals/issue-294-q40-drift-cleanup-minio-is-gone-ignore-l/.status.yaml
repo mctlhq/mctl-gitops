@@ -1,5 +1,5 @@
-status: implemented
-updated_at: '2026-12-10T21:45:16Z'
+status: merged
+updated_at: '2026-12-10T22:02:33Z'
 updated_by: mctl-agents[bot]
 execution:
   context_id: ex-f45cb544fcfb69c8
@@ -47,3 +47,5 @@ completion:
       required_total: 4
       optional_total: 2
   primary_observed: true
+merged_at: '2026-12-10T22:02:33Z'
+merge_commit: 2e61c4e3569e8cc433c246ebe861fc7a04dff71a
