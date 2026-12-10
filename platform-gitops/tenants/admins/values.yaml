@@ -37,9 +37,9 @@ tenant:
   # Keep an initial preview budget without reserving the full production profile.
   preview:
     quotas:
-      # 2026-12-10 capacity pass: unused ceiling trimmed to free starter slots
-      # (live kubectl assessment; 128Mi = LimitRange defaultRequest, one pod).
-      requests.memory: "128Mi"
+      requests.memory: "256Mi"
+      # 2026-12-10: cpu 1 -> 100m. Empty preview; 100m still fits two pods at
+      # the 50m LimitRange defaultRequest, so a rolling update can surge.
       requests.cpu: "100m"
   quotas:
     # Bumped 2026-05-30: requests.cpu "1" left only ~60m headroom at
