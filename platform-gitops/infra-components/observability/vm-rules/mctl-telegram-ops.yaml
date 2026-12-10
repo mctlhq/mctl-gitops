@@ -708,9 +708,12 @@ spec:
         # With 0 replicas there is no `up` series, so `unless` lets the left
         # side through: an account on managed with no worker is the case this
         # rule exists for (its jobs fall to operator routing).
+        # Preview only. The account count is scoped to the preview server: a
+        # production managed account says nothing about the preview worker, and
+        # production has its own rule, MctlAgentManagedProdWorkerDown.
         - alert: MctlAgentManagedPoolWorkerDown
           expr: |
-            max(mctl_agent_managed_accounts) > 0
+            max(mctl_agent_managed_accounts{namespace="labs", service="labs-mctl-telegram-preview-base-service"}) > 0
             unless on()
             (sum(up{namespace="labs", service="labs-agent-worker-managed-preview-base-service"}) > 0)
           for: 10m
@@ -718,9 +721,9 @@ spec:
             severity: warning
             service: mctl-telegram
           annotations:
-            summary: "Managed-runtime pool worker is down while managed accounts exist"
+            summary: "Preview managed-runtime pool worker is down while managed accounts exist"
             description: >-
-              Accounts are on the managed runtime but no
+              Preview accounts are on the managed runtime but no
               labs-agent-worker-managed-preview scrape target has been up for
               10 minutes. This includes a worker scaled to 0 replicas.
             runbook_url: "https://github.com/mctlhq/mctl-telegram/blob/main/docs/runbook.md#mctlagentmanagedpoolworkerdown"
@@ -1093,6 +1096,40 @@ spec:
               includes a worker scaled to 0 replicas, a crash loop and a
               missing scrape target.
             runbook_url: "https://github.com/mctlhq/mctl-telegram/blob/main/docs/runbook.md#mctlpaworkerdown"
+
+    # Production managed-runtime pool worker (mctlhq/mctl-telegram#1627),
+    # scraped by bootstrap/templates/mctl-platform/
+    # mctl-telegram-managed-worker-monitor.yaml.
+    - name: mctl-telegram-managed-prod-worker
+      rules:
+        - alert: MctlAgentManagedProdWorkerDown
+          # Same scrape-count form as MctlPAWorkerDown (30s scrapes give 20
+          # per 10 minutes). Silent only when BOTH are known: the deployment is
+          # at 0 replicas and the production server reports no managed account.
+          # A missing series is not a zero, so it fires. Not covered: a worker
+          # that serves /metrics but cannot claim or finish jobs.
+          expr: |
+            (
+              (
+                sum(sum_over_time(up{namespace="labs", service="labs-agent-worker-managed-base-service"}[10m]))
+                or vector(0)
+              ) < 10
+            )
+            unless on()
+            (
+              (max(kube_deployment_spec_replicas{namespace="labs", deployment="labs-agent-worker-managed-base-service"}) == 0)
+              and on()
+              (max(mctl_agent_managed_accounts{namespace="labs", service="labs-mctl-telegram-base-service"}) == 0)
+            )
+          for: 5m
+          labels:
+            severity: critical
+            service: mctl-telegram
+          annotations:
+            summary: "Production managed-runtime worker is down"
+            description: >-
+              Fewer than half of the expected scrapes of the production managed pool worker succeeded in the last 10 minutes, so messages to accounts on the managed runtime are waiting or going unanswered. Silent only while the deployment is known to be at 0 replicas and no account is known to be on managed.
+            runbook_url: "https://github.com/mctlhq/mctl-telegram/blob/main/docs/runbook.md#mctlagentmanagedpoolworkerdown"
 
     # Production pa-server (the Personal Assistant's server half, mctlhq/
     # mctl-telegram cmd/pa-server), scraped by bootstrap/templates/

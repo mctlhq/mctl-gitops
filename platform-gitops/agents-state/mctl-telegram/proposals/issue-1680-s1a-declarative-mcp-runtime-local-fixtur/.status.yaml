@@ -1,0 +1,55 @@
+status: merged
+updated_at: '2026-12-07T18:49:12Z'
+updated_by: mctl-agents[bot]
+execution:
+  context_id: ex-a94f1ab9d0eb88e8
+  trace_id: 9e0d4dc9ce837e7d070e985c2fc1effa
+  agent: implementer
+  version: ''
+source:
+  type: github_issue
+  repo: mctlhq/mctl-telegram
+  issue: 1680
+  url: https://github.com/mctlhq/mctl-telegram/issues/1680
+control:
+  requires_human_approval: true
+context:
+  snapshot_id: cs-002678f8f20c13db
+  content_hash: sha256:002678f8f20c13dba2c0e540631abc22ee47189287cda7862e1cd10fe79fe414
+  strategy: deterministic-fixed-order
+  strategy_version: 1.0.0
+approval:
+  approved_by: dmitrii.mashkov
+  approved_at: '2026-12-07T16:04:18Z'
+  content_digest: sha256:4c4cd1bc4f8ad5fd6e1fdd5a6cc4eaddb0184197cec07bacb76066e3710144a1
+  digest_binding: reviewed
+  approval_ref: aar_4d8194d80d534143b9d2c8d098080867
+attempt:
+  id: 329a79aa477993ffefe68b8d16d4aabc8499afb4f32d040c6b83f43de0644dbe
+  started_at: '2026-12-07T16:06:05Z'
+  expires_at: '2026-12-07T18:16:05Z'
+  finished_at: '2026-12-07T16:26:55Z'
+pr: https://github.com/mctlhq/mctl-telegram/pull/1681
+completion:
+  api_version: completion.mctl.ai/v1alpha1
+  run_id: mctl-agents-implement-1a5ad35e
+  authoritative:
+    completion_id: ic-3b5afeaeca7d3d96
+    content_hash: sha256:3b5afeaeca7d3d96bda5345a644a3ac3ac8b55ec8f4d28a0d50010a7c9ad62b0
+    proposal_digest: sha256:4c4cd1bc4f8ad5fd6e1fdd5a6cc4eaddb0184197cec07bacb76066e3710144a1
+    attempt_id: 329a79aa477993ffefe68b8d16d4aabc8499afb4f32d040c6b83f43de0644dbe
+    step: primary
+    outcome: complete
+    stop_reason: gates_passed
+    head_sha: 18c0ba2925be5be6d4cbc5ca88e04bc2d9d8b46b
+    verification:
+      required_passed: 4
+      required_total: 4
+      optional_total: 2
+  primary_observed: true
+github:
+  state: merged
+  head_sha: 23c35cad057f131067bb191129075ba836f15a94
+  observed_at: '2026-12-07T18:49:12Z'
+merged_at: '2026-12-07T18:49:12Z'
+merge_commit: d59443524d14ab987518b3d16b17d5ea256a5e53

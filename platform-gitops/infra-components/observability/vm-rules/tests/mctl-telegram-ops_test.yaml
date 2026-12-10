@@ -924,7 +924,7 @@ tests:
   - interval: 1m
     name: pool worker down fires with managed accounts and no up series
     input_series:
-      - series: 'mctl_agent_managed_accounts'
+      - series: 'mctl_agent_managed_accounts{namespace="labs",service="labs-mctl-telegram-preview-base-service"}'
         values: '1x20'
     alert_rule_test:
       - eval_time: 15m
@@ -934,14 +934,14 @@ tests:
               severity: warning
               service: mctl-telegram
             exp_annotations:
-              summary: "Managed-runtime pool worker is down while managed accounts exist"
-              description: "Accounts are on the managed runtime but no labs-agent-worker-managed-preview scrape target has been up for 10 minutes. This includes a worker scaled to 0 replicas."
+              summary: "Preview managed-runtime pool worker is down while managed accounts exist"
+              description: "Preview accounts are on the managed runtime but no labs-agent-worker-managed-preview scrape target has been up for 10 minutes. This includes a worker scaled to 0 replicas."
               runbook_url: "https://github.com/mctlhq/mctl-telegram/blob/main/docs/runbook.md#mctlagentmanagedpoolworkerdown"
 
   - interval: 1m
     name: pool worker down stays silent while the worker is up
     input_series:
-      - series: 'mctl_agent_managed_accounts'
+      - series: 'mctl_agent_managed_accounts{namespace="labs",service="labs-mctl-telegram-preview-base-service"}'
         values: '1x20'
       - series: 'up{namespace="labs",service="labs-agent-worker-managed-preview-base-service"}'
         values: '1x20'
@@ -953,7 +953,19 @@ tests:
   - interval: 1m
     name: pool worker down stays silent with no managed accounts
     input_series:
-      - series: 'mctl_agent_managed_accounts'
+      - series: 'mctl_agent_managed_accounts{namespace="labs",service="labs-mctl-telegram-preview-base-service"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: MctlAgentManagedPoolWorkerDown
+        exp_alerts: []
+
+  - interval: 1m
+    name: pool worker down ignores production managed accounts
+    input_series:
+      - series: 'mctl_agent_managed_accounts{namespace="labs",service="labs-mctl-telegram-base-service"}'
+        values: '1x20'
+      - series: 'mctl_agent_managed_accounts{namespace="labs",service="labs-mctl-telegram-preview-base-service"}'
         values: '0x20'
     alert_rule_test:
       - eval_time: 15m
@@ -1272,3 +1284,99 @@ tests:
       - eval_time: 20m
         alertname: MctlPAServerDown
         exp_alerts: []
+
+  - interval: 30s
+    name: prod managed worker silent while up
+    input_series:
+      - series: 'up{namespace="labs",service="labs-agent-worker-managed-base-service"}'
+        values: '1x40'
+      - series: 'kube_deployment_spec_replicas{namespace="labs",deployment="labs-agent-worker-managed-base-service"}'
+        values: '1x40'
+      - series: 'mctl_agent_managed_accounts{namespace="labs",service="labs-mctl-telegram-base-service"}'
+        values: '1x40'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: MctlAgentManagedProdWorkerDown
+        exp_alerts: []
+
+  - interval: 30s
+    name: prod managed worker silent at 0 replicas with no managed account
+    input_series:
+      - series: 'kube_deployment_spec_replicas{namespace="labs",deployment="labs-agent-worker-managed-base-service"}'
+        values: '0x40'
+      - series: 'mctl_agent_managed_accounts{namespace="labs",service="labs-mctl-telegram-base-service"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: MctlAgentManagedProdWorkerDown
+        exp_alerts: []
+
+  - interval: 30s
+    name: prod managed worker fires at 0 replicas with a managed account
+    input_series:
+      - series: 'kube_deployment_spec_replicas{namespace="labs",deployment="labs-agent-worker-managed-base-service"}'
+        values: '0x40'
+      - series: 'mctl_agent_managed_accounts{namespace="labs",service="labs-mctl-telegram-base-service"}'
+        values: '1x40'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: MctlAgentManagedProdWorkerDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: mctl-telegram
+            exp_annotations:
+              summary: "Production managed-runtime worker is down"
+              description: "Fewer than half of the expected scrapes of the production managed pool worker succeeded in the last 10 minutes, so messages to accounts on the managed runtime are waiting or going unanswered. Silent only while the deployment is known to be at 0 replicas and no account is known to be on managed."
+              runbook_url: "https://github.com/mctlhq/mctl-telegram/blob/main/docs/runbook.md#mctlagentmanagedpoolworkerdown"
+
+  - interval: 30s
+    name: prod managed worker fires at 0 replicas when accounts are unknown
+    input_series:
+      - series: 'kube_deployment_spec_replicas{namespace="labs",deployment="labs-agent-worker-managed-base-service"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: MctlAgentManagedProdWorkerDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: mctl-telegram
+            exp_annotations:
+              summary: "Production managed-runtime worker is down"
+              description: "Fewer than half of the expected scrapes of the production managed pool worker succeeded in the last 10 minutes, so messages to accounts on the managed runtime are waiting or going unanswered. Silent only while the deployment is known to be at 0 replicas and no account is known to be on managed."
+              runbook_url: "https://github.com/mctlhq/mctl-telegram/blob/main/docs/runbook.md#mctlagentmanagedpoolworkerdown"
+
+  - interval: 30s
+    name: prod managed worker fires with replicas and no scrape target
+    input_series:
+      - series: 'kube_deployment_spec_replicas{namespace="labs",deployment="labs-agent-worker-managed-base-service"}'
+        values: '1x40'
+      - series: 'mctl_agent_managed_accounts{namespace="labs",service="labs-mctl-telegram-base-service"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: MctlAgentManagedProdWorkerDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: mctl-telegram
+            exp_annotations:
+              summary: "Production managed-runtime worker is down"
+              description: "Fewer than half of the expected scrapes of the production managed pool worker succeeded in the last 10 minutes, so messages to accounts on the managed runtime are waiting or going unanswered. Silent only while the deployment is known to be at 0 replicas and no account is known to be on managed."
+              runbook_url: "https://github.com/mctlhq/mctl-telegram/blob/main/docs/runbook.md#mctlagentmanagedpoolworkerdown"
+
+  - interval: 30s
+    name: prod managed worker fires when nothing is observed
+    input_series: []
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: MctlAgentManagedProdWorkerDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: mctl-telegram
+            exp_annotations:
+              summary: "Production managed-runtime worker is down"
+              description: "Fewer than half of the expected scrapes of the production managed pool worker succeeded in the last 10 minutes, so messages to accounts on the managed runtime are waiting or going unanswered. Silent only while the deployment is known to be at 0 replicas and no account is known to be on managed."
+              runbook_url: "https://github.com/mctlhq/mctl-telegram/blob/main/docs/runbook.md#mctlagentmanagedpoolworkerdown"

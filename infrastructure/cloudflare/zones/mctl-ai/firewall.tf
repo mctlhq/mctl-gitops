@@ -49,11 +49,13 @@ resource "cloudflare_ruleset" "firewall_custom" {
     # ../../modules/spoofed-crawlers) is redirected here by the worker, label
     # for label, so this zone gets the same rule. Verified crawlers are not
     # affected: the check is on Cloudflare's verification, not on the name.
+    # The public Academy privacy notice also has to be readable by directory
+    # validators whose crawler User-Agent may not be verified by Cloudflare.
     {
       action      = "block"
       description = "mctl.ai: ${module.spoofed_crawlers.description}"
       enabled     = true
-      expression  = module.spoofed_crawlers.expression
+      expression  = "(${module.spoofed_crawlers.expression} and not (http.host eq \"academy.mctl.ai\" and http.request.uri.path eq \"/privacy\" and http.request.method in {\"GET\" \"HEAD\"}))"
       ref         = "block_spoofed_crawlers"
     },
     # RedLoop Stage 3 emergency kill-switch / security drill rule (#2388).

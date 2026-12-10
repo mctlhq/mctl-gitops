@@ -1,0 +1,10 @@
+status: proposed
+updated_at: '2026-12-06T23:48:59Z'
+updated_by: mashkovd
+source:
+  type: github_issue
+  repo: mctlhq/mctl-agents
+  issue: 891
+  url: https://github.com/mctlhq/mctl-agents/issues/891
+control:
+  requires_human_approval: true

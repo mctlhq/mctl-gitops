@@ -11,9 +11,9 @@ var version = "dev"
 var apiURL string
 
 var rootCmd = &cobra.Command{
-	Use:   "mctl",
-	Short: "CLI for the mctl.ai platform",
-	Long:  "mctl is a command-line tool for deploying, managing, and deleting services on the mctl.ai platform.",
+	Use:          "mctl",
+	Short:        "CLI for the mctl.ai platform",
+	Long:         "mctl is a command-line tool for deploying, managing, and deleting services on the mctl.ai platform.",
 	SilenceUsage: true,
 	PersistentPreRun: func(cmd *cobra.Command, args []string) {
 		if apiURL != "" {

@@ -5,8 +5,8 @@
 
 image:
   repository: ghcr.io/mctlhq/mctl-academy
-  tag: "0.1.116"
-  digest: "sha256:298a1cd51a29f9cc7441fdcf13370d8e07decc41903afdf66765466a740853b3"
+  tag: "0.1.154"
+  digest: "sha256:81c9fd1e98b79d55c16339d4a61e606d813b4aac8b40c8b7decc02d753e094d7"
 imagePullSecrets:
   - name: ghcr-credentials
 service:
@@ -35,6 +35,19 @@ env:
   MCTL_ACADEMY_STATS_ADMINS: mashkovd
   ACADEMY_MCP: "on"
   ACADEMY_MCP_AUTH: "on"
+  ACADEMY_MCP_CIMD: "on"
+  ACADEMY_MCP_APPS: "on"
+  ACADEMY_WEB_APP_SHOWCASE: "on"
+  ACADEMY_MCP_DASHBOARD: "on"
+  ACADEMY_MCP_MOCK_AVAILABILITY: "on"
+  ACADEMY_STUDY_PLAN_WEB: "on"
+  ACADEMY_MCP_STUDY_PLAN: "on"
+  ACADEMY_SESSIONS: "on"
+  ACADEMY_PRACTICE_SCOPES: "on"
+  ACADEMY_MCP_SESSION_READ: "on"
+  ACADEMY_MCP_PILOT_START: "2026-12-14"
+  ACADEMY_REVIEWER_LOGIN: "on"
+  ACADEMY_OPENAI_APPS_CHALLENGE: zRSh2b04f1CG_4HzsGw5-eQnJ7wqiDuYBVuNtNaWeYE
 ingress:
   enabled: true
   hosts:
@@ -81,6 +94,18 @@ externalSecret:
     - secretKey: BETTER_AUTH_URL
       remoteKey: teams/labs/mctl-academy
       property: BETTER_AUTH_URL
+    - secretKey: ACADEMY_REVIEWER_PASSWORD
+      remoteKey: teams/labs/mctl-academy
+      property: ACADEMY_REVIEWER_PASSWORD
+    - secretKey: ACADEMY_MCP_PILOT_USER
+      remoteKey: teams/labs/mctl-academy
+      property: ACADEMY_MCP_PILOT_USER
+    - secretKey: ACADEMY_MCP_PILOT_CLIENT
+      remoteKey: teams/labs/mctl-academy
+      property: ACADEMY_MCP_PILOT_CLIENT
+    - secretKey: ACADEMY_WEB_PRACTICE_SESSIONS_USERS
+      remoteKey: teams/labs/mctl-academy
+      property: ACADEMY_WEB_PRACTICE_SESSIONS_USERS
 extraContainers: []
 # One-shot operator Jobs for the personal-MCP pilot (mctl-academy
 # docs/mcp-pilot-operator-runbook.md). Nothing here runs by default: every Job is
@@ -206,13 +231,13 @@ extraObjects:
         metadata:
           labels: *oauthOpsLabels
         spec:
-          <<: *oauthOpsPod
+          !!merge <<: *oauthOpsPod
           containers:
-            - <<: *oauthOpsContainer
+            - !!merge <<: *oauthOpsContainer
               args:
                 - create
-                - --client-id=academy-pilot-synthetic
-                - --name=Academy synthetic pilot
+                - --client-id=academy-verify-2026-12
+                - --name=Academy verification run
                 - --redirect-uri=http://127.0.0.1:8765/callback
                 - --redirect-uri=http://localhost:8765/callback
                 - --actor=gitops-oauth-ops
@@ -232,13 +257,13 @@ extraObjects:
         metadata:
           labels: *oauthOpsLabels
         spec:
-          <<: *oauthOpsPod
+          !!merge <<: *oauthOpsPod
           containers:
-            - <<: *oauthOpsContainer
+            - !!merge <<: *oauthOpsContainer
               args:
                 - create
-                - --client-id=academy-pilot-synthetic
-                - --name=Academy synthetic pilot
+                - --client-id=academy-verify-2026-12
+                - --name=Academy verification run
                 - --redirect-uri=http://127.0.0.1:8765/callback
                 - --redirect-uri=http://localhost:8765/callback
                 - --actor=gitops-oauth-ops
@@ -272,14 +297,14 @@ extraObjects:
         metadata:
           labels: *oauthOpsLabels
         spec:
-          <<: *oauthOpsPod
+          !!merge <<: *oauthOpsPod
           containers:
-            - <<: *oauthOpsContainer
+            - !!merge <<: *oauthOpsContainer
               args:
                 - disable
-                - --client-id=academy-pilot-synthetic
+                - --client-id=academy-verify-2026-12
                 - --actor=gitops-oauth-ops
-                - --reason=synthetic pilot finished
+                - --reason=verification run finished
               env:
                 - name: DATABASE_URL
                   valueFrom:

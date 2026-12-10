@@ -1,0 +1,194 @@
+# Edge-versus-service classification (#3280, epic mctlhq/.github#462, #3144,
+# ADR 0005).
+#
+# Recurring probe degradation at HH:01-HH:08 matches Cloudflare steering our
+# Free-plan traffic from FRA to distant data centers. This file splits those
+# episodes from real outages with three inputs:
+#   - mctl:cf_edge_off_region, from the cf-edge-colo and cf-edge-trace probes;
+#   - origin-direct probes, which reach each service's Kubernetes Service and
+#     bypass Cloudflare and Traefik;
+#   - the origin-direct-observer canary, which proves the observer's own
+#     in-cluster path works.
+#
+# HARD RULE (owner amendment on #3280, ADR 0005). The steering signal
+# classifies slowness ONLY. It never suppresses, inhibits or downgrades
+# PublicEndpointDown or any alert on failing public requests, and it is not
+# part of any failure classification below. Existing public-failure alerts
+# are not touched by this file. scripts/check-no-steering-inhibition.py
+# enforces the routing side in CI against the rendered Alertmanager config.
+#
+# Unknown is never healthy. Every join is `and on (...)`, so a missing input
+# yields no classification, and EdgeClassificationInputMissing names the
+# missing input per target. Failure classes need the observer canary to be up;
+# success classes need a successful origin-direct probe, which proves the
+# observer path for that target by itself.
+#
+# Classes: edge-degradation, public-access-outage, service-outage, plus
+# direct-path-failure and observer-down for "cannot classify". Reserved, not
+# authored yet: external-dependency-outage, waiting on the mctl-rules#7
+# storage metric (#3280 task 12).
+#
+# One in-cluster vantage: every probe here runs from one blackbox-exporter.
+# This is classification from inside, not an independent outside view.
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMRule
+metadata:
+  name: mctl-edge-classification
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: mctl-platform
+    app.kubernetes.io/component: availability
+spec:
+  groups:
+    - name: mctl.edge.classify
+      interval: 60s
+      rules:
+        # 0 = a valid trace from a near colo; 1 = a valid trace from a far
+        # colo, which needs the near probe's OWN 200 with a body that did
+        # not match the near list (a timeout or connection failure of the
+        # near probe is not a far colo); absent = unknown (no valid trace,
+        # non-200, a timeout, a page from something in between, or a probe
+        # series missing).
+        - record: mctl:cf_edge_off_region
+          expr: |
+            max without (job, instance) (probe_success{job="cf-edge-colo"} == 1) * 0
+            or
+            max without (job, instance) (
+              (probe_success{job="cf-edge-trace"} == 1)
+              and on (instance) (probe_failed_due_to_regex{job="cf-edge-colo"} == 1)
+              and on (instance) (probe_http_status_code{job="cf-edge-colo"} == 200)
+            )
+        # Origin-direct success keyed by the public probe's instance.
+        - record: mctl:origin_direct_success
+          expr: |
+            label_replace(probe_success{job="origin-direct"}, "instance", "$1", "public_instance", "(.+)")
+        - record: mctl:origin_direct_observer_ok
+          expr: max without (job, instance) (probe_success{job="origin-direct-observer"})
+
+        - alert: EdgeDegradation
+          # Warning only, and routed to "null": a Cloudflare routing decision
+          # is not something to page for. Fires only for requests that still
+          # succeed, so it can never hide a failure.
+          expr: |
+            (probe_duration_seconds{job=~"platform-public|mctl-telegram-healthz|mctl-api-healthz|platform-web|mctl-alice-healthz"} > 2)
+            and on (job, instance) (probe_success{job=~"platform-public|mctl-telegram-healthz|mctl-api-healthz|platform-web|mctl-alice-healthz"} == 1)
+            and on (instance) (mctl:origin_direct_success == 1)
+            and on () (mctl:cf_edge_off_region == 1)
+          for: 3m
+          labels:
+            severity: warning
+            service: platform
+            class: edge-degradation
+          annotations:
+            summary: "{{ $labels.instance }} is slow while Cloudflare serves us off-region"
+            description: >-
+              {{ $labels.instance }} answers but slowly, the origin-direct probe
+              is healthy and cf-edge-colo reports a far data center. Likely
+              Cloudflare steering, not a service fault (heuristic: it is the
+              colo of the cluster's own egress). See #3144 and #3280.
+
+        - alert: PublicAccessOutage
+          # Public path failing while the origin answers directly. The
+          # off-region value is deliberately NOT in this expression.
+          expr: |
+            (probe_success{job=~"platform-public|mctl-telegram-healthz|mctl-api-healthz|platform-web|mctl-alice-healthz"} == 0)
+            and on (instance) (mctl:origin_direct_success == 1)
+          for: 3m
+          labels:
+            severity: critical
+            service: platform
+            class: public-access-outage
+          annotations:
+            summary: "{{ $labels.instance }} is unreachable publicly while its origin is healthy"
+            description: >-
+              The public probe for {{ $labels.instance }} fails and the
+              origin-direct probe succeeds, so the edge, Traefik or DNS path is
+              at fault. Check mctl:cf_edge_off_region for context only.
+
+        - alert: ServiceOutage
+          # Corroborated: the public probe AND the direct probe fail, and the
+          # observer's own path works. Either path alone is not enough.
+          expr: |
+            (mctl:origin_direct_success == 0)
+            and on (instance) (probe_success{job=~"platform-public|mctl-telegram-healthz|mctl-api-healthz|platform-web|mctl-alice-healthz"} == 0)
+            and on () (mctl:origin_direct_observer_ok == 1)
+          for: 3m
+          labels:
+            severity: critical
+            service: platform
+            class: service-outage
+          annotations:
+            summary: "{{ $labels.instance }} fails both publicly and on the direct in-cluster path"
+            description: >-
+              The public probe for {{ $labels.instance }} and its origin-direct
+              twin both fail, and the observer canary is healthy. The service
+              itself is the likely fault, whatever the edge is doing. Confirm
+              with the pods' status before acting.
+
+        - alert: OriginDirectPathFailure
+          # The service answers publicly but not on the direct path: the
+          # in-cluster route to it (Service, NetworkPolicy, probe target) is
+          # wrong, and this target cannot be classified until it is fixed.
+          expr: |
+            (mctl:origin_direct_success == 0)
+            and on (instance) (probe_success{job=~"platform-public|mctl-telegram-healthz|mctl-api-healthz|platform-web|mctl-alice-healthz"} == 1)
+            and on () (mctl:origin_direct_observer_ok == 1)
+          for: 10m
+          labels:
+            severity: warning
+            service: platform
+            class: direct-path-failure
+          annotations:
+            summary: "{{ $labels.instance }} answers publicly but not on its direct in-cluster path"
+            description: >-
+              The origin-direct probe for {{ $labels.instance }} fails while
+              the public probe succeeds. The service is up; the direct path
+              from monitoring is not (Service name or port, NetworkPolicy, or
+              the probe target). Edge classification for this target is
+              unavailable until it is fixed.
+
+        - alert: EdgeClassificationObserverDown
+          expr: mctl:origin_direct_observer_ok == 0
+          for: 5m
+          labels:
+            severity: warning
+            service: platform
+            class: observer-down
+          annotations:
+            summary: The origin-direct observer cannot reach its own Service
+            description: >-
+              blackbox-exporter fails to probe its own Service, so DNS or the
+              in-cluster network on the observer's side is broken. Failure
+              classification (ServiceOutage, OriginDirectPathFailure) is off
+              until it recovers. Public-failure alerts are unaffected.
+
+        # Expected inputs, one per target. A missing input yields no
+        # classification, so each one must be named when it disappears.
+        # Adding an origin-direct pair means adding its two lines here;
+        # scripts/check-no-steering-inhibition.py checks this list against
+        # vmprobes.yaml.
+        - alert: EdgeClassificationInputMissing
+          expr: |
+            absent(probe_success{job="cf-edge-colo"})
+            or absent(probe_success{job="cf-edge-trace"})
+            or absent(probe_success{job="origin-direct-observer"})
+            or absent(probe_success{job="origin-direct", public_instance="https://mctl.ai/"})
+            or absent(probe_success{job="origin-direct", public_instance="https://docs.mctl.ai/"})
+            or absent(probe_success{job="origin-direct", public_instance="https://tg.mctl.ai/healthz"})
+            or absent(probe_success{job="origin-direct", public_instance="https://alice.mctl.ai/healthz"})
+            or absent(probe_success{job="origin-direct", public_instance="https://api.mctl.ai/healthz"})
+            or absent(probe_success{instance="https://mctl.ai/"})
+            or absent(probe_success{instance="https://docs.mctl.ai/"})
+            or absent(probe_success{instance="https://tg.mctl.ai/healthz"})
+            or absent(probe_success{instance="https://alice.mctl.ai/healthz"})
+            or absent(probe_success{instance="https://api.mctl.ai/healthz"})
+          for: 15m
+          labels:
+            severity: warning
+            service: platform
+          annotations:
+            summary: An input of the edge classification has stopped reporting
+            description: >-
+              No probe_success series for {{ if $labels.instance }}{{ $labels.instance }}{{ else }}job {{ $labels.job }}{{ if $labels.public_instance }}, target {{ $labels.public_instance }}{{ end }}{{ end }}
+              for 15 minutes. The edge classification for that target is
+              unknown, not healthy, while this fires.

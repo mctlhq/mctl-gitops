@@ -97,7 +97,7 @@ jobs:
           fetch-depth: 0
 
       - name: Install Helm
-        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.0
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v4.3.0
         with:
           version: "v3.16.4"
 
@@ -167,7 +167,7 @@ jobs:
           fetch-depth: 0
 
       - name: Install Helm
-        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.0
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v4.3.0
         with:
           version: "v3.16.4"
 
@@ -632,7 +632,7 @@ jobs:
           fetch-depth: 0
 
       - name: Install Helm
-        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.0
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v4.3.0
         with:
           version: "v3.16.4"
 
@@ -980,6 +980,7 @@ jobs:
         # and assert-attempt names the real cause instead of blaming quota.
         run: |
           python3 tests/test_cwft_notify_telegram_deadline.py
+          python3 tests/test_cwft_notify_incident_internal_url.py
           python3 tests/test_cwft_implement_no_commits_skips_fallback.py
 
       - name: Unit-test the portal tool catalogue drift detector
@@ -1135,7 +1136,7 @@ jobs:
           fetch-depth: 0
 
       - name: Install Helm
-        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.0
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v4.3.0
         with:
           version: "v3.16.4"
 
@@ -1335,6 +1336,10 @@ jobs:
           set -euo pipefail
           scripts/check-vm-rules.sh --selftest
           scripts/check-vm-rules.sh
+          # Hard rule of #3280 (ADR 0005): edge steering never suppresses a
+          # public-failure alert. Checks effective routing with amtool.
+          python3 scripts/check-no-steering-inhibition.py --selftest
+          python3 scripts/check-no-steering-inhibition.py
 
       - name: Unit-test the investigate CWFT's optional work-context argv
         # The omit-both argv is a cross-repo compatibility contract, not a
@@ -1560,6 +1565,18 @@ jobs:
           python3 -m pip install --quiet pyyaml
           python3 tests/test_promtail_audit_log.py
 
+      - name: Unit-test the shared-pg role refusal log counter
+        # The only signal that sees a connection refused at a role's
+        # connectionLimit between two 30s gauge samples (#3242).
+        run: |
+          python3 -m pip install --quiet pyyaml
+          python3 tests/test_promtail_shared_pg_refusals.py
+
+      - name: Promtail positions persist across restarts
+        run: |
+          python3 -m pip install --quiet pyyaml
+          python3 tests/test_promtail_positions.py
+
       - name: Ledger of references to the gitops write credentials
         # Shrink-only: a new reference, or a ledger row whose reference is
         # gone, fails (tracker: mctlhq/mctl-gitops#1033). Renders the tenant
@@ -1604,10 +1621,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
       - name: Install Helm
-        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.0
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v4.3.0
         with:
           version: "v3.16.4"
 
@@ -1616,6 +1633,17 @@ jobs:
       # k3s scripts rely on it.
       - name: Prove the Docker pull retry helper
         run: scripts/test-docker-pull-retry.sh
+
+      # The Agent Connect scripts may send a token to a loopback
+      # port-forward over plain http: it must never reach a proxy. The smoke
+      # test also proves which tool names it requires with the inbox on and
+      # off, and the archive test that an irreversible call is sent only when
+      # confirmed and is never reported done without the server saying so.
+      - name: Prove the Agent Connect script token handling, tool lists and archive verdicts
+        run: |
+          set -euo pipefail
+          scripts/test-smoke-agent-connect.sh
+          scripts/test-archive-collab-project.sh
 
       - name: Prove the reserved-host admission policies
         run: |
@@ -1648,10 +1676,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
       - name: Install Helm
-        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.0
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v4.3.0
         with:
           version: "v3.16.4"
 
@@ -1679,7 +1707,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
       - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
         with:
@@ -1687,7 +1715,7 @@ jobs:
           tofu_wrapper: false
 
       - name: Set up Helm
-        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.0
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v4.3.0
         with:
           version: "v3.16.4"
 
@@ -1809,7 +1837,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
       - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
         with:
@@ -1830,7 +1858,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
       - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
         with:
@@ -1838,7 +1866,7 @@ jobs:
           tofu_wrapper: false
 
       - name: Set up Helm
-        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.0
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v4.3.0
         with:
           version: "v3.16.4"
 
@@ -1873,7 +1901,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
       - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
         with:
@@ -1881,7 +1909,7 @@ jobs:
           tofu_wrapper: false
 
       - name: Set up Helm
-        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.0
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v4.3.0
         with:
           version: "v3.16.4"
 

@@ -80,7 +80,7 @@ spec:
         # https://github.com/mctlhq/mctl-telegram/issues/123
         # run-investigator fails fast with a clear message if empty.
       - name: agent_image
-        value: ghcr.io/mctlhq/mctl-agents:1.117.6
+        value: ghcr.io/mctlhq/mctl-agents:1.117.7
         # Default = today's pin, so submitting without this parameter is a
         # zero-behaviour-change no-op. Overridden by the agent registry's
         # resolved image_ref once a caller starts pinning per-run.
@@ -1501,6 +1501,15 @@ spec:
                 name: mctl-agents-secrets
                 key: mctl-token
                 optional: true
+          # Internal transport only: the in-cluster mctl-api Service
+          # (#3279 row M5). The public api.mctl.ai hostname must not come
+          # back here, or in the script, as a fallback. Not optional: a
+          # missing ConfigMap or key stops the pod instead of running empty.
+          - name: MCTL_API_URL
+            valueFrom:
+              configMapKeyRef:
+                name: mctl-platform-config
+                key: MCTL_API_URL
           - name: WORKFLOW_STATUS
             value: "{{workflow.status}}"
           # Identifies which CWFT this onExit handler belongs to — used to
@@ -1561,6 +1570,10 @@ spec:
           fi
 
           # Incident leg — only on terminal failure/success.
+          if [ -z "${MCTL_API_URL:-}" ]; then
+            echo "ERROR: MCTL_API_URL is empty; incident leg not run" >&2
+            exit 1
+          fi
           if { [ "$WORKFLOW_STATUS" = "Failed" ] || [ "$WORKFLOW_STATUS" = "Error" ]; } && [ -n "$MCTL_TOKEN" ]; then
             INCIDENT_ID="argo-${WORKFLOW_NAME}-$(date +%s)"
             SUMMARY="${SUBJECT} ${WORKFLOW_STATUS} after ${WORKFLOW_DURATION}s — ${UI_URL}"
@@ -1580,22 +1593,33 @@ spec:
               status: "analyzing",
               fingerprint: $fingerprint
             }')
-            curl -s -o /dev/null -w 'incident http=%{http_code}\n' \
-              -X POST "https://api.mctl.ai/api/v1/incidents" \
+            code=$(curl -s -o /dev/null -w '%{http_code}' \
+              -X POST "${MCTL_API_URL}/api/v1/incidents" \
               -H "Content-Type: application/json" \
               -H "Authorization: Bearer ${MCTL_TOKEN}" \
-              -d "$BODY"
+              -d "$BODY")
+            case "$code" in
+              2??) echo "incident http=$code" ;;
+              *) echo "ERROR: incident leg failed: http=$code" >&2 ;;
+            esac
           elif [ "$WORKFLOW_STATUS" = "Succeeded" ] && [ -n "$MCTL_TOKEN" ]; then
             # Close the loop: this issue's investigation finally succeeded, so
             # resolve any open incident sharing this fingerprint. No-op if
             # none exists.
             RESOLVE_BODY=$(jq -nc --arg tenant "admins" --arg fingerprint "$FINGERPRINT" '{tenant: $tenant, fingerprint: $fingerprint}')
-            curl -s -o /dev/null -w 'resolve http=%{http_code}\n' \
-              -X POST "https://api.mctl.ai/api/v1/incidents/resolve-by-fingerprint" \
+            code=$(curl -s -o /dev/null -w '%{http_code}' \
+              -X POST "${MCTL_API_URL}/api/v1/incidents/resolve-by-fingerprint" \
               -H "Content-Type: application/json" \
               -H "Authorization: Bearer ${MCTL_TOKEN}" \
-              -d "$RESOLVE_BODY"
+              -d "$RESOLVE_BODY")
+            case "$code" in
+              2??) echo "resolve http=$code" ;;
+              *) echo "ERROR: incident leg failed: http=$code" >&2 ;;
+            esac
           else
             echo "ℹ️  Workflow ${WORKFLOW_STATUS} or MCTL_TOKEN missing; skipping incident leg."
           fi
+          # A failed call is logged above and never retried against another host;
+          # exit 0 keeps a Succeeded run Succeeded (Argo marks a Succeeded workflow
+          # Failed when its exit handler fails).
           exit 0

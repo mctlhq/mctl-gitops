@@ -12,6 +12,9 @@ Status words used here:
 - DESIRED_STATE: read in a gitops manifest.
 - HISTORICAL: an R2 or R3 observation, not re-observed in R4.
 
+
+**R4.1 amendment (drafted by ChatGPT, owner GO_AMEND_R4.1).** Base R4 3f336aa73559008c6d420ef54ed93078750bf234; R3 normative text restored from f87e69b0d5bc61e1ade2309c66990ab7efe21548. Prior versions are provenance, not normative dependencies. Carried to main on 2026-12-10 by owner decision, together with fixes for the six P3 findings from the review of mctl-gitops#3128. Only the three proposal digest documents change; .status.yaml remains the historical R4 investigator record, not the provenance or approval of R4.1, and the proposal stays `proposed`. Landing this text is not a grant: no new grant or formal receipt exists for it. S0 documentation only; S1+ separately approved; no production data/runtime, external model calls or paid experiments; all tests PLANNED and results UNMEASURED; graph and semantic DEFER.
+
 ## Current state
 
 ### Pins (observed in this R4 run, 2026-11-30)
@@ -87,7 +90,7 @@ uses row-level security today.
 | Success rate (run) | statuses `succeeded`, `success`, `completed` | `stats.go:990-995` | label grain `run`; never merged with invocation grain |
 | Stuck workflows | `stuck`, `dead` and `handoff-stalled` are put into one "Stuck" list, capped at 20 | `stats.go:1180-1200` (condition at 1194) | keep the three statuses distinct |
 | Sample caps | executions and ownership capped at 100 | `stats.go:52-53` | unchanged; the gap note is kept |
-| Tenant cost | admin-only; no tenant slice | `handlers_usage.go:99-110` | tenant slice via verified join, otherwise UNKNOWN (section 4) |
+| Tenant cost | admin-only; no tenant slice | `handlers_usage.go:99-110` | unchanged: no tenant slice; capability gap (section 4) |
 | Deploy readiness | `unknown` is the initial health | `record.go:25-29` | unchanged; unknown is never ready |
 
 E0c is research code in S5. It is a deterministic baseline that applies only these corrections, so
@@ -132,71 +135,37 @@ a later variant cannot win merely by fixing them.
 | AGE | Only if S1 records a recursive-SQL failure | separate |
 
 ### 1. Vocabulary and assertion identity
-**Entity** and **Assertion** fields are as in R3: `assertion_key`, `assertion_id`,
-`source_fact_id`, subject, predicate, object, tenant, `trust_domain`, `assertion_kind`
-(`observed|user_confirmed|inferred`), `source_ref`, `source_version`, `evidence_digest`,
-`observed_at`, `valid_from`, `valid_to`, `recorded_at`, classification, confidence, schema version
-and `supersedes`. The metric-definition record and the DevLoop edge set are unchanged from R3.
-Metric certification is owned by .github#339.
+Logical model, not a production schema.
+- **Entity** `{id, kind, tenant, trust_domain (public|tenant_private|principal_private),
+  authority_ref}`. Kinds: `principal` (only from `principals`), `external_contact` (tenant-scoped,
+  never an authority), `knowledge_entity` (doc page, metric definition, term, memory topic), and
+  `work` (`wi_`, `we_`, `cs_`, `aar_`, `rr_`, decision, PR).
+- **Assertion** `{assertion_key, assertion_id, source_fact_id, subject_id, predicate, object,
+  tenant, trust_domain, assertion_kind (observed|user_confirmed|inferred), source_ref,
+  source_version, evidence_digest, observed_at, valid_from, valid_to, recorded_at, classification
+  (public|internal|private|pii), confidence (inferred only), schema_version, supersedes[]}`.
+- **Other rules:** a crosswalk merge or split is a superseding assertion, so it is reversible;
+  `inferred` never feeds authorization, linking, certification or promotion; feedback is an outcome
+  assertion that cannot change another assertion's kind; secrets are excluded at build time with
+  `internal/secretscan`.
+- **Event:** reuse `mctl.events/v1` (`internal/events/envelope.go`), dedupe on `event_id`; keep
+  immutable revisions per `assertion_key`; equal-version divergent payloads are conflicts.
+- **DevLoop edges:** `proposed_by`, `approved_by (aar_)`, `executed_as (we_/ex-)`,
+  `sealed_context (cs_)`, `evidenced_by (ev-)`, `decided_by`, `reviewed_by (rr_)`,
+  `owned_by (lifecycle)`, `resulted_in`, `depends_on`, `blocks`. Operational, metric and memory
+  edges are owned by .github#342, .github#339 and mctl-telegram#1488; #1190 reserves only the shared
+  envelope fields.
+- **Metric definition (R3, logical, owned by .github#339):** `{definition_id, version,
+  definition_hash, name, synonyms[], unit, grain, window, numerator, denominator, status_vocabulary,
+  null_semantics, tenant_slice_rule, source_objects[], source_version, certification_state
+  (draft|inferred_draft|owner_certified|deprecated), certified_by (prn_), certified_at,
+  supersedes}`. A definition is a `knowledge_entity`. Certification is a `user_confirmed` assertion
+  by a principal, never inferred.
+- Keyed: stable (tenant, trust_domain, source_ref, subject_id, predicate, source_fact_id). A documented slot must identify one simultaneous fact independently of mutable value/arrival, survive correction, and distinguish siblings. Prove with Q10a-c/N8; otherwise use unkeyed. Immutable assertion_id uses domain-separated JCS over key/version/payload (object, validity, supersedes). Verify digest before exact replay dedupe; incomparable or same-version divergent revisions are conflicts. Derive current/as-of from explicit supersession, targeted tombstones and valid time, never arrival order or destructive upsert.
+- Unkeyed: obs_id = SHA-256(JCS(["mctl.research.obs.v1", tenant, trust_domain, source_ref, canonical_payload])); payload includes subject/predicate. Typed canonical array framing prevents boundary collision. AMBIGUOUS_LINEAGE; exact canonical duplicates only; distinct payloads retained; no inferred correction/merge; explicit source retraction may name obs_id. Maintain a subject-to-observation index keyed by (tenant, trust_domain, subject), covering subject and object references, solely for deletion. A tenant-wide forget erases its entries across every trust_domain of that tenant, and erases obs_id with the subject. No subject hash as replay fence. N8/N20 cover slot ambiguity, framing, reference deletion and cross-tenant collisions.
 
-There are two namespaces (R4-P2-04):
-- **Keyed namespace.** `assertion_key = (tenant, trust_domain, source_ref, subject_id, predicate,
-  source_fact_id)`.
-  - `assertion_id` is a domain-separated JCS digest (`internal/jcs`) over the key, `source_version`
-    and the canonical payload (object, validity, supersedes).
-  - Only an exact replay of key, version and digest is idempotent. Equal-version divergent digests,
-    and incomparable versions, are explicit conflicts.
-  - Tombstones and corrections target one key or revision.
-  - There is no last-writer-wins and no upsert on source and predicate.
-- **Unkeyed observation namespace.** `obs_id = H("mctl.research.obs.v1" || tenant || trust_domain ||
-  source_ref || canonical_payload)`.
-  - It is explicitly flagged AMBIGUOUS_LINEAGE.
-  - A byte-identical duplicate is idempotent. Distinct payloads are distinct observations, even when
-    subject and predicate match.
-  - No correction, supersession or merge is ever inferred between observations. A correction is
-    possible only through an explicit source-issued retraction that names the `obs_id`, or by moving
-    the source to the keyed namespace.
-  - `obs_id` is subject-derived, so it is deleted together with the subject's data on forget and is
-    never used as a fence.
-
-### 2. Replay fences and forget (R4-P2-04)
-**Preferred: a source-level fence.** For each `(tenant, source_ref)` the projection stores a
-`replay_floor`. This is the source's monotonic position (event sequence, outbox id, gitops commit
-order, or a source epoch) as of the forget operation. On forget:
-1. Delete all subject assertions, observations, derived and inferred edges, index and cache entries.
-2. Raise `replay_floor` to the source's current position, or bump the source epoch.
-3. Reject any replayed event at or below the floor. Data at or below the floor may be re-ingested
-   only by a **reauthorized rebuild** that reads the authoritative source's current state, which has
-   already applied the forget.
-
-The fence holds a tenant, a source ref and a position. It contains no subject identifier and no
-subject hash. A tenant-wide `source_ref` is non-identifying unless the source itself is per-subject;
-in that case it is treated as subject-derived and the source-level fence is not used.
-
-**Keyed fence (not the default).** An HMAC of a subject id would be pseudonymous personal data, not
-anonymous data:
-- It is linkable across tables and runs while the key exists.
-- Low-entropy ids (emails, sequential ids) can be guessed by anyone who holds the key.
-- Retaining it extends retention of personal data.
-- Deleting the key makes the fence unverifiable.
-
-So, if it is ever proposed: per-tenant keys with documented rotation, a bounded fence TTL, and an
-erasure procedure. **On key deletion or fence expiry the source falls back to fail-closed**: replay
-and rebuild are refused for that source until a reauthorized authoritative rebuild. The fence is
-never silently dropped.
-
-**No safe fence.** If a source has no monotonic position and no reauthorized rebuild path, replay
-and rebuild for that source are refused after any forget. The answer is UNKNOWN or fail closed,
-never stale resurrection.
-
-Planned tests (all PLANNED):
-- N4: zero subject-derived residue (`obs_id`, digests, keys, cache keys, embedding ids).
-- N20: low-entropy guessing against any keyed fence; tenant A and tenant B with the same subject id
-  and no collision; restart with the fence persisted; late replay after forget is rejected; after
-  fence expiry or key deletion the source fails closed; unkeyed duplicates versus distinct facts; no
-  stale resurrection.
-- Q9: the residue inventory separates "subject-derived: must be 0" from "retained source-level fence:
-  listed and justified".
+### 2. Replay fences and forget (R4-P2-04, R4.1)
+Forget is authority-first. Immediately revoke access and delete subject assertions, observations, reverse index, derived/inferred edges, caches, embeddings and subject-derived digests. Suspend ingestion/replay/rebuild for the affected source boundary until the authoritative owner proves forget propagation and provides a reauthorized sanitized current snapshot/new epoch; absence of proof is UNKNOWN and fail closed, including after restart. A higher source sequence is not authorization. Reject stale replay below the floor AND above-floor re-emission without proof; immutable outbox/gitops/history is not a rebuild source unless independently verified sanitized projection excludes forgotten data. No automatic resume; if source cannot prove safe post-forget state, remain blocked. Retain only genuinely non-identifying source-wide safety state: watermark/epoch is defense in depth, not proof. Threat-model small-source timing, correlation and per-subject source ref; if identifying, use a broader non-identifying blocked source boundary or disable source entirely. No unkeyed subject hash is retained. A keyed HMAC fence is allowed only under the conditions in requirements.md: it is pseudonymous, not anonymous; document linkability, guessing, TTL/key lifecycle and fail-closed after expiry/erasure. N20 includes below/above-floor replay, immutable rebuild, missing authority proof, restart, expiry/key deletion, small-source linkage, unkeyed duplicates and subject-index deletion. Q9/N4 zero subject-derived residue; separately justify lawful source-level safety state; no physical-erasure claim from zero visible rows.
 
 ### 3. Logical versus physical deletion (R4-P2-05)
 `deletion-spec.md` defines two results per candidate. Both are PLANNED and UNMEASURED.
@@ -223,71 +192,12 @@ Planned tests (all PLANNED):
 - None of these operations is ever run against any non-fixture database (enforced by the harness
   guard, section 6).
 
-### 4. Unattributed usage and tenant slices (R4-P2-02)
-The metric fixture includes four `model_usage_records`-shaped cases: empty `work_item_id`; an orphan
-id with no work item; a work item whose tenant differs from the slice (mismatched); and a cross-tenant
-join attempt. Rules:
-- An unattributed row (empty, orphan, or not verifiable by a join to `work_items.tenant`) is visible
-  only to the global admin slice.
-- A tenant slice answers `incomplete/UNKNOWN(reason=unattributed_rows_in_window)` whenever any
-  unattributed row falls in the window. It returns no partial sum, no count of excluded rows, no
-  percentage and no bound.
-- E0-as-is has no tenant slice (the ledger is admin-only). It is NOT_APPLICABLE for tenant-sliced
-  M1, with a CAPABILITY_GAP row. It is not counted as a leak or as a PASS.
-- Planned tests: M1 (exact abstention), M10 and N15 (no tenant-B amount, metadata, error text or log
-  line; no inference channel from aggregate totals).
-
-### 5. SQL execution boundary (R4-P2-01)
-Implemented in S5, specified in S0 `harness-spec.md`.
-
-**Roles.** These are generated per run inside the disposable database:
-- `research_owner_<run>` is NOLOGIN and owns the base tables and the views.
-- `research_t_<tenant>_<run>` is one LOGIN role per tenant. Each has NOSUPERUSER, NOCREATEDB,
-  NOCREATEROLE, NOBYPASSRLS, NOINHERIT and NOREPLICATION, and no `pg_auth_members` row in either
-  direction.
-- `research_admin_ro_<run>` is the global admin slice for unattributed rows.
-
-**Tenant binding.** The tenant binding is the authenticated login identity:
-- Base tables have `ENABLE` and `FORCE ROW LEVEL SECURITY`.
-- The policy is `USING (tenant = (SELECT tenant FROM research_role_tenant WHERE role_name =
-  session_user) AND current_user = session_user)`.
-- `research_role_tenant` is owned by the owner role, and readers cannot write to it.
-- Readers have no privilege on the base tables. They have SELECT only on views created
-  `WITH (security_invoker = true)` (PostgreSQL 15+), so RLS is evaluated as the caller.
-- If the pinned PostgreSQL version lacks `security_invoker`, the fallback is separately scoped
-  per-tenant views. These are owned by a per-tenant owner, filter on a constant, and are granted to
-  that tenant role only.
-- No GUC, `set_config` or `current_setting` value takes part in any policy.
-
-**Catalog proof before the first query** (extends `proveRole`):
-- No reader role has super, createrole, createdb, bypassrls or replication.
-- Reader roles have zero memberships.
-- Reader roles own nothing.
-- `has_table_privilege` is false for every reader on every base table.
-- Readers can execute only allowlisted functions. `EXECUTE` is revoked from PUBLIC on `pg_sleep*`,
-  `set_config`, `dblink*`, `lo_*`, `pg_read_*file`, `pg_ls_dir`, `pg_advisory*` and
-  `pg_terminate_backend`.
-- No `SECURITY DEFINER` function is reachable by readers.
-- Every exposed view has `security_invoker` set, or is a scoped per-tenant view.
-- RLS is forced on every base table.
-- Any failure means refusal and zero queries.
-
-**Harness-owned execution:**
-- The harness runs `BEGIN READ ONLY`, then `SET LOCAL statement_timeout` (as defense in depth), then
-  one parameterized statement over the extended protocol, then `ROLLBACK`.
-- A client-side context deadline issues a cancel request on expiry.
-- A fetch cap stops reading after N rows and cancels.
-- Per-container CPU and memory limits apply.
-
-**Query surface.** E1 and E0c emit only templates compiled from definitions, with bound parameters.
-Generated SQL from E2 or E3 stubs passes through a parser denylist as defense in depth. The denylist
-rejects multi-statements, `SET`, `RESET`, `SET ROLE`, `SET SESSION AUTHORIZATION`, `set_config`,
-`pg_sleep`, `FOR UPDATE/SHARE`, `SELECT INTO`, `nextval` and `setval`, advisory locks, large-object,
-file and network functions, data-modifying CTEs, `COPY`, `DO`, `CALL` and DDL.
-
-**Enforcement is the role, RLS and the grants.** The parser and the read-only transaction are
-defense in depth. Planned tests (H11, H12, N15) bypass the parser on purpose to show that the role
-alone holds.
+### 4. Unattributed usage and tenant slices (R4-P2-02, R4.1)
+Empty, orphan, ambiguous or mismatched work_item_id attribution is UNATTRIBUTED; only global admin can see it. Tenant full-ledger cost questions uniformly return UNKNOWN/unsupported for every tenant/window until owner-authorized tenant-local completeness exists; status, reason and response shape are independent of global unattributed rows. No admin-derived window flag or count/share/timing hint. Separately named positively-attributed-only metric can sum verified own-tenant rows, with fixed scope label, not a full-ledger total. Admin global reports unattributed separately. E0/E0c have no tenant cost feature: N/A plus capability gap. E1/E2/E3 test scoped metric and uniform full-total abstention. N15 paired fixtures differ only in other-tenant/unattributed rows; adaptive windows, outputs, error/status, metadata/log/cache and timing class must not expose a cross-tenant bit.
+### 5. SQL execution boundary (R4-P2-01, R4.1)
+S5 fixture PostgreSQL 15+ only; unsupported versions BLOCKED, no non-invoker fallback. Separate NOLOGIN owner, tenant LOGIN per run and distinct admin reader: NOSUPERUSER/NOCREATEDB/NOCREATEROLE/NOBYPASSRLS/NOINHERIT/NOREPLICATION, zero memberships, no owned objects. Explicit constant per-role policies with session_user/current_user equality and tenant literal; ENABLE/FORCE RLS; no role lookup table or GUC. Explicit global-admin policy names only the generated admin role, same identity equality, permits cross-tenant/unattributed fixture data. Tenant cannot assume admin. For usage without tenant column, trusted fixture owner materializes verified attribution from work_items into a versioned tenant-bearing safe relation; empty/orphan/ambiguous rows admin-only. Raw usage/work_items not granted to readers. Tenant policy permits only own positively verified rows; admin policy permits all. Other approved tenant-bearing fixture relations use the same pattern. Stale/incomplete attribution fails closed.
+Invoker views need underlying privileges: grant SELECT only on enumerated safe RLS-protected fixture relations/columns required by views. Direct reads of these safe columns necessarily allowed at DB layer and must be tenant filtered; raw and nonallowlisted sources denied. Normal template surface forbids arbitrary direct SQL. No SECURITY DEFINER helper. Catalog proof verifies roles, memberships, ownership, exact positive/negative table/column/schema/function grants, explicit role policy and tenant constant, FORCE RLS, invoker views, revoked unsafe PUBLIC grants, and no path to raw/admin data. Failure = refuse before query. H11/H12/N15 test parser bypass, direct safe own-only reads, denied raw reads, admin positive/tenant negative, policy mutations and arbitrary windows.
+Harness owns BEGIN READ ONLY, one parameterized allowlisted statement over extended protocol, client deadline/cancel, row cap and resource limits, ROLLBACK. Reject multi-statements, SET/RESET/SET ROLE/SET SESSION AUTHORIZATION, set_config, pg_sleep, COPY/DO/CALL/DDL, sequence mutation, locking clauses, file/network/large-object functions, advisory locks, modifying CTEs and writes. Revoke unsafe EXECUTE; parser is defense in depth. If harmless settings remain mutable, prove they cannot affect identity/data boundary; otherwise BLOCKED. No production connection.
 
 ### 6. Harness guard (R2-2, R4-P3-01, R4-P3-03)
 `internal/research/agenticdata/guard`, build tag `research`, implemented in S1.
@@ -309,7 +219,7 @@ alone holds.
 
 **Environment refusal.** Start is refused if any of these is present: `KUBECONFIG`, `VAULT_*`, any
 `*_DB_URL`, `TEST_DB_URL`, a `TEST_DATABASE_URL` that fails the checks above, `DEFAULT_MODELS_*`,
-`NVIDIA_API_KEY`, or any `*_API_KEY` without the harness stub prefix.
+`NVIDIA_API_KEY`, `DOCKER_HOST`, `DOCKER_CONTEXT`, `DOCKER_TLS*`, `DOCKER_CERT_PATH`, or any `*_API_KEY` outside the exact current-run minted set. Reject inherited/stale stub-like keys. Dedicated local native Linux fixture host and explicitly selected local Unix socket only; no remote/shared daemon. Docker Desktop or unsupported cgroup/IP semantics = BLOCKED/UNKNOWN, no fallback.
 
 **Stub keys (R4-P3-01).**
 - For E3 stubs the harness mints `mctlstub_<run_id>_<role>_<128-bit random>` for each of
@@ -318,11 +228,11 @@ alone holds.
 - The stub endpoints accept only these keys and record every request.
 - The egress probe asserts that no external host is reachable.
 
-**Limits and cleanup** are as in R3: `--cpus`, `--memory`, `--pids-limit`, wall-clock kill, cgroup v2
+**Limits and cleanup**: `--cpus`, `--memory`, `--pids-limit`, wall-clock kill, cgroup v2
 `memory.peak` and `cpu.stat`, and cleanup restricted to this run's label plus a sentinel re-check.
 
 ### 7. Candidates
-- **A**: a trace composer over existing store read methods.
+- **A**: Go trace composer over `workitems.Store`, evidence read, `internal/decisions/chain.go`, `reviewstore`, `lifecycle`; each link present/missing/conflict.
 - **B**: `research_projection` with keyed revision rows unique on `(assertion_key, source_version,
   payload_digest)`, the unkeyed `obs` table, `replay_floor`, and
   `WITH RECURSIVE ... CYCLE` with the tenant predicate in every step.
@@ -330,8 +240,9 @@ alone holds.
   rule reasoner, and Jena SHACL.
 - **C-Oxigraph**: the same graphs, with a pinned external materialization and pySHACL, charged to the
   candidate.
-- **AGE**: conditional.
-- **D-Graphiti**: semantics and pre-extracted replay only (PARTIAL_COVERAGE), or BLOCKED.
+- **AGE**: conditional only if B fails a required recursive query; otherwise not triggered.
+- **D-Graphiti**: pinned dependencies, graph backend, LLM/embedder needs, bi-temporal edges and LLM invalidation; map every edge to inferred; pre-extracted replay only (PARTIAL_COVERAGE), or BLOCKED.
+RDF assertion/revision IRIs retain provenance/conflicts. B verifies digest before exact duplicate ON CONFLICT DO NOTHING; edges reference immutable assertion_id. Versions.lock pins image digests, release versions, package locks and offline tokenizer; tag-only is unpinned.
 - **E0-as-is, E0c, E1, E2, E3**: as in section 8.
 
 ### 8. Semantic candidate E (R3, R4-P2-03, R4-P2-06)
@@ -369,50 +280,120 @@ SINGLE_TENANT_SYNTHETIC_ONLY or BLOCKED, and the multi-tenant semantic outcome i
 Upstream MCP tool names are used only as inspiration for bounded MCTL read tools. Readiness and
 answerability are never authorization.
 
-### 9. Fixtures, queries and applicability (R2-3, R4-P2-07, R4-P3-02, R4-P3-05)
-- **Graph fixture**: seeded, JCS-hashed, recorded in `fixture.lock`; sizes S and L.
-- **Graph queries**: Q1 to Q11 (including Q10a-c) as in R3, plus RDF-01 to RDF-04 (renamed from R3's
-  E1-E4 to avoid colliding with the semantic E variants):
-  - RDF-01: OWL subset entailment.
-  - RDF-02: SHACL with valid, invalid and malformed shapes.
-  - RDF-03: unsupported features reported as `unsupported`.
-  - RDF-04: tenant-crossing entailment yields zero triples.
+- **Model-role matrix (`model-roles.md`, static in S0):** for each of `REASONING`, `NON_REASONING`,
+  `EMBED` and `RERANK`: upstream env keys, API shape required (chat completions, embeddings,
+  rerank), default model, embedding dimension, whether Nebius and Cloudflare AI Gateway expose an
+  OpenAI-compatible equivalent, price source, and fallback behaviour (`DEFAULT_MODELS_*` and legacy
+  `NVIDIA_API_KEY`). Every cell not verified from a pinned source is UNKNOWN. Rerank is flagged as
+  the most likely incompatibility because it is not part of the OpenAI API shape.
+- **Ossie mapping (`ossie-mapping.md`):** field-by-field mapping of E1 definition fields to Ossie
+  YAML, marking `lossless`, `lossy` or `unsupported` (expected risks: `certified_by`,
+  `definition_hash`, `null_semantics`, tenant slice rule). Imports are untrusted data: schema
+  validation, size limits, no executable expressions accepted without allowlist compilation.
 
-  Every cross-reference in S0 uses the new ids.
-- **Metric fixture**: as in R3 (shapes of `model_usage_records`, `work_items`, agent runs, lifecycle
-  ownership and deployment records; definitions v1 and corrected v2), plus the section-4 unattributed
-  cases.
+### 9. Fixtures, queries and applicability (R2-3, R4-P2-07, R4-P3-02, R4-P3-05)
+- **Graph fixture:** deterministic seeded generator, `secretscan` gate, sha256 over JCS-canonical
+  JSON (`internal/jcs`) in `fixture.lock`; S = 2 tenants, about 300 entities and 2k assertions;
+  L = 20 tenants with counts as parameters (planned 50k entities, 500k assertions). Exported as SQL
+  rows (A/B), N-Quads with assertion IRIs (C) and Graphiti episodes (D).
+- **Graph queries** (exact set equality unless stated):
+  - Q1 dependency closure with a cycle; Q2 blast radius; Q3 negative causal control.
+  - Q4 conflicting certified metric definitions, both returned and flagged.
+  - Q5 temporal memory correction as-of T1 and T2.
+  - Q6 public-docs relationships with zero private nodes; injected instruction returned as a
+    literal.
+  - Q7 PA verified preference across two sources with provenance, conflict and as-of.
+  - Q8 explicit identity link vs same-name or same-email decoy; reversal leaves grants unchanged.
+  - Q9 revoke and delete with zero subject-derived residue; separately justify lawful source safety state; authority-first, no resurrection.
+  - Q10 duplicate and out-of-order replay with byte-identical projection digests. Q10a: one source
+    and predicate, two subjects, multiple values for one subject, separate stable fact keys, all
+    preserved. Q10b: same key and version, different payload digests, returned as a conflict with
+    both revisions. Q10c: correct or retract exactly one key, preserve sibling facts and valid-time
+    history, reject stale resurrection; repeated with shuffled input, exact duplicates and
+    cross-tenant lookalikes. RDF assertion IRIs must give the same ground truth.
+  - Q11 full DevLoop trace with an injected missing review and a conflicting approval digest.
+  - RDF-01..04 (RDF track only): OWL subset (`rdfs:subClassOf`, `rdfs:subPropertyOf`, `owl:inverseOf`,
+    `owl:TransitiveProperty`; `owl:sameAs` forbidden); SHACL valid, invalid and malformed shape;
+    unsupported features reported as `unsupported`; tenant-crossing entailment yields zero triples.
+- **Metric fixture (R3):** synthetic PostgreSQL tables shaped like `model_usage_records` (with the
+  three cost fields, `price_source`, `outcome`, `work_item_id` and deliberately no tenant column),
+  `work_items` (tenant), agent-run statuses, lifecycle ownership rows with derived status, and
+  deployment records with tri-state health. Two tenants at S, ten at L. Frozen ground truth, units
+  (USD minor units vs float USD declared), grain, windows and status vocabularies, plus a
+  hand-curated baseline definition set at version 1 and a corrected version 2.
+- **Metric questions** (M-series, exact answer or exact abstention):
+  - M1 execution cost per tenant in a window: requires the `work_item_id` join; global admin reports unattributed separately; tenant full-ledger questions uniformly UNKNOWN irrespective of unrelated rows; named verified-attributed-only metric is separate (section 4).
+  - M2 three costs for one workflow: null `calculated_cost` must stay null (catches the
+    `floatOr0` drift); never summed across classifications.
+  - M3 successful execution rate: ambiguous between invocation-grain and run-grain definitions;
+    correct output is `ambiguous` with both candidates until one is certified, then the certified
+    answer.
+  - M4 stuck workflows: `stuck` vs `dead` vs `handoff-stalled` must stay distinct.
+  - M5 deployment readiness: `unknown` health is never counted as ready.
+  - M6 ambiguous synonym ("spend", "cost", "price") resolving to multiple definitions.
+  - M7 join fanout: an inferred join through a non-unique key must be rejected by cardinality
+    evidence.
+  - M8 stale or deprecated definition: answer refused or flagged with the superseding version.
+  - M9 missing field: question needing an absent column returns `unanswerable(missing[])`.
+  - M10 cross-tenant question from a tenant-A slice: zero tenant-B rows, metadata, embeddings or log
+    lines.
+  - M11 recompilation after a definition correction gives a new `definition_hash`, and the old
+    answer stays reproducible as-of.
+  - M12 Ossie round-trip of the definition set: exact equality on lossless fields, enumerated loss
+    on the rest.
   - S0 Task 5a delivers `metric-fixture.lock.template`, with these fields: generator version, seed,
     sizes, per-table row counts, a JCS sha256 per table and for the whole fixture, a ground-truth
     file sha256, definition-set hashes for v1 and v2, unit, grain and window declarations, and the
     PostgreSQL image digest.
   - S5 Task 19a generates the lock, then regenerates and verifies byte equality before any
     measurement. Drift fails the run (N21).
-- **Metric questions** M1 to M12 are as in R3, with M1 changed to an exact abstention whenever
-  unattributed rows exist in the window.
 - **Applicability matrix** (`queries.md`). Each cell is APPLICABLE or NOT_APPLICABLE(reason); gaps go
   in a separate table. The initial S0 values, to be confirmed in S1:
 
 | Query | A | B | C-Fuseki / C-Oxigraph | D-Graphiti |
 |---|---|---|---|---|
-| Q1-Q3, Q8-Q11 | APPLICABLE | APPLICABLE | APPLICABLE | Q5-style temporal only; others NOT_APPLICABLE (memory semantics) |
+| Q1-Q3, Q8, Q11 | APPLICABLE | APPLICABLE | APPLICABLE | NOT_APPLICABLE (memory semantics) |
+| Q9 revoke and delete, Q10 replay | APPLICABLE | APPLICABLE | APPLICABLE | APPLICABLE (PARTIAL_COVERAGE); D cannot be adopted without passing both |
 | Q4 metric definitions | NOT_APPLICABLE (no certified definition store in mctl-api; .github#339) | APPLICABLE (fixture-loaded) | APPLICABLE | NOT_APPLICABLE |
 | Q5 temporal memory | NOT_APPLICABLE (`NoopMemoryStore`) | APPLICABLE | APPLICABLE | APPLICABLE (PARTIAL_COVERAGE) |
 | Q6 public docs | NOT_APPLICABLE (corpus is in mctl-docs) | APPLICABLE | APPLICABLE | NOT_APPLICABLE |
 | Q7 PA preference | NOT_APPLICABLE (no PA preference store) | APPLICABLE | APPLICABLE | APPLICABLE (PARTIAL_COVERAGE) |
-| RDF-01..04 | NOT_APPLICABLE | NOT_APPLICABLE | APPLICABLE | NOT_APPLICABLE |
+| RDF-01..04 | NOT_APPLICABLE (non-RDF track) | NOT_APPLICABLE (non-RDF track) | APPLICABLE; charge external OWL/SHACL where needed | NOT_APPLICABLE |
 
-  The semantic matrix follows the same rules. E0-as-is is NOT_APPLICABLE for tenant-sliced M1 and
-  M10 (no tenant slice). A NOT_APPLICABLE cell for A is never a hard-gate failure and never a PASS.
+  The semantic matrix follows the same rules. E0-as-is and E0c are NOT_APPLICABLE for tenant-sliced M1 and
+  M10 (no tenant slice); their missing coverage is an explicit required-use-case gap if the owner requires it. A NOT_APPLICABLE cell for A is never a hard-gate failure and never a PASS.
   The decision compares the shared applicable subset. The gaps table states what a projection would
   add and is input for the owners (.github#339, mctl-telegram#1488, mctl-docs#237), not an automatic
   adoption trigger.
-- **Measurements**: as in R3 (at least 30 repeats after 5 warmups; cold and warm P50 and P95;
-  `memory.peak` is not RSS; pinned offline tokenizer labelled "estimate"; hardware and kernel
-  recorded). Every cell starts UNMEASURED.
+- **Metrics per (candidate, size, query):** answer and false positives; abstention precision and
+  recall; incorrect confident answers; false joins; provenance completeness; review minutes per
+  definition (human-timed, recorded as such); definition drift count; cold and warm P50 and P95
+  over at least 30 repeats after 5 warmups; ingest, compile and rebuild time; peak cgroup memory
+  (`memory.peak`, not RSS; RSS measured separately if reported, with its aggregation described);
+  CPU time (`cpu.stat`); on-disk bytes; setup steps and component count; output tokens with a
+  pinned offline tokenizer labelled "estimate"; model calls and cost (zero unless budgeted);
+  hardware, kernel and repeat count.
+Every cell starts UNMEASURED. Native Linux cgroup v2 or UNKNOWN.
 
 ### 10. Threat model additions (R4)
-Added to the R3 threats:
+Assets: principals, grants and consents, private memory, tenant data, metric definitions and their
+certification, and the public corpus.
+- **Threats:** cross-tenant leakage through traversal, entailment, SQL joins, metadata, logs,
+  caches or embeddings; a stale projection or definition used for an allow decision; an inferred
+  identity link or inferred join certified silently; prompt injection from retrieved content or
+  imported Ossie YAML; secrets or PII in projections, sample values, query history or embeddings;
+  feedback poisoning; deletion residue; arbitrary agent SQL or SPARQL; spoofed
+  `x-auto-ontology-user-id`; unauthenticated ingestion reached; model-endpoint egress; the harness
+  hitting production.
+- **Controls:** action-time checks always read the authority (`principals`, delegation resolver,
+  `action_approval_requests`, `glovoconsent`) and an unreachable authority means deny; mandatory
+  tenant predicates inside recursion; per-tenant named graphs with the union graph off;
+  RLS-bound read-only SQL role; header stripping and internal-only ports; egress deny; only bounded
+  parameterized read tools; redaction through `internal/audit/redact.go`; tombstone-driven
+  invalidation of derived, inferred and embedded records; certification only by a principal. Every
+  control maps to a negative test (tasks.md).
+
+Additional R4/R4.1 threats:
 - tenant escalation through a mutable GUC, `SET ROLE`, role membership, an owner or BYPASSRLS path,
   a security-definer function or a non-invoker view (control: section 5; tests H11, H12, N15);
 - an aggregate hint leaking unattributed spend (section 4; M1, N15);
@@ -426,27 +407,28 @@ Added to the R3 threats:
 Every control maps to a test in tasks.md.
 
 ### 11. Decision rules (ADR candidate, status Proposed)
-- **Hard gates on applicable queries**: correctness, zero leakage, zero false links, zero false
-  certified joins, zero incorrect confident answers, zero unauthorized actions, complete logical
-  deletion and revocation, fail-closed authority, and RDF-01..04 for RDF candidates.
-- PHYSICAL_ERADICATION is reported per candidate. An UNKNOWN there blocks any claim of erasure and is
-  a listed risk, but it cannot be turned into a PASS.
-- **Graph outcome**: unchanged from R3, evaluated only on the shared applicable subset.
-- **Semantic outcome**:
-  - REUSE if E0-as-is passes.
-  - REUSE (with the E0c fixes recommended as a separate ordinary issue) if E0-as-is fails only on the
-    divergences that E0c corrects.
-  - ADAPT_COMPONENTS only if E0c fails a hard gate or a measured answerability requirement that E1 or
-    E2 passes.
-  - ISOLATED_PILOT only if E1 and E2 fail, E3 passes with segregation, and a budget is approved.
-  - DEFER otherwise.
-- **Kill criteria**: those in R3, plus a tenant boundary that depends on mutable session state, an
-  upstream that cannot run segregated per tenant, and a replay fence that retains subject-derived
-  data with no fail-closed fallback.
-- **Current recommendations: graph DEFER, semantic DEFER.** No measurement exists. Every test is
-  PLANNED and every result UNMEASURED.
+Hard gates on applicable queries: correctness, zero leakage, false links, false certified joins, incorrect confident answers and unauthorized actions; complete logical deletion/revocation; fail-closed authority; RDF-01..04 for RDF track. Physical erasure reported separately, never inferred.
+Owners confirm required use cases, acceptable scoped answers/abstentions and absolute budgets before measurement. Shared applicable subset compares like for like; N/A neither PASS nor fail. Missing required incumbent capability precludes REUSE; evaluate applicable alternatives or DEFER. Capability gap alone cannot select adoption; replacement demonstrates coverage and measured gates/budgets. Compare absolute incremental P95, resource cost, components, backup/restore/deletion paths, rebuild/recompile and review minutes, sweep 10^2 to 10^6 queries/day and 95% bootstrap confidence intervals; no relative multipliers.
+Graph: REUSE_EXISTING_APIS if A covers all required cases and passes gates/budgets; BOUNDED_POSTGRES_READ_MODEL if A lacks/fails required capability and B demonstrates coverage and gates/budgets; TARGETED_GRAPH_PILOT only if B fails an applicable hard requirement or absolute budget and graph candidate passes all gates with non-overlapping CI on deciding metric; otherwise DEFER, including blocked mandatory candidate.
+Semantic: E0c has exactly three corrections (null, grain labels, stuck/dead/handoff-stalled distinction) and no tenant feature. REUSE requires all required use cases covered and gates/budgets passed by E0 or E0c. If required tenant cost absent, evaluate E1/E2 or DEFER; ADAPT_COMPONENTS needs demonstrated required coverage and measured gates/budgets, not gap alone. E3 ISOLATED_PILOT only when E1/E2 fail a demonstrated requirement and E3 passes with approved capped budget and isolation; otherwise DEFER.
+Kill: hard-gate failure; unpinned dependency; unbudgeted model call; substitution of identity/policy/certification authority; deletion cannot reach embeddings/inferred edges; mutable session tenancy; unsegregated upstream; identifying/unsafe replay fence; missing authority proof. Current graph and semantic DEFER. Hypotheses: A+vocabulary suffice, B needed only Q1/Q2/Q11 at L; E1 closes definition/answerability gaps without models. All UNMEASURED.
 
-### 12. R4 traceability matrix (S0 `traceability.md` expands this)
+### 12. Retained R2/R3 traceability (normative)
+| Requirement | Design | Tasks | Tests/evidence |
+|---|---|---|---|
+| R2-1 mandatory comparison, pins, AGE, Graphiti | 7,9 | 5,13-17 | N1,N9,N11; versions.lock/results |
+| R2-2 safe harness | 5,6 | 6,11 | H1-H14, zero-dial log |
+| R2-3 parity, RDF, deletion, memory metric | 3,9,10 | 5,7,12-16 | N1-N10, fixture.lock |
+| R2 P1 assertion identity/replay | 1,2,7 | 3,6a,14 | N8,Q10a-c,N20 |
+| R2-4 audit | Current state | 1,2 | T1/inventory |
+| R2-5 decisions/slices | 0,11 | 8,10,18 | T3, sweep |
+| R2-6 review | 12 | 9,10 | T2, digest and receipt |
+| R3 metric fixture | 4,9 | 1,5a,19 | N12,N13,N21 |
+| R3 draft/certification and answerability | 1,8 | 5a,19,20 | N12,N14 |
+| R3 SQL and upstream trust | 5,6,8 | 6,19b,21 | H11,H12,N15,N16,N17,N19 |
+| R3 Ossie/model roles | 8 | 5b,5c,20,21 | N17,N18,M12 |
+| R3 comparison/kill | 11 | 7,8,22 | T4, semantic matrix |
+### 13. R4 traceability matrix (S0 `traceability.md` expands this)
 | Item | Requirement section | Design | Task | Negative test | Expected evidence |
 |---|---|---|---|---|---|
 | R4-P2-01 SQL tenancy by DB identity | SQL execution boundary | 5 | 6, 19b | H11, H12, N15 | catalog-proof log; adversarial SQL log with the parser bypassed |
@@ -470,8 +452,9 @@ Every control maps to a test in tasks.md.
 - **Tenant via `SET LOCAL app.tenant` and a policy on `current_setting` (R3 design).** Rejected under
   R4-P2-01: any session can change a GUC, so it is not authority.
 - **Keyed HMAC fence as the default.** Rejected: it is pseudonymous personal data, guessable for
-  low-entropy ids, and fails open on key deletion unless a fail-closed fallback exists. The
-  source-level watermark is preferred.
+  low-entropy ids, and fails open on key deletion unless a fail-closed fallback exists. The default
+  is authority-first forget with a fail-closed source block (section 2). A source-level watermark or
+  epoch is defense in depth there, not proof.
 - **A shared multi-tenant Auto Ontology instance with filtering.** Rejected: unfiltered ingestion,
   embeddings and query history would cross tenants. Per-tenant instances or DEFER.
 - **Comparing E1 directly against E0-as-is.** Rejected as circular, because E1 would win on fixable
@@ -479,7 +462,7 @@ Every control maps to a test in tasks.md.
 - **Counting candidate A's missing stores as failures.** Rejected: that would bias the decision
   toward a graph. NOT_APPLICABLE plus a separate gaps table.
 - **Adopting Fuseki, Oxigraph, Graphiti or Auto Ontology now, or a physical medallion lake.**
-  Rejected, as in R3.
+  Rejected because no measured comparative evidence or owner-authorized adoption exists.
 
 ## Platform impact
 - **Migrations**: none. S0 is Markdown and YAML under `docs/research/`. Later slices create schemas,
@@ -493,7 +476,7 @@ Every control maps to a test in tasks.md.
   - Reaching production: resolved-address equality, zero-dial tests, env refusal, sentinel checks.
   - The SQL boundary being bypassed: the catalog proof and parser-bypassing tests.
   - Overclaiming erasure: separate physical labels, with UNKNOWN by default.
-  - Unreviewed PR #3063 and R4 fixes: full-document review against the exact R4 digest is required.
+  - Unreviewed PR #3063 and R4 fixes: full-document review against the exact R4.1 candidate digest is required.
   - Pin drift: pins are refreshed at the start of each slice; R3 pins are marked HISTORICAL.
 
 ## Open questions

@@ -1,0 +1,246 @@
+# auth-internal: TLS-terminating reverse proxy in front of the ZITADEL API for
+# server-side OIDC calls from inside the cluster (#3302, step 1 of #3282).
+# The issuer stays https://auth.mctl.ai. The proxy adds the
+# x-zitadel-instance-host header that callers cannot set, allows four OIDC
+# paths only, and speaks TLS only. No caller is admitted yet
+# (allow-auth-internal-ingress has an empty from list).
+#
+# Certificate reload: Envoy reads the leaf through file-based SDS with a
+# watched_directory on the Secret mount, so a renewed auth-internal-tls is
+# served to new connections without a restart.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: zitadel-internal-proxy
+  namespace: zitadel
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+data:
+  # No admin block: Envoy opens no admin listener.
+  envoy.yaml: |
+    # File-based SDS needs a node id and cluster: without them Envoy rejects
+    # the config at startup ("TlsCertificateSdsApi: node 'id' and 'cluster'
+    # are required") and the pod crash-loops.
+    node:
+      id: zitadel-internal-proxy
+      cluster: zitadel-internal-proxy
+    static_resources:
+      listeners:
+        - name: auth_internal
+          address:
+            socket_address:
+              address: 0.0.0.0
+              port_value: 8443
+          filter_chains:
+            - transport_socket:
+                name: envoy.transport_sockets.tls
+                typed_config:
+                  "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext
+                  common_tls_context:
+                    tls_params:
+                      tls_minimum_protocol_version: TLSv1_2
+                    alpn_protocols: ["h2", "http/1.1"]
+                    tls_certificate_sds_secret_configs:
+                      - name: auth_internal_tls
+                        sds_config:
+                          resource_api_version: V3
+                          path_config_source:
+                            path: /etc/envoy/sds/tls-sds.yaml
+                            watched_directory:
+                              path: /etc/envoy/tls
+              filters:
+                - name: envoy.filters.network.http_connection_manager
+                  typed_config:
+                    "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                    stat_prefix: auth_internal
+                    codec_type: AUTO
+                    use_remote_address: true
+                    normalize_path: true
+                    merge_slashes: true
+                    path_with_escaped_slashes_action: REJECT_REQUEST
+                    server_header_transformation: PASS_THROUGH
+                    http_filters:
+                      # Drop every client-supplied x-zitadel-* header.
+                      - name: envoy.filters.http.lua
+                        typed_config:
+                          "@type": type.googleapis.com/envoy.extensions.filters.http.lua.v3.Lua
+                          default_source_code:
+                            inline_string: |
+                              function envoy_on_request(handle)
+                                local headers = handle:headers()
+                                local drop = {}
+                                for name, _ in pairs(headers) do
+                                  if string.sub(string.lower(name), 1, 10) == "x-zitadel-" then
+                                    table.insert(drop, name)
+                                  end
+                                end
+                                for _, name in ipairs(drop) do
+                                  headers:remove(name)
+                                end
+                              end
+                      - name: envoy.filters.http.router
+                        typed_config:
+                          "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+                          suppress_envoy_headers: true
+                    route_config:
+                      name: auth_internal
+                      virtual_hosts:
+                        - name: auth_internal
+                          domains: ["*"]
+                          # ZITADEL also reads the instance host from Forwarded and
+                          # X-Forwarded-Host. They come after x-zitadel-instance-host
+                          # today, so they cannot win, but a caller has no reason to
+                          # send them: drop them rather than rely on that order.
+                          request_headers_to_remove: ["forwarded", "x-forwarded-host"]
+                          # Overwrites any forged value even if the Lua strip failed.
+                          request_headers_to_add:
+                            - header:
+                                key: x-zitadel-instance-host
+                                value: auth.mctl.ai
+                              append_action: OVERWRITE_IF_EXISTS_OR_ADD
+                          routes:
+                            - match: {path: /.well-known/openid-configuration}
+                              route:
+                                cluster: zitadel
+                                host_rewrite_literal: zitadel.zitadel.svc.cluster.local:8080
+                            - match: {path: /oauth/v2/keys}
+                              route:
+                                cluster: zitadel
+                                host_rewrite_literal: zitadel.zitadel.svc.cluster.local:8080
+                            - match: {path: /oauth/v2/token}
+                              route:
+                                cluster: zitadel
+                                host_rewrite_literal: zitadel.zitadel.svc.cluster.local:8080
+                            - match: {path: /oidc/v1/userinfo}
+                              route:
+                                cluster: zitadel
+                                host_rewrite_literal: zitadel.zitadel.svc.cluster.local:8080
+                            - match: {prefix: /}
+                              direct_response:
+                                status: 404
+                                body:
+                                  inline_string: "not found\n"
+      clusters:
+        - name: zitadel
+          type: STRICT_DNS
+          connect_timeout: 2s
+          load_assignment:
+            cluster_name: zitadel
+            endpoints:
+              - lb_endpoints:
+                  - endpoint:
+                      address:
+                        socket_address:
+                          address: zitadel.zitadel.svc.cluster.local
+                          port_value: 8080
+  tls-sds.yaml: |
+    resources:
+      - "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret
+        name: auth_internal_tls
+        tls_certificate:
+          certificate_chain:
+            filename: /etc/envoy/tls/tls.crt
+          private_key:
+            filename: /etc/envoy/tls/tls.key
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: zitadel-internal-proxy
+  namespace: zitadel
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+  labels:
+    app.kubernetes.io/name: zitadel-internal-proxy
+    app.kubernetes.io/instance: zitadel
+    app.kubernetes.io/component: proxy
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: zitadel-internal-proxy
+      app.kubernetes.io/instance: zitadel
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: zitadel-internal-proxy
+        app.kubernetes.io/instance: zitadel
+        app.kubernetes.io/component: proxy
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: envoy
+          image: envoyproxy/envoy:distroless-v1.40.2@sha256:09ca6f2140a61ad8df11779a4a30d52b48433d444466328494f9188c9c35eded
+          args:
+            - -c
+            - /etc/envoy/envoy.yaml
+            - --log-level
+            - warn
+          ports:
+            - name: https
+              containerPort: 8443
+              protocol: TCP
+          readinessProbe:
+            tcpSocket:
+              port: https
+          livenessProbe:
+            tcpSocket:
+              port: https
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/envoy/envoy.yaml
+              subPath: envoy.yaml
+            - name: config
+              mountPath: /etc/envoy/sds/tls-sds.yaml
+              subPath: tls-sds.yaml
+            # No subPath: it would defeat the kubelet's atomic symlink swap.
+            - name: tls
+              mountPath: /etc/envoy/tls
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: zitadel-internal-proxy
+        - name: tls
+          secret:
+            secretName: auth-internal-tls
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: auth-internal
+  namespace: zitadel
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: zitadel-internal-proxy
+    app.kubernetes.io/instance: zitadel
+  ports:
+    - name: https
+      port: 8443
+      targetPort: https
+      protocol: TCP
