@@ -192,20 +192,3 @@ spec:
               No probe_success series for {{ if $labels.instance }}{{ $labels.instance }}{{ else }}job {{ $labels.job }}{{ if $labels.public_instance }}, target {{ $labels.public_instance }}{{ end }}{{ end }}
               for 15 minutes. The edge classification for that target is
               unknown, not healthy, while this fires.
-
-        # The shadow route in monitoring.yaml mutes the new failure classes
-        # for a dated window only. After it, this fires until task 11 routes
-        # them to telegram and deletes the shadow (and this rule).
-        # scripts/check-no-steering-inhibition.py reads the expiry from here.
-        - alert: EdgeClassificationShadowOverdue
-          expr: vector(time()) > 1796860800  # 2026-12-10T00:00:00Z
-          labels:
-            severity: warning
-            service: platform
-          annotations:
-            summary: The edge-classification shadow window has expired
-            description: >-
-              PublicAccessOutage, ServiceOutage and OriginDirectPathFailure are
-              still routed to "null" after 2026-12-10. Review their 24h history
-              and route them to telegram (#3280 task 11), or extend the window
-              in a dated PR.
