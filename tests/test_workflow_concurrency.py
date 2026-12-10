@@ -86,7 +86,7 @@ def test_release_deploy_cancels_only_main_sha_previews():
 
 
 def test_review_workflows_have_no_group():
-    for name in ("agy-review.yml", "claude-review.yml"):
+    for name in ("codex-review.yml", "claude-review.yml"):
         assert "concurrency" not in load(name), name
 
 
