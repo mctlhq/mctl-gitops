@@ -74,8 +74,7 @@ data:
       # answers with a redirect to its public https URL would otherwise send
       # the probe back out through Cloudflare and report the origin healthy
       # via the very edge this probe exists to exclude. A redirect fails the
-      # probe instead, which the dated shadow window (until 2026-12-10)
-      # surfaces before any page.
+      # probe instead, and OriginDirectPathFailure reports it.
       http_origin_direct:
         prober: http
         timeout: 10s

@@ -243,6 +243,18 @@ CASES: list[tuple[str, dict[str, str], list[str]]] = [
      {"alertname": "MctlTelegramOAuthClientRejected", "severity": "warning",
       "job": "mctl-telegram"},
      ["telegram"]),
+    ("edge classification: a service outage pages the operator once",
+     {"alertname": "ServiceOutage", "severity": "critical",
+      "class": "service-outage"},
+     ["telegram"]),
+    ("edge classification: a direct-path warning reaches the operator",
+     {"alertname": "OriginDirectPathFailure", "severity": "warning",
+      "class": "direct-path-failure"},
+     ["telegram"]),
+    ("edge classification: steering slowness stays muted by design",
+     {"alertname": "EdgeDegradation", "severity": "warning",
+      "class": "edge-degradation"},
+     ["null"]),
 ]
 
 
