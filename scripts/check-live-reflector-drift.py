@@ -5,8 +5,7 @@ NOT run in CI. CI only runs tests/test_live_reflector_drift.py, which feeds this
 script recorded synthetic fixtures. A GREEN here is a statement about the
 listing you gave it, taken at that moment, nothing more.
 
-Take the listing (read-only; only metadata is written to the output, see the collector's header for what
-kubectl itself fetches):
+Take the listing (read-only; the collector requests Secret metadata only, never data):
   scripts/collect-reflector-metadata.sh > listing.txt
 Then: scripts/check-live-reflector-drift.py listing.txt --expect-context NAME [--expect-server URL] [KUBECTL_RC]
         [--anchor ns/name]... | --no-anchor  [--source ns/name]...

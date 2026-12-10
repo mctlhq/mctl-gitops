@@ -8,17 +8,21 @@ rows derived from them in memory) and shows it both ways:
   UNKNOWN (rc 2) on unreadable / partial / malformed input and on any
   combination where an unobservable part could hide drift,
   and every rule load-bearing: reverted (REVERT test seam), its mutation stops being detected.
-It also drives scripts/collect-reflector-metadata.sh against a stub kubectl to
-pin its output shape and its failure behaviour. No cluster, no network.
+It also drives scripts/collect-reflector-metadata.sh against a stub kubectl and
+a synthetic API on a unix socket: the one request it makes asks for Secret
+metadata only, and every incomplete or unexpected reply is refused.
+No cluster, no network, and it reads nothing in this repository except the two
+scripts and its own fixtures, so no other content can turn it red.
 
-Run: python3 tests/test_live_reflector_drift.py   (stdlib only; exit 0 all pass, 1 failure)
+Run: python3 tests/test_live_reflector_drift.py   (needs bash and curl; exit 0 all pass, 1 failure)
+     D2_TEST_REAL_KUBECTL=1 adds the checks that drive the installed kubectl against a local synthetic API.
 """
 import contextlib
 import importlib.util
 import io
+import json
 import os
 import pathlib
-import re
 import shutil
 import stat
 import subprocess
@@ -283,29 +287,60 @@ for lab, a, w in (("GREEN", [CONVERGED], "GREEN (exit 0)"), ("RED", RED["N1"][1]
     rc, out = run(a)
     report(f"S13 verdict line for {lab} is exact", out.startswith(w), out[:80])
 
-# ---------------------------------------------------------------- collector: real argv, real JSONPath, end to end into D2
-print("== collect-reflector-metadata.sh: argv captured, JSONPath evaluated on synthetic Secrets, then fed to D2 ==")
-import json
-import re as _re
+# ---------------------------------------------------------------- collector: real argv, metadata-only request, end to end into D2
+print("== collect-reflector-metadata.sh: argv and HTTP request captured on a stub API, then fed to D2 ==")
 DOM = "reflector.v1.k8s.emberstack.com"
 RP = "reflection-"
-ESC = DOM.replace(".", "\\.")                      # kubectl JSONPath: a dot inside a map key is written \.
-ANNO = lambda k: "{.metadata.annotations." + ESC + "/" + k + "}"
-EXPECTED_JP = ("{range .items[*]}{.metadata.namespace}|{.metadata.name}|" + ANNO(RP + "allowed") + "|" + ANNO(RP + "auto-enabled")
-               + "|" + ANNO("reflects") + "|" + ANNO("auto-reflects") + "|" + ANNO("reflected-version") + "|" + ANNO("reflected-at")
-               + '{"\\n"}{end}')
 SRV_JP = "jsonpath={.clusters[0].cluster.server}"
 CTX, SRV = "fixture-ctx", "https://fixture.invalid:6443"
+META_ACCEPT = "application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1"
 EXPECTED_CALLS = [["config", "current-context"],
                   ["--context", CTX, "config", "view", "--minify", "-o", SRV_JP],
-                  ["--context", CTX, "get", "secret", "-A", "-o", "jsonpath=" + EXPECTED_JP]]
-REAL_KUBECTL = shutil.which("kubectl")
+                  ["--context", CTX, "proxy", "--unix-socket=SOCK", "--accept-paths=^/api/v1/secrets$",
+                   "--reject-methods=^(POST|PUT|PATCH|DELETE)$"]]
+EXPECTED_REQUESTS = [["GET", "/api/v1/secrets", META_ACCEPT]]
+SENTINEL = "c2VudGluZWw="      # stands in for Secret data in the synthetic objects; must never be served or printed
 
+API = r"""
+# Synthetic API server, shared by the stub kubectl and the opt-in real-kubectl run. Like the real one it answers with
+# metadata only when the Accept header asks for that, and with full objects (data included) when plain JSON is accepted.
+import json
+from http.server import BaseHTTPRequestHandler
+def reply(items, accept, mode):
+    kinds = [a.strip() for a in accept.split(",")]
+    meta = {"resourceVersion": "1"}
+    if mode == "page": meta["continue"] = "opaque-token"
+    if mode == "remaining": meta["remainingItemCount"] = 5
+    full = {"apiVersion": "v1", "kind": "SecretList", "metadata": meta, "items": items}
+    if mode == "ignores-accept" or kinds[0] in ("application/json", "*/*"): return 200, full
+    if "as=PartialObjectMetadataList" not in kinds[0]: return 406, {"kind": "Status"}
+    part = [{"apiVersion": "meta.k8s.io/v1", "kind": "PartialObjectMetadata", "metadata": i["metadata"]} for i in items]
+    if mode == "item-data": part = [dict(p, data=i["data"]) for p, i in zip(part, items)]
+    if mode == "item-kind": part[-1]["kind"] = "Secret"
+    if mode == "no-name": del part[-1]["metadata"]["name"]
+    if mode == "bad-annotations": part[-1]["metadata"]["annotations"] = ["x"]
+    if mode == "no-items": return 200, {"apiVersion": "meta.k8s.io/v1", "kind": "PartialObjectMetadataList", "metadata": meta}
+    return 200, {"apiVersion": "meta.k8s.io/v1", "kind": "PartialObjectMetadataList", "metadata": meta, "items": part}
+def handler(items, mode, record):
+    class H(BaseHTTPRequestHandler):
+        def do_GET(self):
+            record([self.command, self.path, self.headers.get("Accept", "")])
+            code, doc = (403, {"kind": "Status"}) if mode == "forbidden" else reply(items, self.headers.get("Accept", ""), mode)
+            body = json.dumps(doc).encode()
+            size = len(body)
+            if mode in ("cut-connection", "cut-json"): body = body[: size // 2]
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body) if mode != "cut-connection" else size))
+            self.end_headers()
+            self.wfile.write(body)
+        def log_message(self, *a): pass
+        def address_string(self): return "client"
+    return H
+"""
 STUB = r"""#!/usr/bin/env python3
-# Stub kubectl: appends argv to $STUB_REC, answers the three calls the collector makes, and for `get secret` evaluates
-# the -o jsonpath template (the subset the collector uses) on the synthetic Secret list in $STUB_OBJECTS. It mirrors
-# kubectl: a dot in a path segment splits it unless written \. ; and it only answers calls pinned to --context $STUB_CTX.
-import json, os, re, sys
+# Stub kubectl: appends argv to $STUB_REC, answers the calls the collector makes, and only when pinned to --context $STUB_CTX.
+import json, os, sys
 args = sys.argv[1:]
 with open(os.environ["STUB_REC"], "a") as f: f.write(json.dumps(args) + "\n")
 mode = os.environ.get("STUB_MODE", "ok")
@@ -319,35 +354,17 @@ args = args[2:]
 if args == ["config", "view", "--minify", "-o", "jsonpath={.clusters[0].cluster.server}"]:
     if mode == "srvfail": sys.stderr.write("no cluster\n"); sys.exit(6)
     sys.stdout.write(srv); sys.exit(0)
-if mode == "fail":
-    sys.stderr.write("boom\n"); sys.exit(3)
-if args[:3] != ["get", "secret", "-A"] or len(args) != 5 or args[3] != "-o" or not args[4].startswith("jsonpath="):
-    sys.stderr.write("stub: unexpected arguments\n"); sys.exit(1)
-tpl = args[4][len("jsonpath="):]
-items = json.load(open(os.environ["STUB_OBJECTS"]))["items"]
-toks = [(a, b) for a, b in re.findall(r"\{([^{}]*)\}|([^{}]+)", tpl)]
-def get(obj, path):
-    for seg in re.split(r"(?<!\\)\.", path.lstrip(".")):
-        seg = seg.replace("\\.", ".")
-        if not isinstance(obj, dict) or seg not in obj: return ""
-        obj = obj[seg]
-    return obj if isinstance(obj, str) else ""
-def render(body, item):
-    out = ""
-    for act, lit in body:
-        if lit: out += lit
-        elif act.startswith("."): out += get(item, act)
-        elif act.startswith('"'): out += json.loads(act)
-        else: sys.stderr.write("stub: unsupported action %r\n" % act); sys.exit(1)
-    return out
-acts = [t[0] for t in toks]
-if not acts or not acts[0].startswith("range .items[*]") or acts[-1] != "end":
-    sys.stderr.write("stub: template is not a range over .items\n"); sys.exit(1)
-body = toks[1:-1]
-res = "".join(render(body, it) for it in items)
-if mode == "truncate":
-    sys.stdout.write(res[: len(res) // 2]); sys.stderr.write("connection reset\n"); sys.exit(1)
-sys.stdout.write(res)
+if mode == "fail": sys.stderr.write("boom\n"); sys.exit(3)
+if mode == "exit0": sys.exit(0)
+if args[0] != "proxy": sys.stderr.write("stub: unexpected arguments\n"); sys.exit(1)
+import socketserver
+""" + API + r"""
+sock = [a.split("=", 1)[1] for a in args if a.startswith("--unix-socket=")][0]
+with open(os.environ["STUB_REC"] + ".pid", "w") as f: f.write("%d %s" % (os.getpid(), sock))
+def record(r):
+    with open(os.environ["STUB_REC"] + ".req", "a") as f: f.write(json.dumps(r) + "\n")
+items = json.load(open(os.environ["STUB_OBJECTS"]))
+with socketserver.UnixStreamServer(sock, handler(items, mode, record)) as s: s.serve_forever()
 """
 bindir = TMP / "bin"; bindir.mkdir()
 (bindir / "kubectl").write_text(STUB)
@@ -357,125 +374,158 @@ def items_of(rows):
     items = []
     for r in rows:
         ns, name, allowed, auto, reflects, autoref, ver, at = r.split("|")
-        an = {}
+        an = {"example.com/unrelated": "line one\nline | two"}      # other annotations may hold anything: not read
         for k, v in ((RP + "allowed", allowed), (RP + "auto-enabled", auto), ("reflects", reflects),
                      ("auto-reflects", autoref), ("reflected-version", ver), ("reflected-at", at)):
             if v: an[DOM + "/" + k] = v
-        md = {"namespace": ns, "name": name}
-        if an: md["annotations"] = an
-        items.append({"apiVersion": "v1", "kind": "Secret", "metadata": md})
-    return {"apiVersion": "v1", "kind": "List", "items": items}
+        items.append({"apiVersion": "v1", "kind": "Secret", "type": "Opaque", "data": {"k": SENTINEL},
+                      "metadata": {"namespace": ns, "name": name, "annotations": an}})
+    return items
 
 counter_c = [0]
-def collect(script, rows=None, mode="ok", tag=None, ctx=CTX, srv=SRV):
+def collect(script, rows=None, mode="ok", ctx=CTX, srv=SRV, items=None):
+    """Run the collector on the stub. Returns (process, kubectl calls, HTTP requests, stdout file)."""
     counter_c[0] += 1
-    tag = tag or f"c{counter_c[0]}"
+    tag = f"c{counter_c[0]}"
     objs, rec = TMP / (tag + ".json"), TMP / (tag + ".argv")
-    objs.write_text(json.dumps(items_of(rows if rows is not None else BASE)))
+    objs.write_text(json.dumps(items_of(rows if rows is not None else BASE) if items is None else items))
     env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}", STUB_OBJECTS=str(objs), STUB_REC=str(rec), STUB_MODE=mode,
                STUB_CTX=ctx, STUB_SERVER=srv)
-    r = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True)
-    calls = [json.loads(l) for l in rec.read_text().splitlines()] if rec.exists() else []
+    r = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, timeout=60)
+    def lines(p): return [json.loads(l) for l in p.read_text().splitlines()] if p.exists() else []
+    calls = [["--unix-socket=SOCK" if a.startswith("--unix-socket=") else a for a in c] for c in lines(rec)]
     out = TMP / (tag + ".out"); out.write_text(r.stdout)
-    return r, calls, out
+    return r, calls, lines(TMP / (tag + ".argv.req")), out
 
+MIRROR = BASE + [row("admins", "postgres-credentials", reflects="database/postgres-credentials", autoref="True", ver="7", at="2026-01-01T00:00:00Z")]
 def collector_proof(script):
-    """The collector's verdicts. Returns {check: bool}; all True for the real script, a corrupted one must lose at least one."""
-    res = {}
-    r, calls, out = collect(script, BASE)
-    res["the three kubectl calls are exactly: current-context; --context C config view --minify server; --context C get secret -A -o jsonpath=<template>"] = calls == EXPECTED_CALLS
-    res["output starts with the #CLUSTER identity header and ends with the #END trailer"] = r.stdout.splitlines()[:1] == [HEAD] and r.stdout.splitlines()[-1:] == [f"#END rows={len(BASE)}"]
-    res["converged synthetic Secrets => D2 GREEN"] = r.returncode == 0 and run([out, "--anchor", "database/postgres-credentials"])[0] == 0
-    mirror = BASE + [row("admins", "postgres-credentials", reflects="database/postgres-credentials", autoref="True", ver="7", at="2026-01-01T00:00:00Z")]
-    r, calls, out = collect(script, mirror)
-    res["mirror survivor annotations come through => D2 RED"] = run([out] + ANCHOR)[0] == 1
+    """The collector's verdicts as (check, bool) pairs; all True for the real script, a corrupted one must lose at least one."""
+    r, calls, reqs, out = collect(script, MIRROR)
+    yield "the three kubectl calls are exactly: current-context; --context C config view --minify server; --context C proxy limited to GET /api/v1/secrets", calls == EXPECTED_CALLS
+    yield "exactly one request, GET /api/v1/secrets, and its Accept header allows metadata only", reqs == EXPECTED_REQUESTS
+    yield "output is the #CLUSTER identity header, one row per Secret with all six annotations, and the #END trailer", r.returncode == 0 and r.stdout.splitlines() == [HEAD] + MIRROR + [f"#END rows={len(MIRROR)}"]
+    yield "mirror survivor annotations come through => D2 RED", run([out] + ANCHOR)[0] == 1
     flipped = [x.replace("|false|false|", "|true|true|") if x.startswith("database|postgres-credentials") else x for x in BASE]
-    r, calls, out = collect(script, flipped)
-    res["source flags true come through => D2 RED"] = run([out] + ANCHOR)[0] == 1
-    r, calls, out = collect(script, BASE, ctx="other-ctx", srv="https://other.invalid:6443")
-    res["the identity written is the one kubectl reported (a different cluster => D2 UNKNOWN against fixture-ctx)"] = r.returncode == 0 and run([out] + ANCHOR)[0] == 2
-    return res
+    r, calls, reqs, out = collect(script, flipped, ctx="other-ctx", srv="https://other.invalid:6443")
+    yield "source flags true come through => D2 RED", run([out, "--expect-context", "other-ctx"])[0] == 1
+    yield "the identity written is the one kubectl reported (a different cluster => D2 UNKNOWN against fixture-ctx)", r.returncode == 0 and run([out] + ANCHOR)[0] == 2
 
-good = collector_proof(COLLECT)
-for k, v in good.items(): report("C1 " + k, v)
-if REAL_KUBECTL:
-    # Cross-check the template against the REAL kubectl JSONPath engine (no cluster: --local on a file). kubectl applies
-    # the template to each object separately, so the per-object body is compared, not the range wrapper.
-    items = items_of(BASE + [row("admins", "postgres-credentials", reflects="database/postgres-credentials", autoref="True", ver="7", at="2026-01-01T00:00:00Z")])
-    f = TMP / "real.json"; f.write_text(json.dumps(items))
-    body_jp = EXPECTED_JP[len("{range .items[*]}"):-len("{end}")]
-    r = subprocess.run([REAL_KUBECTL, "annotate", "--local", "-f", str(f), "zz=1", "--overwrite", "-o", "jsonpath=" + body_jp],
-                       env=dict(os.environ, KUBECONFIG=os.devnull), capture_output=True, text=True)
-    r2, _, _ = collect(COLLECT, BASE + [row("admins", "postgres-credentials", reflects="database/postgres-credentials", autoref="True", ver="7", at="2026-01-01T00:00:00Z")])
-    ok = r.returncode == 0 and r.stdout == "\n".join(r2.stdout.splitlines()[1:-1]) + "\n"
-    report("C2 REAL kubectl (%s) parses the collector's JSONPath and returns the same rows as the evaluator" % REAL_KUBECTL, ok, f"rc={r.returncode}\n{r.stderr[-400:]}\nreal={r.stdout[-300:]!r}")
-    # the trap agy worried about: unescaped dots do NOT address the map key, kubectl silently returns empty
-    bad_body = body_jp.replace("\\.", ".")
-    rb = subprocess.run([REAL_KUBECTL, "annotate", "--local", "-f", str(f), "zz=1", "--overwrite", "-o", "jsonpath=" + bad_body],
-                        env=dict(os.environ, KUBECONFIG=os.devnull), capture_output=True, text=True)
-    report("C3 REAL kubectl: unescaped dots silently return empty annotations (why the escaping is load-bearing)", rb.returncode == 0 and "database/postgres-credentials" not in rb.stdout, rb.stdout[-200:])
-    # identity commands against the REAL kubectl and a synthetic two-context kubeconfig (no cluster is contacted)
+for k, v in collector_proof(COLLECT): report("C1 " + k, v)
+r, calls, reqs, out = collect(COLLECT, BASE)
+report("C1 converged synthetic Secrets => D2 GREEN", r.returncode == 0 and run([out] + ANCHOR)[0] == 0, r.stderr)
+pid, sock = (TMP / f"c{counter_c[0]}.argv.pid").read_text().split(" ", 1)
+try: os.kill(int(pid), 0); alive = True
+except ProcessLookupError: alive = False
+report("C1 the proxy is stopped and its private socket directory removed on exit", not alive and not pathlib.Path(sock).parent.exists(), f"alive={alive} {sock}")
+
+REAL_KUBECTL = shutil.which("kubectl")
+if os.environ.get("D2_TEST_REAL_KUBECTL") and REAL_KUBECTL:
+    # The REAL kubectl proxy against the synthetic API on 127.0.0.1 (no cluster is contacted).
+    import http.server
+    import threading
+    ns = {}
+    exec(API, ns)
+    got = []
+    api = http.server.ThreadingHTTPServer(("127.0.0.1", 0), ns["handler"](items_of(MIRROR), "ok", got.append))
+    threading.Thread(target=api.serve_forever, daemon=True).start()
     kc = TMP / "kc.yaml"
     kc.write_text("apiVersion: v1\nkind: Config\ncurrent-context: ctx-a\n"
-                  "clusters:\n- name: cl-a\n  cluster: {server: 'https://127.0.0.1:1'}\n- name: cl-b\n  cluster: {server: 'https://b.invalid:6443'}\n"
+                  "clusters:\n- name: cl-a\n  cluster: {server: 'http://127.0.0.1:%d'}\n- name: cl-b\n  cluster: {server: 'https://b.invalid:6443'}\n"
+                  "- name: cl-dead\n  cluster: {server: 'https://127.0.0.1:1'}\n"
                   "users:\n- name: u\n  user: {}\n"
-                  "contexts:\n- name: ctx-a\n  context: {cluster: cl-a, user: u}\n- name: ctx-b\n  context: {cluster: cl-b, user: u}\n")
+                  "contexts:\n- name: ctx-a\n  context: {cluster: cl-a, user: u}\n- name: ctx-b\n  context: {cluster: cl-b, user: u}\n"
+                  "- name: ctx-dead\n  context: {cluster: cl-dead, user: u}\n" % api.server_port)
     kenv = dict(os.environ, KUBECONFIG=str(kc))
+    r = subprocess.run(["bash", str(COLLECT)], env=kenv, capture_output=True, text=True, timeout=60)
+    report("C2 REAL kubectl (%s): the API receives only the metadata request and every row comes through" % REAL_KUBECTL,
+           r.returncode == 0 and got == EXPECTED_REQUESTS and r.stdout.splitlines()[1:-1] == MIRROR, f"rc={r.returncode} got={got}\n{r.stderr[-400:]}")
+    got.clear()
+    other = TMP / "c3.sh"; other.write_text(COLLECT.read_text().replace("http://localhost/api/v1/secrets", "http://localhost/api/v1/nodes"))
+    r = subprocess.run(["bash", str(other)], env=kenv, capture_output=True, text=True, timeout=60)
+    report("C3 REAL kubectl: the proxy refuses any other path before it reaches the API", r.returncode != 0 and r.stdout == "" and got == [], f"rc={r.returncode} got={got}")
+    # identity commands against the REAL kubectl and a synthetic kubeconfig
     rc1 = subprocess.run([REAL_KUBECTL, "config", "current-context"], env=kenv, capture_output=True, text=True)
     rs = subprocess.run([REAL_KUBECTL, "--context", "ctx-b", "config", "view", "--minify", "-o", SRV_JP], env=kenv, capture_output=True, text=True)
     report("C4 REAL kubectl: `config current-context` and the pinned `--context ctx-b config view --minify` return the context and ITS server",
            rc1.stdout.strip() == "ctx-a" and rs.stdout == "https://b.invalid:6443", f"{rc1.stdout!r} {rs.stdout!r} {rs.stderr[-200:]}")
-    # C5 is opt-in: kubectl's behaviour against a dead endpoint (127.0.0.1:1) varies between instant failure and a ~90 s
-    # retry loop on this machine, which must never stall CI or a parallel mutation run.
-    if os.environ.get("D2_TEST_REAL_E2E"):
-        try: rcol = subprocess.run(["bash", str(COLLECT)], env=kenv, capture_output=True, text=True, timeout=150)
-        except subprocess.TimeoutExpired: rcol = subprocess.CompletedProcess([], 124, "", "timeout")
-        report("C5 REAL kubectl, unreachable server (127.0.0.1:1): collector fails and writes neither header nor trailer (D2 would read UNKNOWN)",
-               rcol.returncode != 0 and "#END" not in rcol.stdout and "#CLUSTER" not in rcol.stdout, f"rc={rcol.returncode} out={rcol.stdout!r}")
-    else:
-        print("SKIP  C5 real-kubectl unreachable-server run (opt-in: D2_TEST_REAL_E2E=1)")
+    kc.write_text(kc.read_text().replace("current-context: ctx-a", "current-context: ctx-dead"))
+    r = subprocess.run(["bash", str(COLLECT)], env=kenv, capture_output=True, text=True, timeout=150)
+    report("C5 REAL kubectl, unreachable server (127.0.0.1:1): collector fails and prints nothing (D2 would read UNKNOWN)",
+           r.returncode != 0 and r.stdout == "", f"rc={r.returncode} out={r.stdout!r}")
+    api.shutdown(); api.server_close()
 else:
-    print("SKIP  C2-C5 real kubectl not found on PATH: JSONPath and identity commands checked by the in-test stub only (NOT against client-go)")
+    print("SKIP  C2-C5 real kubectl against a local synthetic API (opt-in: D2_TEST_REAL_KUBECTL=1; needs kubectl on PATH)")
 
-# collector mutations: corrupt the JSONPath / the arguments, the proof must go RED (lose a check)
+# collector mutations: corrupt the request / the arguments, the proof must go RED (lose a check)
 real_text = COLLECT.read_text()
-def mutate(tag, old, new):
+def mutant(tag, old, new):
     assert old in real_text, tag
-    p = TMP / (tag + ".sh"); p.write_text(real_text.replace(old, new, 1)); p.chmod(0o755)
-    res = collector_proof(p)
-    lost = [k for k, v in res.items() if not v]
-    report(f"CM-{tag}: collector mutated ({old!r} -> {new!r}) is caught", bool(lost), "all checks still passed")
-mutate("unescaped-dots", "P='reflector\\.v1\\.k8s\\.'\"emberstack\"'\\.com'", "P='reflector.v1.k8s.'\"emberstack\"'.com'")
-mutate("drop-all-namespaces", "get secret -A", "get secret")
-mutate("wrong-key", "${P}/reflects}", "${P}/reflected}")
-mutate("drop-allowed", "${P}/${R}allowed}", "${P}/${R}allowed2}")
-mutate("output-yaml", "-o jsonpath=", "-o yaml --template=")
-mutate("bracket-unescaped", "{.metadata.annotations.${P}/${R}allowed}", "{.metadata.annotations['" + DOM + "/" + RP + "allowed']}")
-mutate("drop-context-pin-get", '--context "$ctx" get secret', "get secret")
+    p = TMP / (tag + ".sh"); p.write_text(real_text.replace(old, new, 1))
+    return p
+def mutate(tag, old, new):
+    caught = any(not ok for _, ok in collector_proof(mutant(tag, old, new)))      # stops at the first lost check
+    report(f"CM-{tag}: collector mutated ({old!r} -> {new!r}) is caught", caught, "all checks still passed")
+mutate("accept-full-objects", META_ACCEPT, "application/json")
+mutate("accept-fallback-to-full", META_ACCEPT, META_ACCEPT + ",application/json")
+mutate("one-namespace", "http://localhost/api/v1/secrets", "http://localhost/api/v1/namespaces/database/secrets")
+mutate("paginated", "http://localhost/api/v1/secrets", "http://localhost/api/v1/secrets?limit=500")
+mutate("proxy-any-path", "--accept-paths='^/api/v1/secrets$'", "--accept-paths='^.*'")
+mutate("proxy-any-method", "--reject-methods='^(POST|PUT|PATCH|DELETE)$'", "--reject-methods='^$'")
+mutate("wrong-key", '"reflects", ', '"reflected", ')
+mutate("drop-allowed", '"reflection-allowed"', '"reflection-allowed2"')
+mutate("drop-context-pin-proxy", '--context "$ctx" proxy', "proxy")
 mutate("drop-context-pin-view", '--context "$ctx" config view', "config view")
 mutate("header-wrong-field", "'#CLUSTER context=%s server=%s\\n' \"$ctx\" \"$srv\"", "'#CLUSTER context=%s server=%s\\n' \"$srv\" \"$ctx\"")
 mutate("drop-header", "printf '#CLUSTER context=%s server=%s\\n' \"$ctx\" \"$srv\"\n", "")
-mutate("header-before-get", "out=$(kubectl", "printf '#CLUSTER context=%s server=%s\\n' \"$ctx\" \"$srv\"; out=$(kubectl")
 
-# failure behaviour, end to end into D2
-r, calls, out = collect(COLLECT, BASE, mode="fail")
-report("E1 kubectl failure: collector exits with kubectl's rc 3 and prints NO trailer and NO header", r.returncode == 3 and "#END" not in r.stdout and "#CLUSTER" not in r.stdout, f"rc={r.returncode} out={r.stdout!r}")
-expect("E2 ...and D2 reads that output as UNKNOWN, never GREEN", [out], 2)
-r, calls, out = collect(COLLECT, BASE, mode="truncate")
-report("E3 kubectl dies mid-stream: collector fails, no trailer, no header", r.returncode == 1 and "#END" not in r.stdout and "#CLUSTER" not in r.stdout, f"rc={r.returncode}")
-expect("E4 ...and D2 reads the partial output as UNKNOWN", [out], 2)
-r, calls, out = collect(COLLECT, [])
-report("E5 no Secrets at all: trailer says rows=0", r.returncode == 0 and "#END rows=0" in r.stdout, r.stdout)
-expect("E6 ...and D2 reads that as UNKNOWN (never as 0 found)", [out], 2)
-r, calls, out = collect(COLLECT, BASE, mode="ctxfail")
-report("E8 `current-context` fails: collector exits with its rc 5, no output, no further kubectl call", r.returncode == 5 and r.stdout == "" and len(calls) == 1, f"rc={r.returncode} calls={calls}")
-r, calls, out = collect(COLLECT, BASE, mode="srvfail")
-report("E9 server lookup fails: collector exits with its rc 6, no output, Secrets never fetched", r.returncode == 6 and r.stdout == "" and all("get" not in c for c in calls), f"rc={r.returncode} calls={calls}")
-r, calls, out = collect(COLLECT, BASE, srv="https://bad server:6443")
-report("E10 whitespace in the server name: collector refuses (rc 1, no output)", r.returncode == 1 and r.stdout == "", f"rc={r.returncode} out={r.stdout!r}")
-code_text = "\n".join(l for l in real_text.splitlines() if not l.lstrip().startswith("#"))
-report("E7 collector code never writes Secret data (no .data, no -o yaml/json; comments excluded)", not re.search(r"\.data\b|-o\s*(yaml|json)\b|--output", code_text) and "-o jsonpath" in code_text, "")
-report("E11 collector comments do not claim the Secret data is never read", "never reads" not in real_text.lower() and "kubectl itself still fetches" in real_text, "")
+# failure behaviour: every reply that is not the complete metadata list ends non-zero with NO output, which D2 reads as UNKNOWN
+def refused(label, script=COLLECT, want_rc=None, **kw):
+    r, calls, reqs, out = collect(script, **kw)
+    ok = r.returncode != 0 and (want_rc is None or r.returncode == want_rc) and r.stdout == "" and SENTINEL not in r.stderr and run([out])[0] == 2
+    if label: report(label, ok, f"rc={r.returncode} out={r.stdout[-200:]!r} err={r.stderr[-200:]!r}")
+    return ok, r, calls
+refused("E1 kubectl proxy fails to start: collector exits with its rc 3, prints nothing, D2 UNKNOWN", want_rc=3, mode="fail")
+refused("E2 kubectl proxy exits 0 without serving: still a failure", want_rc=1, mode="exit0")
+_, r, calls = refused("E3 `current-context` fails: its rc 5", want_rc=5, mode="ctxfail")
+report("E3b ...and no further kubectl call", len(calls) == 1, str(calls))
+_, r, calls = refused("E4 server lookup fails: its rc 6", want_rc=6, mode="srvfail")
+report("E4b ...and Secrets never requested", all("proxy" not in c for c in calls), str(calls))
+refused("E5 whitespace in the server name: refused", want_rc=1, srv="https://bad server:6443")
+r, calls, reqs, out = collect(COLLECT, [])
+report("E6 no Secrets at all: trailer says rows=0", r.returncode == 0 and "#END rows=0" in r.stdout, r.stdout + r.stderr)
+expect("E6b ...and D2 reads that as UNKNOWN (never as 0 found)", [out], 2)
+
+def odd(value, key="reflected-at"):
+    items = items_of(BASE)
+    items[-1]["metadata"]["annotations"][DOM + "/" + key] = value
+    return items
+# (label, how the reply is broken, the guard that must catch it, its removal)
+GUARDS = [
+    ("F1 HTTP 403", dict(mode="forbidden"), None),
+    ("F2 connection cut mid-reply", dict(mode="cut-connection"), None),
+    ("F3 complete HTTP reply with cut JSON", dict(mode="cut-json"), None),
+    ("F4 reply with a continue token (first page only)", dict(mode="page"), ('meta.get("continue") or ', "")),
+    ("F5 reply with remainingItemCount", dict(mode="remaining"), (' or meta.get("remainingItemCount")', "")),
+    ("F6 server ignores Accept and sends full Secrets", dict(mode="ignores-accept"), None),
+    ("F7 items carry data", dict(mode="item-data"), (' or set(it) - {"apiVersion", "kind", "metadata"}', "")),
+    ("F8 an item of another kind", dict(mode="item-kind"), ('it.get("kind") != "PartialObjectMetadata" or ', "")),
+    ("F9 an item without a name", dict(mode="no-name"), None),
+    ("F10 unreadable annotations", dict(mode="bad-annotations"), ('if not isinstance(an, dict): refuse("an item has unreadable annotations")', "an = an if isinstance(an, dict) else {}")),
+    ("F11 no items field", dict(mode="no-items"), ('meta, items = doc.get("metadata"), doc.get("items")', 'meta, items = doc.get("metadata"), doc.get("items", [])')),
+    ("F12 an annotation with a line break", dict(items=odd("x\ny")), (' or not v.isprintable()', "")),
+    ("F12b an annotation that forges a whole row (line break and eight fields)", dict(items=odd("\nzz|forged||||||")), None),
+    ("F13 an annotation with a field separator", dict(items=odd("x|y", "reflects")), ('"|" in v or ', "")),
+    ("F14 an annotation that is not a string", dict(items=odd(True, RP + "allowed")), ('if not isinstance(v, str): refuse(what + " is not a string")', 'v = v if isinstance(v, str) else ""')),
+]
+for label, kw, revert in GUARDS:
+    refused(label + ": refused, no output, D2 UNKNOWN", **kw)
+    if revert:
+        r = collect(mutant("g" + label.split()[0], *revert), **kw)[0]
+        report(f"{label}: guard removed => the broken reply is written out (the guard is load-bearing)", r.returncode == 0 and "#END" in r.stdout, f"rc={r.returncode} {r.stderr[-200:]}")
+r = collect(mutant("g-full", '!= ("meta.k8s.io/v1", "PartialObjectMetadataList")', '== ("", "")'), mode="item-data")[0]
+report("F6b kind check removed: the per-item check still refuses Secret data", r.returncode != 0 and r.stdout == "", r.stdout[-200:])
+r = collect(mutant("g-fail", " --fail", ""), mode="forbidden")[0]
+report("F1b --fail removed: an error body is still refused by the kind check", r.returncode != 0 and r.stdout == "", r.stdout[-200:])
 
 
 # ---------------------------------------------------------------- mutation-matrix closure (PR #2553 round 3)
