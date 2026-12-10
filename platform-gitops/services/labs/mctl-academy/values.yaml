@@ -94,6 +94,15 @@ externalSecret:
     - secretKey: ACADEMY_REVIEWER_PASSWORD
       remoteKey: teams/labs/mctl-academy
       property: ACADEMY_REVIEWER_PASSWORD
+    - secretKey: ACADEMY_MCP_PILOT_USER
+      remoteKey: teams/labs/mctl-academy
+      property: ACADEMY_MCP_PILOT_USER
+    - secretKey: ACADEMY_MCP_PILOT_CLIENT
+      remoteKey: teams/labs/mctl-academy
+      property: ACADEMY_MCP_PILOT_CLIENT
+    - secretKey: ACADEMY_WEB_PRACTICE_SESSIONS_USERS
+      remoteKey: teams/labs/mctl-academy
+      property: ACADEMY_WEB_PRACTICE_SESSIONS_USERS
 extraContainers: []
 # One-shot operator Jobs for the personal-MCP pilot (mctl-academy
 # docs/mcp-pilot-operator-runbook.md). Nothing here runs by default: every Job is
