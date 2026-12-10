@@ -257,6 +257,38 @@ resource "zitadel_application_oidc" "mctl_api_glovo_basket" {
   id_token_userinfo_assertion = true
 }
 
+# The self-service access page of the hosted connector: a customer signs
+# in here with Google, fresh (prompt=login, max_age=0, PKCE, nonce), to record
+# their consent and to open or withdraw their own access request for the
+# hosted connector. The owner's decision is taken elsewhere, on the access
+# decision page behind mctl-api-release-approval. A client of its own, so a
+# code or ID token issued for this page is never accepted by a decision page
+# and the reverse (the ID token's aud is the client id), the secrets rotate
+# apart, and removing this client touches nothing else. Same shape as the
+# other page clients: client secret plus PKCE, one redirect, opaque (BEARER)
+# access token, because a JWT access token of any app in this project would
+# pass mctl-api's JWT bearer check. Do not switch it to JWT.
+#
+# Unlike the decision pages this client IS in ZITADEL_HOOK_CLAIM_CLIENT_IDS
+# (customers.tf): the page admits a person only on the token hook's proof of
+# a Google sign-in in the customers organization, and resolves the principal
+# from that proof. The customers organization reaches the project through
+# zitadel_project_grant.customers_mctl_api.
+resource "zitadel_application_oidc" "mctl_api_access_self" {
+  org_id     = local.mctl_org_id
+  project_id = zitadel_project.mctl_api.id
+  name       = "mctl-api-glovo-access"
+
+  app_type                    = "OIDC_APP_TYPE_WEB"
+  auth_method_type            = "OIDC_AUTH_METHOD_TYPE_BASIC"
+  grant_types                 = ["OIDC_GRANT_TYPE_AUTHORIZATION_CODE"]
+  response_types              = ["OIDC_RESPONSE_TYPE_CODE"]
+  redirect_uris               = ["https://api.mctl.ai/glovo/access/callback"]
+  access_token_type           = "OIDC_TOKEN_TYPE_BEARER"
+  dev_mode                    = false
+  id_token_userinfo_assertion = true
+}
+
 # The deploy approval page (mctl-api#1026, deploy grants): an agent asks for
 # a deploy with mctl_request_deploy_approval, mctl-api shows the tenant owner
 # a link to api.mctl.ai/deploy/approvals/{id}, and the owner signs in here,
@@ -350,6 +382,14 @@ resource "kubernetes_secret_v1_data" "mctl_api_oidc" {
   # to boot unless it equals ZITADEL_HOOK_CUSTOMERS_ORG_ID (customers.tf),
   # which is the same org. Read at container start: bump ROLLOUT_MARKER in
   # bootstrap/templates/mctl-platform/mctl-api.yaml after the Job writes it.
+  #
+  # subject_audiences (mctl-api#973, needs a release with it: an older
+  # mctl-api refuses the unknown field at boot): the orchestrator machine
+  # user (orchestrator-devloop.tf) signs in with its own key, and ZITADEL then
+  # puts only this project's id into `aud`, never the API app's client id.
+  # Listing the project id in `audiences` would accept it from every client
+  # that asks for the project-audience scope, so it is accepted for that one
+  # subject only.
   data = {
     MCTL_OIDC_PROVIDERS = jsonencode([
       {
@@ -370,9 +410,13 @@ resource "kubernetes_secret_v1_data" "mctl_api_oidc" {
         # not also be a subject_audiences key (mctl-api refuses to boot).
         # scripts/check-mctl-api-oidc-config.py runs the pinned image's own
         # --check-config on this rendering. The orchestrator DevLoop machine
-        # user is not listed here; see mctl-api docs/orchestrator-devloop.md.
+        # user is under subject_audiences below instead (see mctl-api
+        # docs/orchestrator-devloop.md): mctl-api maps it to its own principal.
         service_subjects = {
           (zitadel_machine_user.c2_consent_reader.id) = zitadel_project.mctl_api.id
+        }
+        subject_audiences = {
+          (zitadel_machine_user.orchestrator_devloop.id) = [zitadel_project.mctl_api.id]
         }
       },
     ])
@@ -400,6 +444,11 @@ resource "kubernetes_secret_v1_data" "mctl_api_oidc" {
     # stays unmounted unless GLOVO_BASKET_UI_ENABLED is "true" (it is unset).
     GLOVO_BASKET_UI_CLIENT_ID     = zitadel_application_oidc.mctl_api_glovo_basket.client_id
     GLOVO_BASKET_UI_CLIENT_SECRET = zitadel_application_oidc.mctl_api_glovo_basket.client_secret
+    # The self-service access page client. Nothing reads these keys until
+    # the mctl-api values mount them and switch the page on (the switch is
+    # unset, so the page stays unmounted).
+    GLOVO_ACCESS_SELF_UI_CLIENT_ID     = zitadel_application_oidc.mctl_api_access_self.client_id
+    GLOVO_ACCESS_SELF_UI_CLIENT_SECRET = zitadel_application_oidc.mctl_api_access_self.client_secret
     # The deploy approval page client (mctl-api#1026). Nothing reads these
     # keys until the mctl-api values mount them and set
     # DEPLOY_APPROVAL_UI_ENABLED to "true" (it is unset, so the page stays

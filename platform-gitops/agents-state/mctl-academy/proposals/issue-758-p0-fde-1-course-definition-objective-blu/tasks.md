@@ -1,0 +1,104 @@
+# Tasks: issue-758-p0-fde-1-course-definition-objective-blu
+
+All tasks land in **one** FDE-1 PR from a feature branch (for example
+`feat/fde-1-course-map`; never `main`, no leading `_`). The PR has no question
+files, no source captures, no `ALLOWED_SOURCES` or allowlist-table change, and
+no deployment. It carries the CONTENT-POLICY attestation and needs CODEOWNERS
+approval (`@mashkovd`) because it touches `/content/`, `/SOURCES.md` and
+`/LEGAL.md`. Code changes go through `claude-review.yml` with no unaddressed
+P1/P2.
+
+- [ ] 1. Add `content/courses/forward-deployed-ai-engineer.yaml` per design.md
+  section 1. That means id, `prepares_for` equal to `title`, a description
+  and disclaimers that say "independent track, not a certification", mock
+  40/80, eight domains with weights 15/20/15/15/10/10/10/5 and
+  `mock_questions` 6/8/6/6/4/4/4/2, and the 39 `fde-` objectives with titles
+  exactly as in the design.md section 2 table. — DoD: `npm run lint:content`
+  passes. No summary, domain title or objective title contains "Forward-Deployed
+  AI Engineer". Objective wording is original (no text from the #757
+  screenshots or any article).
+- [ ] 2. Add `content/coverage/forward-deployed-ai-engineer.yaml` (depends on 1)
+  with every objective once, `reviewed_at` set to the PR date, the
+  strength/status/volatile/note fields and the `existing:` sources from the
+  design.md section 2 table. Held objectives get `sources: []`. Mark these
+  `volatile: true`: fde-workload-sizing, fde-cost-value-estimate,
+  fde-capacity-scaling, fde-rate-limit-resilience, fde-cost-governance and
+  fde-multi-model-routing. — DoD: the coverage lint passes (each objective
+  listed once, every URL allowlisted, every `existing` id resolves to the
+  same URL). `content/capture-manifest.yaml` is unchanged.
+- [ ] 3. Add `docs/content/forward-deployed-ai-engineer-coverage.md` (depends
+  on 2). Include counts (13 strong / 16 partial / 10 held), the per-domain
+  quota feasibility, the candidate-host table C1-C6 with the observed HTTP
+  results and licence notes, the MVP (80) and full-bank (300) per-domain
+  targets, the FDE-2 batch plan and the #749 dependency. — DoD: every URL in
+  it was either recorded in an existing source record or probed and marked
+  as a candidate. No candidate URL appears under `content/`.
+- [ ] 4. Update `LEGAL.md` with an "Independent tracks" section, and
+  `SOURCES.md` with a course-specific matrix row (primary
+  `docs.tokenfactory.nebius.com`, secondary `docs.nebius.com`,
+  `docs.tavily.com`; exclusions: pricing tables, exam guides, the #757
+  screenshots). — DoD: the allowlist table and `ALLOWED_SOURCES` are
+  unchanged. The diff contains only those two additions.
+- [ ] 5. Add `"forward-deployed-ai-engineer": "docs.tokenfactory.nebius.com"` to
+  `COURSE_PRIMARY_HOST` in `scripts/discover-docs.mjs`. — DoD: the
+  `llms.txt` index list (lines 63-65) is unchanged, and
+  `tests/discover-docs.test.mjs` passes.
+- [ ] 6. Add tests T1-T4 (depends on 1). — DoD: `npm test` and the client
+  vitest suite pass.
+- [ ] 7. Regenerate and verify (depends on 1-6). Run `npm run build:preview`
+  and the e2e suite. Confirm the generated `client/src/course-catalog.json`
+  has the course with `available: false` and 8 domains, and the sitemap has
+  `/courses/forward-deployed-ai-engineer`. Generated files are not
+  hand-edited. — DoD: CI green. A reviewer checks the Coming-soon page and
+  the course switcher at desktop and mobile width with 8 domains.
+- [ ] 8. Hold the merge until the owner has answered open questions 2
+  (`prepares_for` convention) and 3 (coming-soon visibility). Record their
+  answers in the PR description. — DoD: owner decision recorded.
+  CODEOWNERS approved.
+
+Follow-ups, each needing separate approval (not part of this PR):
+
+- FDE-1b: one allowlist PR per approved host, C1 (`modelcontextprotocol.io`,
+  scoped to one dated spec version) first. Each has a retention review,
+  scope, an `ALLOWED_SOURCES` `pathPattern`, a capture through
+  `capture-sources.yml`, then a coverage update that moves held objectives
+  to open.
+- FDE-2: questions in batches of at most 20, following the
+  `docs/content-operations.md` manual flow, with independent reviewer
+  receipts pinned to `content_sha256` and balanced answer positions (#749).
+- FDE-3: verify mock availability and catalog on web and MCP. Reuse the
+  #710 runtime. No new session code.
+- FDE-4: lesson/case schema v2 (`course_id`, unbounded domain pattern).
+
+## Tests
+
+- [ ] T1. `tests/content-lint.test.mjs`: an eight-domain course with
+  `prepares_for === title` and a disclaimer without "sponsored by" passes
+  the vendor-neutral checks.
+- [ ] T2. `tests/content-lint.test.mjs`: the same course fails when (a) its
+  summary contains the title string, (b) weights sum to 95, or (c)
+  `mock_questions` sum to 39 with `question_count: 40`. A coverage file that
+  omits one FDE objective fails.
+- [ ] T3. `tests/build-content-bundle.test.mjs`: an eight-domain,
+  zero-published course appears in the catalog with `available: false`,
+  `mock.questionCount: 40`, `timeLimitMinutes: 80`, 8 `mock.domains`, no
+  `prepares_for`/`description`/`disclaimer`, and appears in the sitemap.
+- [ ] T4. `client/src/exam/__tests__/selectMockQuestions.test.ts`: with the
+  6/8/6/6/4/4/4/2 quotas and enough pools, 40 unique questions are selected
+  and each domain's count matches its quota. With domain-8 holding 1
+  question, the result is `{ ok: false }` with a shortfall of
+  `{ domain: "domain-8", needed: 2, available: 1 }`.
+- [ ] T5. Existing suites unchanged and green: `npm run lint:content`,
+  `npm run test:content`, `server/academy` catalog validation, e2e
+  `course-switcher.spec.ts` and `mock-exam.spec.ts`.
+
+## Rollback
+
+The change is additive and data-free. Revert the FDE-1 merge commit
+(`git revert -m 1 <merge>`) in a new PR and cut a new release through the
+normal `mctl_deploy_service` path. The regenerated catalog and sitemap drop
+the course. No attempts exist for a course with no published questions, so
+no learner data is affected. If only the public page is the problem, the
+same revert applies. There is no runtime flag, by design (CLAUDE.md: no
+runtime checks). FDE-1b host additions are rolled back separately by marking
+their sources `deprecated`, as described in `SOURCES.md`.

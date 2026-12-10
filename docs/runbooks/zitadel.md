@@ -853,6 +853,11 @@ Bump `targetRevision` in `bootstrap/templates/core-infra/zitadel.yaml`. Read
 the ZITADEL and chart release notes first: setup migrates the schema on the
 next sync, and a downgrade after that needs the database backup.
 
+After the bump, re-run the in-cluster probe in
+`zitadel-internal-endpoint.md`: server-side OIDC callers rely on the
+in-cluster discovery and JWKS documents staying byte-identical to the public
+ones.
+
 ### Consolidating a tenant login into an existing platform-admin login
 
 Preserve the destination user's ID and existing roles. Add `frappe_access: true` to its Vault entry for grant-only ERPact SSO

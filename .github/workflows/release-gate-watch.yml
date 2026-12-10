@@ -49,7 +49,7 @@ jobs:
     name: main satisfies the release gates
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
         with:
           fetch-depth: 0
 
@@ -98,9 +98,10 @@ jobs:
           exit "$rc"
 
       - name: Notify Telegram - gate violated
-        if: failure() && github.event_name != 'pull_request' && (steps.verify.outputs.state == 'violated' || steps.diff.outputs.state == 'violated')
-        uses: appleboy/telegram-action@390cf7345777cd821dba28c72f436a78bce19cc5 # master 2026-05
+        if: failure() && github.event_name != 'pull_request' && steps.verify.outputs.state == 'violated'
+        uses: docker://ghcr.io/appleboy/telegram-action@sha256:64d32cc2b1fe4c7792c849fa84d42f959cc95041d73d605ff92585fda8ddb2b0 # appleboy/telegram-action v1.1.2 (68ac04bd), image tag 1.1.2
         with:
+          format: ""  # keep plain text, as when the action exported an empty INPUT_FORMAT
           to: ${{ secrets.TELEGRAM_CHAT_ID }}
           token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           message: |
@@ -109,10 +110,32 @@ jobs:
             Commit: ${{ github.sha }}
             Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
 
-      - name: Notify Telegram - the check itself failed
-        if: failure() && github.event_name != 'pull_request' && steps.verify.outputs.state != 'violated' && steps.diff.outputs.state != 'violated'
-        uses: appleboy/telegram-action@390cf7345777cd821dba28c72f436a78bce19cc5 # master 2026-05
+      # The push changed gated content beyond the image tag while main still
+      # satisfies release-gates.yaml (verify ran and passed: its outcome, not an
+      # empty state, because a crashed or skipped verify also leaves no state
+      # and must land in "could not run" instead). A reviewed PR that edits a
+      # gated file does exactly this, so the text must not claim main is broken;
+      # a push with no PR (the deploy-key case this watch exists for) does it
+      # too, so the text must not call it fine either. It still pages.
+      - name: Notify Telegram - gated content changed
+        if: failure() && github.event_name != 'pull_request' && steps.diff.outputs.state == 'violated' && steps.verify.outcome == 'success'
+        uses: docker://ghcr.io/appleboy/telegram-action@sha256:64d32cc2b1fe4c7792c849fa84d42f959cc95041d73d605ff92585fda8ddb2b0 # appleboy/telegram-action v1.1.2 (68ac04bd), image tag 1.1.2
         with:
+          format: ""  # keep plain text, as when the action exported an empty INPUT_FORMAT
+          to: ${{ secrets.TELEGRAM_CHAT_ID }}
+          token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          message: |
+            ⚠️ *Gated content changed on main*
+            The push edited a gated file beyond its image tag. release-gates.yaml still holds on main.
+            Expected when the commit is the merge of a reviewed PR. If it has no PR, treat it as a violation.
+            Commit: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
+            Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+      - name: Notify Telegram - the check itself failed
+        if: failure() && github.event_name != 'pull_request' && steps.verify.outputs.state != 'violated' && (steps.diff.outputs.state != 'violated' || steps.verify.outcome != 'success')
+        uses: docker://ghcr.io/appleboy/telegram-action@sha256:64d32cc2b1fe4c7792c849fa84d42f959cc95041d73d605ff92585fda8ddb2b0 # appleboy/telegram-action v1.1.2 (68ac04bd), image tag 1.1.2
+        with:
+          format: ""  # keep plain text, as when the action exported an empty INPUT_FORMAT
           to: ${{ secrets.TELEGRAM_CHAT_ID }}
           token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           message: |
@@ -132,7 +155,7 @@ jobs:
       # The reader token for mctl-api (audience https://api.mctl.ai).
       id-token: write
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
         with:
           fetch-depth: 0
 
@@ -162,8 +185,9 @@ jobs:
 
       - name: Notify Telegram - ledger violated
         if: failure() && steps.ledger.outputs.state == 'violated'
-        uses: appleboy/telegram-action@390cf7345777cd821dba28c72f436a78bce19cc5 # master 2026-05
+        uses: docker://ghcr.io/appleboy/telegram-action@sha256:64d32cc2b1fe4c7792c849fa84d42f959cc95041d73d605ff92585fda8ddb2b0 # appleboy/telegram-action v1.1.2 (68ac04bd), image tag 1.1.2
         with:
+          format: ""  # keep plain text, as when the action exported an empty INPUT_FORMAT
           to: ${{ secrets.TELEGRAM_CHAT_ID }}
           token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           message: |
@@ -174,8 +198,9 @@ jobs:
 
       - name: Notify Telegram - ledger check could not run
         if: failure() && steps.ledger.outputs.state != 'violated'
-        uses: appleboy/telegram-action@390cf7345777cd821dba28c72f436a78bce19cc5 # master 2026-05
+        uses: docker://ghcr.io/appleboy/telegram-action@sha256:64d32cc2b1fe4c7792c849fa84d42f959cc95041d73d605ff92585fda8ddb2b0 # appleboy/telegram-action v1.1.2 (68ac04bd), image tag 1.1.2
         with:
+          format: ""  # keep plain text, as when the action exported an empty INPUT_FORMAT
           to: ${{ secrets.TELEGRAM_CHAT_ID }}
           token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           message: |

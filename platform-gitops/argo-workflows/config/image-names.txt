@@ -33,6 +33,7 @@ reserved grafana-iac
 reserved mc
 reserved newton-mcp-gateway
 reserved openclaw-whisper-builder
+reserved pa-server
 reserved pfeifenpatenschaft-backend
 reserved portfolio
 reserved projects-mcp
@@ -73,12 +74,14 @@ grant admins mctl-web
 # labs: platform-owned products deployed as labs services.
 grant labs agent-worker-preview
 grant labs mctl-academy
+grant labs mctl-getmatch
 grant labs mctl-alice
 grant labs mctl-loyalty
 grant labs mctl-pairdesk
 grant labs mctl-rules
 grant labs mctl-telegram
 grant labs mctl-telegram-preview
+grant labs pa-server
 grant labs pfeifenpatenschaft-backend
 grant labs portfolio
 grant labs projects-mcp

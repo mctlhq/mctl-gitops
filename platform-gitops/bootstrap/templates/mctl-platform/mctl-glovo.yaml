@@ -28,8 +28,9 @@ a reviewed PR:
              the placeholder.
   c2         switches the C2 code path on (the store ships KILLED), with its
              database, Vault, audit key and the tailnet egress sidecars.
-  allowlist  the pilot gate (principal ids from Vault). Keep on until the
-             cohort gate is decided.
+  allowlist  a static list of principal ids from Vault that narrows who the
+             consent gate admits. An emergency lock: off in normal operation,
+             where consent plus an approved access request is the gate.
   consent    mctl-api's consent read, with the ZITADEL token refresher.
   control    the kill switch endpoint mctl-api calls.
   linkLogin  fresh sign-in on the link routes (two optional variables).
@@ -60,7 +61,7 @@ and must exist first.
 {{- /* gitops-bump / release-deploy rewrite the tag line below (values_path is this file). */}}
 {{- $image := fromYaml `
   repository: ghcr.io/mctlhq/mctl-glovo
-  tag: "0.7.0"
+  tag: "0.9.3"
 ` }}
 {{- $tsImage := "ghcr.io/tailscale/tailscale@sha256:72c1e19e0aedca96b8533bbb0b4368564410ff20b17e53b804eb6c1f04a31be4" }}
 {{- $socatImage := "alpine/socat@sha256:71131702f671a88b3808a70b7330f9679cd9b9933adcafadc191508edfe55bba" }}

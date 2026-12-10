@@ -135,7 +135,8 @@ while :; do
         } >> "$GITHUB_OUTPUT"
         echo "::notice::#${PR} is approved on ${head_sha} and its checks are green."
         exit 0 ;;
-      10) echo "waiting for checks: ${verdict}" ;;
+      10)
+        echo "waiting for checks: ${verdict}" ;;
       *) die "#${PR} is not mergeable: ${verdict}" ;;
     esac
   else

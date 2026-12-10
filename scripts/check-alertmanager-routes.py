@@ -232,10 +232,29 @@ CASES: list[tuple[str, dict[str, str], list[str]]] = [
      {"alertname": "RedLoopStagingProbeAbsent", "severity": "warning",
       "service": "redloop", "job": "redloop-staging-healthz"},
      ["telegram"]),
+    # Critical AND self-labelled: the severity route must not claim it, or
+    # mctl-agent gets it too and could restart a promtail pod that still holds
+    # undelivered lines.
+    ("critical PromtailNotDelivering pages the operator only",
+     {"alertname": "PromtailNotDelivering", "severity": "critical",
+      "mctl_agent_self": "true"},
+     ["telegram"]),
     ("refused MCP client registration pages the operator only",
      {"alertname": "MctlTelegramOAuthClientRejected", "severity": "warning",
       "job": "mctl-telegram"},
      ["telegram"]),
+    ("edge classification: a service outage pages the operator once",
+     {"alertname": "ServiceOutage", "severity": "critical",
+      "class": "service-outage"},
+     ["telegram"]),
+    ("edge classification: a direct-path warning reaches the operator",
+     {"alertname": "OriginDirectPathFailure", "severity": "warning",
+      "class": "direct-path-failure"},
+     ["telegram"]),
+    ("edge classification: steering slowness stays muted by design",
+     {"alertname": "EdgeDegradation", "severity": "warning",
+      "class": "edge-degradation"},
+     ["null"]),
 ]
 
 
