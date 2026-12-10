@@ -198,7 +198,7 @@ spec:
         # them to telegram and deletes the shadow (and this rule).
         # scripts/check-no-steering-inhibition.py reads the expiry from here.
         - alert: EdgeClassificationShadowOverdue
-          expr: vector(time()) > 1796860800  # 2026-12-10T00:00:00Z
+          expr: vector(time()) > 1797465600  # 2026-12-17T00:00:00Z
           labels:
             severity: warning
             service: platform
@@ -206,6 +206,6 @@ spec:
             summary: The edge-classification shadow window has expired
             description: >-
               PublicAccessOutage, ServiceOutage and OriginDirectPathFailure are
-              still routed to "null" after 2026-12-10. Review their 24h history
+              still routed to "null" after 2026-12-17. Review their 24h history
               and route them to telegram (#3280 task 11), or extend the window
               in a dated PR.
