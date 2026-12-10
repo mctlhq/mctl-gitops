@@ -76,8 +76,10 @@ tenant:
     # Cluster had ~13 cores and ~15Gi of unrequested capacity across the
     # three workers; actual node CPU use was ~13%, memory ~73%, so CPU gets
     # the bigger bump and memory a modest one.
+    # 2026-12-10: requests.memory 7Gi -> 6.5Gi for signup capacity; steady
+    # state 5312Mi leaves ~1.2Gi, about four 256Mi workflow pods.
     requests.cpu: "4"
-    requests.memory: "7Gi"
+    requests.memory: "6656Mi"
     # Bumped 2026-09-25: pelican-proxy limits.cpu bumped 300m -> 1000m,
     # raising steady-state usage to 13050m. Deploy workflow refresh pod (needs 1 core)
     # exceeded 14 quota. Bump limits.cpu 14 -> 16 to provide ~3 cores headroom.

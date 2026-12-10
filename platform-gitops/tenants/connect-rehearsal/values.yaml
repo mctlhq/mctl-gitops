@@ -15,9 +15,16 @@ tenant:
     - userId: moonqua
       principalId: prn_01M8YX3GVWPB6S4GKJH87Q4FBV
       role: owner
+  preview:
+    quotas:
+      # 2026-12-10 capacity pass: unused ceiling trimmed to free starter slots
+      # (live kubectl assessment; 128Mi = LimitRange defaultRequest, one pod).
+      requests.memory: "128Mi"
+      requests.cpu: "100m"
   quotas:
     requests.cpu: "100m"
-    requests.memory: "256Mi"
+    # 2026-12-10: 256Mi -> 128Mi, no workloads.
+    requests.memory: "128Mi"
     limits.cpu: "3"
     limits.memory: "4Gi"
     pods: "2"
