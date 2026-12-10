@@ -21,8 +21,8 @@
 replicaCount: 0
 image:
   repository: ghcr.io/mctlhq/agent-worker-preview
-  tag: "main-df11cae"
-  digest: "sha256:30e8d7a1850ac859019fe43803a57c83fb9a060c5158d2af8ab4fd514cf8e0fb"
+  tag: "main-3aeb55e"
+  digest: "sha256:ee493ade7d5d4431918db72312a57524733e3adc39ac2f5ae7644b744327ff7d"
   # tag is auto-bumped by mctl-telegram's preview-deploy.yml on every push to
   # main, same as mctl-telegram-preview — do not hand-pin it. It was pinned by
   # hand until 2026-08-03 only because that workflow dispatched a build for the
