@@ -425,6 +425,13 @@ jobs:
         # measurements. The test also mutates the script and wants each mutant red.
         run: python3 tests/test_ci_queue_latency.py
 
+      - name: Offline tests of the manual Reflector live check
+        # mctl-agents#1007 B4: scripts/check-live-reflector-drift.py is run by
+        # hand and never here. The test uses synthetic listings and a stub
+        # kubectl, and reads nothing else in the repository, so only a change
+        # to the tool or its tests can turn this step red.
+        run: timeout 120 python3 tests/test_live_reflector_drift.py
+
       - name: Release window PR-opener (wiring, input binding, insert script)
         # Proposal issue-2828, 8.2: release-window-pr.yml opens a release-window/*
         # pull request with the App token (open-pr) and queues it for merge
