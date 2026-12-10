@@ -42,6 +42,15 @@ History of this proposal:
 - 2026-12-07, third amendment: folds in the owner's task 3 decisions
   (https://github.com/mctlhq/.github/issues/450#issuecomment-7468280168). Task 1 is repeated once, on
   this revision's digest.
+- 2026-12-07, fourth amendment: answers that repeat review
+  (https://github.com/mctlhq/.github/issues/450#issuecomment-7473976424,
+  CHANGES_REQUESTED, narrow). By owner decision, task 1 closes with a narrow
+  re-check of these findings only.
+- 2026-12-07, fifth amendment: fixes the three regressions that re-check
+  found (https://github.com/mctlhq/.github/issues/450#issuecomment-7474937060). Task 1 is closed as `PASS_WITH_NOTES` by owner decision.
+- 2026-12-07, sixth amendment: task 2, the external comparison
+  (https://github.com/mctlhq/.github/issues/450#issuecomment-7484140512). The table is corrected, and the MP2b subset also refuses
+  composition in any schema, recursive `$ref`s and `links`.
 
 It is research and design only, and it stops at `proposed`. Every claim that
 was not exercised is marked `NOT_RUN`. Every source that could not be read is
@@ -184,17 +193,19 @@ Invariants for any later implementation (design constraints recorded here):
   be disabled, with every serving replica confirmed disabled and drained,
   before the boundary is removed or relaxed. This is an ordered sequence of
   changes, not one commit.
-- IF a definition's content, spec or compiler-input digest differs from the
-  pinned value THEN THE SYSTEM SHALL refuse to load it, and SHALL keep the last
-  good revision. An upstream response that fails the declared schema SHALL fail
-  closed. Drift that still matches the schema cannot be detected offline; this
-  is a stated limitation, not a guarantee.
+- IF a definition's revision, content, spec or compiler-input digest differs
+  from its expected value (design.md, "Digest contract") THEN THE SYSTEM SHALL
+  refuse to load it, and SHALL keep the last good revision. An upstream
+  response that fails the declared schema SHALL fail closed. Drift that still
+  matches the schema cannot be detected offline; this is a stated limitation,
+  not a guarantee.
 - WHILE an endpoint is protected THE SYSTEM SHALL validate, on every call:
   - the exact issuer of the MCTL MCP authorization server;
   - an audience equal to the endpoint's canonical resource;
   - the scope;
   - principal, tenant and client;
-  - the current grant and revocation status.
+  - the current grant and revocation status of the grant that issued the
+    token, so a revoke followed by a re-grant does not revive an older token.
 
   Scope, grant and revocation status SHALL come from an authoritative source
   that fails closed, because the access token at the pin carries none of them.
@@ -275,15 +286,12 @@ Recorded on #450 (https://github.com/mctlhq/.github/issues/450#issuecomment-7468
 - The product-catalog content comes from #349. The owner signs off the exact
   snapshot by digest at the S1b GO, before the preview.
 - This proposal's DevLoop stays open until S1a has its own proposal. No grant
-  is approved for it.
+  is approved for it. "Open" means the proposal is not closed or archived and
+  `.status.yaml` stays `needs-triage` with its older approval; the DevLoop
+  workflow run itself has finished.
 
 ## Open questions
 
-- External comparison. The 2026-12-06 reviewers pinned it from public
-  documentation and release metadata (design.md, "External comparison"). This
-  revision re-checked the four open-source release tags and licences on
-  2026-12-07. It is documentation only: no product was run (`NOT_RUN`), and
-  schema-subset parity is unobservable.
 - The exact path of the product catalog on the `mctl.ai` host, chosen in S1b.
   It is not `mctl.ai/mcp` (task 3).
 - The Go MCP SDK. It stays open until S1a has run identical fixtures, on one
@@ -297,8 +305,10 @@ Recorded on #450 (https://github.com/mctlhq/.github/issues/450#issuecomment-7468
   there is no introspection endpoint (design.md, evidence matrix). MP3a needs
   one of two things from mctl-api: an internal grant-status check that returns
   scope and status, or a scope claim and grant reference in the token plus a
-  revocation path that reaches access tokens. This is an owner and mctl-api
-  decision.
+  revocation path that reaches access tokens. Either way the token needs a
+  grant reference (an id or a generation), so a re-grant does not revive an
+  old token, and MP3a decides whether `nbf` is minted. This is an owner and
+  mctl-api decision.
 - Per-tool scopes. The MCTL authorization server issues only the scope `mctl`
   (`mctl-api@6655fe2:internal/api/oauth_handlers.go:63-64`). Per-tool scopes
   would need an mctl-api change. Otherwise per-tool authorization is

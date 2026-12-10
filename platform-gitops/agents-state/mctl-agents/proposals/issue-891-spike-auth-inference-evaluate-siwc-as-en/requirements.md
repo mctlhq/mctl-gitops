@@ -10,6 +10,36 @@ Separate decisions govern release of real historical evidence, DevLoop observe, 
 
 The spike ends with exactly one of: `ADOPT_SIWC_MCTL_CLI`, `ADOPT_SIWC_CLI_PLUS_CODEX`, `ADOPT_SIWC_CLI_PLUS_THIN_ADAPTER`, `DEFER_COMMERCIAL_HOSTED_ACCESS`, `REJECT_SIWC_FOR_MCTL`.
 
+## Owner decision, 2026-12-07: deferred experiments
+
+These parts of mctlhq/mctl-agents#891 are deferred, not rejected. They have no acceptance test here and are not implementer scope. Running any of them needs an amendment of this proposal, or its own proposal, and a new decision.
+
+| Deferred | Source in the issue |
+|---|---|
+| Client-side function or custom-tool round trip, including a tool proposal refused by MCTL policy | experiment D.2; 2026-11-19 addendum, item 3 |
+| Multi-turn continuation with client-managed history | experiment D.3; addendum, item 3 |
+| Codex app-server started by `mctl` with a CLI-owned SIWC grant, including the 2026-11-22 `GO_LOCAL_SIWC_CODEX` research path | experiment E; issue comment of 2026-11-22 |
+| Live same-input run of the existing Codex thread (A) against direct Responses (B) | addendum, item 3 |
+
+What this means for the report:
+
+- Tool-call correctness, resume and history behaviour, Codex compatibility, and latency or process overhead against Codex are `UNMEASURED`.
+- `ADOPT_SIWC_CLI_PLUS_CODEX` cannot be chosen, because nothing measures it.
+- `ADOPT_SIWC_MCTL_CLI` may be chosen only for single-request inference without tools, and the decision section SHALL state that limit.
+
+## Owner decision, 2026-12-08: observe verdicts for the owner
+
+For display only (mode `observe`: the verdict is shown and changes no decision), for the owner's own work:
+
+- #908, #910 and #986 are not preconditions. All of them, with the #908 authorization dependencies, are preconditions again before `enforce`.
+- The review host may pull and run jobs unattended after explicit, expiring consent.
+- mctl-api seals the receipt itself from the uploaded findings. Public worker receipt ingestion stays off.
+- The owner re-checks the OpenAI terms at least every 90 days and when they change, instead of a check before every job.
+- Only DevLoops whose start mctl-api itself recorded are reviewed. Intake-poller and mctl-agents CLI starts are not.
+- Accepted risk: people with write access to a reviewed repository can change the issue text that is sent. Only repositories where that is the owner and the owner's automations are enrolled.
+
+The contracts are in `agents-state/mctl-api/proposals/siwc-review-observe` and `agents-state/mctl-gitops/proposals/siwc-review-worker`. This decision authorizes no implementation.
+
 ## Owner decision, 2026-12-06: independent review before DevLoop approval
 
 This records the target behaviour. It authorizes no server change, identity, flag, deployment or live job. Each of those needs its own proposal in the owning repository and its own approval.
@@ -20,7 +50,7 @@ This records the target behaviour. It authorizes no server change, identity, fla
 - The allowlist is also the data-sharing boundary: issue text from a private repository goes to the provider only when that repository is listed explicitly. A label on a private repository that is not listed still requires review, but nothing is sent to the provider: the gate is `unobservable` and only an override approves.
 - A PASS covers the proposal content digest and the issue text that was reviewed. A later issue edit makes it `stale`.
 
-Automatic invocation requires a dated OpenAI source or written answer that permits unattended use of this authorization. Without it the review stays manually invoked.
+Automatic invocation requires a dated OpenAI source or written answer that permits unattended use of this authorization. Without it the review stays manually invoked. The source read on 2026-12-07 and its limits are recorded in the policy basis of the two proposals named above.
 
 ## Acceptance
 
@@ -28,9 +58,12 @@ Automatic invocation requires a dated OpenAI source or written answer that permi
 - No SIWC operation prints a token, passes it in argv, writes it to a CI artifact, or sends it to mctl-api, Vault, GitOps or GitHub Actions.
 - No code path is keyed on admin or owner identity. A test proves the flow completes for a non-admin MCTL user with no groups.
 - Phase 1 adds a dedicated macOS Keychain session, status, discovery, serialized refresh, revocation and fresh negative tests. Existing MCTL login and Codex credentials remain separate. All automated tests use fake credentials.
+- WHEN `logout` or `smoke` cannot confirm revocation at the provider THE SYSTEM SHALL report it as unconfirmed, tell the user to disconnect the app in ChatGPT settings, and never report a confirmed revocation. `logout` still clears the local tokens.
+- WHEN a refresh fails, its response is lost, or the rotated session cannot be saved to Keychain THE SYSTEM SHALL fail the command without retrying, tell the user to sign out and sign in again, and, if it holds a replacement token, try to revoke it and report a failure of that attempt.
+- Known gap: after such a failure the old refresh token stays in Keychain, so a later manual command can present it again. Before any unattended invocation THE SYSTEM SHALL record that a refresh was attempted and never present that token twice.
 - Phase 2 uses ten pinned historical proposals with adjudicated findings, identical approved inputs and separate hidden labels. Record discovered and missed P0/P1, false positives, latency, tokens and observed quota for Sol, Astra, Claude and Antigravity. Mark blocked models, incomplete results and unavailable measurements explicitly.
-- Phase 3 starts off and requires separate approval for observe. Use a manually invoked local pull with one job per invocation, one concurrent job, three jobs per day, a 300-second deadline, zero quota retries and no fallback. Quota exhaustion is UNOBSERVABLE.
-- Phase 4 activation is HOLD. Switching the pre-approval gate to enforce must satisfy #908, include the Phase 2 results, at least three owner-labelled observe reviews and zero false PASS results on mutation fixtures, and receive separate approval. Required GitHub merge gating stays on HOLD; the pre-approval gate is not a GitHub merge gate.
+- Phase 3 starts off and requires separate approval for observe. One job per invocation, one concurrent job, three jobs per day, a 300-second deadline, zero quota retries and no fallback. Invocations may be scheduled under the 2026-12-08 decision. Quota exhaustion is UNOBSERVABLE.
+- Phase 4 activation is HOLD. Switching the pre-approval gate to enforce must satisfy #908, #910 and #986, include the Phase 2 results, at least three owner-labelled observe reviews and zero false PASS results on mutation fixtures, and receive separate approval. Required GitHub merge gating stays on HOLD; the pre-approval gate is not a GitHub merge gate.
 
 ## Report and decision
 
@@ -43,4 +76,4 @@ The deployment shapes and use cases referred to below are the ones listed in mct
 - WHEN a measurement was not taken THE SYSTEM SHALL record it as `UNMEASURED`, never as zero or absent.
 - WHEN a result was observed only on the owner account THE SYSTEM SHALL label it `owner-dogfood-only` and keep it apart from the behaviours proven generically by the fake fixture.
 - WHEN the report compares the integration options THE SYSTEM SHALL score the 7 use cases in the issue on user experience, MCTL identity, inference identity, credential owner, runtime owner, quota owner, policy fit, operational burden and failure UX.
-- IF neither the direct-CLI path nor the CLI-plus-Codex path demonstrates a concrete need for a long-lived local process THEN THE SYSTEM SHALL record `NO_ADAPTER_NEEDED_FOR_SIWC` and shall not exercise the #746 thin adapter.
+- IF neither the direct-CLI path nor the CLI-plus-Codex path demonstrates a concrete need for a long-lived local process THEN THE SYSTEM SHALL record `NO_ADAPTER_NEEDED_FOR_SIWC` and shall not exercise the #746 thin adapter. While the Codex experiment is deferred, that record rests on the direct path only and SHALL say so.

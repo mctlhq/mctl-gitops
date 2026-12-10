@@ -121,7 +121,7 @@ spec:
         # subprocess and does NOT call `gh pr merge`. Useful for
         # operator dry runs and local smoke tests.
       - name: agent_image
-        value: ghcr.io/mctlhq/mctl-agents:1.117.6
+        value: ghcr.io/mctlhq/mctl-agents:1.117.7
         # Default = today's pin, so submitting without this parameter is a
         # zero-behaviour-change no-op. Overridden by the agent registry's
         # resolved image_ref once a caller starts pinning per-run.
@@ -922,8 +922,12 @@ spec:
           # in FIX_ONLY, and mctl-academy alone is in SKIP (fix-only would win
           # over skip). This overrides the split described above. A newly
           # onboarded service must be added here.
+          # Exception, owner decision of 2026-12-07: portfolio is back in
+          # full mode. Its steward is paused, so in fix-only nobody merged
+          # its DevLoop PRs. Its ruleset requires both `test` and `build`,
+          # so a failing test is a required failure and not a skipped check.
           - name: SHEPHERD_FIX_ONLY_SERVICES
-            value: ".github,mctl-agent,mctl-agents,mctl-alice,mctl-api,mctl-claude-remote,mctl-design,mctl-docs,mctl-gitops,mctl-openclaw,mctl-pairdesk,mctl-portal,mctl-support,mctl-telegram,mctl-web,newton-mcp-gateway,portfolio,seerrsense"
+            value: ".github,mctl-agent,mctl-agents,mctl-alice,mctl-api,mctl-claude-remote,mctl-design,mctl-docs,mctl-gitops,mctl-openclaw,mctl-pairdesk,mctl-portal,mctl-support,mctl-telegram,mctl-web,newton-mcp-gateway,seerrsense"
           - name: SHEPHERD_SKIP_SERVICES
             value: "mctl-academy"
           # How long run_implementer --review-feedback waits for an

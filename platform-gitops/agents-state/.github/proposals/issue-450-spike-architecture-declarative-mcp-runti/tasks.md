@@ -30,7 +30,10 @@ Neighbouring gates also stay independent:
 - #236 D6 and line I (I1-I5) stay paused.
 - mctl-api#805 and #1062 (I0) are dependencies of the protected stage.
 
-- [ ] 1. Independent review of this revision — DoD:
+- [x] 1. Independent review of this revision — closed 2026-12-07 as
+  `PASS_WITH_NOTES` by owner decision (https://github.com/mctlhq/.github/issues/450#issuecomment-7474937060): the fifth amendment fixed the
+  narrow re-check's three regressions, and its two S1a notes are task 4 DoD
+  items. DoD:
   - Earlier reviews apply only to their own revision:
     - the 2026-12-06 Codex and Antigravity review to mctl-gitops `9cefa57c`,
       digest `sha256:5f59c7f7...`;
@@ -48,7 +51,9 @@ Neighbouring gates also stay independent:
     egress and identity design. It does not select the SDK or the repository
     (task 5).
   - The result is recorded on #450 with the gitops commit and the digest.
-- [ ] 2. External comparison (no dependency; documentation only) — DoD:
+- [x] 2. External comparison (no dependency; documentation only) — done
+  2026-12-07 (https://github.com/mctlhq/.github/issues/450#issuecomment-7484140512): the table is corrected from primary sources, and the
+  MP2b subset is tightened. DoD:
   - The table in design.md ("External comparison") is confirmed or corrected
     from primary documentation. The rows marked "reviewer" are re-read.
   - The MP2b subset is confirmed against it.
@@ -62,10 +67,16 @@ Neighbouring gates also stay independent:
     the legacy README link moves to `api.mctl.ai/mcp` in S1b;
   - S1b tenant: `admins`;
   - product-catalog content from #349, signed off by digest at the S1b GO;
-  - this proposal's DevLoop stays open until S1a has its own proposal.
-- [ ] 4. S1a local fixtures (depends on 1, 3 and a separate owner GO; its own implementation proposal in mctl-telegram, as a nested Go module) — DoD:
+  - this proposal's DevLoop stays open until S1a has its own proposal: the
+    proposal is not closed or archived, and `.status.yaml` stays
+    `needs-triage` with its older approval. The DevLoop workflow run itself
+    has finished, and no new grant is requested.
+- [x] 4. S1a local fixtures (depends on 1, 3 and a separate owner GO; its own implementation proposal in mctl-telegram, as a nested Go module) — done
+  2026-12-07 (https://github.com/mctlhq/.github/issues/450#issuecomment-7492123726): mctlhq/mctl-telegram#1681 merged, results in
+  `spike/mcpdecl/RESULTS.md`; deferred P3s recorded on #450 as input for task 5 and MP2a. DoD:
   - The `MCPServerDefinition` v1alpha1 schema, with a loader and validator.
-    The validator checks the content digest, the tool allowlist,
+    The validator checks the three digests of design.md ("Digest
+    contract"), the tool allowlist,
     `effect: read`, the input and output JSON Schema subset, and the selector
     closure.
   - The typed static resolver: `list` and `getByKey` with a `fields`
@@ -77,6 +88,14 @@ Neighbouring gates also stay independent:
     v1.7.0 and on the official Go SDK v1.9.0. Task 5 chooses the SDK. The
     cost of a separately routed site handler is recorded for comparison.
   - Tests S1a-T1..T10 pass locally.
+  - Carried from task 1 (notes): the S1a proposal supplies a complete
+    synthetic definition and snapshot with computed digest values, and states
+    where S1a-T8 plants its forbidden values: non-projected snapshot fields
+    and every secondary part of a success response (mirrored text content,
+    `_meta`).
+  - The nested module has its own test invocation in CI, run from the
+    module's directory. No root `go.work` is committed, and the service's
+    `go.mod`, `go.sum` and production build are unchanged in the S1a diff.
   - Nothing is deployed. No OAuth, OpenAPI, network access, live content or
     new repository.
 - [ ] 5. Owner decisions after S1a (depends on 2 and 4, recorded on #450) — DoD:
@@ -94,11 +113,16 @@ Neighbouring gates also stay independent:
       its own PR;
     - the #349 snapshot signed off by digest first, because the preview route
       on the site host is publicly reachable;
+    - the expected revision digest, which pins that snapshot, set in the
+      release's gitops values apart from the definition file and reviewed in
+      that PR;
     - one base-service release, with the definition and snapshot in
       `configMaps`;
     - an `extraIngresses` path on the `mctl.ai` host, chosen here, other than
       `/mcp`;
     - the image pinned by digest;
+    - before the route is attached, the served digest equals the signed-off
+      one, checked over the in-cluster Service URL;
     - the mctl-web release unchanged;
     - rollback by git revert verified;
     - TLS secret reuse verified.
@@ -122,21 +146,28 @@ Neighbouring gates also stay independent:
     address classes are those of design.md ("Controlled egress").
   - Only the ingress controller reaches the MCP port, or an authenticated
     route assertion is verified on the ingress-to-pod hop.
-  - The proxy attributes every request to its tenant and target by a verified
-    mechanism, and enforces that tenant's own allowlist.
+  - The proxy attributes every request to its tenant, endpoint and target by
+    a verified mechanism, and enforces that tenant's own allowlist and the
+    asserted target.
   - The shared runtime has no route to Vault.
   - The `networkTargetsEnabled` runtime flag in gitops defaults to `false`,
     and follows the enable and disable order of design.md ("Controlled
     egress", step 5).
   - The chosen proxy is shown to do post-resolution refusal and address
-    pinning.
+    pinning. If it reuses mctl-telegram's `netsafe`, a wrapper refuses the
+    whole DNS answer when any address in it is refused (design.md,
+    "Controlled egress", step 2).
+  - A test-only network-target adapter, absent from the production binary,
+    gives the flag a positive control. The disable check covers terminating
+    replicas that still have calls in flight.
   - The bypass proof runs from a probe pod with the runtime's labels and
     ServiceAccount, with a reachable positive control for each destination
     class.
   - Tests MP2a-T1..T13 pass, including the network-bypass proof in both
     directions.
-  - Two synthetic tenants only. No external users and no network target
-    adapter.
+  - Two synthetic tenants only. No external users, and no network target
+    adapter in the production binary; the test-only adapter above exists only
+    in test builds.
 - [ ] 8. MP2b OpenAPI subset and HTTP action adapters (depends on 7 accepted with its egress gate, on 2, and on owner GO) — DoD:
   - The compile step lowers the documented subset and refuses everything else
     with a named reason.
@@ -158,7 +189,7 @@ Neighbouring gates also stay independent:
   - Exact audience binding.
   - The per-call checks of design.md ("Identity and credentials"), with scope
     and grant status from the agreed authoritative source, not from the
-    token alone.
+    token alone, bound to the grant that issued the token.
   - JWKS and grant checks over the in-cluster Service URL.
   - Vault service-credential references scoped to tenant, endpoint and target,
     with rotation and revocation.
@@ -196,12 +227,21 @@ Oracle and stop conditions:
   protocol version, the one the chosen SDK negotiates, recorded in the test.
 - **Upstream.** Exact upstream HTTP requests, recorded by local fixture
   servers.
-- **Observation.** Outbound activity is observed for the whole process: a
-  dialer and resolver that fail the test, plus proxy and network logs from
-  MP2a. Resolvers are counting resolvers, so "no call" is asserted, not
-  assumed.
-- **Fixtures.** Local and in-process only. There are no real users, live
-  targets, OAuth providers or production calls.
+- **Observation.** Outbound activity is observed for the whole process at
+  the operating-system level, not only through injected clients. The S1a
+  test binary runs in a network namespace with loopback only, and a syscall
+  trace (`connect`, `sendto`, `sendmsg`) or a packet capture on every
+  interface records any attempt. A positive control in the same harness, a
+  deliberate dial to a non-loopback address and one DNS lookup, must be
+  recorded, or the observation is not trusted. Where the runner cannot
+  create the namespace or the trace, the check is `NOT_RUN`, not passed.
+  Counting dialers and resolvers stay as a second layer, so "no call" is
+  asserted, not assumed. From MP2a, proxy and network logs add to this.
+- **Fixtures.** Local only. Tests that need no cluster policy use in-process
+  fixtures. Tests of NetworkPolicy, the proxy and the bypass proof (MP2a-T1,
+  MP2a-T11..T13) use synthetic fixture services in a dedicated test
+  namespace. There are no real users, live targets, OAuth providers or
+  production calls.
 - **Stop condition.** The run fails immediately on any of these:
   - an unexpected outbound request;
   - a model call;
@@ -243,8 +283,13 @@ Oracle and stop conditions:
     canonical `resource` and the alias identifiers are URLs by design; they
     are identifiers only, are never dereferenced, and are accepted;
   - a missing or out-of-range limit, and an `onOversize` other than `refuse`;
-  - a content digest mismatch, a mismatch against the expected digest in the
-    reviewed definition, and a definition that names its own expected digest.
+  - each digest of design.md ("Digest contract") as its own case: a
+    snapshot whose content digest differs from `spec.content.digest`; a
+    revision digest that differs from the expected value in the reviewed test
+    table, which lives outside the definition; a
+    `provenance.compilerInputDigest` that differs from the recomputed
+    compiler-input digest; and a definition that names its own revision
+    digest.
 
   The digest is computed over the canonical bytes defined in design.md. A
   fixture that differs only in key order or whitespace has the same digest.
@@ -260,7 +305,10 @@ Oracle and stop conditions:
   listener cap gets HTTP 413 before JSON parsing, and the reader records at
   most cap + 1 bytes.
 - [ ] S1a-T6. Response size and pagination:
-  - `maxResponseBytes` counts the serialized result bytes as sent. A result
+  - `maxResponseBytes` counts the UTF-8 bytes of the JSON-RPC `result`
+    member as the transport writes it: `content`, `structuredContent` and
+    `_meta` included; the envelope (`jsonrpc`, `id`) and HTTP or SSE framing
+    excluded. The boundary fixture is sized from a wire capture. A result
     of exactly `maxResponseBytes` passes. One byte more returns
     `response_too_large`, and nothing partial is sent.
   - A page holds at most `maxItemsPerPage` items.
@@ -276,12 +324,18 @@ Oracle and stop conditions:
     response, logs, spans and metrics.
   - A sentinel in a malformed request rejected by the SDK's or the HTTP
     server's parser is absent from every log, span and metric.
-  - A sentinel in a schema-valid result string appears in the success
-    response only, in `structuredContent` and any mirrored text content.
+  - A sentinel in a declared, schema-valid result field appears in the
+    success response only, in `structuredContent` and any mirrored text
+    content, and in no sink.
+  - A sentinel in a snapshot field outside the tool's `fields` projection, on
+    an item that is otherwise returned, is absent from the complete response
+    bytes (every `content` item, `structuredContent`, `_meta` and the
+    envelope) and from every sink.
 - [ ] S1a-T9. A fixture whose result breaks `outputSchema` returns
   `schema_violation`.
 - [ ] S1a-T10. No outbound activity and no model:
-  - zero outbound connections and zero DNS lookups;
+  - zero outbound connections and zero DNS lookups, by the process-level
+    observation above, with its positive control recorded;
   - the binary links no model client, checked at build level.
 
 ### MP2a
@@ -336,9 +390,14 @@ Oracle and stop conditions:
     Only the proxy and the named dependencies are reachable.
   - Mutation: with the NetworkPolicy removed in a test namespace, the same
     test must fail.
-  - With `networkTargetsEnabled: false`, a revision holding a synthetic
-    network-target fixture (MP2a has no adapter) is refused at load and at
-    call time, and no request reaches the proxy.
+  - Flag gate, through the test-only network-target adapter, each as its own
+    case:
+    - positive control: with the flag `true`, a revision with a synthetic
+      target loads, and its call reaches the proxy and the allowlisted
+      fixture;
+    - with the flag `false`, loading that revision is refused;
+    - a revision loaded while the flag was `true` is refused at call time
+      once the flag is `false`, and no request reaches the proxy.
 - [ ] MP2a-T12. Proxy policy:
   - Positive control: an allowlisted host with stable public DNS succeeds
     through the proxy.
@@ -346,6 +405,8 @@ Oracle and stop conditions:
   - Tenant attribution: with a host approved only for tenant B, B succeeds,
     A is refused, and a request with missing or mismatched attribution is
     refused.
+  - Target attribution within one tenant: a request asserting target X for a
+    host that belongs to target Y, both approved for tenant A, is refused.
   - Every address class of design.md ("Controlled egress", step 4) is
     refused after resolution, each as its own case.
   - An allowlisted name that resolves to a private, CGNAT, IPv4-mapped or
@@ -356,11 +417,15 @@ Oracle and stop conditions:
     to the checked address or fails, and the rebound address receives
     nothing. This gates MP2a; MP2b-T4 repeats it through the adapter.
 - [ ] MP2a-T13. Ordered flag and policy sequence:
-  - The check enumerates serving replicas from the workload's ready pods, not
-    from the metric alone. A replica that does not answer counts as enabled.
+  - The check enumerates every replica that can still serve or finish a
+    call: ready pods and terminating pods, from the pod list rather than the
+    ready endpoints or the metric alone. A replica that does not answer
+    counts as enabled.
   - While any replica still reports the flag enabled, or a network call is
     still in flight, the disable procedure refuses to continue to the policy
     change.
+  - A replica that starts terminating with a network call in flight blocks
+    the policy change until the call ends or the pod is gone.
   - While the bypass proof is not green on the live namespace, enabling the
     flag is refused.
   - A deliberate mutation is caught. Removing the policy before the flag
@@ -419,18 +484,23 @@ Oracle and stop conditions:
   - `iss` is the MCTL authorization server's issuer;
   - `aud` is the canonical resource;
   - the authoritative source agreed in MP3a returns scope `mctl` and an active
-    grant for this principal, client and audience.
+    state for the grant that issued this token, consistent with its
+    principal, client and audience.
 - [ ] MP3a-T2. Each of these is refused:
   - wrong `aud`;
   - the `aud` of another tenant's endpoint;
+  - a token for another endpoint of the same tenant;
   - the `aud` of an unmapped alias;
   - wrong `iss`, including the ZITADEL issuer;
-  - expired, or `nbf` in the future;
+  - expired, or `nbf` in the future when present (the token at the pin has
+    no `nbf`; MP3a decides with mctl-api whether it is minted);
   - `alg` not pinned, or `none`;
   - missing scope;
   - an unknown `kid` after one refetch;
   - a grant revoked while the access token is still unexpired, within the
     stated bound;
+  - a grant revoked and then re-granted for the same principal, client and
+    audience, presented with the original, still unexpired token;
   - the grant source unavailable, timing out or answering malformed (fail
     closed);
   - a missing or mismatched principal, tenant or client.
@@ -458,7 +528,11 @@ Oracle and stop conditions:
     in Vault.
   - With per-tenant workers: tenant A's worker cannot read tenant B's path.
   - With a broker: a request asserting tenant A cannot obtain tenant B's
-    credential, and an unauthenticated assertion is refused.
+    credential, and an unauthenticated assertion is refused. The broker
+    originates the upstream HTTPS request; a `CONNECT` request through it is
+    refused.
+  - A worker or broker request for a target that its endpoint's current
+    revision does not name, within the same tenant, is refused.
   - Credential sentinels are absent from every sink.
   - An upstream fixture that echoes its injected credential into a declared
     field does not get that value to the client.

@@ -1,5 +1,5 @@
-status: implemented
-updated_at: '2026-12-07T01:05:52Z'
+status: merged
+updated_at: '2026-12-07T07:03:44Z'
 updated_by: mctl-agents[bot]
 execution:
   context_id: ex-cc6fdee3e9675f3b
@@ -47,4 +47,9 @@ completion:
       required_total: 4
       optional_total: 2
   primary_observed: true
-merge_owner: pr-steward
+github:
+  state: merged
+  head_sha: fb3dbad8829a65e4622f840d9cd795107299067c
+  observed_at: '2026-12-07T07:03:44Z'
+merged_at: '2026-12-07T07:03:44Z'
+merge_commit: e65bdf3386c1e53dd873462f06c9873ce8436cee
