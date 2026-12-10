@@ -1,62 +1,86 @@
-# Spike: XiaoZhi / StackChan K151 as a secure MCTL Desk Agent voice client (research only)
+# Spike revision 3: XiaoZhi / StackChan K151 as a secure MCTL Desk Agent voice client, with Option D (Native Cloud MCP Bridge) — research only
 
 ## Context
 
-Issue #1395 asks for a research-only spike. The question is whether XiaoZhi-compatible ESP32 devices could become a self-hosted, secure "MCTL Desk Agent" voice surface for the MCTL Personal Assistant (PA) ecosystem. The first reference device is the M5Stack StackChan K151. The deliverable is an evidence-backed decision package: a protocol and licensing evidence pack, an architecture comparison, an identity and threat-model delta, a no-hardware protocol harness design and product validation criteria. It ends with a recommendation of `GO_FOR_HARNESS_ONLY`, `DEFER` or `NO_GO`. The spike implements nothing, deploys nothing, enrolls no device and buys no hardware.
+Issue mctlhq/mctl-telegram#1395 asks for a research-only spike: can XiaoZhi-compatible ESP32 devices, starting with the M5Stack StackChan K151, become a secure voice surface for the MCTL ecosystem without implementing or deploying a device gateway prematurely? Revision 1 (2026-11-22, the proposal on mctl-gitops `main`, last commit `cb0eff17`, `.status.yaml` = `proposed`) and revision 2 (mctl-gitops PR #2938, head `f86d3b96`, closed unmerged 2026-12-06) compared options A, B and C. They recommended `GO_FOR_HARNESS_ONLY` for the separately owner-limited B1 harness (#1409, draft PR #1410, closed, branch `spike/xiaozhi-protocol-sim-1409` retained at `7269b8f`). They also kept three P1 real-device blockers on hard DEFER: G-ID (device identity), G-DISC (spoken disclosure) and G-ADR (PA principal and consent model). The 2026-11-23 addendum added a voice-UX comparison: Telegram voice message versus physical device.
 
-This matters because the PA (epic #1312, `docs/adr/0011-personal-assistant.md`, `docs/agent-runtime/personal-assistant-threat-model.md`) was designed with a single identity source. Invariant I2 says the principal is the Telegram user id from a filtered Bot API update, a verified `callback_query` or verified Mini App `initData`. In code, `pa.NewInteractive` in `internal/pa/context.go` accepts a principal only from a `VerifiedUpdate` (`internal/pa/ingress.go`). A voice device has none of these, and the evidence gathered for this proposal shows the XiaoZhi firmware's own identity signals are not identity. `Device-Id` is the MAC address. `Client-Id` is a UUID that is reset on reflash. The WebSocket bearer token is an opaque string the OTA endpoint writes into NVS. A device path therefore needs its own ADR and threat-model addendum before it may touch any PA runtime. In XiaoZhi, "MCP" also runs in the opposite direction from MCTL's catalog: the device is the MCP server and the backend is the client (`docs/mcp-protocol.md` at the pinned revision). So the device cannot "call MCTL tools" directly.
+The 2026-12-08 owner amendment (GO_RESEARCH WITH AMENDMENTS) authorizes a fresh research-only pass that adds **Option D, the Native Cloud MCP Bridge**:
 
-**Recommendation carried by this proposal: `GO_FOR_HARNESS_ONLY` for Option A, the self-hosted minimal gateway, and `DEFER` for any hardware, PA integration or deployment.** Three P1 gates block anything beyond the harness: G-ID, G-DISC and G-ADR (see design.md, "Decision package").
+    stock device -> XiaoZhi vendor cloud (ASR/LLM/TTS) -> vendor-issued outbound WSS "MCP access point" <- thin bridge -> approved Streamable HTTP MCP server
+
+The owner has a physical StackChan/CoreS3. Its XiaoZhi console shows a vendor WSS MCP access point with status Offline. The exact firmware version and live interoperability are NOT_VERIFIED. This revision supersedes revisions 1 and 2 as the proposed artifact set, keeps every earlier gate, and returns one decision from `REUSE_THIN_BRIDGE` / `SELF_HOSTED` / `DEFER` / `NO_GO`. It implements nothing, deploys nothing, uses no credential, touches no device and spends nothing beyond this investigator run.
+
+**Recommendation (detailed in design.md, "Decision package"):** `REUSE_THIN_BRIDGE`, conditional and research-scoped. Option D is the cheapest credible path to a first safe voice task, but only for **anonymous, public, read-only** MCP servers; Portfolio's `https://dmitriimashkov.com/mcp` is the first candidate. It is authorized here **only** as D0 (evidence ledger, this document set) and as the *design* of D1 (a synthetic, loopback-only reverse-bridge fixture). D1 implementation and every live step, D2 through D5, need separate explicit owner approval. Everything that touches the Personal Assistant (PA) or private data stays `DEFER` under G-ID, G-DISC and G-ADR. Option D never grants a device or the vendor cloud any PA authority.
 
 ## User stories
 
-- AS the platform owner I WANT an evidence-backed GO / NO-GO / DEFER package SO THAT I can decide whether to fund a protocol harness, buy a K151, or stop, without any code or credentials reaching production.
-- AS a security reviewer I WANT the identity, authority and disclosure delta against PA invariants I1-I10 written down explicitly SO THAT no device inherits the PA's permissions silently.
-- AS a future implementer I WANT a reproducible, credential-free protocol simulator specification (commands, fixtures, assertions, evidence format) SO THAT "protocol compatible" can be proven in CI before any physical device exists.
-- AS a product owner I WANT two concrete read-only use cases with proposed latency, success and cost targets SO THAT a later pilot has objective go/no-go criteria.
+- AS the platform owner I WANT a source-pinned evidence ledger that separates protocol-documented, implementation-observed, vendor-documented, owner-observed and hardware-verified claims SO THAT I can approve or refuse each later step on facts, not assumptions.
+- AS the platform owner I WANT options A, B, C and D compared with Telegram-voice-first and defer on one matrix SO THAT I choose the cheapest safe next experiment instead of the most interesting one.
+- AS the security owner I WANT a threat-model delta for the vendor-cloud reverse bridge, kept separate from the PA trust model (ADR 0011, I2) and from B1 (#1409), SO THAT no device, vendor account or bearer URL ever inherits Telegram or PA authority.
+- AS a future D1 implementer (only after a separate GO) I WANT an exact, credential-free fixture specification (fake vendor MCP client, fake Streamable HTTP MCP upstream, one synthetic public read-only tool) SO THAT "protocol compatible" can be shown without a device, a vendor account or a network.
+- AS the owner deciding on D2 I WANT a pre-flight checklist (rotated access-point credential, vendor data-flow disclosure, public-only tool pin, kill switch, measurements) SO THAT a hardware pilot, if approved, is bounded and reversible.
+- AS a coordinator of mctlhq/.github#436 (Universal Local Bridge) and #451 (MCP Platform epic) I WANT D5 to state how a vendor reverse bridge would relate to those efforts SO THAT this spike does not create a duplicate runtime.
 
 ## Acceptance criteria (EARS)
 
-Evidence (X1)
-- WHEN the evidence pack is produced THE SYSTEM SHALL pin each upstream by full commit SHA and SPDX license: `78/xiaozhi-esp32`, `m5stack/StackChan`, `m5stack/StackChan-BSP`, `xinnan-tech/xiaozhi-esp32-server`. It SHALL cite file paths at those SHAs for every protocol claim.
-- WHEN a protocol property is stated (hello fields, headers, binary framing v1/v2/v3, listen/abort/tts/stt/llm/mcp/system message types, Opus parameters, OTA/activation, MQTT+UDP) THE SYSTEM SHALL mark it either as verified from source at the pinned SHA or as documentation-only and unverified.
-- IF an upstream repository has no root license (as GitHub reports for `m5stack/StackChan` at `28b9f0c8`) THEN THE SYSTEM SHALL record the per-directory licenses it found and SHALL list the unlicensed parts as a P2 blocker for any fork or redistribution.
-- THE SYSTEM SHALL state explicitly that XiaoZhi MCP is device-as-MCP-server, JSON-RPC 2.0 inside `{"type":"mcp","payload":...}`, and is not MCTL MCP tool execution.
+### Evidence and source ledger (D0)
 
-Architecture and security (X2)
-- WHEN the architecture comparison is written THE SYSTEM SHALL compare at least Options A, B and C on security, maintenance, licenses, fork surface, latency, running cost, local and remote ASR/LLM/TTS, Russian-first multilingual support, interruption, privacy, fleet management and PA compatibility, with no option preselected without stated evidence.
-- THE SYSTEM SHALL NOT treat the MAC (`Device-Id`), `Client-Id`, a device-supplied serial number, wake-word detection, proximity or voice audio as the identity of a person or of a device.
-- WHEN device pairing is proposed THE SYSTEM SHALL bind the device to a principal verified by an existing I2 source (Telegram OIDC or Mini App `initData`), through a one-time, short-TTL, consent-gated pairing modelled on the Local Bridge activation flow (`internal/oauth/local_bridge_activate.go`). It SHALL define rotation, revocation, lost or stolen device handling and revocation fencing.
-- WHILE a device is paired THE SYSTEM SHALL hold no user OAuth token, PA job token or downstream credential in firmware or NVS. Only a device-scoped, short-lived, revocable gateway credential is allowed.
-- WHILE the experiment is in scope THE SYSTEM SHALL allow only one synthetic read-only tool, served by a stub with no external credentials. It SHALL allow no write tool, no device-side MCP tool call that actuates the speaker, servos or camera on the user's behalf, and no spoken disclosure of private Telegram content.
-- THE SYSTEM SHALL list, for each PA invariant I1-I10 and each control (consent `pa-data-flow/v1`, provenance and taint, ADR 0003 audit, budget, `ExecutionContext`, catalog pin, kill switches), whether a device path keeps it, changes it or needs an addendum.
+- WHEN the proposal cites an upstream fact THE SYSTEM SHALL pin it to a repository, a 40-hex commit and a file path (and lines where meaningful), and classify it as one of `PROTOCOL_DOCUMENTED`, `IMPLEMENTATION_OBSERVED`, `IMPLEMENTATION_INFERRED`, `VENDOR_DOCUMENTED`, `OWNER_OBSERVED`, `HARDWARE_VERIFIED` or `NOT_VERIFIED`.
+- WHEN a claim has been checked only in a simulator THE SYSTEM SHALL label it `protocol_compatible_sim` and never `HARDWARE_VERIFIED` or "user-acceptable latency".
+- THE SYSTEM SHALL record the license of every upstream that a later step would copy, fork or run (`78/xiaozhi-esp32`, `m5stack/StackChan`, `m5stack/StackChan-BSP`, `xinnan-tech/xiaozhi-esp32-server`, `78/mcp-calculator`, `StanleyChanH/MCP2Xiaozhi`). It SHALL mark a repository with no detected license as "no reuse permitted until the license is clarified".
+- THE SYSTEM SHALL state, for Option D, which parts of the vendor access-point protocol are documented and which are only inferred from the vendor sample `mcp_pipe.py`: transport, initialization, discovery and pagination, call and error shape, authentication, reconnect and limits.
+- THE SYSTEM SHALL keep three things distinct in every section: (a) device-side MCP, where the ESP32 is an MCP server controlled by its backend; (b) cloud-side reverse tool publishing (Option D), where the vendor cloud is an MCP client of a bridge; (c) an MCTL self-hosted speech gateway (A/B).
 
-Harness (X3)
-- WHEN the simulator design is produced THE SYSTEM SHALL specify: commands; deterministic fixtures (synthetic Opus frames or a deterministic codec stub); assertions for hello and handshake (including the 10 s hello timeout), the session lifecycle, listen start/stop/detect, abort and interrupt, reconnect, MCP control messages, malformed and oversized payloads and transport timeouts; and a redaction-safe evidence report format.
-- THE SYSTEM SHALL keep the result "protocol compatible (simulator)" separate from "actual K151 tested". It SHALL NOT report the second without a physical-device run under a separate GO.
-- IF a harness run needs a network credential, a vendor endpoint (for example the firmware default OTA URL `https://api.tenclass.net/xiaozhi/ota/`) or a real Telegram identifier THEN the design SHALL be considered non-compliant.
+### Decision and option matrix
 
-Product validation (X4)
-- WHEN the validation plan is written THE SYSTEM SHALL define two read-only use cases over synthetic or public data, and proposed (not measured) targets for wake-to-first-audio, end-to-end latency p50/p95, task success, interruption handling, reconnect recovery, false activation and cost per 100 turns.
-- THE SYSTEM SHALL define explicit go/no-go criteria for (a) building the harness, (b) buying one K151 and (c) productizing.
+- THE SYSTEM SHALL compare A, B, C, D, Telegram-voice-first and DEFER on security, maintenance, licensing, fork surface, latency, running cost, ASR/LLM/TTS locality, Russian-first multilingual support, interruption, privacy and vendor data flow, fleet management, PA compatibility and Edge Independence.
+- THE SYSTEM SHALL produce exactly one decision from `REUSE_THIN_BRIDGE` / `SELF_HOSTED` / `DEFER` / `NO_GO`, with the blocking P1/P2/P3 evidence for every refused or deferred scope.
+- THE SYSTEM SHALL preserve the B1/B2/B3 split (#1409, #1411, #1412), the A/B/C analysis and the PA Phase 1–4 holds of ADR 0011 unchanged.
 
-Governance
-- THE SYSTEM SHALL leave the proposal at status `proposed`, and SHALL authorize no implementer run, deployment, preview exposure, device enrollment, firmware flash, credential issue or procurement.
+### Identity, authority and data-flow invariants
+
+- WHILE any D-scope work is in progress THE SYSTEM SHALL NOT give the device, the vendor cloud, the vendor account, the access-point URL or the bridge any PA principal, Telegram identity, OAuth token, `pa-data-flow/v1` consent or personal MCP scope.
+- IF a proposed D-scope MCP upstream requires user authentication or exposes private, personal or write tools THEN THE SYSTEM SHALL classify it out of scope for D1 and D2 and route it to G-ADR / #1412.
+- THE SYSTEM SHALL treat the vendor access-point URL and any token it embeds as a bearer secret. It SHALL require that the endpoint exposed in the issue be rotated before any live test, never be committed, logged or pasted into an issue, and live only in an owner-controlled secret store.
+- THE SYSTEM SHALL require that a bridge expose only tools from a committed pin (name, input-schema hash, description hash, annotations), modelled on `internal/pa/catalog/pin.json`. Tools, descriptions or schemas that differ from the pin SHALL be denied. The bridge SHALL forward only the JSON-RPC methods `initialize`, `notifications/initialized`, `ping`, `tools/list` and `tools/call`.
+- IF the vendor cloud requests a non-pinned tool, a non-allowlisted method, a payload over the size cap or a malformed frame THEN THE SYSTEM SHALL return a JSON-RPC error without contacting the upstream.
+- THE SYSTEM SHALL state the vendor data flow explicitly: every utterance, its transcript, the tool arguments and the tool results reach the vendor cloud and its model providers. D2 SHALL therefore be limited to content that is already public.
+- WHILE Option D is in any phase THE SYSTEM SHALL keep Edge Independence: no MCTL service, health check, deploy gate or alert may depend on the vendor cloud or on the bridge being connected.
+
+### Simulator (D1 design only)
+
+- THE SYSTEM SHALL specify a loopback-only D1 fixture made of a fake vendor MCP client over WebSocket, the thin bridge, and a fake Streamable HTTP MCP upstream with one synthetic read-only tool. Its fixtures, assertions, commands and evidence format SHALL need no network, credentials or real identities.
+- THE SYSTEM SHALL keep D1 separate from B1 (#1409): its own directory, its own CI job and its own threat model. The PR #1410 harness SHALL NOT be extended in place.
+- THE SYSTEM SHALL specify D1 cases for initialize, discovery with `nextCursor` pagination, a call that succeeds, an upstream error, an unknown tool, a malformed frame, an oversized frame, a replayed or duplicated id, upstream timeout, a vendor-side disconnect with bounded reconnect, revoke-during-call (fencing) and the kill switch.
+
+### Product validation (D4, proposed targets only)
+
+- THE SYSTEM SHALL propose, without fabricating results: first successful safe task; discovery success rate; call success rate; wake/ASR-to-first-audio and end-to-end task latency p50/p95; reconnect recovery time; false activation and misdelivery; consent understanding; incremental cost per 100 turns. Every value SHALL be labelled a hypothesis until measured.
+- THE SYSTEM SHALL define go/no-go thresholds for D2 to D3, for purchasing more hardware and for productizing.
+
+### Governance
+
+- THE SYSTEM SHALL NOT authorize implementation, deployment, a device, credential use, a merge, the Tier 2 implementer or the old #1395 Temporal approve path. Each of D1 to D5 SHALL list its own approval barrier.
+- IF retained artifacts (PR #1410 branch, PR #2938 branch, the proposal on gitops `main`) are referenced THEN THE SYSTEM SHALL cite them read-only and SHALL NOT reopen, merge or overwrite them outside the orchestrator's own proposal write.
 
 ## Out of scope
 
-- Any gateway implementation, deployment, preview, Helm or gitops change, and any `PA_*` flag change. The PA is off in both deployed instances: no `PA_*` variable is set in `services/labs/mctl-telegram/values.yaml` or `services/labs/mctl-telegram-preview/values.yaml`, and `PA_ENABLED` defaults to false in `internal/config/config.go`.
-- Firmware flashing, device purchase, enrollment against xiaozhi.me or StackChan World, and accepting any vendor cloud dependency.
-- Private chat content in any form: read, summarised or spoken. Telegram writes, Alice actions, speaker or servo writes on the user's behalf.
-- PA Phase 2 activation, approvals for voice, and any change to `internal/pa/*` code.
-- Changing mctl-alice. It is a Yandex Alice MCP server (`services/labs/mctl-alice`), not a generic voice backend, and is not reused as the gateway.
-- Owner GO itself. This proposal only prepares the evidence for one.
+- Any live call to the vendor access point, any use of the owner's device or vendor account, and any credential, rotated or not.
+- Firmware flashing, OTA, hardware purchase, procurement commitment.
+- Deploying a bridge, gateway, Worker or service; creating a repository or service; changing gitops.
+- PA integration, PA identity changes, ADR 0011 amendments, `pa-data-flow/v1` changes, PA Phase 2 activation.
+- Telegram private content, personal MCP scopes, mctl-academy authenticated tools, write tools, Alice actions, spoken disclosure of private chats.
+- Implementing the Telegram-voice-first path (it is compared, not built).
+- Replacing #436 / #451 platform coordination or building a multitenant transport.
+- Owner GO for anything beyond accepting this research package.
 
 ## Open questions
 
-- Gateway home: inside mctl-telegram (next to `internal/pa`) or a separate service? The proposal recommends a separate repo or service for the harness and any later gateway, to keep the PA blast radius separate (ADR 0011 already isolated the PA bot from the login bot for this reason). The owner must confirm.
-- Device-identity root: firmware activation v2 uses an eFuse `HMAC_KEY0` challenge (`main/ota.cc`, `Ota::GetActivationPayload`), but that key is provisioned by the vendor and a self-hosted gateway cannot verify it. Is a software Ed25519 key in NVS acceptable, given that StackChan's firmware does not demonstrate flash encryption? Or does the pilot require custom firmware with a self-burned key (Option C)? The proposal records this as P1 blocker G-ID and proceeds with "software key plus pairing plus short-lived credential, residual risk documented".
-- Does the K151 factory firmware (StackChan World) allow a custom OTA or WebSocket URL without reflashing, or does only the `78/xiaozhi-esp32` `m5stack/stackchan` board build allow it? Not verified. M5Stack's documentation page was not read for this proposal.
-- `xinnan-tech/xiaozhi-esp32-server` internals (auth, plugin isolation, outbound endpoints) were pinned (`3219a280`, MIT) but not read. Option B's security rating is provisional until X1 reads them.
-- Can the firmware use a `ws://` (plaintext) URL, and does it pin TLS certificates? Not verified at the pinned SHA. It must be answered in X1.
-- Russian ASR/TTS provider choice, and whether audio may leave the managed AI gateway path. Any new recipient breaks the `pa-data-flow/v1` consent scope (threat model T13), so it would need a new consent version.
+- **Vendor access-point protocol.** The official firmware docs at `78/xiaozhi-esp32@aef367f` describe device-side MCP only. The cloud access point is evidenced only by the console the owner saw and by the sample `78/mcp-calculator@c537f71` (`mcp_pipe.py`: a full `MCP_ENDPOINT` URI, no auth header, newline-delimited JSON-RPC text frames). Which MCP protocol version the vendor client negotiates, whether it follows `nextCursor`, how it handles `tools/list_changed`, its per-call timeout and its tool-count or size limits are NOT_VERIFIED. D1 assumes standard MCP 2025-era JSON-RPC and records each assumption as a fixture parameter.
+- **Credential form.** Is the access-point credential embedded in the URL query (as the sample implies), can it be rotated in the console, and does rotation drop live connections? NOT_VERIFIED. The exposed one must be treated as compromised.
+- **Vendor terms and data residency.** The xiaozhi.me terms of service, retention, model providers and jurisdiction were not read in this run (no live web fetch of vendor terms). This blocks D2 (gate G-D-VENDOR).
+- **Licenses.** `78/mcp-calculator` and `m5stack/StackChan` report no SPDX license through the GitHub API. Is any reuse permitted? Until clarified, D1 writes its own bridge and does not copy `mcp_pipe.py`.
+- **Russian-first.** Vendor-cloud ASR/TTS quality for Russian on the owner's account is NOT_VERIFIED.
+- **Academy (D3).** labs/mctl-academy runs with `ACADEMY_MCP_AUTH: "on"`. Whether a public, unauthenticated catalog subset exists is unknown. D3 stays optional and blocked until it is confirmed.
+- **Bridge host.** "No new repo/service by default" leaves an owner-run process on an owner host (like the ADR 0006 daemon pattern) as the default for D2. Whether a managed transport belongs to #451 is a D5 question.
+- **Interpretation.** The issue's decision vocabulary (`REUSE_THIN_BRIDGE` / `SELF_HOSTED` / `DEFER` / `NO_GO`) is read as applying to Option D's next step. The PA-integrated device remains `DEFER` regardless.

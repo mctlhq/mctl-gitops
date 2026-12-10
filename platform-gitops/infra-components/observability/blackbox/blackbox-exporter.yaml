@@ -46,12 +46,12 @@
 # running process still held the old modules. Bumping the suffix instead makes
 # the change declarative end to end: ArgoCD creates the new ConfigMap, the
 # Deployment's volume reference changes, the pod rolls, and the old ConfigMap
-# is pruned. **When you edit modules below, bump -1 to -2 here and in the
+# is pruned. **When you edit modules below, bump -2 to -3 here and in the
 # volume reference at the bottom of the Deployment.**
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: blackbox-exporter-modules-2
+  name: blackbox-exporter-modules-3
   namespace: monitoring
   labels:
     app: blackbox-exporter
@@ -69,6 +69,55 @@ data:
           follow_redirects: true
           preferred_ip_protocol: ip4
           ip_protocol_fallback: false
+      # Origin-direct probes (#3280) hit a Kubernetes Service, bypassing the
+      # Cloudflare edge and Traefik. Redirects are NOT followed: an app that
+      # answers with a redirect to its public https URL would otherwise send
+      # the probe back out through Cloudflare and report the origin healthy
+      # via the very edge this probe exists to exclude. A redirect fails the
+      # probe instead, and OriginDirectPathFailure reports it.
+      http_origin_direct:
+        prober: http
+        timeout: 10s
+        http:
+          valid_status_codes: []          # empty means 2xx
+          follow_redirects: false
+          preferred_ip_protocol: ip4
+          ip_protocol_fallback: false
+      # Which Cloudflare data center serves us (#3280). /cdn-cgi/trace is answered
+      # by the edge itself and carries a `colo=XXX` line. Two modules probe the
+      # same URL, because one probe cannot tell WHICH regexp failed:
+      #   http_cf_trace_valid  200 and a well-formed `colo=` line (any colo);
+      #   http_cf_trace_near   200 and a colo from the near list below.
+      # mctl:cf_edge_off_region is 0 only when the near probe succeeds, 1 only
+      # when the trace is valid and the near probe fails, and absent (unknown)
+      # otherwise: a non-200, an HTML page from something in between, or a
+      # missing series is never read as either answer.
+      #
+      # Heuristic, not proof: this is the colo serving the cluster's own egress
+      # to mctl.ai. It correlates with what other clients and hostnames get at
+      # the same minute; it does not show it.
+      http_cf_trace_valid:
+        prober: http
+        timeout: 10s
+        http:
+          method: GET
+          valid_status_codes: [ 200 ]
+          follow_redirects: false
+          preferred_ip_protocol: ip4
+          ip_protocol_fallback: false
+          fail_if_body_not_matches_regexp:
+            - '(?m)^colo=[A-Z]{3}$'
+      http_cf_trace_near:
+        prober: http
+        timeout: 10s
+        http:
+          method: GET
+          valid_status_codes: [ 200 ]
+          follow_redirects: false
+          preferred_ip_protocol: ip4
+          ip_protocol_fallback: false
+          fail_if_body_not_matches_regexp:
+            - '(?m)^colo=(FRA|MUC|DUS|HAM|BER|TXL|STR|AMS|BRU|CDG|MRS|ZRH|GVA|VIE|PRG|WAW|CPH|ARN|OSL|HEL|LHR|MAN|DUB|MAD|BCN|MXP|LUX)$'
       # The redirect zones. mctl.me and mctl.ru exist to 301 to mctl.ai; a 200
       # here would mean the apex redirect ruleset stopped firing, so redirects
       # are NOT followed and 301 is the success condition.
@@ -185,7 +234,7 @@ spec:
         - name: config
           configMap:
             # Bump in lockstep with the ConfigMap name above.
-            name: blackbox-exporter-modules-2
+            name: blackbox-exporter-modules-3
 ---
 apiVersion: v1
 kind: Service

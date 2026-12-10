@@ -32,7 +32,7 @@ Upstream sources (retrieved 2026-11-29 through a summarizing fetcher; the spike 
   - The Marketplace additionally requires `displayName`, `description`, `version`, `logo` and `author`. `suggestedPrompts` takes at most 3 items.
   - `mcp_config.json` holds `mcpServers.<key>.url` for remote servers, with optional `headers`, `oauth` and `variables`. The runtime name is `<plugin-name>_<server-key>`.
   - Skills live at `skills/<name>/SKILL.md`, with `name` and `description` frontmatter and optional `disable-model-invocation`.
-  - Validation is `agy plugin validate [--strict] [--json] <path>`. `version` is SemVer, "Increment on every release so installed clients detect updates."
+  - Validation supports `--strict` and `--json`. The Build plugins documentation (2026-11-30, sections "Warnings in multi-tool repositories" and "Pre-publish checklist") explicitly permits expected shadowed other-tool files, while strict mode fails warnings. Validate root using structured JSON and an exact documented-warning allowlist; require strict on a clean staged bundle. The same checklist documents `https://antigravity.google.com/oauth/callback`, which is not the host in the inventoried GitOps admission. This is an unverified integration dependency, not a reason to widen OAuth admission.
 - https://antigravity.google/docs/plugins?tab=cli (the `/docs/cli/plugins/` URL redirects here):
   - `agy plugin install` takes a Marketplace name, a GitHub URL or a local directory.
   - `agy plugin uninstall|enable|disable <name>` exist. `update` is not documented.
@@ -66,7 +66,7 @@ This is a spike, so the output is a small artifact plus evidence, not a feature.
      ```
    - Root `mcp_config.json`: `{"mcpServers": {"telegram": {"url": "https://tg.mctl.ai/mcp"}}}`. It has no `headers`, no `variables` and no static `oauth` client, so discovery, PKCE and CIMD or DCR happen against the server as for every other host. The runtime name becomes `mctl-assistant_telegram`.
    - Optional `skills/telegram-readonly/SKILL.md` with `disable-model-invocation: true`: how to use `list_dialogs`, `get_messages`, `search_messages` and `telegram_dashboard`, plus "sending requires the user to enable it on tg.mctl.ai". A skill is prose. It cannot grant scope, because authority is the token's scopes plus the `MCP_CLIENT_PROFILES` ceiling.
-   - The precedence and path-resolution assumption (open question) is verified by task 2. If components must sit beside the manifest, the fallback is a `.antigravity-plugin/` directory holding `mcp_config.json` and a copied logo, still in this repository.
+   - Google documents component files at the plugin root even when `.antigravity-plugin/plugin.json` takes precedence. Validate root selection and bundled logo. If the pinned CLI disagrees, stop and record the mismatch or propose a clean staged artifact; do not silently move components to an undocumented location.
 2. Version ownership: add `extra-files` to `release-please-config.json` (`{"type":"json","path":".antigravity-plugin/plugin.json","jsonpath":"$.version"}`). The plugin version then equals the server tag (MAJOR.MINOR.PATCH, no `v`), and every release is an update signal. The Cursor root `plugin.json` is left at `0.1.0`, and syncing it is a separate decision.
 3. Packaging CI:
    - A new `docs/antigravity_plugin_test.go`, in the existing `docs` package style of `pa_manifest_test.go`, asserts:
@@ -77,18 +77,18 @@ This is a spike, so the output is a small artifact plus evidence, not a feature.
      - no file under the plugin paths matches token, secret, phone or session patterns;
      - the version equals the latest `CHANGELOG.md` heading;
      - SKILL.md names only read tools.
-   - A companion assertion in `internal/mcp` keeps "no tool is app-only" (every tool's `_meta.ui.visibility` contains `"model"`), because the Antigravity CLI ignores visibility.
-   - An optional `plugin-validate` job runs `agy plugin validate --strict --json .` only when a pinned `agy` binary with a verified checksum is available. Otherwise the job prints `SKIPPED: agy not pinned` and the result is never treated as a pass.
-4. Funnel: add `ClientAntigravity = "antigravity"` to `connectfunnel.ClientLabel` for host `antigravity.google` only. The Gemini `oauth-redirect*.googleusercontent.com` hosts stay `other` until proven to be Antigravity. The label is bounded, so cardinality grows by 1 and no PII is added. This gives the baseline: grants, then first successful call within `connectfunnel.Window` (5m), then 7-day returning use from existing audit and usage data, aggregated only.
+   - Test the current inventory and actual server-side permission/confirmation refusals for CLI-exposed tools independently of visibility. Do not make future app-only helpers model-visible to pass a test; deny unsafe exposure or HOLD the affected host.
+   - Pinned checksum-verified validator: run `agy plugin validate --json .`, capture exit status and JSON independently, reject malformed/missing reports, all errors and warnings other than exactly documented other-tool shadowing/ignored-file cases; include negative fixtures for unexpected warnings and wrong selected manifest. On a minimal staged bundle run `agy plugin validate --strict --json <bundle>`. If unavailable, report SKIPPED, not PASS, and block release-ready claim until a pinned run is recorded.
+4. Funnel: recognize only exact successfully authorized and evidence-backed Antigravity callback hosts (`antigravity.google`, and `antigravity.google.com` when verified); Gemini, loopback and lookalike hosts remain `other`. Record 5-minute first successful call and day-7 return using aggregated existing data. Redirect-host attribution is limited and not authentication. Do not alter admission through analytics.
 5. Docs: README gets an "Antigravity plugin (GitHub install)" section. It covers `agy plugin install https://github.com/mctlhq/mctl-telegram`, sign-in with "Read only", `agy plugin disable|uninstall mctl-assistant`, and revocation on `https://tg.mctl.ai/telegram/connect/manage`. Each command is labelled "documented, not yet observed" until live evidence exists. `internal/web/platforms.html` gets a short Antigravity subsection. A separate `/platforms/antigravity` page is not created. The compatibility rows stay `not tested`.
 6. Spike report `docs/reports/antigravity-plugin-spike.md`:
    - S0 to S7 findings, each split into "documented" and "observed";
-   - the OAuth test plan: App and CLI; install, sign-in, first read, permission-denied send, confirm-gated send only with consent; refresh after 1h; revoke on the manage page and confirm the next call is refused; uninstall; reinstall forces reauthorization; unsupported host and CLI fallback; manual launch `{}` of `telegram_dashboard`;
+   - the OAuth test plan: verify App and CLI client_id, redirect URI (including documented `https://antigravity.google.com/oauth/callback`), discovery, PKCE, browser Origin and profile ceiling against the actual configuration before sign-in. Existing GitOps has `antigravity.google` only; if a different exact callback is needed, prepare a separate narrow, reviewed admission proposal and require owner authorization before any deployment or live test. No wildcard/domain suffix admission or scope expansion. Test first read, refused write, confirmation gates, refresh, revoke, reinstall, manual `{}` launch and text fallback.
    - the disposable test account lifecycle (create, use a synthetic peer, revoke, delete, store redacted evidence only);
    - the Marketplace checklist and draft listing (support `support@mctl.ai`, privacy `https://tg.mctl.ai/privacy`, security `https://tg.mctl.ai/security`, limitations, screenshots only from a recorded run);
    - the owner decisions and the disposition.
 
-Disposition: **GO_GITHUB_FIRST.** The GitHub-install path needs only repository files and the already-deployed admission. The Marketplace path is blocked on undocumented eligibility, review and branding, on "unofficial Telegram connector" trademark positioning, and on zero observed Antigravity sign-ins. It moves to GO_MARKETPLACE_PREPARATION when all of these hold:
+Disposition: **GO_GITHUB_FIRST** for isolated packaging preparation. Installability and OAuth admission are not yet proven; any actual GitHub release/live test requires the existing gates and resolution of the exact callback mismatch. Marketplace eligibility and legal publisher requirements remain unverified. Move to GO_MARKETPLACE_PREPARATION only when:
 - one recorded App and one recorded CLI run show sign-in, first read, refused send and revoke;
 - #650 records the Antigravity inline render, or a graceful text fallback;
 - the owner approves the interest form.
@@ -108,11 +108,11 @@ Growth hypothesis, recorded as a target rather than a claim:
 
 ## Platform impact
 
-- Migrations: none. No database, gitops or values change. Production admission is already present.
+- Migrations: none. No database, GitOps or production change under this proposal. The documented callback mismatch is an explicit live-validation gate and any necessary admission amendment is separately authorized.
 - Backward compatibility: the root `plugin.json`, `mcp.json` and the Cursor flow are unchanged. The new funnel label adds one value to `mctl_connect_first_call_total`, so dashboards grouping by client gain one series and existing series are unchanged.
 - Resources: negligible. The work is static files, one test file, one label branch and an optional CI job.
 - Risks and mitigations:
-  - Antigravity path resolution differs from the assumption. Mitigation: task 2 validates the assumption before merge, and a documented fallback layout exists.
+  - Antigravity path resolution differs from documented root layout. Validate with pinned CLI; HOLD or stage a minimal documented bundle, not an unverified fallback.
   - The manifest is bumped by release-please on a non-plugin release. This is acceptable, because update detection is the stated purpose.
   - An unpinned `agy` in CI. Mitigation: the job runs only with a pinned binary and a verified checksum, and otherwise skips and says so.
   - Overclaiming in docs or listings. Mitigation: tests keep the compatibility rows `not tested` unless evidence is linked, and listing copy cites only recorded runs.

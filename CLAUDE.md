@@ -151,6 +151,11 @@ edge, capacity, the owner's Vault steps), see `docs/runbooks/glovo-c2-cutover.md
 For the CI check that rejects new in-cluster dependencies on public MCTL
 hostnames and its allowlist, see `docs/runbooks/public-endpoint-dependencies.md`.
 
+For how an in-cluster caller reaches another platform service by its Service
+URL instead of a public `*.mctl.ai` host (convention, plaintext threat model,
+per-caller contract, the #3279 caller table), see
+`docs/runbooks/in-cluster-service-discovery.md`.
+
 ## Terraform (k3s-preview cluster)
 
 See `infrastructure/k3s-preview/README.md` for full runbook.

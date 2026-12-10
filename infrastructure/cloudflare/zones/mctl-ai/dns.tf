@@ -178,6 +178,15 @@ resource "cloudflare_dns_record" "anthropic_domain_verify" {
   zone_id = local.zone_id
 }
 
+resource "cloudflare_dns_record" "anthropic_directory_verify" {
+  content = "anthropic-directory-verification=7ce0d068564755a44b1610475d12735f"
+  name    = "mctl.ai"
+  proxied = false
+  ttl     = 1
+  type    = "TXT"
+  zone_id = local.zone_id
+}
+
 # OpenAI Business Profile domain verification (record expires 2026-11-22
 # 11:22, so the value is a one-time proof). A static proof of ownership, kept in
 # Git like the Anthropic one. Created through the API (this root cannot apply,

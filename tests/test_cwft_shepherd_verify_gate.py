@@ -243,7 +243,8 @@ def notify(status, transitions):
         env.update(TG_BOT_TOKEN="x", TG_CHAT_ID="1", WORKFLOW_STATUS=status,
                    WORKFLOW_SERVICE="", WORKFLOW_SLUG="", WORKFLOW_DRY_RUN="false",
                    WORKFLOW_NAME="wf", WORKFLOW_DURATION="1",
-                   WORKFLOW_TEMPLATE_KIND="shepherd")
+                   WORKFLOW_TEMPLATE_KIND="shepherd",
+                   MCTL_API_URL="http://mctl-api.invalid:8080")
         env.pop("MCTL_TOKEN", None)
         (tmp / "in/commit").mkdir(parents=True)
         (tmp / "in/commit/activity").write_text("yes")
