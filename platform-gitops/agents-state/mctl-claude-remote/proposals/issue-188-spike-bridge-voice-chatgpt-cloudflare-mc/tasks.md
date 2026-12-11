@@ -126,7 +126,9 @@ The full wording is in `requirements.md`. For whoever executes these tasks:
   #150 proposal. Committing that file is authorized. If the file is already on `main`,
   check it against these tasks and change only what is missing. If nothing is missing,
   A0.6 is done without a pull request: record the checked commit and the result of the
-  check on the issue. DoD: the pull request, if one is needed,
+  check on the issue. If `main`, the report or the #150 checklist could not be read in
+  full, the result is `unknown`, A0.6 stays open, and no pull request is opened or
+  skipped on that basis. DoD: the pull request, if one is needed,
   changes only `docs/voice-orchestrator-spike-188.md`; every fact that was not observed is marked `unknown`;
   text ChatGPT is the first path in the test plan and Voice is a separate optional row.
 - Missing Mac mini access, a missing ChatGPT connector or an unrun Voice check is
