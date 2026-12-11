@@ -24,8 +24,13 @@ them would publish an empty course.
    and the pinned repository's client/e2e and content-policy gates.
 3. Test explicit FDE scope vs unscoped weekly selection with one
    published FDE fixture; no first publication until the scoped-only
-   guard is live. Do not add a switch to hide the course: the single
-   merge is what keeps an empty course out of the public catalog.
+   guard is live. The single merge satisfies that order without a separate
+   rollout: the selector is not a deployed service. It is
+   `scripts/replenish-prepare.mjs`, run by `content-replenish.yml` from the
+   same checkout of main whose questions it reads. A run before the merge
+   sees neither the course nor its questions, and a run after it has both
+   the guard and the questions. Do not add a switch to hide the course: the
+   single merge is also what keeps an empty course out of the catalog.
 4. Propose a linked FDE-1b research work item for D1/D5/D8 evidence
    coverage, licensing/retention and applied workflow evidence. No new
    capture, allowlist, authored question, runtime deployment or
