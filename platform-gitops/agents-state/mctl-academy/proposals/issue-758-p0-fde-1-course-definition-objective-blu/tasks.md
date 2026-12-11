@@ -31,13 +31,29 @@ them would publish an empty course.
    sees neither the course nor its questions, and a run after it has both
    the guard and the questions. Do not add a switch to hide the course: the
    single merge is also what keeps an empty course out of the catalog.
-   The combined pull request must prove that the batch is really public:
-   a check builds the content bundle from its merge result and fails unless
-   this course is available and the set of its published question IDs
-   equals the set of approved question IDs in the batch. The batch must not
-   be empty, and an unreadable or partial bundle is a failure, not an empty
-   set. Also show that the check fails when the batch is left unpublished
-   and when one approved question is replaced by an unapproved one.
+   A publication check must prove that the batch is really public. FDE-1
+   adds it to the checks of every pull request that contains this course,
+   not only the combined one. It builds the content bundle from the merge
+   result and fails unless this course is available and the set of its
+   published question IDs is not empty and equals the set of approved IDs.
+   The approved IDs come from the independent reviewer's receipts in
+   `docs/content/*-review.json`, never from a list written for this check:
+   each published question needs a receipt by another reviewer with
+   `approved: true` and a `content_sha256` equal to the fingerprint computed
+   from the question itself. This reuses the rule the content lint already
+   applies, so a replaced question needs a new independent review. An
+   unreadable or partial bundle or receipt is a failure, not an empty set.
+   On the standalone FDE-1 draft this one check is red by design, so marking
+   the draft ready does not make it green. Do not weaken, skip or
+   special-case it to get a green draft. It runs as its own job on every
+   pull request and passes when the course is absent, so it can be made a
+   required check. On 2026-12-11 only `codex-review / review` is required in
+   mctl-academy, so a red job alone does not block a merge. The owner makes
+   this job required before FDE-1 leaves draft; the pull request says so and
+   stays a draft until then. Show that it fails on the draft,
+   when the batch is left unpublished, and when an approved question is
+   replaced without a new receipt. The owner reviews and merges the combined
+   pull request as CODEOWNER.
 4. Propose a linked FDE-1b research work item for D1/D5/D8 evidence
    coverage, licensing/retention and applied workflow evidence. No new
    capture, allowlist, authored question, runtime deployment or
@@ -96,8 +112,10 @@ P1/P2.
   and the e2e suite. Confirm the generated `client/src/course-catalog.json`
   has the course with `available: false` and 8 domains, and the sitemap has
   `/courses/forward-deployed-ai-engineer`. Generated files are not
-  hand-edited. — DoD: CI green. A reviewer checks the Coming-soon page and
-  the course switcher at desktop and mobile width with 8 domains.
+  hand-edited. — DoD: CI green, except the publication check, which stays red
+  until the first batch is in the combined pull request. A reviewer checks the
+  Coming-soon page and the course switcher at desktop and mobile width with
+  8 domains.
 - [ ] 8. Hold the merge until the owner has answered open questions 2
   (`prepares_for` convention) and 3 (coming-soon visibility). Record their
   answers in the PR description. — DoD: owner decision recorded.
