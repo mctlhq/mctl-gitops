@@ -230,14 +230,14 @@ adapter, and the orchestrator it drives, are both confined.
 - Risks:
   - Widening the orchestrator's attack surface while #150 is open. Mitigation:
     read-only Stage A, and writes gated by #150 and owner authorization.
-  - Voice may not support tool calls. Mitigation: Stage A test 1 is a GO/NO-GO gate
-    before any infrastructure work.
+  - Voice may not support tool calls. Mitigation: Voice is an optional check; text
+    ChatGPT is checked first and does not depend on it (owner decision, 2026-12-11).
   - Protocol drift across Codex versions. Mitigation: record the version and probe the
     methods.
 
 ## Owner amendment — 2026-12-06: P0 direct MCP bridge, read-first
 
-This section supersedes conflicting earlier Portal-only, Voice-first and implementation wording. Refs mctlhq/mctl-claude-remote#188/#150, mctlhq/.github#236/#453 and manual handoff blocker mctlhq/mctl-gitops#3285. This grant authorizes research/report and a bounded design packet only. A0 is source and authorized local read-only inventory; A1 is a separately reviewed read-only MCP adapter PoC; B is a separately reviewed write-capable PoC, HOLD until #150 enforced isolation and independent negative-control evidence plus explicit owner GO. No adapter code, new endpoint, connector registration, credentials, tunnel, Mac mini configuration, deployment, live write or new execution under this grant. No restart or second orchestrator. Voice failure blocks Voice only, not text ChatGPT. Normal independent review and digest-bound owner approval remain mandatory.
+This section supersedes conflicting earlier Portal-only, Voice-first and implementation wording. Refs mctlhq/mctl-claude-remote#188/#150, mctlhq/.github#236/#453 and manual handoff blocker mctlhq/mctl-gitops#3285. This grant authorizes research/report and a bounded design packet only; the packet is a committed file, see "Owner decision — 2026-12-11" below. A0 is source and authorized local read-only inventory; A1 is a separately reviewed read-only MCP adapter PoC; B is a separately reviewed write-capable PoC, HOLD until #150 enforced isolation and independent negative-control evidence plus explicit owner GO. No adapter code, new endpoint, connector registration, credentials, tunnel, Mac mini configuration, deployment, live write or new task execution on the Mac mini under this grant. No restart or second orchestrator. Voice failure blocks Voice only, not text ChatGPT. Normal independent review and digest-bound owner approval remain mandatory.
 ### Revised architecture hypothesis and invariants
 ChatGPT native MCP -> existing MCTL OAuth/resource boundary (CIMD-first, verify client support and existing API/gateway ownership) -> narrow task adapter/broker -> authenticated outbound mini connection -> existing Codex coordinator/bridge -> bounded correlated status/result. Portal/Access remains a comparison option, not a mandatory dependency; compare costs, compatibility, auth, isolation, revocation and connectivity. Do not assume internal events tunnel grants arbitrary bridge queue access. No public listener to local socket, Valkey or shell. No new scheduler. #150 owns privilege migration; #188 owns narrow external contract. A1 design can proceed in parallel but real external read exposure requires separately verified least privilege and authorization.
 
@@ -245,3 +245,11 @@ Durable record: task ID, owner principal/tenant, allowlisted thread, request key
 
 A0: local authorized read-only inventory, no starts/restarts or secrets. A1: actual ChatGPT scoped read and denial tests for foreign principal/thread/task, revoked scope, unavailable mini. B: separately approved after #150, synthetic harmless task submit/status/result/follow-up, durable recovery and concurrency negative controls. Interrupt only exact authorized turn if installed support verified; no arbitrary currently-running turn. Voice compatibility separate, NOT_RUN if unavailable. Explicitly record limitations, no automatic push claim, smallest follow-ups rather than speculative redesign.
 
+## Owner decision — 2026-12-11: text first, one committed report
+
+Ordinary text ChatGPT over a direct MCP connection is the first path to check, and Voice
+is a separate, optional check. This reverses the owner's 2026-12-02 clarification in #188.
+The A0 design packet is the file `docs/voice-orchestrator-spike-188.md`, committed through
+one docs-only pull request in `mctlhq/mctl-claude-remote`; it also covers the approved
+research scope of #150. The full wording is in `requirements.md`. No architecture
+restriction or gate in this document is relaxed.

@@ -136,8 +136,8 @@ PoC plan:
 
 - Can ChatGPT Voice (mobile and desktop) call tools from a custom MCP connector at all?
   Can it reach `mcp.mctl.ai` specifically? Is the ChatGPT client allowed by the
-  portal's Access application? The answer is not in the repo. It is the first Stage A
-  test and a hard GO/NO-GO gate.
+  portal's Access application? The answer is not in the repo. Voice is an
+  optional check and does not gate the text path (owner decision, 2026-12-11).
 - Does the installed Codex version (gates were measured on 0.163.0) support
   `turn/interrupt`, and with which parameters? Nothing in `src/appserver.ts` or
   `src/codexctl.ts` uses it today.
@@ -157,12 +157,31 @@ PoC plan:
 
 ## Owner amendment — 2026-12-06: P0 direct MCP bridge, read-first
 
-This section supersedes conflicting earlier Portal-only, Voice-first and implementation wording. Refs mctlhq/mctl-claude-remote#188/#150, mctlhq/.github#236/#453 and manual handoff blocker mctlhq/mctl-gitops#3285. This grant authorizes research/report and a bounded design packet only. A0 is source and authorized local read-only inventory; A1 is a separately reviewed read-only MCP adapter PoC; B is a separately reviewed write-capable PoC, HOLD until #150 enforced isolation and independent negative-control evidence plus explicit owner GO. No adapter code, new endpoint, connector registration, credentials, tunnel, Mac mini configuration, deployment, live write or new execution under this grant. No restart or second orchestrator. Voice failure blocks Voice only, not text ChatGPT. Normal independent review and digest-bound owner approval remain mandatory.
+This section supersedes conflicting earlier Portal-only, Voice-first and implementation wording. Refs mctlhq/mctl-claude-remote#188/#150, mctlhq/.github#236/#453 and manual handoff blocker mctlhq/mctl-gitops#3285. This grant authorizes research/report and a bounded design packet only; the packet is a committed file, see "Owner decision — 2026-12-11" below. A0 is source and authorized local read-only inventory; A1 is a separately reviewed read-only MCP adapter PoC; B is a separately reviewed write-capable PoC, HOLD until #150 enforced isolation and independent negative-control evidence plus explicit owner GO. No adapter code, new endpoint, connector registration, credentials, tunnel, Mac mini configuration, deployment, live write or new task execution on the Mac mini under this grant. No restart or second orchestrator. Voice failure blocks Voice only, not text ChatGPT. Normal independent review and digest-bound owner approval remain mandatory.
 ### Revised acceptance
 - Ordinary ChatGPT native MCP first; compare direct CIMD-first ingress through existing MCTL authentication and outbound connectivity with Portal and native remote control. Do not assume either route is deployed or supported. Voice is an independent compatibility row.
 - A1 candidate tools: get_task_status(task_id), get_task_result(task_id), optional bounded configured-orchestrator status. Synthetic or expressly authorized metadata and orchestrator-produced bounded/redacted result only. No arbitrary thread/history, logs, raw slot messages, credentials or files. Server-side owner/tenant/task binding, scope and revocation on every call; missing/failed source gives typed unknown/unavailable, not idle/completed. Mutating tools absent or denied at both admission and mini boundary.
 - B candidate tools: submit_task(goal, constraints, client_request_id), continue_task(task_id, instruction, client_request_id) plus reads. Durable server-assigned task ID binds principal, tenant, configured thread, turn and attempt. Distinguish accepted/queued/running/completed/failed/unknown; durable bounded result after disconnect and restart. Same-task follow-up. Cancellation and operator questions deferred until ownership and installed protocol proven. No approval response or direct slot scheduling. Pull MVP sufficient; no assumed in-chat push.
 - One active task; common single-writer admission across CLI, waker, adapter and native/manual paths. acceptsTurn is not atomic with turn/start; clientUserMessageId does not deduplicate. Journal intent before dispatch, scope idempotency to principal and canonical payload digest; reject reuse with different payload. Ambiguous admission UNKNOWN, reconcile read-only, no automatic retry of possibly accepted start. Competing writers outside arbitration are a write-path blocker. No weakening #150 or desktop/mobile safety.
 - Verify issuer/audience/client metadata/discovery, PKCE where relevant, scope and revocation before broker/mini access. CIMD is not execution authorization. Outbound-only mini; no public control socket/Valkey/SSH. No shared operator credentials.
-- A0 delivers revised design and actual authorized local evidence or UNKNOWN. A1 must later prove real ordinary ChatGPT read with isolation; B must later prove harmless submit/status/result/follow-up round trip. Neither PoC is authorized to execute here.
+- A0 delivers revised design and actual authorized local evidence or UNKNOWN. A1 must later prove real ordinary ChatGPT read with isolation; B must later prove harmless submit/status/result/follow-up round trip. Neither PoC is authorized to execute here; the A0 report is.
 
+## Owner decision — 2026-12-11: text first, one committed report
+
+This section supersedes conflicting wording above, including in the 2026-12-06 amendment.
+
+- **Text ChatGPT first.** Check ordinary text ChatGPT over a direct MCP connection
+  first. Voice is a separate, optional check. This reverses the owner's clarification of
+  2026-12-02 in mctlhq/mctl-claude-remote#188, which named the Voice → Codex → Claude A/B
+  → Voice loop as the primary MVP outcome. A missing, failed or unrun Voice check does
+  not block or fail the text path.
+- **The A0 deliverable is a file, and committing it is authorized.** A0 is done by one
+  docs-only pull request in `mctlhq/mctl-claude-remote` that writes
+  `docs/voice-orchestrator-spike-188.md`. Creating the branch, committing that file and
+  opening the pull request are the approved work, not an implementation step.
+- **One report for two issues.** The same file also covers the research scope of
+  mctlhq/mctl-claude-remote#150 that the owner approved on 2026-12-09. This does not
+  change the status of the #150 proposal.
+- **Unchanged.** No code, no write access, no Full access. A1 and B each need their own
+  review and owner GO, and B also waits for enforced and independently verified #150
+  isolation.
