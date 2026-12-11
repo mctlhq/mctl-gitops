@@ -124,7 +124,9 @@ The full wording is in `requirements.md`. For whoever executes these tasks:
 - [ ] A0.6 Open one docs-only pull request in `mctlhq/mctl-claude-remote` that writes
   `docs/voice-orchestrator-spike-188.md` and covers A0.1–A0.5 here and A0.1–A0.5 of the
   #150 proposal. Committing that file is authorized. If the file is already on `main`,
-  check it against these tasks and change only what is missing. DoD: the pull request
+  check it against these tasks and change only what is missing. If nothing is missing,
+  A0.6 is done without a pull request: record the checked commit and the result of the
+  check on the issue. DoD: the pull request, if one is needed,
   changes only files under `docs/`; every fact that was not observed is marked `unknown`;
   text ChatGPT is the first path in the test plan and Voice is a separate optional row.
 - Missing Mac mini access, a missing ChatGPT connector or an unrun Voice check is
