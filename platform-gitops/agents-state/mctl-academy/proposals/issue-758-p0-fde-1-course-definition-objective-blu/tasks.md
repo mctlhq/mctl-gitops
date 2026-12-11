@@ -7,7 +7,10 @@ below. An owner grant on the digest that contains this block authorizes
 steps 1 to 5 in one FDE-1 pull request. The grant on the earlier text must
 not be used. Task 8 below is answered: see the owner decisions in
 requirements.md. Implement and open the pull request normally, as a draft.
-It stays a draft, and is not merged, until the first FDE-2 batch is ready.
+It stays a draft and is never merged on its own. The first FDE-2 batch
+branches from it, and the batch pull request brings both into main in one
+merge commit. Two separate merges are not allowed, because a build between
+them would publish an empty course.
 
 1. On pinned Academy main audit consumers; add explicit independent
    track with no prepares_for, legacy certification default and
@@ -21,8 +24,8 @@ It stays a draft, and is not merged, until the first FDE-2 batch is ready.
    and the pinned repository's client/e2e and content-policy gates.
 3. Test explicit FDE scope vs unscoped weekly selection with one
    published FDE fixture; no first publication until the scoped-only
-   guard is live. Do not add a switch to hide the course: the delayed
-   merge is what keeps it out of the public catalog.
+   guard is live. Do not add a switch to hide the course: the single
+   merge is what keeps an empty course out of the public catalog.
 4. Propose a linked FDE-1b research work item for D1/D5/D8 evidence
    coverage, licensing/retention and applied workflow evidence. No new
    capture, allowlist, authored question, runtime deployment or

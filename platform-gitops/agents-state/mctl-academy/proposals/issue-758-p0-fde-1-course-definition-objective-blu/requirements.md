@@ -15,8 +15,10 @@ Owner decisions of 2026-12-11, answering open questions 2 and 3 below:
 - The course is an independent MCTL track, labelled as not a certification.
 - The course gets no public "Coming soon" page, catalog entry or sitemap entry
   before its first question batch. The FDE-1 pull request is written, tested
-  and reviewed now. Only its merge waits, until the first FDE-2 batch is
-  reviewed and ready to merge right after it.
+  and reviewed now, but it is never merged to main on its own. The first
+  FDE-2 batch branches from the FDE-1 branch, and its pull request to main
+  carries both in one merge commit. Main therefore never holds the course
+  without published questions, so no build or release can expose an empty one.
 
 - The new course SHALL declare `track: independent` and omit `prepares_for`.
   Existing courses with no explicit track SHALL retain certification
