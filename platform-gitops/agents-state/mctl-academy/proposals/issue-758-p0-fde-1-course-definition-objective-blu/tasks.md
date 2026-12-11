@@ -4,7 +4,10 @@
 
 This block supersedes the old naming, tests and batching instructions
 below. An owner grant on the digest that contains this block authorizes
-steps 1 to 5 in one FDE-1 pull request. The grant on the earlier text must
+one FDE-1 pull request with steps 1 to 5 of this block and tasks 1 to 7 and
+T1 to T5 below: the course definition, the objective blueprint, the evidence
+map, the legal text and their tests. Where a task and this block disagree,
+this block applies. The grant on the earlier text must
 not be used. Task 8 below is answered: see the owner decisions in
 requirements.md. Implement and open the pull request normally. It can merge
 on its own, because an independent course without published questions is in
@@ -27,7 +30,10 @@ no public artifact (step 3).
    and course page follow from it. It depends only on `track` and the number
    of published questions; add no flag and no list of ids. A question file
    that cannot be read or validated fails the build, as today; it never
-   counts as zero. Test that (a) the empty independent fixture is in none of
+   counts as zero. The same holds for finding the files: a question directory
+   that is missing or cannot be listed completely fails the build before any
+   count is used, and a test proves it. An empty directory that was listed is
+   a real zero. Test that (a) the empty independent fixture is in none of
    these artifacts, (b) with one published question it is in all of them, and
    (c) an empty certification course still shows "Coming soon". Show that (a)
    fails without the rule. Also build the real content once and record in the
