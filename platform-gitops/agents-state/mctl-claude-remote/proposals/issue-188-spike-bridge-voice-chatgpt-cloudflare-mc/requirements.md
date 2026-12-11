@@ -175,10 +175,13 @@ This section supersedes conflicting wording above, including in the 2026-12-06 a
   2026-12-02 in mctlhq/mctl-claude-remote#188, which named the Voice → Codex → Claude A/B
   → Voice loop as the primary MVP outcome. A missing, failed or unrun Voice check does
   not block or fail the text path.
-- **The A0 deliverable is a file, and committing it is authorized.** A0 is done by one
-  docs-only pull request in `mctlhq/mctl-claude-remote` that writes
+- **The A0 deliverable is a file, and committing it is authorized.** When the report is
+  missing or incomplete, A0 is done by one docs-only pull request in `mctlhq/mctl-claude-remote` that writes
   `docs/voice-orchestrator-spike-188.md`. Creating the branch, committing that file and
   opening the pull request are the approved work, not an implementation step.
+  No other file is covered. If the report on `main` already satisfies every A0 task,
+  A0 is done without a pull request: the checked commit and the result are recorded on
+  the issue.
 - **One report for two issues.** The same file also covers the research scope of
   mctlhq/mctl-claude-remote#150 that the owner approved on 2026-12-09. This does not
   change the status of the #150 proposal.
