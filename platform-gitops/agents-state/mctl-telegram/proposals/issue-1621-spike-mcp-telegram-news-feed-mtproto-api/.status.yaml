@@ -1,5 +1,5 @@
-status: implemented
-updated_at: '2026-12-03T02:02:20Z'
+status: merged
+updated_at: '2026-12-06T15:47:41Z'
 updated_by: mctl-agents[bot]
 execution:
   context_id: ex-17d9978c1cce2f7b
@@ -26,7 +26,8 @@ approval:
   approval_ref: aar_004a135200914faaa0a84dee1ae71449
 pr: https://github.com/mctlhq/mctl-telegram/pull/1628
 github:
-  state: open
-  head_sha: 995dcada9ba2c6659ea72d35afe02ad694541442
-  observed_at: '2026-12-03T02:02:20Z'
-merge_owner: pr-steward
+  state: merged
+  head_sha: 095328415819f74a9e7e862d6ad860d3aa1e5b14
+  observed_at: '2026-12-06T15:47:41Z'
+merged_at: '2026-12-06T15:47:41Z'
+merge_commit: 25c6fc714fd0f4f2625cd366f0f4bc737f823ba1

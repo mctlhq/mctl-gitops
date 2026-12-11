@@ -1,0 +1,5 @@
+# Selftest fixture: no entries, so every finding is a violation.
+schema: mctl-public-endpoint-dependencies/v1
+domains: [mctl.ai, mctl.me, mctl.ru]
+externalHosts: []
+entries: []

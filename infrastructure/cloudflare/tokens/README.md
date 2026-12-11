@@ -46,6 +46,23 @@ rather than in sync. Re-issuing the token with its zones listed flat removes
 the gap: `cert-manager-dns01 (k3s-preview)` is that re-issue, and `Edit zone
 DNS` is deleted once cert-manager has issued a certificate with it.
 
+A token scoped to individual Workers has the same blind spot and no flat form:
+the API nests each script under the account. `portfolio-mcp-deploy (portfolio
+#231)` is such a token. Which Worker it is limited to is therefore not verified
+by this root; its name, status and permission group (`Individual Workers
+Editor`) are, and it stays on the UNVERIFIED list for as long as it exists.
+
+What the provider returns for a nested map is not dependable. It is `null` for
+`Edit zone DNS`, but for the single-Worker scope provider 5.24.0 returned the
+R2 bucket of an unrelated token (mctl-gitops#3324). `check.tf` therefore does
+not trust it at all: an entry declared with `resources = null` in `manifest.tf`
+means "scope not observable", and the comparison ignores whatever the provider
+returned for the live token of that name. Such a name must be unique in the
+manifest, which a precondition enforces. The cost is stated plainly: for these
+tokens a change of scope, flat or nested, is not detected here. A new token, a
+second token under the same name, or a change of permission groups, status,
+expiry or IP condition still fails the plan.
+
 A failed read is a failed plan, never an empty list. Without
 `Account API Tokens Read` the API answers 9109 and the data source errors. A
 listing that does come back empty fails the first postcondition.

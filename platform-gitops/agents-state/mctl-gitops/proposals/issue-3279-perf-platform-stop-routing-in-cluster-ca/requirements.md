@@ -24,6 +24,32 @@ origin mTLS stay unchanged. The platform already does this in several places
 `mctl-platform-config`'s `MCTL_API_URL`, the agent-worker `AGENT_API_BASE_URL`
 values); this proposal makes it the rule and finishes the migration.
 
+## Owner amendments and decisions (binding)
+
+The owner's GO came with amendments (issue comment of 2026-12-06T12:07Z):
+- caller mapping distinguishes runtime requests from public identifiers and
+  link generation, intentional probes and external clients;
+- direct Service calls must preserve the authorization enforced at the
+  ingress or Cloudflare Access today, including host-based routing, tenant
+  isolation and rate limits where they apply;
+- credential-bearing traffic is not downgraded without a threat-model
+  decision; authenticated, encrypted internal transport is used where needed;
+- no silent fallback to the public path when the internal path fails;
+- config and code evidence is pinned, and every migrated caller has negative
+  authorization tests and a rollback.
+
+Owner decisions of 2026-12-06 (in chat with the lead session, recorded here
+and on the issue):
+- **mctl-api-bound rows:** plaintext HTTP to the mctl-api Service is accepted
+  under the threat model in design §6, provided its preconditions are
+  verified (task 1, T5). This covers M5, M7/M8, M12 and M15/M16, and the
+  mctl-api code-first rows once their code ships.
+- **Every other credential-bearing target** is not covered: Vault (M13,
+  M14), Argo CD (M1), mctl-support A2A (M11), and the tg and alice MCP and
+  OAuth endpoints (M18-M22). These rows stay blocked until the owner
+  accepts a transport for them separately on #3279.
+- The amendments are folded into the criteria below and into design §6-§7.
+
 ## User stories
 
 - AS a platform owner I WANT in-cluster service-to-service calls to stay
@@ -41,11 +67,34 @@ values); this proposal makes it the rule and finishes the migration.
 
 ## Acceptance criteria (EARS)
 
-- WHEN the audit is complete THE SYSTEM SHALL have a committed inventory
-  (`platform-gitops/governance/in-cluster-edge-calls.yaml`) with one entry per
-  identified caller of ops/api/tg/tg-preview/secrets/auth/alice.mctl.ai,
-  naming the workload, host, user agent (where known), variable(s), decision
-  (`internal` or `public`) and, for `public`, a reason.
+- WHEN the audit is complete THE SYSTEM SHALL have a runbook table with one
+  line per identified caller of ops/api/tg/tg-preview/secrets/auth/alice.mctl.ai.
+  Each line names the workload, host, user agent (where known), variable(s)
+  and class: `runtime-request`, `identifier`, `link-generation`,
+  `outside-in-probe` or `external-client`. Only `runtime-request` lines
+  migrate. Each line cites config and code evidence as `path:line@sha`.
+- THE SYSTEM SHALL NOT add a second machine-readable inventory. Remaining
+  public dependencies are entries in #3284's
+  `platform-gitops/governance/public-endpoint-dependencies.yaml`, and each
+  migration PR removes its `pending-migration` entry there.
+- WHEN a `runtime-request` row is migrated THE SYSTEM SHALL list every edge
+  control of its target host: Cloudflare Access, zone WAF, rate-limit and
+  bot rules, Traefik middlewares, and Host-based routing or tenant
+  derivation. For each control it SHALL show that the service enforces it
+  too, or that it does not apply. A control that would be lost blocks the row.
+- WHEN a migrated call carries a credential over plaintext THE SYSTEM SHALL
+  rely on a recorded owner transport decision for that row (§ Owner
+  decisions). Rows without one stay `blocked`. No client SHALL disable TLS
+  verification.
+- IF the internal path fails THEN the caller SHALL fail visibly and SHALL NOT
+  retry against the public hostname.
+- WHEN a caller is migrated THE SYSTEM SHALL pass negative authorization
+  tests on the internal path:
+  - no token and an invalid token give 401;
+  - another tenant's or principal's token gives 403 where the endpoint is
+    scoped;
+  - each result is the same as on the public path.
+- WHEN a caller is migrated THE SYSTEM SHALL record a tested rollback.
 - WHEN a caller's decision is `internal` THE SYSTEM SHALL configure its base
   URL as `http://<svc>.<ns>.svc.cluster.local[:port]` in values (gitops), not
   hard-coded in application code and not computed from the public URL.
@@ -63,20 +112,16 @@ values); this proposal makes it the rule and finishes the migration.
 - WHILE this proposal is rolled out THE SYSTEM SHALL leave Traefik's
   `TLSOption default`, entrypoints, the Hetzner LB, Cloudflare zone settings
   and the origin-pull mTLS configuration unchanged.
-- IF a caller stays public THEN THE SYSTEM SHALL list it in the inventory with
-  `decision: public` and a non-empty `reason`, which #3284 uses as its
-  allowlist.
+- IF a caller stays public THEN its runbook line SHALL carry the class and a
+  reason, and #3284's allowlist SHALL carry the matching entry.
 - IF a caller's code cannot take an internal URL through configuration THEN
-  THE SYSTEM SHALL record it as `decision: internal` with `status: blocked`
-  and a `tracked_by` link to the source-repo issue or PR, rather than leaving
-  it out.
+  THE SYSTEM SHALL record it as blocked, with a `tracked_by` link to the
+  source-repo issue, rather than leaving it out. That issue SHALL ask for
+  fail-closed behaviour.
 - WHEN a migration is rolled out THE SYSTEM SHALL be re-measured with the same
   Cloudflare GraphQL query (`httpRequestsAdaptiveGroups`, zone mctl.ai,
-  cluster egress IPs), and the inventory entry SHALL record the before and
-  after counts.
-- WHEN the inventory file changes THE SYSTEM SHALL validate it in CI
-  (`validate-manifests.yml`): schema, closed decision/status sets, a reason on
-  every public entry, a tracker on every non-done entry.
+  cluster egress), and the runbook line SHALL record the before and after
+  counts. These are the runtime check named in #3284's reconciliation table.
 
 ## Out of scope
 
@@ -88,8 +133,8 @@ values); this proposal makes it the rule and finishes the migration.
   purpose (#3280).
 - A new Traefik entrypoint or any change to Traefik/Cloudflare configuration.
   Option 2 of the issue is not used by this proposal.
-- The CI guard itself (#3284); this proposal only produces the allowlist data
-  it will consume.
+- The CI guard and its allowlist file (#3284). This proposal supplies the
+  rows and removes entries as callers migrate.
 - Application code changes in other repositories (mctl-api, mctl-agents,
   mctl-telegram, mctl-portal, mctl-support). This proposal lists them and
   files them as one issue/PR per repository; the code is built there.

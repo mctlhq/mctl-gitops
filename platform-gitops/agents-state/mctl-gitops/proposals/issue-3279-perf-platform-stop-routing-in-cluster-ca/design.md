@@ -122,7 +122,15 @@ New runbook `docs/runbooks/in-cluster-service-discovery.md`:
 - Each migrated service's values carry a short comment block listing which of
   its URL variables are internal and which are public, and why.
 
-### 2. Inventory / allowlist
+### 2. Inventory / allowlist (superseded by the amendment: see below)
+
+**Amended 2026-12-06.** The separate `in-cluster-edge-calls.yaml` and its
+test below are dropped, because #3284 owns the one machine-readable list
+(`public-endpoint-dependencies.yaml`, with classes, owners and
+`pending-migration` entries tracked by #3279). This proposal keeps the
+human table in the runbook (task 1), with the classes from the amendment,
+and removes allowlist entries as callers migrate. The original text stays
+for context:
 
 New file `platform-gitops/governance/in-cluster-edge-calls.yaml`, following
 the shape of the existing `governance/*.yaml` inventories
@@ -163,12 +171,13 @@ by some entry. #3284 later turns the same file into its enforced allowlist.
 
 | PR | Change | NetworkPolicy |
 |---|---|---|
-| A | CWFTs implement/investigate/run/shepherd: replace hard-coded `https://api.mctl.ai/api/v1/incidents...` with `${MCTL_API_URL}` from `mctl-platform-config` (env `valueFrom.configMapKeyRef`); usage-collector `MCTL_API_BASE_URL` -> `http://mctl-api.mctl-api.svc.cluster.local:8080` | none (argo-workflows already admitted; `NO_PROXY` already has it) |
-| B | mctl-api `ARGOCD_URL` -> `http://argocd-server.argocd.svc.cluster.local` (only if mctl-api uses it as API base only; otherwise mctl-api adds `ARGOCD_INTERNAL_URL`, see section 4) | `allow-mctl-api-to-argocd-server` in `argocd/templates/networkpolicy.yaml`: ns `mctl-api` AND pod `app.kubernetes.io/name: mctl-api`, port 8080 |
-| C | mctl-portal `VAULT_ADDR` -> `http://vault-active.vault.svc.cluster.local:8200`; `workItems.baseUrl` -> `http://mctl-api.mctl-api.svc.cluster.local:8080` | vault-netpol: backstage pod rule, port 8200; mctl-api-netpol: backstage pod rule, port 8080 |
-| D | coolify-mcp `VAULT_ADDR` -> internal | vault-netpol: labs AND `instance: labs-coolify-mcp`, port 8200 |
+| A | CWFTs implement/investigate/run/shepherd: replace hard-coded `https://api.mctl.ai/api/v1/incidents...` with `${MCTL_API_URL}` from `mctl-platform-config` (env `valueFrom.configMapKeyRef`). An empty value fails the exit-handler step visibly; it never falls back to the public URL. The usage collector (M4) is code-first: `usage_ledger.py` refuses non-https with a token | none (argo-workflows already admitted; `NO_PROXY` already has it) |
+| B | **Blocked on the owner's transport decision for Argo CD (§6).** mctl-api `ARGOCD_URL` -> `http://argocd-server.argocd.svc.cluster.local` (only if mctl-api uses it as API base only; otherwise mctl-api adds `ARGOCD_INTERNAL_URL`, see section 4) | `allow-mctl-api-to-argocd-server` in `argocd/templates/networkpolicy.yaml`: ns `mctl-api` AND pod `app.kubernetes.io/name: mctl-api`, port 8080 |
+| C | Split. **C1:** `workItems.baseUrl` and `customDomains.baseUrl` -> `http://mctl-api.mctl-api.svc.cluster.local:8080`. **C2, blocked on the owner's Vault decision (§6):** mctl-portal `VAULT_ADDR` -> `http://vault-active.vault.svc.cluster.local:8200` | vault-netpol: backstage pod rule, port 8200; mctl-api-netpol: backstage pod rule, port 8080 |
+| D | **Blocked on the owner's Vault decision (§6).** coolify-mcp `VAULT_ADDR` -> internal | vault-netpol: labs AND `instance: labs-coolify-mcp`, port 8200 |
 | E | mctl-support `MCTL_API_URL` -> internal (admins already admitted); `MCTL_AUTH_ISSUER` stays public | none |
 | F | mctl-telegram / -preview `workContext.apiBaseUrl` -> internal | mctl-api-netpol: labs AND `instance in (labs-mctl-telegram, labs-mctl-telegram-preview, labs-pa-server)`, port 8080 |
+| G1 | **Blocked on the owner's transport decision for tg (§6).** mctl-getmatch `TG_MCP_URL` -> `http://labs-mctl-telegram-base-service.labs.svc.cluster.local:8080/mcp`, only if the tg MCP server does not bind requests to the public Host or OAuth `resource` | none for the path (labs -> labs is same namespace); if the tg Service gains an ingress policy later, it must admit `instance: labs-mctl-getmatch` on 8080 |
 | G | PA and claude-remote MCP transport to tg/tg-preview/alice: `PA_SERVER_ALICE_MCP_INTERNAL_URL`, `PA_SERVER_TG_MCP_INTERNAL_URL`, claude-remote telegram MCP internal URL, set to `http://labs-mctl-alice-base-service.labs.svc.cluster.local:8080/mcp` etc. Only after the mctl-telegram / claude-remote code reads them | none (labs -> labs) |
 
 The exact Service name of each base-service release is taken from the
@@ -196,6 +205,83 @@ unchanged by switching the address).
 After each rollout, re-run the same Cloudflare query filtered to cluster
 egress and the host/UA, record before/after in the inventory entry, and set
 `status: done` only when the count dropped to probe-only levels.
+
+### 6. Threat model for plaintext in-cluster transport (owner decision 2026-12-06)
+
+**Assets.** Bearer tokens sent to mctl-api:
+- the mctl-agents service token;
+- mctl-support's token;
+- the work-context tokens of mctl-telegram;
+- Backstage's surface token.
+
+The request and response bodies (incidents, work items) are assets as well.
+
+**Today's public path** is pod -> TLS to the Cloudflare edge (Cloudflare
+decrypts) -> origin mTLS -> Hetzner LB -> Traefik (TLS ends here) -> **plain
+HTTP** to the backend Service over the pod network. So the same tokens
+already cross flannel vxlan unencrypted on the last hop. The direct path moves
+the plaintext segment's start from the Traefik node to the caller's node. It
+does not add a new class of exposure. Task 1 verifies the last hop for each
+target backend.
+
+**Adversaries and what plaintext gives them:**
+- **Root on a node.** It can already read every Secret mounted on that node
+  and the memory of its pods, including the target's if the target runs there.
+  The only extra it gains is tokens from callers on other nodes heading to a
+  pod on its node, which it already sees today on the Traefik -> backend hop.
+- **An observer of the Hetzner private network.** It already sees the
+  Traefik -> backend hop today. Cloudflare already sees plaintext on the
+  public path.
+- **A pod that can sniff the node's network.** It needs `hostNetwork` or a
+  host-level capability. Precondition: tenant namespaces run PSA `baseline`
+  or stricter, which forbids `hostNetwork`. Task 1 lists every namespace
+  that is allowed it, and each is platform-owned.
+- **A pod that can connect to the Service.** The NetworkPolicy admits only
+  the named caller (namespaceSelector AND podSelector, one port), and the
+  bearer auth is unchanged (T2, T3).
+
+**Preconditions (T5), verified before the first plaintext PR:**
+- Traefik -> backend is plain HTTP for the target;
+- no `hostNetwork` in tenant namespaces;
+- a narrow NetworkPolicy per path;
+- service auth unchanged;
+- no TLS skip-verify anywhere.
+
+**Decision.** The owner accepted plaintext for mctl-api-bound rows under these
+preconditions on 2026-12-06.
+
+**Not covered.** The decision covers only rows whose target is the
+mctl-api Service. Every other credential-bearing target waits for a
+separate owner decision on #3279: either this threat model, or the
+internal TLS pattern from #3282 (a cert-manager CA and a TLS-only
+ClusterIP endpoint). Today that means:
+- Vault (M13, M14): the replies carry secret values;
+- the Argo CD API (M1): mctl-api's Argo CD token;
+- mctl-support's A2A endpoint (M11);
+- the tg and alice MCP and OAuth endpoints (M18-M22): OAuth access and
+  refresh tokens.
+A row found later with a non-mctl-api target joins this list.
+
+### 7. Per-caller contract (every migration PR)
+
+Each PR body carries:
+
+1. **Evidence.** Config `path:line` and the client code `path:line`, both at a
+   pinned SHA. The code shows which URL the client uses and that it does not
+   retry another base URL.
+2. **Edge controls.** The task 1 line for the target host, with how each
+   control is preserved.
+3. **Transport.** The owner decision it relies on (§6), and the T5
+   preconditions for that target.
+4. **Negative tests.**
+   - T2: NetworkPolicy both ways.
+   - T3: 401 without a token or with an invalid token; 403 for another
+     tenant or principal where scoped; the same codes as on the public path.
+5. **No fallback (T4).** A failing internal path makes the caller fail
+   visibly, and no request goes to the public host.
+6. **Rollback.** The exact revert, and caller-side proof that it took: the public URL is back in the config, one real operation succeeds, and it shows up on the public host.
+7. **Allowlist.** It removes its `pending-migration` entry from #3284's file,
+   if that file exists, and updates the runbook line.
 
 ## Alternatives
 
@@ -228,10 +314,16 @@ egress and the host/UA, record before/after in the inventory entry, and set
   - A missing NetworkPolicy rule makes the new path fail closed (connection
     timeout). Mitigation: the rule lands in the same PR as the URL change,
     and the PR test plan calls the endpoint from the pod after sync.
-  - Plain HTTP inside the cluster: same as the existing mctl-api -> Vault and
-    argocd-mcp -> argocd-server paths; bearer tokens cross the pod network
-    unencrypted. Accepted on the precedent; NetworkPolicy narrows who can
-    reach the target. Recorded in the runbook.
+  - Plain HTTP inside the cluster: bearer tokens cross the pod network
+    unencrypted. Precedent alone is not enough under the amendment. The
+    threat model and the owner's decision are in §6. They cover
+    mctl-api-bound rows; Vault and Argo CD rows wait for their own decision.
+  - A caller silently falling back to the public host would hide internal
+    failures and keep the edge dependency. T4 checks each caller, and the
+    code-first issues ask for fail-closed behaviour.
+  - An edge control lost on the direct path (Access, rate limit, Host-based
+    tenant routing). Task 1 lists the controls per host, and any loss blocks
+    the row.
   - Services that validate Host/resource reject internal calls. Mitigation:
     those (PR G) are gated on code support and stay `blocked`.
   - Losing the public path as an implicit health signal: covered by the

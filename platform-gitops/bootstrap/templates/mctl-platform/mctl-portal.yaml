@@ -603,10 +603,27 @@ spec:
             # surfaceToken comes from the optional backstage-surface-portal env;
             # mutations stay off.
             workItems:
-              baseUrl: https://api.mctl.ai
+              # Internal transport: in-cluster Service of mctl-api (#3279 C1,
+              # runbook in-cluster-service-discovery.md rows M15/M16; plaintext
+              # HTTP allowed by the 2026-12-06 owner decision).
+              baseUrl: http://mctl-api.mctl-api.svc.cluster.local:8080
               surfaceToken: ${MCTL_SURFACE_PORTAL_TOKEN}
               actionsEnabled: false
             {{- end }}
+            # URL keys in this appConfig:
+            #   internal transport (server-to-server): workItems.baseUrl and
+            #   customDomains.baseUrl use the mctl-api Service URL.
+            #   public: app.baseUrl and backend.baseUrl generate browser links
+            #   and cookies; the auth issuers and redirect URIs are identifiers
+            #   compared literally by the OIDC provider and clients.
+            #   not migrated here: VAULT_ADDR (M13, PR C2), argoWorkflows.baseUrl
+            #   (M17, TLS behind Traefik), OIDC metadataUrl (#3282).
+            # plugins/custom-domains-backend: set explicitly so the code default
+            # (https://api.mctl.ai) is never used. No token: customDomains.token
+            # is unset today and stays unset. Outside the surfacePortalToken
+            # conditional because it does not use the surface token.
+            customDomains:
+              baseUrl: http://mctl-api.mctl-api.svc.cluster.local:8080
             resourceUsage:
               kubeConfigType: token
               kubeApiUrl: https://kubernetes.default.svc

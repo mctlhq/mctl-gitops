@@ -1,0 +1,81 @@
+# Internal CA for the in-cluster OIDC endpoint (auth-internal, #3302 / #3282).
+#
+# Scope: this CA signs exactly one leaf, auth-internal-tls, whose only SAN is
+# auth-internal.zitadel.svc.cluster.local. The CA key (secret auth-internal-ca,
+# tls.key) never leaves the zitadel namespace; only the public ca.crt is ever
+# distributed to caller namespaces (see docs/runbooks/zitadel-internal-endpoint.md).
+# A namespaced Issuer is used on purpose: no ClusterIssuer, so no other
+# namespace can request a certificate from this CA.
+#
+# A CA rotation is a planned change: every caller that trusts ca.crt must be
+# restarted. The ten-year lifetime follows login-service-key.yaml.
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: auth-internal-selfsigned
+  namespace: zitadel
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: auth-internal-ca
+  namespace: zitadel
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  isCA: true
+  secretName: auth-internal-ca
+  commonName: auth-internal-ca
+  duration: 87600h
+  renewBefore: 720h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  usages:
+    - cert sign
+    - crl sign
+  issuerRef:
+    kind: Issuer
+    name: auth-internal-selfsigned
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: auth-internal-ca
+  namespace: zitadel
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  ca:
+    secretName: auth-internal-ca
+---
+# The proxy's serving certificate. Renewal needs no restart: the proxy reads
+# tls.crt and tls.key through file-watched SDS (internal-proxy.yaml).
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: auth-internal-tls
+  namespace: zitadel
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  secretName: auth-internal-tls
+  dnsNames:
+    - auth-internal.zitadel.svc.cluster.local
+  duration: 2160h
+  renewBefore: 720h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  usages:
+    - server auth
+    - digital signature
+  issuerRef:
+    kind: Issuer
+    name: auth-internal-ca
