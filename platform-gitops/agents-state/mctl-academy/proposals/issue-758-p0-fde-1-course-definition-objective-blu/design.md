@@ -1,8 +1,8 @@
 # Design: issue-758-p0-fde-1-course-definition-objective-blu
 
-## Proposed AMEND: selected candidate and implementation boundaries
+## Amendment: selected design and implementation boundaries
 
-This review draft selects alternative B as the proposed design. The
+This amendment selects alternative B as the design. The
 original alternative-A analysis below is retained as historical context,
 not instructions. `tests/llms-txt.test.mjs:645-654` currently adds each
 `prepares_for` to forbidden certification names, and the generated

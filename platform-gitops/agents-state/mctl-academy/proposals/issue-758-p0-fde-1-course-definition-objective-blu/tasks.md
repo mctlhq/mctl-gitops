@@ -1,10 +1,13 @@
 # Tasks: issue-758-p0-fde-1-course-definition-objective-blu
 
-## Proposed AMEND: gated execution checklist
+## Amendment: gated execution checklist
 
 This block supersedes the old naming, tests and batching instructions
-below and is pending independent review plus a fresh owner decision.
-Do not decide the old grant.
+below. An owner grant on the digest that contains this block authorizes
+steps 1 to 5 in one FDE-1 pull request. The grant on the earlier text must
+not be used. Task 8 below is answered: see the owner decisions in
+requirements.md. Implement and open the pull request normally, as a draft.
+It stays a draft, and is not merged, until the first FDE-2 batch is ready.
 
 1. On pinned Academy main audit consumers; add explicit independent
    track with no prepares_for, legacy certification default and
@@ -18,7 +21,8 @@ Do not decide the old grant.
    and the pinned repository's client/e2e and content-policy gates.
 3. Test explicit FDE scope vs unscoped weekly selection with one
    published FDE fixture; no first publication until the scoped-only
-   guard is live. Keep the owner decision for coming-soon visibility.
+   guard is live. Do not add a switch to hide the course: the delayed
+   merge is what keeps it out of the public catalog.
 4. Propose a linked FDE-1b research work item for D1/D5/D8 evidence
    coverage, licensing/retention and applied workflow evidence. No new
    capture, allowlist, authored question, runtime deployment or

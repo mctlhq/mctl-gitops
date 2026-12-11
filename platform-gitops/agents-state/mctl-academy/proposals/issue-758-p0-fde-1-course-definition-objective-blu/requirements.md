@@ -1,12 +1,22 @@
 # FDE-1: Forward-Deployed AI Engineer course definition, objective blueprint and evidence source onboarding plan
 
-## Proposed AMEND: independent track and first-publication gates
+## Amendment: independent track and first-publication gates
 
 This block replaces conflicting requirements below (especially the
 title-equals-certification convention and replenishment after publication).
-It is a proposal for owner review, not an approval. The current grant must
-not be approved. The epic's 39 objectives, eight domains, weights, mock
-size and 80-item MVP target remain unchanged.
+Merging this text approves nothing. The grant issued for the text before this
+amendment must not be used. An owner grant on the digest that contains this
+block authorizes the FDE-1 pull request as scoped here. The epic's 39
+objectives, eight domains, weights, mock size and 80-item MVP target remain
+unchanged.
+
+Owner decisions of 2026-12-11, answering open questions 2 and 3 below:
+
+- The course is an independent MCTL track, labelled as not a certification.
+- The course gets no public "Coming soon" page, catalog entry or sitemap entry
+  before its first question batch. The FDE-1 pull request is written, tested
+  and reviewed now. Only its merge waits, until the first FDE-2 batch is
+  reviewed and ready to merge right after it.
 
 - The new course SHALL declare `track: independent` and omit `prepares_for`.
   Existing courses with no explicit track SHALL retain certification
@@ -18,7 +28,7 @@ size and 80-item MVP target remain unchanged.
   disclaimer structures or certification metadata in the public bundle.
 - FDE-1 delivers a definition and evidence map only, with no published
   question, source capture, new allowlist entry, prod flag or deployment.
-  Coming-soon visibility remains a separate owner decision.
+  Its merge follows the owner decision on "Coming soon" visibility above.
 - Before the first published FDE question, enforce scoped-only replenish
   intake. Unscoped scheduled runs MUST NOT acquire this course merely
   because a published item exists; explicitly scoped runs retain the
