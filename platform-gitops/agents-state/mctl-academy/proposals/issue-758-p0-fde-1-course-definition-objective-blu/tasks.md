@@ -31,6 +31,11 @@ them would publish an empty course.
    sees neither the course nor its questions, and a run after it has both
    the guard and the questions. Do not add a switch to hide the course: the
    single merge is also what keeps an empty course out of the catalog.
+   The combined pull request must prove that the batch is really public:
+   a check builds the catalog from its merge result and fails unless this
+   course is available and its published question count equals the number
+   of approved questions in the batch, which must be above zero. Also show
+   that the check fails when the batch is left unpublished.
 4. Propose a linked FDE-1b research work item for D1/D5/D8 evidence
    coverage, licensing/retention and applied workflow evidence. No new
    capture, allowlist, authored question, runtime deployment or

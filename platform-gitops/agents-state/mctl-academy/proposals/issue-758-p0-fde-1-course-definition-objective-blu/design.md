@@ -13,10 +13,13 @@ therefore makes the course title a forbidden name.
   Certification remains the legacy default when the discriminator is
   absent; extend schema and lint with track-aware validation. Audit
   consumers of both fields, including generated artifacts, web/API/MCP
-  catalogs, SEO/llms.txt, sitemap, source tools and tests. Ensure the
-  certification naming scanner skips only explicitly independent
-  courses, continues to test all certification courses and rejects
-  vendor text through existing negative fixtures. Do not weaken
+  catalogs, SEO/llms.txt, sitemap, source tools and tests. The
+  certification naming scanner keeps scanning the public text of every
+  course, independent ones included. The only difference is that an
+  independent course has no `prepares_for`, so it adds no name to the
+  forbidden list and its own title is allowed. Keep the existing
+  negative fixtures and add one more: an independent course whose public
+  text contains a vendor certification name must fail. Do not weaken
   existing certification guardrails.
 - Put "Independent MCTL training track. Not a certification." into the
   public vendor-neutral summary using the existing public projection,
