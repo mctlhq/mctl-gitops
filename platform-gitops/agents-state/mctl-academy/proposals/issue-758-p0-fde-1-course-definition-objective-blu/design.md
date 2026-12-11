@@ -25,7 +25,14 @@ therefore makes the course title a forbidden name.
   public vendor-neutral summary using the existing public projection,
   or a reviewed equally narrow projection if needed. Confirm the
   rendered web course, MCP tool output and served llms.txt; test that
-  private metadata remains absent and mock stays unavailable.
+  private metadata remains absent. Use a fixture with one published
+  question, because the empty course is in none of these places.
+- Leave an independent course with no published questions out of the
+  generated catalog, and with it out of the web and MCP catalog, sitemap,
+  `/llms.txt` and course page. One rule in `scripts/build-content-bundle.mjs`
+  on `track` and the published count; no flag and no merge-order condition.
+  Certification courses keep "Coming soon". This replaces the "user-visible
+  effect" and the zero-question bundle test described further below.
 - Add a fail-closed selector for unscoped FDE replenishment before the
   first public question, with explicit opt-in for later general runs.
   Test a course with one published item as a denied unscoped target;

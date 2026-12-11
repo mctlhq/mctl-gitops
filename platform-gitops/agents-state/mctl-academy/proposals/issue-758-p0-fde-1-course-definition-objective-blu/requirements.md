@@ -14,11 +14,17 @@ Owner decisions of 2026-12-11, answering open questions 2 and 3 below:
 
 - The course is an independent MCTL track, labelled as not a certification.
 - The course gets no public "Coming soon" page, catalog entry or sitemap entry
-  before its first question batch. The FDE-1 pull request is written, tested
-  and reviewed now, but it is never merged to main on its own. The first
-  FDE-2 batch branches from the FDE-1 branch, and its pull request to main
-  carries both in one merge commit. Main therefore never holds the course
-  without published questions, so no build or release can expose an empty one.
+  before its first published question.
+
+How the second decision is enforced: the bundle build leaves out an
+independent course with no published questions. It writes the course to no
+public artifact: web and MCP catalog, sitemap, `/llms.txt` and the course
+page. This is a rule on the content, not a flag, and it does not depend on
+merge order. So FDE-1 can merge on its own, and the course appears by itself
+with its first published question. Certification courses keep today's "Coming
+soon" behaviour. This replaces the requirements below that emit the course
+with `available: false`, render the "Coming soon" page or list it in the
+sitemap while it is empty.
 
 - The new course SHALL declare `track: independent` and omit `prepares_for`.
   Existing courses with no explicit track SHALL retain certification
@@ -30,7 +36,6 @@ Owner decisions of 2026-12-11, answering open questions 2 and 3 below:
   disclaimer structures or certification metadata in the public bundle.
 - FDE-1 delivers a definition and evidence map only, with no published
   question, source capture, new allowlist entry, prod flag or deployment.
-  Its merge follows the owner decision on "Coming soon" visibility above.
 - Before the first published FDE question, enforce scoped-only replenish
   intake. Unscoped scheduled runs MUST NOT acquire this course merely
   because a published item exists; explicitly scoped runs retain the

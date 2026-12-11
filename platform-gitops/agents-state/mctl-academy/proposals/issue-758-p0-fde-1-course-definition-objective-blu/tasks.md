@@ -6,11 +6,9 @@ This block supersedes the old naming, tests and batching instructions
 below. An owner grant on the digest that contains this block authorizes
 steps 1 to 5 in one FDE-1 pull request. The grant on the earlier text must
 not be used. Task 8 below is answered: see the owner decisions in
-requirements.md. Implement and open the pull request normally, as a draft.
-It stays a draft and is never merged on its own. The first FDE-2 batch
-branches from it, and the batch pull request brings both into main in one
-merge commit. Two separate merges are not allowed, because a build between
-them would publish an empty course.
+requirements.md. Implement and open the pull request normally. It can merge
+on its own, because an independent course without published questions is in
+no public artifact (step 3).
 
 1. On pinned Academy main audit consumers; add explicit independent
    track with no prepares_for, legacy certification default and
@@ -20,40 +18,29 @@ them would publish an empty course.
    test is replaced, not weakened.
 2. Add public non-certification summary and test it in web and MCP
    catalog plus served llms.txt; keep raw private metadata absent and
-   mock unavailable. Run `npm run test:content`, `npm run test:server`,
+   mock unavailable. Steps 1 and 2 test the served title and summary with a
+   fixture that has one published question (step 3). Run `npm run test:content`, `npm run test:server`,
    and the pinned repository's client/e2e and content-policy gates.
-3. Test explicit FDE scope vs unscoped weekly selection with one
-   published FDE fixture; no first publication until the scoped-only
-   guard is live. The single merge satisfies that order without a separate
-   rollout: the selector is not a deployed service. It is
-   `scripts/replenish-prepare.mjs`, run by `content-replenish.yml` from the
-   same checkout of main whose questions it reads. A run before the merge
-   sees neither the course nor its questions, and a run after it has both
-   the guard and the questions. Do not add a switch to hide the course: the
-   single merge is also what keeps an empty course out of the catalog.
-   A publication check must prove that the batch is really public. FDE-1
-   adds it to the checks of every pull request that contains this course,
-   not only the combined one. It builds the content bundle from the merge
-   result and fails unless this course is available and the set of its
-   published question IDs is not empty and equals the set of approved IDs.
-   The approved IDs come from the independent reviewer's receipts in
-   `docs/content/*-review.json`, never from a list written for this check:
-   each published question needs a receipt by another reviewer with
-   `approved: true` and a `content_sha256` equal to the fingerprint computed
-   from the question itself. This reuses the rule the content lint already
-   applies, so a replaced question needs a new independent review. An
-   unreadable or partial bundle or receipt is a failure, not an empty set.
-   On the standalone FDE-1 draft this one check is red by design, so marking
-   the draft ready does not make it green. Do not weaken, skip or
-   special-case it to get a green draft. It runs as its own job on every
-   pull request and passes when the course is absent, so it can be made a
-   required check. On 2026-12-11 only `codex-review / review` is required in
-   mctl-academy, so a red job alone does not block a merge. The owner makes
-   this job required before FDE-1 leaves draft; the pull request says so and
-   stays a draft until then. Show that it fails on the draft,
-   when the batch is left unpublished, and when an approved question is
-   replaced without a new receipt. The owner reviews and merges the combined
-   pull request as CODEOWNER.
+3. Leave an independent course with no published questions out of every
+   public artifact. Do it once, where `scripts/build-content-bundle.mjs`
+   builds the catalog, so that the web and MCP catalog, sitemap, `/llms.txt`
+   and course page follow from it. It depends only on `track` and the number
+   of published questions; add no flag and no list of ids. A question file
+   that cannot be read or validated fails the build, as today; it never
+   counts as zero. Test that (a) the empty independent fixture is in none of
+   these artifacts, (b) with one published question it is in all of them, and
+   (c) an empty certification course still shows "Coming soon". Show that (a)
+   fails without the rule. Also build the real content once and record in the
+   pull request that the course id and title are in no public artifact. That
+   check is not a permanent test, because the first FDE question changes it.
+   Publishing keeps its existing gate: the content lint accepts a published
+   question only with an independent reviewer's receipt for its exact
+   `content_sha256`.
+   Also test explicit FDE scope vs unscoped weekly selection with one
+   published FDE fixture. The scoped-only guard is part of FDE-1, so it is on
+   main before the first FDE question. It needs no separate rollout:
+   `scripts/replenish-prepare.mjs` is run by `content-replenish.yml` from the
+   same checkout of main whose questions it reads.
 4. Propose a linked FDE-1b research work item for D1/D5/D8 evidence
    coverage, licensing/retention and applied workflow evidence. No new
    capture, allowlist, authored question, runtime deployment or
@@ -109,13 +96,12 @@ P1/P2.
 - [ ] 6. Add tests T1-T4 (depends on 1). — DoD: `npm test` and the client
   vitest suite pass.
 - [ ] 7. Regenerate and verify (depends on 1-6). Run `npm run build:preview`
-  and the e2e suite. Confirm the generated `client/src/course-catalog.json`
-  has the course with `available: false` and 8 domains, and the sitemap has
-  `/courses/forward-deployed-ai-engineer`. Generated files are not
-  hand-edited. — DoD: CI green, except the publication check, which stays red
-  until the first batch is in the combined pull request. A reviewer checks the
-  Coming-soon page and the course switcher at desktop and mobile width with
-  8 domains.
+  and the e2e suite. Confirm that the generated
+  `client/src/course-catalog.json` and the sitemap do not contain the course.
+  With one published fixture question they do, with 8 domains. Generated files
+  are not hand-edited. — DoD: CI green. A reviewer checks the course page and
+  the course switcher at desktop and mobile width with 8 domains, using that
+  fixture.
 - [ ] 8. Hold the merge until the owner has answered open questions 2
   (`prepares_for` convention) and 3 (coming-soon visibility). Record their
   answers in the PR description. — DoD: owner decision recorded.
@@ -144,10 +130,12 @@ Follow-ups, each needing separate approval (not part of this PR):
   summary contains the title string, (b) weights sum to 95, or (c)
   `mock_questions` sum to 39 with `question_count: 40`. A coverage file that
   omits one FDE objective fails.
-- [ ] T3. `tests/build-content-bundle.test.mjs`: an eight-domain,
-  zero-published course appears in the catalog with `available: false`,
+- [ ] T3. `tests/build-content-bundle.test.mjs`: an eight-domain independent
+  course with no published question is absent from the catalog and the
+  sitemap. With one published question it appears with `available: true`,
   `mock.questionCount: 40`, `timeLimitMinutes: 80`, 8 `mock.domains`, no
-  `prepares_for`/`description`/`disclaimer`, and appears in the sitemap.
+  `prepares_for`/`description`/`disclaimer`, and is in the sitemap. An empty
+  certification course is still listed with `available: false`.
 - [ ] T4. `client/src/exam/__tests__/selectMockQuestions.test.ts`: with the
   6/8/6/6/4/4/4/2 quotas and enough pools, 40 unique questions are selected
   and each domain's count matches its quota. With domain-8 holding 1
