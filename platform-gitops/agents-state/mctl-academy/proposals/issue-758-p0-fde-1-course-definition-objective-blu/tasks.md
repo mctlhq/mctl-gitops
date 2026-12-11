@@ -1,5 +1,61 @@
 # Tasks: issue-758-p0-fde-1-course-definition-objective-blu
 
+## Amendment: gated execution checklist
+
+This block supersedes the old naming, tests and batching instructions
+below. An owner grant on the digest that contains this block authorizes
+one FDE-1 pull request with steps 1 to 5 of this block and tasks 1 to 7 and
+T1 to T5 below: the course definition, the objective blueprint, the evidence
+map, the legal text and their tests. Where a task and this block disagree,
+this block applies. The grant on the earlier text must
+not be used. Task 8 below is answered: see the owner decisions in
+requirements.md. Implement and open the pull request normally. It can merge
+on its own, because an independent course without published questions is in
+no public artifact (step 3).
+
+1. On pinned Academy main audit consumers; add explicit independent
+   track with no prepares_for, legacy certification default and
+   conditional validation. Require unchanged legacy/vendor-negative
+   fixtures and a failing-before change test using the actual served
+   independent title in llms.txt. The old equals-title acceptance
+   test is replaced, not weakened.
+2. Add public non-certification summary and test it in web and MCP
+   catalog plus served llms.txt; keep raw private metadata absent and
+   mock unavailable. Steps 1 and 2 test the served title and summary with a
+   fixture that has one published question (step 3). Run `npm run test:content`, `npm run test:server`,
+   and the pinned repository's client/e2e and content-policy gates.
+3. Leave an independent course with no published questions out of every
+   public artifact. Do it once, where `scripts/build-content-bundle.mjs`
+   builds the catalog, so that the web and MCP catalog, sitemap, `/llms.txt`
+   and course page follow from it. It depends only on `track` and the number
+   of published questions; add no flag and no list of ids. A question file
+   that cannot be read or validated fails the build, as today; it never
+   counts as zero. The same holds for finding the files: a question directory
+   that is missing or cannot be listed completely fails the build before any
+   count is used, and a test proves it. An empty directory that was listed is
+   a real zero. Test that (a) the empty independent fixture is in none of
+   these artifacts, (b) with one published question it is in all of them, and
+   (c) an empty certification course still shows "Coming soon". Show that (a)
+   fails without the rule. Also build the real content once and record in the
+   pull request that the course id and title are in no public artifact. That
+   check is not a permanent test, because the first FDE question changes it.
+   Publishing keeps its existing gate: the content lint accepts a published
+   question only with an independent reviewer's receipt for its exact
+   `content_sha256`.
+   Also test explicit FDE scope vs unscoped weekly selection with one
+   published FDE fixture. The scoped-only guard is part of FDE-1, so it is on
+   main before the first FDE question. It needs no separate rollout:
+   `scripts/replenish-prepare.mjs` is run by `content-replenish.yml` from the
+   same checkout of main whose questions it reads.
+4. Propose a linked FDE-1b research work item for D1/D5/D8 evidence
+   coverage, licensing/retention and applied workflow evidence. No new
+   capture, allowlist, authored question, runtime deployment or
+   source admission from FDE-1 approval. Do not call FDE-2 complete
+   with held domains; retain independent acceptance gates.
+5. Validate FDE-2 arithmetic: 16 + 20 + 20 + 20 + 4, at most 20 per
+   PR; last two are evidence-gated. Coordinate #749 without weakening
+   the requirement to verify balanced stored answer positions.
+
 All tasks land in **one** FDE-1 PR from a feature branch (for example
 `feat/fde-1-course-map`; never `main`, no leading `_`). The PR has no question
 files, no source captures, no `ALLOWED_SOURCES` or allowlist-table change, and
@@ -46,11 +102,12 @@ P1/P2.
 - [ ] 6. Add tests T1-T4 (depends on 1). — DoD: `npm test` and the client
   vitest suite pass.
 - [ ] 7. Regenerate and verify (depends on 1-6). Run `npm run build:preview`
-  and the e2e suite. Confirm the generated `client/src/course-catalog.json`
-  has the course with `available: false` and 8 domains, and the sitemap has
-  `/courses/forward-deployed-ai-engineer`. Generated files are not
-  hand-edited. — DoD: CI green. A reviewer checks the Coming-soon page and
-  the course switcher at desktop and mobile width with 8 domains.
+  and the e2e suite. Confirm that the generated
+  `client/src/course-catalog.json` and the sitemap do not contain the course.
+  With one published fixture question they do, with 8 domains. Generated files
+  are not hand-edited. — DoD: CI green. A reviewer checks the course page and
+  the course switcher at desktop and mobile width with 8 domains, using that
+  fixture.
 - [ ] 8. Hold the merge until the owner has answered open questions 2
   (`prepares_for` convention) and 3 (coming-soon visibility). Record their
   answers in the PR description. — DoD: owner decision recorded.
@@ -79,10 +136,12 @@ Follow-ups, each needing separate approval (not part of this PR):
   summary contains the title string, (b) weights sum to 95, or (c)
   `mock_questions` sum to 39 with `question_count: 40`. A coverage file that
   omits one FDE objective fails.
-- [ ] T3. `tests/build-content-bundle.test.mjs`: an eight-domain,
-  zero-published course appears in the catalog with `available: false`,
+- [ ] T3. `tests/build-content-bundle.test.mjs`: an eight-domain independent
+  course with no published question is absent from the catalog and the
+  sitemap. With one published question it appears with `available: true`,
   `mock.questionCount: 40`, `timeLimitMinutes: 80`, 8 `mock.domains`, no
-  `prepares_for`/`description`/`disclaimer`, and appears in the sitemap.
+  `prepares_for`/`description`/`disclaimer`, and is in the sitemap. An empty
+  certification course is still listed with `available: false`.
 - [ ] T4. `client/src/exam/__tests__/selectMockQuestions.test.ts`: with the
   6/8/6/6/4/4/4/2 quotas and enough pools, 40 unique questions are selected
   and each domain's count matches its quota. With domain-8 holding 1

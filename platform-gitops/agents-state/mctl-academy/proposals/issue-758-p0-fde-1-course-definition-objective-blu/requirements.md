@@ -1,5 +1,53 @@
 # FDE-1: Forward-Deployed AI Engineer course definition, objective blueprint and evidence source onboarding plan
 
+## Amendment: independent track and first-publication gates
+
+This block replaces conflicting requirements below (especially the
+title-equals-certification convention and replenishment after publication).
+Merging this text approves nothing. The grant issued for the text before this
+amendment must not be used. An owner grant on the digest that contains this
+block authorizes the FDE-1 pull request as scoped here. The epic's 39
+objectives, eight domains, weights, mock size and 80-item MVP target remain
+unchanged.
+
+Owner decisions of 2026-12-11, answering open questions 2 and 3 below:
+
+- The course is an independent MCTL track, labelled as not a certification.
+- The course gets no public "Coming soon" page, catalog entry or sitemap entry
+  before its first published question.
+
+How the second decision is enforced: the bundle build leaves out an
+independent course with no published questions. It writes the course to no
+public artifact: web and MCP catalog, sitemap, `/llms.txt` and the course
+page. This is a rule on the content, not a flag, and it does not depend on
+merge order. So FDE-1 can merge on its own, and the course appears by itself
+with its first published question. Certification courses keep today's "Coming
+soon" behaviour. This replaces the requirements below that emit the course
+with `available: false`, render the "Coming soon" page or list it in the
+sitemap while it is empty.
+
+- The new course SHALL declare `track: independent` and omit `prepares_for`.
+  Existing courses with no explicit track SHALL retain certification
+  semantics, including their required certification label and current
+  vendor detection, an invariant covered by negative tests.
+- An explicit non-certification notice SHALL appear in the allowlisted
+  public summary for this course, visible in the web and MCP catalog and
+  tested in the served `/llms.txt`. Do not expose raw description,
+  disclaimer structures or certification metadata in the public bundle.
+- FDE-1 delivers a definition and evidence map only, with no published
+  question, source capture, new allowlist entry, prod flag or deployment.
+- Before the first published FDE question, enforce scoped-only replenish
+  intake. Unscoped scheduled runs MUST NOT acquire this course merely
+  because a published item exists; explicitly scoped runs retain the
+  normal evidence, authoring and approval gates.
+- Existing held rows stay held. Before full FDE-2 MVP readiness, bind a
+  separately reviewed FDE-1b research/evidence work item for D1/D5/D8:
+  evaluate primary/appropriately licensed sources, evidence coverage and
+  retention/licensing, document OCR/routing/provenance/confidence and
+  permission-aware retrieval. Existing evidence can support early
+  batches, not silently substitute for missing objectives. No automatic
+  capture or publication is authorized.
+
 ## Context
 
 Issue #758 (parent epic #757) asks for a research-only, implementation-ready
