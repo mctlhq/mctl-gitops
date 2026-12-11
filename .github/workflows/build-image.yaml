@@ -531,7 +531,7 @@ jobs:
         id: app_token
         # Not minted for a pull-request ref: see "Validate inputs".
         if: steps.vault_pat.outputs.has_pat != 'true' && steps.validate.outputs.untrusted_ref != 'true'
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         continue-on-error: true
         with:
           client-id: ${{ vars.APP_CLIENT_ID }}
@@ -610,7 +610,7 @@ jobs:
 
       # --- Build & Push ---
       - name: Log in to GHCR
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ steps.ghcr_token.outputs.username }}

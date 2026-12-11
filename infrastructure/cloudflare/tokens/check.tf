@@ -17,6 +17,20 @@
 # below cannot be deferred to an apply that never happens.
 
 locals {
+  # Tokens whose scope this root cannot read. The API nests their resources
+  # (a zone wildcard or a single Worker script under the account), and the
+  # provider cannot represent a nested map. What it returns instead is not
+  # dependable: null for some tokens, the resources of an unrelated token for
+  # others (provider 5.24.0 reported an R2 bucket of another token for a
+  # single-Worker scope, mctl-gitops#3324). manifest.tf marks such an entry
+  # with `resources = null`, and the comparison below then ignores whatever
+  # the provider returned for a live token of that name. The scope of these
+  # tokens is NOT verified; token_scopes_observable names them on every run.
+  unobservable = distinct([
+    for t in local.tokens : t.name
+    if anytrue([for p in t.policies : p.resources == null])
+  ])
+
   declared = [
     for t in local.tokens : jsonencode({
       name       = t.name
@@ -42,6 +56,17 @@ data "cloudflare_account_tokens" "all" {
   include_expired = true
 
   lifecycle {
+    # Ignoring the live resources is keyed on the name alone, so a name marked
+    # unobservable must belong to exactly one entry. Otherwise a second token
+    # sharing that name (names are not unique on Cloudflare) would have its
+    # readable scope ignored as well.
+    precondition {
+      condition = alltrue([
+        for n in local.unobservable : length([for t in local.tokens : t if t.name == n]) == 1
+      ])
+      error_message = "manifest.tf declares `resources = null` for a token name that more than one entry uses. An unobservable scope is ignored by name, so that name must be unique in the manifest."
+    }
+
     postcondition {
       condition     = self.result != null && length(self.result) > 0
       error_message = "The account token listing came back empty. That is a failed read, not an account without tokens: the account holds at least the CI tokens declared in manifest.tf."
@@ -61,7 +86,7 @@ data "cloudflare_account_tokens" "all" {
             for p in(t.policies == null ? [] : t.policies) : jsonencode({
               effect            = p.effect
               permission_groups = sort([for g in p.permission_groups : g.id])
-              resources         = p.resources
+              resources         = contains(local.unobservable, t.name) ? null : p.resources
             })
           ])
         })
@@ -81,7 +106,7 @@ data "cloudflare_account_tokens" "all" {
                 for p in(t.policies == null ? [] : t.policies) : jsonencode({
                   effect            = p.effect
                   permission_groups = sort([for g in p.permission_groups : g.id])
-                  resources         = p.resources
+                  resources         = contains(local.unobservable, t.name) ? null : p.resources
                 })
               ])
             })
@@ -99,24 +124,26 @@ data "cloudflare_account_tokens" "all" {
   }
 }
 
-# What the comparison above cannot see. A policy whose resources the provider
-# could not decode comes back as null, and a null on both sides compares equal,
-# so for such a token only its name, status and permission groups are checked.
-# This is an unknown, not a match: OpenTofu reports a failed check block as a
-# warning, and cloudflare-drift.yml turns that warning into an annotation and
-# an UNVERIFIED line in the summary.
+# What the comparison above cannot see. For a token whose scope is nested the
+# provider returns either null or something unrelated, so for every entry that
+# manifest.tf marks with `resources = null`, and for any other token the
+# provider returned null for, only the name, status and permission groups are
+# checked. This is an unknown, not a match: OpenTofu reports a failed check
+# block as a warning, and cloudflare-drift.yml turns that warning into an
+# annotation and an UNVERIFIED line in the summary.
 check "token_scopes_observable" {
   assert {
     condition = alltrue([
-      for t in data.cloudflare_account_tokens.all.result : alltrue([
+      for t in data.cloudflare_account_tokens.all.result :
+      !contains(local.unobservable, t.name) && alltrue([
         for p in(t.policies == null ? [] : t.policies) : p.resources != null
       ])
     ])
     error_message = format(
-      "Scope not observable (the provider returned no resources), so it is not verified for: %s",
+      "Scope not observable (nested resources the provider cannot represent), so it is not verified for: %s",
       join(", ", distinct([
         for t in data.cloudflare_account_tokens.all.result : t.name
-        if anytrue([for p in(t.policies == null ? [] : t.policies) : p.resources == null])
+        if contains(local.unobservable, t.name) || anytrue([for p in(t.policies == null ? [] : t.policies) : p.resources == null])
       ])),
     )
   }

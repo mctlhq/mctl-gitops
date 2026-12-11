@@ -1,16 +1,52 @@
 # Tasks: issue-3284-ci-reject-new-in-cluster-dependencies-on
 
-- [ ] 1. Write `scripts/validate-public-endpoint-dependencies.py`. It extracts findings from pod-template env (workloads and Argo Workflows templates), ConfigMap data, VMProbe/Probe static targets and Argo CD Application inline Helm values (`helm.values` string and `valuesObject`), matches them against the `mctl.ai`/`mctl.me`/`mctl.ru` suffixes, and compares them with the allowlist. It needs a `CheckError` for unreadable input and the `--selftest` and `--print-baseline` modes. DoD: running it on local renders prints findings that name source, workload, variable and host; exit codes are 0 for pass, 1 for violation and 2 for an input error.
+- [ ] 1. Write `scripts/validate-public-endpoint-dependencies.py`.
+  - **Sources.** It extracts findings from:
+    - pod-template env, command and args of every container and initContainer, and of every Argo Workflows template's `container`, `script`, `initContainers[]`, `sidecars[]` and `containerSet.containers[]`, after `$(VAR)` expansion;
+    - ConfigMap `data`, and `binaryData` after base64 decoding;
+    - VMProbe/Probe static targets;
+    - Argo CD Application inline Helm values (the `helm.values` string and `valuesObject`);
+    - Argo Workflows `script.source`, `command` and `args`.
+  - **Matching.** It parses and normalizes every candidate URL or host as described in the design, then matches the parsed host against the `mctl.ai`/`mctl.me`/`mctl.ru` suffixes.
+  - **Comparison.** It compares the findings with the allowlist on (source, workload, variable, destination), with the variable scoped to its container or template.
+  - **Modes.** It needs a `CheckError` for unreadable input, plus the `--selftest` and `--print-baseline` modes.
+  - **DoD.** Running it on local renders prints findings that name source, workload, variable and destination. Exit codes are 0 for pass, 1 for a violation and 2 for an input error.
 - [ ] 2. Add fixtures under `tests/fixtures/public-endpoint-dependencies/` (Deployment render, ConfigMap, VMProbe, Application with inline values, and good, bad and stale allowlists) and wire them into `--selftest` (depends on 1). DoD: the selftest asserts every case in T1 to T6 and fails if any detector branch stops firing.
-- [ ] 3. Create `platform-gitops/governance/public-endpoint-dependencies.yaml` (schema `mctl-public-endpoint-dependencies/v1`) from `--print-baseline` output. Classify each entry by hand as `oidc-issuer`, `oauth-audience`, `oauth-redirect`, `link-generation`, `outside-in-probe` or `pending-migration`, the last with `tracked_by` set to mctlhq/mctl-gitops#3279 or #3282. Give each entry a specific reason (depends on 1). DoD: the check passes on the branch, no entry lacks a reason, and every live hairpin host from #3279's inventory (ops, api, tg, alice, tg-preview, secrets, auth) that appears in env or values is either `pending-migration` or has a class with a reason.
+- [ ] 3. Create `platform-gitops/governance/public-endpoint-dependencies.yaml` (schema `mctl-public-endpoint-dependencies/v1`) from the `--print-baseline` output. Depends on 1.
+  - **Classify** each entry by hand, using the closed class set.
+    - `pending-migration` and `justified-exception` get `tracked_by` (mctlhq/mctl-gitops#3279, #3282 or the decision).
+    - `oidc-issuer`, `oauth-audience` and `link-generation` get `evidence` that the value is never fetched.
+    - An issuer that is also a fetch base is never `oidc-issuer`. Use #3279's O1-O15 rows, which record each library's behaviour.
+  - Give each entry a specific `reason` and an `owner`, and its exact `destination`.
+  - **DoD:**
+    - the check passes on the branch;
+    - no entry lacks a reason or an owner;
+    - no destination is a wildcard or suffix;
+    - every live hairpin host from #3279's inventory (ops, api, tg, alice, tg-preview, secrets, auth) that appears in env, values or script text is either `pending-migration` or has a class with a reason.
 - [ ] 4. Add the step "Public MCTL hostnames are not in-cluster dependencies (#3284)" to job `validate-2` in `.github/workflows/validate-manifests.yml`. The step renders base-service per service (release `<tenant>-<service>`), bootstrap, argocd (`--namespace argocd`) and the tenant chart per tenant into a tmpdir, installs pyyaml, then runs `--selftest` and the check with `--raw platform-gitops/infra-components --raw platform-gitops/argo-workflows` (depends on 1 to 3). DoD: the step is green on the PR, no job ids change, and `tests/test_required_check_job_ids.py` and `tests/test_validate_aggregator.py` still pass.
 - [ ] 5. Write `docs/runbooks/public-endpoint-dependencies.md`: scope and blind spots, how to fix a failure with an internal `<DEP>_INTERNAL_URL`, how to add an allowlist entry, and the app-repo grep follow-up. Add a pointer line to `CLAUDE.md`'s runbook list (depends on 3). DoD: the runbook is linked from the allowlist header and from `CLAUDE.md`.
 - [ ] 6. Run the mutation proof both ways on the PR branch (depends on 4). Add `MCTL_API_URL: https://api.mctl.ai` to a service's env with no entry: the check fails. Revert: it passes. Record both CI run links in the PR description. DoD: the PR description links one red run and one green run.
-- [ ] 7. Open a tracking issue for the app-repository grep step and reference it in the runbook (depends on 5). DoD: the issue exists and is linked.
+- [ ] 7. Open a tracking issue for the source-code and runtime-default half. Depends on 5.
+  - **Scope of the issue:**
+    - a grep or parse step in the app repositories' CI for MCTL URLs in code;
+    - a check of fallback defaults used when an env var is empty;
+    - the defaults of externally sourced charts.
+  - **Placement.** Add it as a required work item of `roadmap/epics/edge-independence.yaml` through a PR to mctlhq/.github, and reference it in the runbook.
+  - **DoD:**
+    - the issue exists and is a required epic item;
+    - the runbook links it;
+    - the PR description says the owner signs it off before the epic closes.
+- [ ] 8. Write the reconciliation table into the PR description and the runbook. Depends on 3.
+  - **Rows:** every line of #3279's Cloudflare traffic attribution and every M/O row.
+  - Each row maps to the allowlist entry that covers it, or to a named blind spot with its tracking issue: code default, Secret value, external chart default or HTTP redirect.
+  - **DoD:**
+    - no row is left unmapped;
+    - the table states that CI alone does not prove there is no runtime egress;
+    - it names #3279's telemetry and #3283's negative tests as the runtime check.
 
 ## Tests
 
-- [ ] T1. Mutation: a fixture Deployment gains `env MCTL_API_URL=https://api.mctl.ai` and the allowlist has no entry. The check fails and names `env.MCTL_API_URL` and `api.mctl.ai`.
+- [ ] T1. Mutation: a fixture Deployment gains `env MCTL_API_URL=https://api.mctl.ai` and the allowlist has no entry. The check fails and names `containers.<container>.env.MCTL_API_URL` and the destination `https://api.mctl.ai`. The same URL added to a Deployment's `args[0]` also fails.
 - [ ] T2. The same fixture with a valid entry (class and reason) passes.
 - [ ] T3. An allowlist entry without `reason`, with an unknown `class`, or a `pending-migration` entry without `tracked_by` each fails, even when it matches a finding.
 - [ ] T4. A stale allowlist entry that matches no finding fails.
@@ -18,6 +54,62 @@
 - [ ] T6. An Application whose inline `helm.values` string contains `env: {SELF_URL: https://api.mctl.ai}` yields the finding `values.env.SELF_URL`. A comma-separated `OAUTH_ALLOWED_REDIRECT_URIS` yields one finding per MCTL host. Unparseable inline values give exit 2, not a pass.
 - [ ] T7. Files named `catalog-info.yaml` and `*_test.yaml` under `--raw` are skipped, and comments containing MCTL URLs never match.
 - [ ] T8. The real check on the repository tree is green on the PR (and therefore on `main` after merge).
+- [ ] T9. Normalization.
+  - Each of these produces one finding with the expected normalized destination, and one allowlist entry for that destination covers all of them:
+    - `HTTPS://API.MCTL.AI/`
+    - `https://api.mctl.ai./`
+    - `https://api.mctl.ai:443/`
+    - `https://user@api.mctl.ai/`
+  - `https://api.mctl.ai:8443/` is a different destination, so it is a new finding.
+  - `https://api.mctl.ai` and `https://api.mctl.ai/` are one destination; `https://api.mctl.ai/v1` and `https://api.mctl.ai/v1/` are two.
+  - `wss://tg.mctl.ai/ws`, `grpc://api.mctl.ai` and `//api.mctl.ai/x` are findings.
+  - `https://api.mctl.ai.example.com` and `https://notmctl.ai` are not.
+- [ ] T10. Env expansion.
+  - A container with `HOST=api.mctl.ai` and `URL=https://$(HOST)/v1` yields a finding for `containers.<c>.env.URL` with destination `https://api.mctl.ai/v1`. The same reference in that container's `args[0]` yields `containers.<c>.args[0]`.
+  - `URL=https://$(SUB).mctl.ai/v1` defined *before* `SUB=api` leaves `$(SUB)` unresolved, as the kubelet does. It yields a finding whose destination is `https://$(SUB).mctl.ai/v1`, with the case of `$(SUB)` kept.
+  - `URL=https://$(OTHER)/v1` with `OTHER` undefined yields no finding: its host names no MCTL domain.
+  - `URLS=https://api.mctl.ai,https://$(SUB).mctl.ai` yields two findings, one resolved and one unresolved, never one finding for the whole value.
+  - `$$(HOST)` is not expanded. Its literal `$(HOST)` is not reported as unresolved, and `https://$$(HOST).mctl.ai` still yields a literal-reference finding without an IDNA error.
+  - `https://api.mctl.ai:$(PORT)/v1` yields a literal-reference finding and does not raise on the port.
+  - `https://$(USER)@api.mctl.ai/v1` is an ordinary finding `https://api.mctl.ai/v1`, because userinfo is dropped.
+  - A bare `api.mctl.ai:8443` in an env value is parsed as host `api.mctl.ai`, port 8443, not as a scheme.
+  - `https://$(X).notmctl.ai` is not a finding (the domain test runs on the tokenized host, not a substring).
+  - An unresolved `https://$(X).mctl.ai`:
+    - is a finding with the literal destination;
+    - does not crash IDNA;
+    - is covered only by an exact entry with `literal_reference: true`, which the entry validator accepts without IDNA.
+  - The `literal_reference` entries `https://$(SUB).mctl.ai/v1` and `https://api.mctl.ai:$(PORT)/v1` are valid and cover their findings.
+  - These `literal_reference` entries are rejected:
+    - `https://evil.com/$(X)/mctl.ai` (the host is not MCTL);
+    - `https://api.mctl.ai/v1` (no reference segment in the host or port, and the host passes IDNA);
+    - `HTTPS://$(SUB).MCTL.AI/v1` (not in normalized form).
+- [ ] T11. Allowlist strictness. Each of these is rejected as an invalid entry:
+  - an entry without `owner`;
+  - an entry whose `destination` is `*.mctl.ai` or a regex;
+  - an `externalHosts` item that is `*.mctl.ru` or `.mctl.ru`, or that lacks `owner` or `reason`;
+  - an `oidc-issuer`, `oauth-audience` or `link-generation` entry without `evidence`;
+  - a `pending-migration` or `justified-exception` entry without `tracked_by`.
+  - Exactness: an entry or `externalHosts` item `mctl.ru` covers a bare `HOST=mctl.ru` finding but not `api.mctl.ru`.
+  - An entry for `https://api.mctl.ai/v1` does not cover a finding for `https://api.mctl.ai/v2`.
+- [ ] T12. Script text.
+  - A ClusterWorkflowTemplate whose `script.source` runs `curl -fsS https://api.mctl.ai/api/v1/x` yields a finding with variable `templates.<t>.script.source`. A shell `$(date)` elsewhere in that script does not turn the script into one literal destination.
+  - Scoping: allowlisting `templates.a.script.source` -> `https://api.mctl.ai/api/v1/x` does not cover the same call added to `templates.b.script.source`, nor to a second container's `args[0]`.
+  - In a shell `script.source`, the same URL on a `#` comment line yields no finding. On a `#` line inside a heredoc body, or inside a Python triple-quoted string, it does. An unterminated heredoc makes the rest of the script scanned in full.
+  - `args: ["--url=https://tg.mctl.ai"]` yields `templates.<t>.container.args[0]` under a `container` template and `templates.<t>.script.args[0]` under a `script` template.
+  - A `script` with `command: [node]` is scanned in full: a URL on a `#` line is still a finding.
+  - A URL in `env`, `command` or `args` of a template's `initContainers`, `sidecars` or `containerSet.containers` yields a finding scoped to that container, for example `templates.<t>.sidecars.<c>.env.URL`.
+  - `https://api.mctl.ai/v1/$(ID)` and `https://$(USER)@api.mctl.ai/v1` are ordinary findings, not literal-reference ones.
+  - In `script.source`, `curl https://${SUB}.mctl.ai/x` and `curl https://$SUB.mctl.ai/x` yield literal-reference findings with `${SUB}` and `$SUB` kept in their case. Each is covered by a `literal_reference: true` entry for exactly that destination.
+  - A host that fails IDNA encoding but names an MCTL domain is a literal-reference finding, not dropped, and can be allowlisted only as such. Use a host that fails under both the stdlib codec and the `idna` package: an empty label (`https://api..mctl.ai/x`) or a label over 63 characters. The stdlib codec accepts `$`, `{` and `_`, which is why `${...}` and `$NAME` are routed explicitly rather than through this fallback.
+  - Outside `script.source`, `${SUB}` is not a reference segment. A `literal_reference` entry for `https://$SUB.mctl.ai/x` is valid with variable `templates.<t>.script.source` and rejected with variable `containers.<c>.env.URL`.
+  - `//api.mctl.ai/x` is parsed without a second `//` prefix and yields host `api.mctl.ai`.
+- [ ] T13. Verification mapping for the two amendment cases that rendered config cannot show. Both rows sit in the reconciliation table (task 8), each with a named test and an owner.
+  - **Hard-coded runtime fallback.** Owned by the source-code follow-up of task 7, which must include a test: an app whose env var is empty falls back to a public MCTL URL, and its CI step fails.
+  - **HTTP redirect to a public host.** Owned by #3283: its contained negative test, with public egress blocked, must include a caller whose internal URL answers with a redirect to a public MCTL host, and show that the call fails rather than leaving the cluster.
+  - **Config-level redirect URIs.** These *are* in this check, through T6 and the class `oauth-redirect`.
+  - **DoD:**
+    - both rows link their test or issue;
+    - #3283's spec or an issue comment there records the redirect case.
 
 ## Rollback
 

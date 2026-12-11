@@ -20,6 +20,24 @@ endpoint for ZITADEL, inventories every caller with a decision (switch or
 justified exception), and switches callers one PR at a time with a regression
 suite and a rollback for each.
 
+### Owner amendments (2026-12-06, on #3282)
+
+The owner's GO came with amendments, in the issue comment of 2026-12-06T12:07Z. They are binding and are folded into the criteria below:
+
+- **Preserve** the exact public issuer, audience and resource, and the trusted discovery metadata.
+- **For internal JWKS, introspection and token fetches:**
+  - verify ZITADEL's host and authority, and the TLS peer identity;
+  - use secure transport for bearer tokens and client credentials, with no silent plaintext downgrade.
+- **Keep validation:** issuer, audience, expiry, signature and key rotation.
+  - A wrong issuer must be rejected.
+  - Negative tests cover an unavailable JWKS and a key rotation.
+- **No** generic DNS override, and no disabling of TLS verification.
+- **Inventory** each library's actual capabilities. A client that cannot move is justified explicitly.
+
+Consequences for this proposal:
+- **TLS for every caller.** The internal endpoint serves **TLS only**, with a certificate from a dedicated internal CA. Callers verify it by name. This holds for JWKS as well: a substituted key set lets an attacker mint accepted tokens, so JWKS is integrity-critical even though it is public data. ADR 0003 decision 4 already rejects plaintext JWKS for the same reason.
+- **No owner gate on transport.** The plaintext question in Open questions is answered: plaintext is not acceptable for any caller. The cluster CNI is flannel with the `vxlan` backend, which does not encrypt node-to-node traffic.
+
 ## User stories
 
 - AS a platform operator I WANT in-cluster JWKS, discovery, token and
@@ -46,6 +64,12 @@ suite and a rollback for each.
   through the internal endpoint THE SYSTEM SHALL return a document whose
   `issuer`, `authorization_endpoint`, `token_endpoint`, `jwks_uri` and
   `introspection_endpoint` are byte-identical to the public document.
+- THE internal endpoint SHALL accept TLS only. It SHALL present a certificate for `auth-internal.zitadel.svc.cluster.local`, issued by an internal CA used for nothing else.
+  - Every switched caller SHALL verify that certificate's chain and name against that CA.
+  - The CA is added to the caller's trust **in addition to** the public roots, never replacing them.
+  - No switched caller SHALL set `insecure`, `InsecureSkipVerify`, `tls_skip_verify_insecure` or an equivalent. No caller SHALL reach ZITADEL through a DNS override.
+- IF a switched caller is presented with a certificate from another CA, or with a name other than the internal endpoint's, THEN it SHALL refuse the connection and SHALL NOT fall back to the public URL silently.
+- WHEN a caller reads discovery through the internal endpoint THE SYSTEM SHALL still require the document's `issuer` to equal `https://auth.mctl.ai`, and the caller SHALL reject a document where it does not.
 - WHEN a request reaches the internal endpoint THE SYSTEM SHALL forward it to
   the ZITADEL API Service with the instance host `auth.mctl.ai`
   (`x-zitadel-instance-host`, plus whatever public-host signal the probe in
@@ -58,14 +82,28 @@ suite and a rollback for each.
   connects to it THEN THE SYSTEM SHALL drop the connection (NetworkPolicy).
 - WHILE a caller is switched THE SYSTEM SHALL still validate every token it
   receives (signature against JWKS, `iss` equal to `https://auth.mctl.ai`,
-  audience, expiry). A token signed by a different issuer SHALL be rejected.
+  audience, expiry). A token signed by a different issuer SHALL be rejected,
+  and so SHALL a token with a wrong audience, an expired token and a token
+  signed by a key that is not in the current key set.
+- IF the internal JWKS cannot be fetched THEN a switched validator SHALL reject
+  every token whose key it does not already hold, and SHALL NOT accept an
+  unverifiable token. Each library's cache lifetime for keys it already holds
+  is recorded in the inventory.
+- WHEN ZITADEL rotates its signing key THE SYSTEM SHALL let a switched
+  validator fetch the new key through the internal endpoint and accept tokens
+  signed with it. A token signed with a key that was removed SHALL be rejected.
 - WHEN a caller is switched THE SYSTEM SHALL change only its fetch URL
   variable. The issuer variable SHALL stay as it is. The change SHALL be one
   PR containing a rollback note and the before/after regression results.
-- IF a caller's library cannot set its fetch URL independently of the issuer
-  THEN THE SYSTEM SHALL keep that caller on the public URL. The caller SHALL be
-  recorded as a justified exception (allowlist of #3284 when it exists, and
-  the inventory table in `docs/runbooks/zitadel-internal-endpoint.md`).
+- IF a caller's library cannot set its fetch URL independently of the issuer,
+  or cannot trust an additional CA without replacing the public roots, THEN
+  THE SYSTEM SHALL keep that caller on the public URL. The caller SHALL be
+  recorded as a justified exception, in the #3284 allowlist as class
+  `justified-exception` with `tracked_by` #3282, and in the inventory table in
+  `docs/runbooks/zitadel-internal-endpoint.md`.
+- Each inventory row SHALL cite its evidence: the library documentation or
+  source line for the fetch-URL and CA-trust capabilities it claims.
+  "Unknown" is not a final state for a row.
 - WHILE browser-facing flows (authorize, Login V2 UI, redirects, OAuth/OIDC
   discovery served to external MCP clients) are in use THE SYSTEM SHALL serve
   them only on the public `https://auth.mctl.ai` route. The internal endpoint
@@ -101,12 +139,16 @@ suite and a rollback for each.
   resolution (`helm-charts/zitadel-iac/iac/provider.tf`). The read-only probe
   (task 1) decides this before anything is deployed. The proxy config takes
   whichever header set gives a byte-identical discovery document.
-- The internal hop is plain HTTP inside the pod network. That is harmless for
-  JWKS and discovery, which are public data. Token and introspection requests
-  carry client credentials and tokens. Is in-cluster plaintext acceptable, or
-  must the cluster CNI be confirmed to encrypt node-to-node traffic first?
-  This proposal moves only public-data fetches (JWKS, discovery) until the
-  owner answers. Token and introspection switches are gated on this answer.
+- (Answered by the owner amendment.) Caller-to-endpoint traffic is TLS with a
+  verified peer, for every path including JWKS. The endpoint-to-ZITADEL leg
+  stays on ZITADEL's existing plain :8080 listener inside the cluster. That is
+  the same leg Traefik uses for the public route today, so it is not a
+  downgrade. Giving ZITADEL its own TLS listener is a separate change and out
+  of scope; the runbook records it.
+- Existing debt, not changed here: the zitadel-iac Terraform provider already
+  calls ZITADEL in-cluster over plain HTTP (`insecure = true` in
+  `helm-charts/zitadel-iac/iac/provider.tf`) with its admin key. It should be
+  tracked as its own issue against the same amendment.
 - The exact ZITADEL chart Service name and port (`zitadel`:8080 is assumed
   from `zitadel-iac/iac/provider.tf` and the `allow-zitadel-http`
   NetworkPolicy). The first PR must confirm it from the rendered chart.

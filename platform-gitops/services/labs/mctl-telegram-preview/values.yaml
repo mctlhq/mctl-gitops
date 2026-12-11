@@ -15,8 +15,8 @@ strategy:
 
 image:
   repository: ghcr.io/mctlhq/mctl-telegram
-  tag: "main-b892e6c"
-  digest: "sha256:2651d8fdefc6c827538c32e69c22f0a7356292e7af8b0720121e429f8fec63c6"
+  tag: "main-30f2929"
+  digest: "sha256:fe452311d843efa126e44317367c06e56f70abb32461aca1effe1b91ccd22c96"
 imagePullSecrets:
   - name: ghcr-credentials
 service:
@@ -61,6 +61,7 @@ env:
   AUTH_MODE: local-jwt
   AUTH_REQUIRED: "true"
   ALLOW_SEND: "true"
+  MCP_APPS_ENABLED: "true"
   LOG_LEVEL: info
   PUBLIC_BASE_URL: https://tg-preview.mctl.ai
   OAUTH_ISSUER_URL: https://tg-preview.mctl.ai
@@ -79,7 +80,7 @@ env:
   # which 403s the browser Origin headers sent by the ChatGPT and Claude connector
   # runtimes. Broadened here to validate connector access on preview before the
   # same change ships to stable tg.mctl.ai. Arbitrary origins still get 403.
-  ALLOWED_ORIGINS: "https://tg-preview.mctl.ai,https://chatgpt.com,https://chat.openai.com,https://claude.ai,https://antigravity.google,https://gemini.google.com"
+  ALLOWED_ORIGINS: "https://tg-preview.mctl.ai,https://chatgpt.com,https://chat.openai.com,https://claude.ai,https://antigravity.google,https://gemini.google.com,https://grok.com"
   # redirect_uri host allowlist for unregistered client_ids and for every
   # redirect_uri supplied at RFC 7591 dynamic registration (0.50.0+; earlier
   # images ignore this key and use the built-in list). Setting it REPLACES the
@@ -89,7 +90,7 @@ env:
   # redirect on its own hosted domain, and without it every attempt 400s,
   # leaving a hand-pasted static bearer token as the only way in.
   # Loopback hosts are accepted regardless of this list.
-  OAUTH_ALLOWED_IMPLICIT_HOSTS: "claude.ai,claude.com,chatgpt.com,antigravity.google,oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-,oauth-redirect.googleusercontent.com/a/user_bound_custom-mcp-,oauth-redirect-sandbox.googleusercontent.com/r/user_bound_custom-mcp-,oauth-redirect-sandbox.googleusercontent.com/a/user_bound_custom-mcp-,oauth-redirect-test.googleusercontent.com/r/user_bound_custom-mcp-,oauth-redirect-test.googleusercontent.com/a/user_bound_custom-mcp-,localhost,127.0.0.1"
+  OAUTH_ALLOWED_IMPLICIT_HOSTS: "claude.ai,claude.com,chatgpt.com,grok.com,antigravity.google,oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-,oauth-redirect.googleusercontent.com/a/user_bound_custom-mcp-,oauth-redirect-sandbox.googleusercontent.com/r/user_bound_custom-mcp-,oauth-redirect-sandbox.googleusercontent.com/a/user_bound_custom-mcp-,oauth-redirect-test.googleusercontent.com/r/user_bound_custom-mcp-,oauth-redirect-test.googleusercontent.com/a/user_bound_custom-mcp-,localhost,127.0.0.1"
   # Reuse stable demo video; preview doesn't serve its own.
   DEMO_VIDEO_URL: https://tg.mctl.ai/demo/walkthrough.mp4?v=2
   # Preview bot numeric ID (part before the colon in the bot token).
@@ -470,7 +471,12 @@ workContext:
   tenant: mctl
   tokenVaultKey: platform/mctl-api/surface-tokens
   tokenVaultProperty: telegram-token
-  apiBaseUrl: ""
+  # Internal transport only (#3279 PR F, runbook rows M7/M8): the work-context
+  # poll and the assistant registry reach mctl-api through its Service, not
+  # api.mctl.ai. The surface:telegram token is unchanged. Keep this set: an
+  # empty value omits MCTL_API_BASE_URL and mctl-telegram falls back to its
+  # public default https://api.mctl.ai.
+  apiBaseUrl: http://mctl-api.mctl-api.svc.cluster.local:8080
 extraContainers: []
 
 # Deny /metrics at the edge — mctlhq/mctl-telegram#588.

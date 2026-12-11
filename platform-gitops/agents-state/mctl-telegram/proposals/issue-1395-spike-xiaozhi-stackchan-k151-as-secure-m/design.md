@@ -1,142 +1,162 @@
 # Design: issue-1395-spike-xiaozhi-stackchan-k151-as-secure-m
 
-Research spike. This document is the decision package. It changes no code and authorizes nothing.
+Revision 3, 2026-12-08. Research only: this document authorizes no code, deployment, device access, credential use or spending. It supersedes revision 1 (gitops `main`, commit `cb0eff17`) and revision 2 (mctl-gitops PR #2938, head `f86d3b96`, closed) as the proposed artifact set, and keeps all of their gates.
 
 ## Current state
 
-### mctl-telegram (clone at `8b369cd9fa4b9d5b1651acbfb0d31225ca17e547`)
+### mctl-telegram at `6a2924650809110b20c63bdbb91ca01afcce2cd1`
 
-- **PA identity is Telegram-only by construction.** `internal/pa/ingress.go`: `Filter(body)` produces a `VerifiedUpdate`, and `Principal{telegramID int64}` is unexported and set only there. `internal/pa/context.go`: `NewInteractive(u VerifiedUpdate, ...)` is the only constructor of `ExecutionContext`. It requires a principal, a conversation id, a `BudgetReservation` and `consentVersion == ConsentDataFlowV1`. `Trigger` is `interactive|scheduled|event`, and `Policy` deliberately has no trigger accessor. There is no "device" trigger or principal kind, and adding one is an ADR-level change to I2.
-- **Threat model invariants** (`docs/agent-runtime/personal-assistant-threat-model.md`, lines 20-37): I1 credentials stay on the server; I2 identity only from Telegram; I3 confirmed connections; I4 re-check before dispatch; I5 writes need an out-of-model decision; I6 external content never removes a gate; I7 pin drift is denied; I8 pinned HTTPS egress; I9 failed read is an error; I10 lookups keyed by `(principal,id)`. T11 kill switches (`PA_ENABLED`, `PA_EXTERNAL_TOOLS_ENABLED`, `PA_WRITES_ENABLED`, `PA_SERVER_<NAME>_ENABLED`, `PA_ALLOWED_PRINCIPALS`, `set_pa_principal_disabled`) are re-checked at every dispatch. T13 consent `pa-data-flow/v1` names one recipient (the managed pool model on Nebius through Cloudflare AI Gateway). Any new recipient keeps v1 only if the data flow is unchanged.
-- **ADR 0011** (`docs/adr/0011-personal-assistant.md`): the PA is a Bot API bot. It has a `disclosure` class (`alice_say_phrase`, `alice_send_command`) that is never lowerable, because speaking a private chat aloud must always be an explicit decision. The catalog pin is `internal/pa/catalog/pin.json`, schema `mctl-telegram.pa-catalog-pin/v1`. It holds per-tool tier, class, lowerable flag and schema/description hashes.
-- **Pairing precedent.** `internal/oauth/local_bridge_activate.go` implements an RFC 8628-shaped device activation. The CLI submits a claim plus an Ed25519 `device_registration_key`. The user enters a non-URL-embedded `user_code` in a browser, then signs in through Telegram OIDC (`internal/auth/telegramoidc`) and approves on an explicit consent page; that consent is the only step that writes. The state machine is forward-only (`pending -> awaiting_consent -> resolving -> done`), with per-IP rate limits and TTL sweeps. ADR 0006 adds proof-of-possession renewal, so a copied token alone cannot impersonate the device. This is the closest existing pattern for K151 pairing.
-- **Evidence-report precedent.** `internal/mcpprobe/doc.go`: the report type structurally cannot carry tokens, session ids or tool values, and the one tool call is allowed only if annotated read-only. The harness evidence format reuses this principle.
-- **Fixtures rule.** `.claude/CLAUDE.md` requires synthetic personas (`Alice`, `Bob`, `Carol`, `Dana`) and no real identifiers.
-- No existing code mentions XiaoZhi or StackChan. Voice mentions are limited to attachment handling in `internal/agent/listener`.
-
-### Upstream evidence (X1 seed, gathered with `gh api` on 2026-11-22)
-
-| Repo | Pinned SHA | License (GitHub SPDX) | Notes |
-|---|---|---|---|
-| `78/xiaozhi-esp32` | `92d400d6374bbe750e0a0188fa969fc4042820c2` | MIT | Board `main/boards/m5stack/stackchan/` exists (`stackchan.cc`, `feetech_scs.cc` with its own `feetech_scs_LICENSE.txt`) |
-| `m5stack/StackChan` | `28b9f0c8bd6acd81cb3c70f1a93c3e373b39d400` | none at root | `firmware/LICENSE` is MIT (M5Stack 2026); `server/LICENSE` is MIT, and `server/` is a Go 1.26.3 module `stackChan`; `app/` and `remote/` licenses not checked |
-| `m5stack/StackChan-BSP` | `e2f3b02dbe7f28e26a02adc72bef3aa2c545e4a0` | MIT | not read beyond metadata |
-| `xinnan-tech/xiaozhi-esp32-server` | `3219a2803906d71e6613d1f9de6af2e41109ee14` | MIT | not read beyond metadata |
-
-Verified from source at `92d400d6`:
-- `main/protocols/websocket_protocol.cc` (`OpenAudioChannel`, about lines 79-106) reads `url`, `token` and `version` from NVS namespace `websocket`. It sets `Authorization: Bearer <token>`, `Protocol-Version`, `Device-Id = SystemInfo::GetMacAddress()` and `Client-Id = Board::GetUuid()`. It sends `hello` and waits for the server `hello`, failing if none arrives. Binary protocol versions 2 and 3 have explicit headers (lines 29-41).
-- `main/ota.cc`: the default OTA URL comes from `CONFIG_OTA_URL`, which `main/Kconfig.projbuild` sets to `https://api.tenclass.net/xiaozhi/ota/` (vendor cloud), overridable through NVS `ota_url`. The OTA response's `websocket` object is copied key by key into NVS (lines 203-219). **Whoever answers OTA therefore controls the device's gateway URL and bearer token.** The response can also carry `mqtt`, `firmware.url` and `activation{message,code,challenge,timeout_ms}`.
-- Activation v2 (`Ota::GetActivationPayload`, about lines 490-525) applies an HMAC-SHA256 over the server challenge with eFuse `HMAC_KEY0` and posts `{algorithm, serial_number, challenge, hmac}` to `<ota>/activate`. If no textual eFuse serial exists, it falls back to "activation v1" with no hardware proof. The key is provisioned out of band, so a self-hosted verifier does not hold it.
-- `stackchan` board `config.json`: `esp32s3`, `CONFIG_USE_HOTSPOT_WIFI_PROVISIONING=y`, GC0308 camera, emote assets. The board README documents CoreS3, AW88298/ES7210 audio, two Feetech SCS0009 servos whose power is gated by PY32 pin 0, and flashing with `idf.py flash` after a 3 s reset hold.
-
-Documentation-only (from `docs/websocket.md` and `docs/mcp-protocol.md` at main; X1 must re-verify at the SHA):
-- Device hello `{type:"hello",version,transport:"websocket",features{mcp,aec?},audio_params{format:"opus",sample_rate:16000,channels:1,frame_duration:60}}`. The server hello must echo `transport`, may set `session_id`, and may set a downlink `audio_params` (for example 24000 Hz). Default hello timeout is 10 s.
-- Messages: `listen{state:start|stop|detect, mode:auto|manual|realtime, text?}`, `abort{reason}`, `stt{text}`, `llm{emotion,text}`, `tts{state:start|stop|sentence_start,text?}`, `mcp{payload}`, `system{command:"reboot"}`, `alert`, `custom` (compile flag), and the deprecated `iot`.
-- MCP: **the device is the MCP server and the gateway is the client.** The envelope is JSON-RPC 2.0. `tools/list` uses cursor pagination, and `withUserTools` is a visibility filter, not authorization. Tools include `self.audio_speaker.set_volume` and `self.camera.take_photo`. The doc references both `2024-11-05` initialize and a modern `2026-07-28` stateless form.
+- **PA identity is Telegram-only.** `docs/agent-runtime/personal-assistant-threat-model.md` invariant I2: the principal is the Telegram user id from a filtered Bot API update, a verified `callback_query` or verified Mini App `initData`, "never taken from tool arguments, model output, a worker request field, a URL parameter or a browser cookie". The code follows it: `internal/pa/ingress.go` `Filter` returns a `VerifiedUpdate` whose `Principal{telegramID}` is the only principal type, and `internal/pa/linking/initdata.go` verifies `initData`. No device principal exists, so a device cannot be a PA principal without an I2 amendment (G-ADR, #1412).
+- **PA ingress has no voice path.** `internal/pa/ingress.go` `messageFragments` reads only `text`, `caption` and photos (`photoFragment`); other kinds are dropped (`DropUnsupportedKind = "unsupported_kind"`). The Telegram-voice-first option therefore needs new ingress, transcription and a T13 consent change. It is not free.
+- **The catalog pin pattern exists.** `internal/pa/catalog/pin.go` and `pin.json` / `pin_phase2.json` pin tool name, schema hash, description hash and tier. ADR 0011 says "A new, renamed or changed tool is denied until a reviewed PR updates the pin. A failed `tools/list` is an error, never an empty set." Option D's bridge allowlist reuses this *pattern* (not the code: the PA pin is bound to PA connections).
+- **The egress pattern exists.** `internal/pa/egress/egress.go` implements ADR 0011's rules: HTTPS only, per-server host allowlist, DNS-pinned dial, private ranges denied, no redirects. A bridge upstream call needs the same rules.
+- **Disclosure class.** Threat model T6: speaking text in a room is a `disclosure` action that always needs a card and is never lowerable. In Option D the device *always* speaks tool results aloud, so only content that is already public may reach a D tool.
+- **Consent.** T13 `pa-data-flow/v1` names exactly one provider path (Nebius through Cloudflare AI Gateway) and says any new recipient breaks v1. The XiaoZhi vendor cloud would be a new recipient, so D cannot carry PA data under v1.
+- **Local Bridge (ADR 0006, `internal/bridge`, `cmd/local`).** This is an outbound WebSocket from the user's machine to MCTL (`GET /bridge`). It uses a custom envelope (`internal/bridge/protocol.go` `Envelope`, `EncodeCall`, `EncodeResponse`, `EncodeError`), `aud=bridge` tokens (`internal/bridge/tokenhandler.go`) and an Ed25519 device key with proof of possession (`cmd/local/activate.go` `signDevicePoP`, `obtainDeviceCredentialViaPoP`). It is a precedent for "outbound socket, short-lived credential, device key". It is **not** reusable for D: the direction of trust is inverted (in D, MCTL is the tool provider and the vendor cloud is the hub) and its protocol is not MCP JSON-RPC.
+- **Log redaction.** `internal/audit/redact.go` (`NewRedactingHandler`, `ScrubText`). Any later bridge code in this repository must add the access-point URL and token field names there.
+- **Retained B1 harness.** Branch `spike/xiaozhi-protocol-sim-1409` at `7269b8f` (PR #1410, closed) contains `test/xiaozhi-sim/{harness.py,run.py,test_harness.py,README.md}` and `.github/workflows/xiaozhi-sim.yml`. It is a loopback-only Python simulator pinned to `78/xiaozhi-esp32@92d400d`. It covers device-facing WebSocket/Opus-envelope compatibility and device-as-MCP-server control. It does **not** cover cloud-side reverse publishing, so D1 is separate.
 
 ### Deployed state checked
 
-- `$MCTL_GITOPS_ROOT/services/labs/mctl-telegram/values.yaml`: image `0.142.0`; ingress hosts `tg.mctl.ai`, `labs-mctl-telegram.mctl.ai`; no `PA_*` or `AGENT_RUNNER` key present. With `PA_ENABLED` defaulting to false (`internal/config/config.go:646`), the PA is off.
-- `$MCTL_GITOPS_ROOT/services/labs/mctl-telegram-preview/values.yaml`: image `main-8b369cd`; host `tg-preview.mctl.ai`; no `PA_*` key present.
-- `$MCTL_GITOPS_ROOT/services/labs/mctl-alice/values.yaml`: image `2.16.0`, `replicaCount: 1`. This confirms mctl-alice is a separate labs service.
-- No service named xiaozhi, voice or desk-agent exists under `services/`.
-- mctl MCP tools were not called. The gitops checkout was sufficient for the read-only facts above, and live pod state is irrelevant to a research spike.
+- `mctl_get_service_status labs/portfolio`: Healthy, Synced, image `0.1.68`, host `labs-portfolio.mctl.ai`, port 80. Gitops `services/labs/portfolio/values.yaml` lists hosts `labs-portfolio.mctl.ai` and `dmitriimashkov.com`. The `/mcp` endpoint is **not** served by this pod. Per `mctlhq/portfolio@a54d2bc` `src/content/adr/0007-public-mcp-on-a-worker.md` (accepted 2026-12-07), it is a Cloudflare Worker `portfolio-mcp` on the routes `dmitriimashkov.com/mcp` and `/mcp/`: anonymous, read-only, stateless, Workers Free limits, with a rate-limit binding that is "an abuse brake, not a strict global quota". The Worker is not in gitops; its live behaviour was not probed in this run.
+- `mctl_get_service_status labs/pa-server`: Healthy, Synced, image `0.163.0`, has a database. Gitops `services/labs/pa-server/values.yaml`: LIVE since the 2026-12-03 cutover, `PA_ENABLED: "true"`, transit KEK `pa-connections`, `PA_BUDGET_USD_JOB: "0.25"`. Option D must not touch it.
+- Gitops `services/labs/mctl-telegram/values.yaml`: image `0.163.0`. The comments state the server runs with `PA_ENABLED "false"` after the cutover.
+- Gitops `services/labs/mctl-academy/values.yaml`: `ACADEMY_MCP: "on"`, `ACADEMY_MCP_AUTH: "on"`. Academy MCP is authenticated; a public subset is unverified (open question, D3 blocked).
+- Gitops `services/labs/mctl-alice/values.yaml`: image `2.22.1`, one replica. Out of scope (no Alice actions).
+- Gitops proposal on `main`: `agents-state/mctl-telegram/proposals/issue-1395-.../.status.yaml` = `proposed`, `updated_at 2026-11-22T10:37:28Z`, `requires_human_approval: true`. The orchestrator owns this write; this revision does not touch `.status.yaml`.
+- No XiaoZhi, StackChan or bridge service exists in any tenant in `services/` (admins, karabu, labs, namax66, redloop listed).
+- Not observed: the vendor console, the owner's device firmware version, the access-point status (reported Offline by the owner, OWNER_OBSERVED), vendor terms of service.
+
+### Source ledger (pinned 2026-12-08)
+
+| # | Source @ commit | Path | Claim | Class |
+|---|---|---|---|---|
+| L1 | `78/xiaozhi-esp32@aef367f23bea76b31ba5e95ce29efd8ed9a81a8c` (MIT) | `docs/websocket.md` ~L19, L95–98 | Headers `Authorization: Bearer`, `Protocol-Version`, `Device-Id` = **MAC address**, `Client-Id` = UUID reset on NVS erase or reflash | PROTOCOL_DOCUMENTED |
+| L2 | same | `docs/websocket.md` L22–70, L164–207, L352–363 | hello with `features.mcp`; 10 s hello timeout; `listen`, `abort`, `tts` states; `type:"mcp"` wraps JSON-RPC | PROTOCOL_DOCUMENTED |
+| L3 | same | `docs/mcp-protocol.md` L88, L138, L259–269 | Device-side MCP; `_meta` `io.modelcontextprotocol/protocolVersion "2026-07-28"`; `nextCursor` pagination; `withUserTools` "is a visibility filter, not authorization" | PROTOCOL_DOCUMENTED |
+| L4 | same | `docs/mcp-usage.md` L23, L94, L118 | `AddUserOnlyTool` hides reboot/upgrade-class tools from the model unless `withUserTools=true` | PROTOCOL_DOCUMENTED |
+| L5 | same and `@92d400d` | `main/protocols/websocket_protocol.cc` L108–126 | Binary downlink casts `BinaryProtocol2/3` and uses `payload_size` with no visible check against `len`; unchanged between pins | IMPLEMENTATION_OBSERVED (P1-DEVICE for A/B) |
+| L6 | same | `docs/` listing | No document describes the cloud MCP access point | IMPLEMENTATION_OBSERVED (absence in docs only) |
+| L7 | `78/mcp-calculator@c537f71d61fd73b47d6c8955b5df6d3721acf4e4` (no SPDX license detected) | `mcp_pipe.py` L44–45, L47–70, L109–130, L203–235, L246–249 | Vendor sample bridge: `websockets.connect(MCP_ENDPOINT)` with no headers (credential must be in the URI); stdio pipe of text JSON-RPC frames; exponential backoff 1 s to 600 s; HTTP upstream via the `mcp_proxy` subprocess with optional headers | IMPLEMENTATION_OBSERVED; vendor client behaviour IMPLEMENTATION_INFERRED |
+| L8 | `StanleyChanH/MCP2Xiaozhi@0669797918e94889bc19b5e265a7b7d0dfbb8a97` (MIT, 4 stars, last push 2026-07-20) | `README.md` | Third-party relay for stdio/SSE/Streamable HTTP; "Xiaozhi server acts as an MCP client over a WebSocket"; drops malformed frames; backoff with jitter; claims no tool filtering | VENDOR_DOCUMENTED (third party); code not reviewed |
+| L9 | `xinnan-tech/xiaozhi-esp32-server@a7d4df5754d16c36545d51beb98d56d8a42758ba` (MIT per API) | — | Community server for Option B; not re-reviewed in this revision | NOT_VERIFIED beyond license |
+| L10 | `m5stack/StackChan@28b9f0c8bd6acd81cb3c70f1a93c3e373b39d400` (no SPDX detected), `m5stack/StackChan-BSP@e2f3b02dbe7f28e26a02adc72bef3aa2c545e4a0` (MIT) | — | K151 firmware choices (StackChan World vs XiaoZhi) per M5Stack docs | VENDOR_DOCUMENTED (from issue); not re-read |
+| L11 | Owner report in #1395, 2026-12-08 | — | Owner has StackChan/CoreS3; console shows a WSS MCP access point, Offline; a token was exposed | OWNER_OBSERVED; firmware version NOT_VERIFIED |
+| L12 | `mctlhq/portfolio@a54d2bcfc5799acefc49a026137272b0b0bdfab5` | `src/content/adr/0007-public-mcp-on-a-worker.md` | Anonymous, read-only, stateless MCP at `https://dmitriimashkov.com/mcp`; CPU P50 2.9 ms (0.1.63); compatibility rule fixtures | IMPLEMENTATION_OBSERVED (doc); live NOT_VERIFIED |
+| L13 | docs.x.ai Grok Bot (from issue) | — | Talk to or voice-note the same persistent agent | VENDOR_DOCUMENTED, product reference only |
+| L14 | mctlhq/.github#436, #451 | issue titles | #436 "MCTL Connect — Universal Local Bridge / Bring Your Own MCP" (OPEN); #451 "MCTL MCP Platform — self-service hosting & multi-tenant shared runtime" (OPEN) | OBSERVED (titles only) |
 
 ## Proposed solution
 
+The proposed solution is a decision package plus two research artifacts that only exist on paper until separately approved: the D1 fixture design and the D2 pilot checklist.
+
+### Three MCP roles that must never be conflated
+
+1. **Device-side MCP** (L3, L4). The ESP32 is an MCP *server* of `self.*` tools (servo, volume, display, reboot), and its backend (vendor cloud, or A/B gateway) is the client. This is device control, not MCTL tool execution.
+2. **Cloud-side reverse tool publishing (Option D)** (L7, L8). The vendor cloud is an MCP *client* that never dials out to the tool provider. Instead a bridge dials **out** to the vendor's WSS access point and serves MCP over that socket. The vendor's LLM can then call the bridge's tools together with the device's own `self.*` tools.
+3. **MCTL self-hosted speech gateway (A/B).** MCTL terminates the device WebSocket and runs or brokers ASR/LLM/TTS itself.
+
+### Option D architecture (proposed, not built)
+
+    [StackChan, stock XiaoZhi firmware]
+        | WSS (vendor-managed; device trusts vendor)
+    [XiaoZhi vendor cloud: ASR -> LLM -> TTS, MCP client]
+        ^ WSS, access-point URL with embedded bearer (L7)          <- trust boundary TB1: vendor
+        |
+    [thin bridge, owner host, outbound only]                       <- trust boundary TB2: owner host
+        | method allowlist, tool pin, size/time caps, kill switch, audit digest
+        v HTTPS Streamable HTTP, pinned host, no credentials
+    [public read-only MCP: dmitriimashkov.com/mcp (Portfolio Worker)] <- TB3: public data only
+
+Bridge rules (the D1 fixture asserts each one):
+
+- **Outbound only.** No listener and no inbound port; MCTL infrastructure has no route to it (Edge Independence).
+- **Methods.** Only `initialize`, `notifications/initialized`, `ping`, `tools/list` and `tools/call` are forwarded. Any other method (including `resources/*`, `prompts/*`, `sampling/*` and `elicitation/*` in either direction) gets JSON-RPC `-32601` locally.
+- **Tool pin.** A committed allowlist of name, input-schema hash, description hash and annotations, following `internal/pa/catalog/pin.json`. `tools/list` returns the pinned, MCTL-authored description, never the upstream's text. An upstream drift (extra, missing or changed tool) returns an error, not a partial list (ADR 0011 I7/I9 pattern). The first pin holds at most 2 Portfolio read tools, all with `readOnlyHint: true`.
+- **Pagination.** The bridge serves one page (pin size ≤ 10). An inbound `cursor` it did not issue gets `-32602` (L3 semantics).
+- **Caps.** Inbound frame ≤ 16 KiB; a tool result over 8 KiB is refused (never trimmed); upstream timeout 5 s; at most 1 in-flight call; at most 30 calls per 10 minutes.
+- **Ids.** A duplicate in-flight JSON-RPC `id` is rejected; responses are matched to outstanding ids only.
+- **Upstream egress.** HTTPS only, one pinned host, DNS-pinned dial with private ranges denied, no redirects, proxy env ignored (the `internal/pa/egress` rules). No `Authorization` header is ever sent upstream (public server).
+- **Credential.** The access-point URL is read from a file or OS keychain with mode 0600, never from argv or env dumps, and is redacted in every log line (host only). After the exposed token is rotated, the old one is assumed burned.
+- **Kill switch.** One local flag file or env flag; when off, the bridge closes the socket and does not reconnect. Revocation of the vendor token is the upstream kill switch. A call in flight when the switch flips is fenced: its result is discarded and audited `fenced`, following ADR 0011 dispatch.
+- **Reconnect.** Exponential backoff with jitter, 1 s to 300 s; after 5 consecutive auth failures it stops (no hammering with a revoked token).
+- **Audit.** A local append-only JSONL file of timestamp, method, tool, args digest, result digest, outcome and latency. No transcript or result bodies (the bridge never sees audio or transcripts anyway).
+
+### Threat-model delta (D only; separate from PA T1–T14 and from B1)
+
+| ID | Threat | Mitigation | Residual |
+|---|---|---|---|
+| D-T1 | Leaked access-point URL lets anyone publish tools to the owner's device agent; tool descriptions become prompt injection into the vendor LLM, which also controls device `self.*` tools (servo, volume) | Rotate the exposed token before any live step; treat the URL as a secret; the owner checks the console for unknown connected tool sets before D2; D2 ends with rotation | Vendor console behaviour NOT_VERIFIED (G-D-CRED) |
+| D-T2 | Vendor cloud (or someone with vendor access) calls bridge tools with arbitrary args | Pin plus read-only public upstream: worst case is a public read | Accepted for public data only |
+| D-T3 | Private or personal data reaches the vendor | Only anonymous public upstreams; no personal MCP, no PA, no Telegram; the pin is reviewed per tool | None if the pin holds |
+| D-T4 | Household or bystander voice triggers a call | Every tool is public and read-only, so no authority is exercised; misdelivery = speaking public facts | Accepted |
+| D-T5 | Bridge host compromise | Bridge holds no MCTL credential; blast radius = vendor token + public reads | Vendor token rotation |
+| D-T6 | Upstream SSRF or redirect through the bridge | Pinned host, no redirects, DNS-pinned dial | None expected |
+| D-T7 | Resource abuse against the Portfolio Worker (Workers Free 100k/day) | Bridge rate cap 30 per 10 min; the Worker's own rate-limit binding | Negligible |
+| D-T8 | Dependency creep: internal services start relying on the bridge or vendor | Edge Independence rule; no MCTL health check, alert or deploy gate references D | Reviewed per PR |
+| D-T9 | Mistaking D for PA progress | No principal, consent or I2 change; #1412 (B3) remains the only path to PA voice | Governance |
+| D-T10 | Device firmware downlink parsing (L5) | Not introduced by D: in D the device only talks to the vendor it already trusts. It remains P1-DEVICE for A/B, where MCTL would be the downlink sender | Firmware risk is the vendor's |
+
+**Identity statement.** In D no person is ever authenticated. The vendor account authenticates the device to the vendor; the vendor token authenticates the bridge to the vendor; the bridge authenticates nobody and holds no authority beyond anonymous public reads. MAC (`Device-Id`, L1), `Client-Id`, voice, proximity and the vendor pairing are never identity for MCTL. Nothing in D can mint grants, and no model output is ever used to create a device credential.
+
+### D1 synthetic reverse-bridge fixture (design only; implementation needs separate GO)
+
+- **Location, if approved:** `test/xiaozhi-reverse-bridge-sim/` on its own branch, with its own CI workflow `.github/workflows/xiaozhi-reverse-bridge-sim.yml` (path-filtered, `permissions: contents: read`). It does not modify `test/xiaozhi-sim/` from #1410. Language: the bridge under test should be the same artefact a D2 pilot would run. Go (repo stack, `go test`) is preferred so it can reuse `internal/pa/egress`-style dialing and `internal/audit/redact.go`. A Python variant is acceptable only if the D2 bridge is Python too. Decided in task 5.
+- **Components:** `fakevendor` (WebSocket server on `127.0.0.1:0` acting as MCP client); `bridge` (system under test); `fakeupstream` (Streamable HTTP MCP on `127.0.0.1:0` exposing `get_public_build_status` returning a fixed synthetic JSON document); a test-only egress override that admits loopback **only** under a build tag.
+- **Fixtures:** `fixtures/pin.json` (one tool), `fixtures/upstream_tools_list.json`, `fixtures/drift_*.json`, `fixtures/frames/*.jsonl` (malformed, oversized, duplicate id, unknown method, foreign cursor). The token literal is `synthetic-fixture-only`.
+- **Cases (assertions):** C1 initialize then list returns exactly the pin; C2 call success with the result digest matching; C3 upstream JSON-RPC error passed as an error; C4 unknown tool returns `-32602` with no upstream hit (upstream hit counter = 0); C5 non-allowlisted method returns `-32601` with no upstream hit; C6 malformed and oversized frames are dropped with an error and the socket stays alive; C7 duplicate in-flight id rejected; C8 upstream timeout returns an error in ≤ 5.5 s; C9 upstream drift fails the list; C10 vendor disconnect then reconnect within the backoff bound, with the session re-initialized; C11 auth-failure stop after 5 attempts; C12 kill switch during an in-flight call: the result is fenced, nothing is sent; C13 the log contains no token (grep on the captured log); C14 foreign `cursor` returns `-32602`; C15 replay of a completed id gets no second upstream call.
+- **Command:** `go test ./test/xiaozhi-reverse-bridge-sim/... -run . -count=1`. No network: CI runs with outbound network denied, or the test asserts every dial is loopback.
+- **Evidence output:** `evidence/d1-run.json` with `{suite_commit, upstream_pins:{xiaozhi_esp32, mcp_calculator}, cases:[{id, pass, duration_ms}], classification:"protocol_compatible_sim"}`.
+- **Separation:** pass means `protocol_compatible_sim` with the *assumed* vendor behaviour. It does not mean vendor-compatible (D2), hardware-verified, or user-acceptable latency (D4).
+
+### D2 to D5 (each separately approved)
+
+- **D2 public-only Portfolio hardware pilot.** Preconditions: G-D-CRED (token rotated; stored 0600; never in an issue), G-D-VENDOR (vendor terms, retention, model providers and jurisdiction read and recorded; owner consent to the vendor data flow recorded), G-D-PIN (pin reviewed: Portfolio read tools only), G-D-FW (firmware version recorded from the device), G-D-EDGE (no MCTL dependency). Run: the owner starts the bridge on the owner host for a bounded window (≤ 7 days), asks scripted questions, records measurements, then rotates the token and stops the bridge.
+- **D3 optional Academy public catalog.** Blocked until a public, unauthenticated Academy tool set is confirmed. Otherwise it never enters D.
+- **D4 measurements** (hypotheses, not results): discovery success ≥ 99 % over 50 reconnects; call success ≥ 95 % over 100 calls; wake-to-first-audio p50 ≤ 1.5 s, p95 ≤ 3 s; end-to-end voice task p50 ≤ 4 s, p95 ≤ 8 s; bridge overhead p95 ≤ 300 ms; reconnect recovery ≤ 30 s p95; false activations ≤ 1 per 8 h idle; zero misdelivered non-public content (by construction); incremental MCTL cost per 100 turns ≈ USD 0 (Workers Free, no MCTL model call); vendor-side cost recorded as observed, never estimated.
+- **D5 comparison.** Owner-run local bridge (the D2 shape) vs a managed multitenant transport (belongs to #451 if ever built) vs defer. It is coordinated with #436 (local bridge, BYO MCP), which owns any general "bring your own MCP to a hub" runtime. #1395 does not build one.
+
+### Option matrix (summary)
+
+| Criterion | A self-hosted gateway | B community server | C custom firmware | D vendor cloud + thin bridge | Telegram voice-first | DEFER |
+|---|---|---|---|---|---|---|
+| New MCTL runtime | Large (WS, Opus, ASR/LLM/TTS) | Medium (fork, Python stack) | Very large (firmware) | Tiny (one outbound process) | Medium (PA ingress voice, ASR) | None |
+| Fork/license surface | MIT firmware only | MIT server fork | MIT BSP; StackChan license unclear | None if own bridge; `mcp-calculator` license unclear | None | None |
+| Device downlink risk (L5) | MCTL becomes sender: P1-DEVICE | Same | Fixable | Vendor's | N/A | N/A |
+| Data to third party | Chosen providers | Chosen providers | Chosen | **Vendor cloud sees all audio and results** | Telegram + PA provider (T13 change) | None |
+| Private data allowed | Only after G-ID/G-DISC/G-ADR | Same | Same | **Never** | After T13 addendum | — |
+| Russian-first | Provider choice | Provider choice | Provider choice | Vendor ASR NOT_VERIFIED | PA model + chosen ASR | — |
+| Interruption/barge-in | Must build | Exists upstream | Must build | Vendor/firmware native | N/A (async) | — |
+| Fleet mgmt | Must build | Partial | Must build | Vendor console | Telegram | — |
+| PA compatibility | Needs I2 addendum | Same | Same | **None by design** | Closest (same principal) | — |
+| Edge Independence | Owned | Owned | Owned | Must be enforced (D-T8) | Owned | — |
+| Cost to first safe task | High | Medium-high | Very high | **Lowest** | Medium | Zero |
+
 ### Decision package
 
-**Recommendation: `GO_FOR_HARNESS_ONLY` (Option A), everything else `DEFER`.**
-
-| Gate | Severity | Blocks | Evidence |
-|---|---|---|---|
-| G-ID: no verifiable hardware identity for a self-hosted gateway; the bearer token is static in NVS and rewritten by whoever answers OTA | P1 | K151 purchase for PA use, any real principal | `ota.cc` lines 203-219 and 490-525; `websocket_protocol.cc` lines 79-106 |
-| G-DISC: voice output is a broadcast channel; wake word and proximity do not establish the listener | P1 | any private data on device; any PA tool beyond the synthetic stub | threat model T6, ADR 0011 `disclosure` class |
-| G-ADR: I2 and T13 must be amended (device principal kind, new data recipients for ASR/TTS) | P1 | any shared PA runtime use | `internal/pa/context.go` `NewInteractive`; T13 |
-| G-VENDOR: default OTA is vendor cloud; factory firmware reconfiguration is unverified | P2 | hardware bring-up | `Kconfig.projbuild` `OTA_URL` |
-| G-LIC: `m5stack/StackChan` has no root license; the `app/` and `remote/` parts are unchecked | P2 | forking StackChan code (Option C) | GitHub license API |
-| G-TLS: `ws://` acceptance and cert pinning are unverified | P2 | any non-loopback gateway | X1 |
-| G-MEASURE: latency and cost targets are proposed, not measured | P3 | productization | X4 |
-
-A harness needs no device, no identity and no network credential, so none of the P1 gates blocks it. That is why `GO_FOR_HARNESS_ONLY` is the honest maximum.
-
-### Target architecture (Option A, for the harness and any later pilot)
-
-```
-[K151 / simulator] --WSS (XiaoZhi v1/v3 framing)--> [Desk gateway]  -- trust boundary B1
-    device = dumb terminal: mic Opus up, Opus down, emotion, no tools of its own used
-[Desk gateway] --> ASR -> intent -> one pinned read-only tool -> TTS   -- boundary B2 (providers)
-[Desk gateway] --(later, after G-ADR)--> PA executor via a new device trigger   -- boundary B3
-```
-
-- The **gateway is a separate service and repo** (for example `mctl-desk-gateway`), not a package in mctl-telegram. This repeats ADR 0011's blast-radius split, and it keeps the MTProto pool and the PA webhook out of reach of an internet-exposed audio socket. mctl-telegram gains nothing in the spike.
-- **The gateway runs its own OTA endpoint.** The device's `ota_url` points at the gateway (set once at flash or by hotspot provisioning), so the vendor cloud is never contacted. The OTA response supplies `websocket.url` and a short-lived `websocket.token` (TTL of 15 minutes or less), re-minted on every boot check-in, and only after the device proves possession of its enrolled key.
-- **Device MCP is used only as a control plane**, and only for allowlisted, non-sensitive device tools (for example `self.audio_speaker.set_volume` within a ceiling). The gateway never forwards device `tools/list` to a model as callable tools in the experiment. Device tool descriptions are untrusted (`withUserTools` is not authorization).
-
-### Identity and pairing (threat-model delta, G-ID)
-
-1. **Device key.** A software Ed25519 key generated on the device, or a gateway-assigned enrollment secret if the stock firmware cannot generate one (X1 decides; stock firmware only knows an opaque bearer string). Residual risk: there is no flash-encryption evidence, so physical extraction is possible. This is recorded, not accepted.
-2. **Pairing**, modelled on `local_bridge_activate.go`. The device displays a short `user_code` on its 320x240 screen and speaks nothing. The user opens the pairing page, signs in with Telegram OIDC (an existing I2 source), sees the device label and fingerprint, and approves. Consent is the only write. TTL is 5 minutes, single use, rate-limited per IP, and the state machine is forward-only.
-3. **Credentials.** The device holds only its key and a 15-minute-or-shorter gateway token with audience `desk-device`. It never holds an OAuth token, a PA job token or a downstream credential (keeps I1).
-4. **Revocation.** Unpair revokes locally first, bumps a `device_authority_revision`, closes the socket and refuses the next OTA mint. Every tool dispatch re-checks the revision (mirrors I4 and T2 fencing). A lost or stolen device is unpaired from the Telegram side. A compromised device is treated as untrusted input forever (I6).
-5. **Device authentication is not person authentication.** The paired principal is the *owner of the device*, never "the speaker". In the experiment the device may only reach data that is safe for anyone in the room to hear: public or synthetic. This is G-DISC. Any later private read needs a confirmation path through the paired owner's Telegram chat (verified `callback_query`) before the device speaks, plus a headset or "display-only" mode. That later step is a separate threat model.
-
-### Invariant-by-invariant delta
-
-| Control | Device path |
-|---|---|
-| I1 credentials on server | Kept: the device holds only a short device token |
-| I2 Telegram identity | **Changed (ADR addendum).** A new principal source, "paired device of principal P", which is only ever derived from a Telegram-verified pairing; the device is never its own principal |
-| I3 confirmed connections | Kept: pairing has an explicit consent step |
-| I4 / I10 re-check, keyed lookups | Extended with `device_authority_revision` |
-| I5 writes | No writes in scope; a future device write would be `never` until its own review |
-| I6 provenance | **All ASR output is `external`**, so a voice run is tainted from the first turn: spoken text is not "text the principal typed" (T5) |
-| I7 pin | One pinned synthetic tool in a gateway-side pin, same schema as `pin.json` |
-| I8 egress | Gateway egress allowlist: ASR, TTS and LLM hosts only |
-| I9 fail closed | Kept: unknown device state refuses |
-| T11 switches | New independent `DESK_ENABLED` and `DESK_DEVICE_<id>` disable, plus the PA switches if B3 is ever used |
-| T12 audit | Digest-only events per turn, in the ADR 0003 chain style; no audio or transcript stored |
-| T13 consent | **New consent version** (for example `desk-voice-data-flow/v1`), because audio goes to ASR and TTS recipients that `pa-data-flow/v1` does not name |
-| `ExecutionContext` | A new trigger or constructor (for example `NewDevice`) would be needed; no change in this spike |
-| Budget | Per-device and per-principal ledger cap; ADR 0008 reservation pattern |
-
-### Harness design (X3, specification only)
-
-- **Location:** the future gateway repo, `test/xiaozhi-sim/`. It runs as Go tests: `go test ./test/xiaozhi-sim/... -run TestSim -count=1`. Loopback only, with no environment credentials, and the tests refuse to start if a variable named `*TOKEN*` or `*API_KEY*` is set to a non-fixture value.
-- **Simulated device:** it speaks the XiaoZhi WebSocket protocol, v1 and v3 framing, with the headers above. Fixture values: MAC `02:00:00:00:00:01` (locally administered), `Client-Id` a fixed UUIDv4, persona `Dana` as the paired owner, and a synthetic Telegram id taken from the existing fixtures after a `git grep`.
-- **Audio fixtures:** deterministic. Either pre-encoded Opus frames with SHA-256 recorded in `fixtures/manifest.json`, or a "codec stub" mode with tagged opaque frames, so the assertions do not depend on libopus.
-- **Stub pipeline:** ASR stub maps a fixture hash to a transcript; the intent stub maps it to the single tool `desk_build_status` (synthetic, read-only, returns canned JSON); the TTS stub emits N tagged frames.
-- **Assertions (minimum set):** S-H1 server hello within 10 s, with `transport` echoed and `session_id` set; S-H2 a hello with an unknown version or missing `audio_params` is refused with a safe error; S-A1 a missing, expired or revoked token is refused before hello; S-L1 the `listen start -> stt -> tts start -> sentence_start -> stop` ordering holds; S-I1 `abort{reason:"wake_word_detected"}` during TTS stops downlink within 200 ms of simulated time; S-R1 a reconnect gets a new `session_id` and the old session's late frames are discarded (fenced); S-M1 device `mcp` responses that are malformed, oversized (over 64 KiB) or carry an unknown id are dropped without a crash; S-M2 a device tool absent from the allowlist is never called; S-T1 a transport stall drives the idle timeout to a clean close; S-P1 no transcript, token or audio byte appears in logs or reports; S-X1 no outbound dial except loopback (checked with a dialer guard).
-- **Evidence format:** `report.json` modelled on `internal/mcpprobe`. It holds labels, upstream SHAs, protocol versions, assertion ids, pass/fail, durations and counts, and it has no field that can hold a token or text. Verdict values are `protocol_compatible_sim` or `incompatible`. `k151_tested` is not a value the simulator can emit.
-
-### Product validation (X4, proposed targets, not results)
-
-- Use case U1: "summarize public MCTL build/release status" (synthetic release fixture in the harness; a public source only in a later pilot).
-- Use case U2: "describe synthetic GitHub issue state" (canned fixture).
-- Targets for the later pilot: wake-to-first-audio p50 of 1.5 s or less; end-to-end task p50 of 3 s or less and p95 of 6 s or less; task success of 90% or more over 50 scripted turns; barge-in stop of 300 ms or less; reconnect recovery of 5 s or less; false activations of 1 or fewer per 8 h of ambient audio; cost of $0.50 or less per 100 turns (ASR + LLM + TTS), Russian-first.
-- Go criteria. Harness GO: this package is accepted. One-K151 purchase GO: the harness is green, G-VENDOR and G-TLS are resolved, and the G-ID residual is accepted by the owner. Productization: G-ADR merged, G-DISC threat model accepted, and pilot targets met.
+- **Decision: `REUSE_THIN_BRIDGE` (conditional).** "Reuse" means reusing the vendor's cloud speech stack and the vendor's published reverse-MCP pattern (L7), **with an MCTL-owned minimal bridge**. Third-party code is not run unreviewed: `mcp-calculator` has no detected license, and MCP2Xiaozhi is a single-maintainer transparent relay with no tool filtering claimed (L8). Authorized by acceptance of this package: nothing beyond D0. D1 needs its own owner GO; D2 to D5 each need their own.
+- **P1 blockers (hard):** G-D-CRED (exposed token must be rotated; credential form unverified); G-D-VENDOR (vendor data flow and terms unread); for any PA or private use, G-ID, G-DISC and G-ADR from revision 2 remain DEFER; for A/B with a real device, P1-DEVICE (L5).
+- **P2:** vendor access-point protocol details unverified (L6, L7): protocol version, pagination, limits; firmware version (L11); Russian ASR quality.
+- **P3:** MCP2Xiaozhi maturity; Academy public subset; long-term vendor availability (Edge Independence keeps that harmless).
+- **Telegram voice-first:** `DEFER` to a separate owner scope. It is the only path that keeps one PA principal, but it needs a PA ingress voice kind, a transcription provider and a `pa-data-flow` v2 (T13). It is not cheaper than D for a *public* first task, and it is the better long-term path for *private* tasks.
+- **A/B/C:** unchanged from revision 2: A remains the candidate for a self-hosted future, B1 (#1409) is the only authorized harness, and B2 (#1411) and B3 (#1412) stay gated.
 
 ## Alternatives
 
-- **B: sandbox the community `xiaozhi-esp32-server` (MIT, `3219a280`) behind an adapter.** Pros: full feature set (ASR/TTS plugins, OTA, management UI) and an existing Russian-capable provider plugin ecosystem. Cons: a large foreign surface with its own auth, plugin model and outbound integrations (unread). That conflicts with I8-style egress pinning and would need a deep audit and continuous fork tracking. Not chosen for the harness. It is kept as a reference implementation that X1 reads.
-- **C: purpose-built firmware or an alternate protocol on StackChan.** Pros: real hardware identity (a self-burned eFuse HMAC key, flash encryption, TLS pinning), and the only route that closes G-ID fully. Cons: firmware maintenance and an OTA and recovery burden, the G-LIC gap at the StackChan root, no compatibility with other XiaoZhi devices, and hardware needed from day one. Deferred. It is the likely answer if the owner refuses the G-ID software-key residual.
-- **Reuse mctl-alice or the PA bot directly.** Rejected. mctl-alice is a Yandex Alice MCP server, and the PA is Telegram-identity-only by construction (`NewInteractive`). Grafting a device onto either would silently grant a device PA authority.
-- **Use xiaozhi.me or StackChan World cloud.** Rejected under the issue's non-goals: it is a vendor cloud dependency, and audio leaves MCTL governance.
-
-| Criterion | A minimal gateway | B community server | C custom firmware |
-|---|---|---|---|
-| Security surface | Small, ours | Large, foreign | Smallest device side, most work |
-| Hardware identity | Software key (residual) | Same | Strong (eFuse, own key) |
-| Maintenance | Medium | High (fork tracking) | High (firmware) |
-| License | MIT upstream, own code | MIT | Unclear at StackChan root |
-| Latency | Tunable | Tunable | Tunable |
-| ASR/TTS choice and Russian | Pluggable, ours | Many plugins | Pluggable |
-| PA compatibility | Via ADR addendum | Via adapter and addendum | Via addendum |
-| Needs hardware for first evidence | No | No | Yes |
+- **SELF_HOSTED (Option A or B now).** Dropped for the next step. It needs Opus and ASR/LLM/TTS hosting, makes MCTL the sender into the unchecked binary parser (L5, P1-DEVICE), and cannot carry private data until G-ID/G-DISC/G-ADR close anyway. It costs more to reach the same public-only first task as D.
+- **Run MCP2Xiaozhi or `mcp_pipe.py` as-is.** Dropped. `mcp_pipe.py` has no detected license and spawns `mcp_proxy` for HTTP upstreams. MCP2Xiaozhi is MIT but describes itself as a protocol-level relay with no allowlist or pin. Either would pass upstream descriptions and any tool straight to the vendor LLM. Pinned review can revisit MCP2Xiaozhi in task 3.
+- **Reuse `internal/bridge` (Local Bridge relay).** Dropped. It has the wrong direction (MCTL is the hub), a custom envelope rather than MCP, and Telegram-bound `aud=bridge` tokens that must not be issued for a vendor-facing process.
+- **NO_GO.** Not chosen. A public-only, credential-free bridge has a bounded blast radius, and the evidence gap is cheap to close with a synthetic fixture.
+- **DEFER everything.** Not chosen for D0/D1, which are credential-free. It is chosen for all live and PA scopes.
 
 ## Platform impact
 
-- Migrations: none. Backward compatibility: no code or config changes in any repo. Resources: none; the harness is CI-only and loopback-only when later built.
-- Risk: the spike is read as approval to build a gateway or link it to the PA. Mitigation: status `proposed`, a recommendation limited to the harness, and G-ADR as an explicit P1 barrier.
-- Risk: upstream drift. `78/xiaozhi-esp32` was pushed 2026-11-21. Mitigation: every claim is pinned to a SHA, and the harness records the upstream SHA in `report.json`.
-- Risk: fixtures leak real identifiers. Mitigation: the `.claude/CLAUDE.md` persona rule, locally administered MACs and the S-P1 assertion.
+- **Migrations:** none. **Runtime changes:** none. **New repo or service:** none (D2's bridge would be an owner-run process, not a platform service).
+- **Backward compatibility:** no API, tool surface (`docs/tool-descriptors*.json`) or PA behaviour changes. `pa-server` and `mctl-telegram` deployments are untouched.
+- **Resource impact:** D1 would add one CI job (≤ 5 minutes, no network). D2 adds ≤ 30 requests per 10 minutes against the Portfolio Worker (Workers Free 100k/day).
+- **Risks and mitigations:**
+  - Proposal misread as approval: every task carries its barrier, and the old #1395 Temporal approve path must not be used (it would start the broad Tier 2 implementer).
+  - Credential exposure: the token is rotated before any live step and stored outside the repository; redaction is required.
+  - Vendor data flow: public data only, plus recorded owner consent.
+  - Overwriting retained artifacts: revision 3 is written only by the orchestrator to the existing proposal path; PR #1410 and #2938 branches are read-only references.
+  - Duplicate runtime with #436/#451: D5 is a comparison only.

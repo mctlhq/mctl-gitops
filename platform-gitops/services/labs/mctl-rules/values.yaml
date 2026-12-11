@@ -5,7 +5,7 @@
 
 image:
   repository: ghcr.io/mctlhq/mctl-rules
-  tag: "0.1.4"
+  tag: "0.1.5"
 imagePullSecrets:
   - name: ghcr-credentials
 service:
@@ -56,8 +56,12 @@ ingress:
       hosts:
         - rules.mctl.ai
         - labs-mctl-rules.mctl.ai
-# /readyz also checks the R2 bucket, so a pod without working S3_* is kept
-# out of the Service rather than failing on the first publish.
+# /readyz checks configuration and PostgreSQL only. R2 holds published
+# artifacts and is a separate failure domain (ADR 0005, mctlhq/mctl-rules#7):
+# rules are served from the database, so an R2 outage must not take the pod
+# out of the Service. A pod with broken S3_* therefore becomes Ready and fails
+# its first publish with 503 STORAGE_UNAVAILABLE; the background storage check
+# reports it on /readyz (body) and /metrics (mctl_rules_storage_reachable).
 probes:
   liveness:
     path: /healthz
@@ -87,3 +91,59 @@ externalSecret:
       remoteKey: teams/labs/mctl-rules
       property: S3_SECRET_ACCESS_KEY
 extraContainers: []
+# /metrics is for in-cluster scrapes only (mctlhq/mctl-rules#7). The app has
+# no way to tell a scrape from internet traffic: behind traefik every request
+# arrives from the ingress pod, and CF-Connecting-IP can be stripped by a
+# Cloudflare managed transform. So the edge refuses it, the same way
+# services/labs/mctl-telegram/values.yaml does (see the long comment there
+# for why the deny is an ipAllowList on TEST-NET-1, why websecure alone is
+# complete, and why the labels are literal). In-cluster scrapes go to the
+# Service directly and never pass these routes.
+extraObjects:
+  - apiVersion: traefik.io/v1alpha1
+    kind: Middleware
+    metadata:
+      name: '{{ include "base-service.fullname" . }}-deny-metrics'
+      labels:
+        app.kubernetes.io/name: base-service
+        app.kubernetes.io/instance: labs-mctl-rules
+        app.kubernetes.io/part-of: mctl-platform
+        app.kubernetes.io/managed-by: Helm
+        mctl.me/component: metrics-edge-deny
+    spec:
+      ipAllowList:
+        sourceRange:
+          - 192.0.2.0/24
+  - apiVersion: traefik.io/v1alpha1
+    kind: IngressRoute
+    metadata:
+      name: '{{ include "base-service.fullname" . }}-metrics-deny'
+      labels:
+        app.kubernetes.io/name: base-service
+        app.kubernetes.io/instance: labs-mctl-rules
+        app.kubernetes.io/part-of: mctl-platform
+        app.kubernetes.io/managed-by: Helm
+        mctl.me/component: metrics-edge-deny
+    spec:
+      entryPoints:
+        - websecure
+      routes:
+        - match: Host(`rules.mctl.ai`) && PathPrefix(`/metrics`)
+          kind: Rule
+          priority: 1000
+          middlewares:
+            - name: '{{ include "base-service.fullname" . }}-deny-metrics'
+          services:
+            - name: '{{ include "base-service.fullname" . }}'
+              # Literal; keep in sync with service.port above.
+              port: 3000
+        - match: Host(`labs-mctl-rules.mctl.ai`) && PathPrefix(`/metrics`)
+          kind: Rule
+          priority: 1000
+          middlewares:
+            - name: '{{ include "base-service.fullname" . }}-deny-metrics'
+          services:
+            - name: '{{ include "base-service.fullname" . }}'
+              port: 3000
+      tls:
+        secretName: mctl-rules-tls

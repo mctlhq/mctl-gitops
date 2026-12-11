@@ -176,6 +176,9 @@ base = judge(FILES)
 for n, ok, *d in [(a, b, *c) for a, b, *c in base]:
     check(n, ok, d)
 
+# Read from the workflow, so that a Dependabot bump of the pin keeps the anchor.
+APP_TOKEN_PIN = re.search(r"uses: (actions/create-github-app-token@.*)", FILES["release-deploy.yaml"]).group(1)
+
 MUT = [
     ("publish-pr may push to main", "release-deploy.yaml", 'git push --force origin "HEAD:refs/heads/${branch}"', "git push --force origin HEAD:main"),
     ("publish-pr may push to main (gitops-bump)", "gitops-bump.yaml", 'git push --force origin "HEAD:refs/heads/${branch}"', "git push origin HEAD:refs/heads/main"),
@@ -183,7 +186,7 @@ MUT = [
     ("branch guard dropped", "release-deploy.yaml", 'case "$branch" in release-bump/?*) ;;', 'case "$branch" in *) ;;'),
     ("gate dropped from publish-pr", "release-deploy.yaml", "          python3 scripts/release-gate.py verify --policy-rev origin/main\n          git push --force", "          git push --force"),
     ("guard dropped from publish-pr", "gitops-bump.yaml", "run: git diff origin/main..HEAD | python3 scripts/release-bump-diff-guard.py", "run: 'true'"),
-    ("deploy key in publish-pr", "release-deploy.yaml", "for the bump pull request\n        id: token\n        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0\n        with:\n", "for the bump pull request\n        id: token\n        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0\n        with:\n          ssh-key: ${{ secrets.GITOPS_BUMP_DEPLOY_KEY }}\n"),
+    ("deploy key in publish-pr", "release-deploy.yaml", "for the bump pull request\n        id: token\n        uses: " + APP_TOKEN_PIN + "\n        with:\n", "for the bump pull request\n        id: token\n        uses: " + APP_TOKEN_PIN + "\n        with:\n          ssh-key: ${{ secrets.GITOPS_BUMP_DEPLOY_KEY }}\n"),
     ("App token widened", "release-deploy.yaml", "          permission-pull-requests: write\n\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7\n        with:\n          ref: main\n          token:", "          permission-pull-requests: write\n          permission-workflows: write\n\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7\n        with:\n          ref: main\n          token:"),
     ("bump job gets the environment back", "gitops-bump.yaml", "  bump:\n    needs: [validate-inputs, check-digest]\n    runs-on: ubuntu-latest\n", "  bump:\n    needs: [validate-inputs, check-digest]\n    runs-on: ubuntu-latest\n    environment: gitops-bump\n"),
     ("bump job pushes", "release-deploy.yaml", '          git format-patch -1 --stdout > "$RUNNER_TEMP/bump-patch/bump.patch"', '          git push\n          git format-patch -1 --stdout > "$RUNNER_TEMP/bump-patch/bump.patch"'),

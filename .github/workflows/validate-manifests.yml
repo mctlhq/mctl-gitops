@@ -97,7 +97,7 @@ jobs:
           fetch-depth: 0
 
       - name: Install Helm
-        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.0
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v4.3.0
         with:
           version: "v3.16.4"
 
@@ -167,7 +167,7 @@ jobs:
           fetch-depth: 0
 
       - name: Install Helm
-        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.0
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v4.3.0
         with:
           version: "v3.16.4"
 
@@ -220,6 +220,37 @@ jobs:
             fi
           done
           exit $fail
+
+      - name: Public MCTL hostnames are not in-cluster dependencies (#3284)
+        # A pod calling a public MCTL hostname hairpins through Cloudflare and
+        # Traefik (mctl-gitops#3144). Renders every chart and compares URLs on
+        # mctl.ai/.me/.ru with the reviewed allowlist
+        # platform-gitops/governance/public-endpoint-dependencies.yaml.
+        # Runbook: docs/runbooks/public-endpoint-dependencies.md
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet pyyaml
+          python3 scripts/validate-public-endpoint-dependencies.py --selftest
+          tmpdir=$(mktemp -d)
+          args=()
+          for values in platform-gitops/services/*/*/values.yaml; do
+            svc=$(basename "$(dirname "$values")")
+            tenant=$(basename "$(dirname "$(dirname "$values")")")
+            out="$tmpdir/svc-$tenant-$svc.yaml"
+            helm template "$tenant-$svc" platform-gitops/helm-charts/base-service -f "$values" > "$out"
+            args+=(--render "$values=$out")
+          done
+          helm template test platform-gitops/bootstrap -f platform-gitops/bootstrap/values.yaml > "$tmpdir/bootstrap.yaml"
+          args+=(--render "platform-gitops/bootstrap/values.yaml=$tmpdir/bootstrap.yaml")
+          helm template test platform-gitops/argocd --namespace argocd > "$tmpdir/argocd.yaml"
+          args+=(--render "platform-gitops/argocd/values.yaml=$tmpdir/argocd.yaml")
+          for values in platform-gitops/tenants/*/values.yaml; do
+            tenant=$(basename "$(dirname "$values")")
+            helm template "$tenant" platform-gitops/helm-charts/tenant -f "$values" > "$tmpdir/tenant-$tenant.yaml"
+            args+=(--render "$values=$tmpdir/tenant-$tenant.yaml")
+          done
+          python3 scripts/validate-public-endpoint-dependencies.py "${args[@]}" \
+            --raw platform-gitops/infra-components --raw platform-gitops/argo-workflows
 
       # issue-2286: obiSpike.enabled is false by default, so this overlay is
       # the only place obi-spike.yaml renders in CI. teardownAfter is
@@ -424,6 +455,13 @@ jobs:
         # mctlhq/mctl-gitops#2993: scripts/ci-queue-latency.py feeds the ADR 0004
         # measurements. The test also mutates the script and wants each mutant red.
         run: python3 tests/test_ci_queue_latency.py
+
+      - name: Offline tests of the manual Reflector live check
+        # mctl-agents#1007 B4: scripts/check-live-reflector-drift.py is run by
+        # hand and never here. The test uses synthetic listings and a stub
+        # kubectl, and reads nothing else in the repository, so only a change
+        # to the tool or its tests can turn this step red.
+        run: timeout 120 python3 tests/test_live_reflector_drift.py
 
       - name: Release window PR-opener (wiring, input binding, insert script)
         # Proposal issue-2828, 8.2: release-window-pr.yml opens a release-window/*
@@ -632,7 +670,7 @@ jobs:
           fetch-depth: 0
 
       - name: Install Helm
-        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.0
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v4.3.0
         with:
           version: "v3.16.4"
 
@@ -980,6 +1018,7 @@ jobs:
         # and assert-attempt names the real cause instead of blaming quota.
         run: |
           python3 tests/test_cwft_notify_telegram_deadline.py
+          python3 tests/test_cwft_notify_incident_internal_url.py
           python3 tests/test_cwft_implement_no_commits_skips_fallback.py
 
       - name: Unit-test the portal tool catalogue drift detector
@@ -1135,7 +1174,7 @@ jobs:
           fetch-depth: 0
 
       - name: Install Helm
-        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.0
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v4.3.0
         with:
           version: "v3.16.4"
 
@@ -1335,6 +1374,10 @@ jobs:
           set -euo pipefail
           scripts/check-vm-rules.sh --selftest
           scripts/check-vm-rules.sh
+          # Hard rule of #3280 (ADR 0005): edge steering never suppresses a
+          # public-failure alert. Checks effective routing with amtool.
+          python3 scripts/check-no-steering-inhibition.py --selftest
+          python3 scripts/check-no-steering-inhibition.py
 
       - name: Unit-test the investigate CWFT's optional work-context argv
         # The omit-both argv is a cross-repo compatibility contract, not a
@@ -1616,10 +1659,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
       - name: Install Helm
-        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.0
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v4.3.0
         with:
           version: "v3.16.4"
 
@@ -1671,10 +1714,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
       - name: Install Helm
-        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.0
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v4.3.0
         with:
           version: "v3.16.4"
 
@@ -1702,7 +1745,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
       - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
         with:
@@ -1710,7 +1753,7 @@ jobs:
           tofu_wrapper: false
 
       - name: Set up Helm
-        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.0
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v4.3.0
         with:
           version: "v3.16.4"
 
@@ -1832,7 +1875,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
       - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
         with:
@@ -1853,7 +1896,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
       - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
         with:
@@ -1861,7 +1904,7 @@ jobs:
           tofu_wrapper: false
 
       - name: Set up Helm
-        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.0
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v4.3.0
         with:
           version: "v3.16.4"
 
@@ -1896,7 +1939,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
       - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
         with:
@@ -1904,7 +1947,7 @@ jobs:
           tofu_wrapper: false
 
       - name: Set up Helm
-        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.0
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v4.3.0
         with:
           version: "v3.16.4"
 
