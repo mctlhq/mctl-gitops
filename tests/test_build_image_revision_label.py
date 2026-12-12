@@ -54,15 +54,19 @@ def judge(text):
         i_co = names.index("Checkout source repo")
         i_rev = names.index("Resolve the source revision")
         i_build = names.index("Build and push")
+        i_oci = names.index("Build without registry credentials")
     except ValueError as e:
         return [("steps present", False, e)]
-    res.append(("revision is resolved after the source checkout and before the build", i_co < i_rev < i_build, names))
+    res.append(("revision is resolved after the source checkout and before either build",
+                i_co < i_rev < min(i_build, i_oci), names))
     rev_step = steps[i_rev]
     res.append(("step id is source_rev", rev_step.get("id") == "source_rev", rev_step.get("id")))
-    labels = steps[i_build]["with"].get("labels", "")
-    res.append(("label uses the resolved revision output",
-                "org.opencontainers.image.revision=${{ steps.source_rev.outputs.revision }}" in labels, labels))
-    res.append(("label never reads the input ref", "inputs.git_ref" not in labels and "github.ref" not in labels, labels))
+    for i in (i_build, i_oci):
+        labels = steps[i]["with"].get("labels", "")
+        res.append((f"{names[i]}: label uses the resolved revision output",
+                    "org.opencontainers.image.revision=${{ steps.source_rev.outputs.revision }}" in labels, labels))
+        res.append((f"{names[i]}: label never reads the input ref",
+                    "inputs.git_ref" not in labels and "github.ref" not in labels, labels))
     script = rev_step["run"]
 
     with tempfile.TemporaryDirectory() as d:
@@ -124,11 +128,16 @@ def main():
     for name, ok, detail in judge(text):
         check(name, ok, detail)
     for name, old, new in MUTANTS:
-        if text.count(old) != 1:
-            check(f"mutant anchor: {name}", False, f"found {text.count(old)}")
+        # One label per build step: each occurrence is mutated on its own.
+        parts = text.split(old)
+        expected = 2 if name == "label reads the input ref" else 1
+        if len(parts) - 1 != expected:
+            check(f"mutant anchor: {name}", False, f"found {len(parts) - 1}")
             continue
-        red = [n for n, ok, _ in judge(text.replace(old, new)) if not ok]
-        check(f"mutant turns the suite red: {name}", bool(red), "no case failed")
+        for i in range(expected):
+            mutated = old.join(parts[:i + 1]) + new + old.join(parts[i + 1:])
+            red = [n for n, ok, _ in judge(mutated) if not ok]
+            check(f"mutant turns the suite red: {name} (occurrence {i + 1})", bool(red), "no case failed")
     if failures:
         print("\nFAILURES:")
         print("\n".join(failures))
