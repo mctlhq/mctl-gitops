@@ -85,6 +85,21 @@ source excerpts (`policy.mjs:1291`), so an MCP projection drops them and withhol
 explanations before the answer. `content` is one fixed template per tool, filled only with
 numbers, the session status and an error code (PR3 defines them, T13 pins them).
 
+**Amendment of 2026-12-12 (no open session; view 1.1.0).** ChatGPT renders no view for a tool
+result with `isError` (observed on chatgpt.com on 2026-12-12: a progress error and the session
+`not_found` came back as bare JSON, while a progress result rendered its view). The first session
+starts from the card, and the start tool is app only, so a `not_found` get left the learner with
+no way to start. Superseding text: a get by course that finds no open practice session of that
+course answers a result, not an error, with `structuredContent` `{ snapshot: null }`, the fixed
+get template, the course key and, when the write phase is effective for the caller, the
+answerable flag (no receipt: there is no item). A get by session id that finds nothing, and every
+other refusal, stays a typed error. The served view becomes `ui://academy/session/1.1.0`: 1.0.0
+plus one reading, a null snapshot is "no practice session is open", delivered or read by course.
+1.0.0 stays pinned under `tests/`; the 1.1.0 bytes are pinned in the repository like 1.0.0 was.
+Hosts cache a view by URI, so a connection made before the change needs its tools refreshed once.
+Other in-card refusals are still error results and stay invisible in ChatGPT; that is a known
+gap, not covered by this amendment.
+
 ## Scopes and consent
 
 Under `ACADEMY_PRACTICE_SCOPES=on` a separate `practiceScopes` list joins the provider's
