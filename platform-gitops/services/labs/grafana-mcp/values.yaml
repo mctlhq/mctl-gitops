@@ -1,0 +1,130 @@
+# Service: grafana-mcp
+# Team: labs
+# Chart: base-service
+#
+# Read-only Grafana MCP server (github.com/grafana/mcp-grafana) for grafana.mctl.ai.
+# It lets an MCP client list dashboards, read alert rules and query the Grafana
+# datasources (VictoriaMetrics as a Prometheus source, Loki, Tempo) without the
+# UI. It is NOT a second way to change Grafana: dashboards and folders are managed
+# by grafana-iac and GitOps, so the server runs with --disable-write and its
+# Grafana credential is a Viewer service account.
+#
+# Same shape as argocd-mcp (read-only, Vault-backed token, in-cluster upstream
+# call), with one deliberate difference: it is in-cluster only (owner decision,
+# 2026-12-10). The upstream server cannot verify a Cloudflare Access assertion,
+# so a public host would be protected by one static bearer alone. There is no
+# Ingress, public host or certificate, and it is not on the mcp.mctl.ai portal.
+#
+# Callers use http://labs-grafana-mcp-base-service.labs.svc.cluster.local:8000/mcp
+# and send MCP_GRAFANA_SERVER_TOKEN as a bearer. The labs tenant policy
+# (helm-charts/tenant/templates/networkpolicy.yaml) denies by default and admits
+# pods in labs plus the kube-system, traefik and monitoring namespaces. Policies
+# are additive, so one here could not narrow that. A caller in another namespace
+# needs its own rule, scoped to its pod and port 8000.
+image:
+  # Docker Hub image, pinned by the multi-arch index digest of 2.5.0 (released
+  # 2026-12-02). The image's ENTRYPOINT is
+  # `/app/mcp-grafana --transport sse --address 0.0.0.0:8000`; the args below are
+  # appended, and the later `-t streamable-http` wins over the entrypoint's sse.
+  repository: grafana/mcp-grafana
+  tag: "2.5.0"
+  digest: "sha256:fcdba8b0cbab05b26699f4d22747d44616da3e5258fb4d8a47342d73fdd95ebd"
+args:
+  - -t
+  - streamable-http
+  # Host/Origin validation covers every route on the MCP listener. Only the names
+  # of the in-cluster Service are allowed. The match is exact and includes the
+  # port, so keep them in step with service.port.
+  - --allowed-hosts
+  - "labs-grafana-mcp-base-service:8000,labs-grafana-mcp-base-service.labs.svc:8000,\
+    labs-grafana-mcp-base-service.labs.svc.cluster.local:8000"
+  # /healthz on its own listener, which skips Host validation, so the kubelet can
+  # probe the pod IP. The MCP listener (8000) still validates Host and requires
+  # the caller token.
+  - --healthz-address
+  - 0.0.0.0:8081
+  # Read-only: removes every create/update/delete tool (dashboards, folders,
+  # alert rules, annotations, ...).
+  - --disable-write
+  # Grafana Cloud / Grafana-plugin features this self-hosted instance does not
+  # have; dropping them keeps the tool list short.
+  - --disable-oncall
+  - --disable-incident
+  - --disable-asserts
+  - --disable-pyroscope
+  - --disable-rendering
+  - --usage-stats
+  - disabled
+service:
+  port: 8000
+backstage:
+  kubernetesId: grafana-mcp
+replicaCount: 1
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi
+# Non-root on a read-only root filesystem (base-service hardening). The image
+# runs as uid 1000 (user mcp-grafana); runAsNonRoot is checked by kubelet
+# against a numeric user only.
+podSecurityContext:
+  runAsUser: 1000
+  runAsGroup: 1000
+containerSecurityContext:
+  runAsNonRoot: true
+  readOnlyRootFilesystem: true
+env:
+  # In-cluster Grafana Service (monitoring/monitoring-grafana, port 80 -> pod
+  # 3000), the same URL grafana-iac uses. Not the public host: the public
+  # ingress strips the Authorization header (infra-components/observability/
+  # grafana-access), so a service-account token sent to grafana.mctl.ai never
+  # reaches Grafana. Grafana's NetworkPolicy admits this pod
+  # (grafana-access/networkpolicy.yaml); egress from labs is already open
+  # (tenants/labs allowClusterEgress).
+  GRAFANA_URL: http://monitoring-grafana.monitoring.svc.cluster.local
+# Both values come from Vault secret/data/teams/labs/grafana-mcp (the labs
+# tenant-store, same as argocd-mcp):
+#   GRAFANA_SERVICE_ACCOUNT_TOKEN  token of a Grafana service account with the
+#                                  Viewer role (Administration > Users and
+#                                  access > Service accounts, Main Org)
+#   MCP_GRAFANA_SERVER_TOKEN       the bearer callers must send as
+#                                  `Authorization: Bearer <token>`; generate
+#                                  with `openssl rand -hex 32`
+# The pod stays in CreateContainerConfigError until both keys exist.
+externalSecret:
+  targetSecret: grafana-mcp-secrets
+  data:
+    - secretKey: GRAFANA_SERVICE_ACCOUNT_TOKEN
+      remoteKey: teams/labs/grafana-mcp
+      property: GRAFANA_SERVICE_ACCOUNT_TOKEN
+    - secretKey: MCP_GRAFANA_SERVER_TOKEN
+      remoteKey: teams/labs/grafana-mcp
+      property: MCP_GRAFANA_SERVER_TOKEN
+envFrom:
+  - secretRef:
+      name: grafana-mcp-secrets
+# /healthz is served on the side listener (8081), not on the MCP port.
+probes:
+  startup:
+    path: /healthz
+    port: 8081
+    initialDelaySeconds: 3
+    periodSeconds: 5
+    failureThreshold: 24
+  readiness:
+    path: /healthz
+    port: 8081
+    initialDelaySeconds: 3
+    periodSeconds: 10
+  liveness:
+    path: /healthz
+    port: 8081
+    initialDelaySeconds: 15
+    periodSeconds: 15
+# In-cluster only, see the header. The chart default is also false; it is set here
+# so that turning it on is a visible change to this decision.
+ingress:
+  enabled: false
