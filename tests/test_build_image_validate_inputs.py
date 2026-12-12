@@ -85,8 +85,64 @@ check(app["if"] == "steps.vault_pat.outputs.has_pat != 'true' && steps.validate.
 push = by_id["push"]
 check(push["with"]["secrets"] == (
     "github_token=${{ contains(fromJSON('[\"mctlhq/mctl-web\",\"mctlhq/mctl-docs\",\"mctlhq/mctl-academy\"]'), "
-    "inputs.repo) && steps.validate.outputs.untrusted_ref != 'true' && secrets.GITHUB_TOKEN || '' }}\n"),
+    "inputs.repo) && steps.trust.outputs.trusted == 'true' && secrets.GITHUB_TOKEN || '' }}\n"),
     f"github_token secret: {push['with']['secrets']!r}")
+
+# Source trust: the script that decides who gets a registry login before the
+# build, and with it read access to private packages from the Dockerfile.
+trust = by_id["trust"]
+
+
+def decide(direct, untrusted, team, has_pat):
+    with tempfile.NamedTemporaryFile() as out:
+        r = subprocess.run(["bash", "-c", trust["run"]], capture_output=True, text=True,
+                           env={**os.environ, "GITHUB_OUTPUT": out.name, "DIRECT": direct,
+                                "UNTRUSTED_REF": untrusted, "TEAM": team, "HAS_PAT": has_pat})
+        got = dict(line.split("=", 1) for line in pathlib.Path(out.name).read_text().split())
+    return r.returncode, got.get("trusted"), got.get("login_before_build")
+
+
+for args, want in [
+    (("true", "false", "platform", "false"), ("true", "true")),
+    (("true", "false", "admins", "false"), ("true", "true")),
+    (("true", "false", "labs", "false"), ("true", "true")),
+    (("true", "false", "namax66", "false"), ("false", "false")),
+    (("true", "false", "labs-x", "false"), ("false", "false")),
+    (("true", "false", "", "false"), ("false", "false")),
+    (("true", "false", "namax66", "true"), ("false", "true")),
+    (("true", "true", "admins", "false"), ("false", "false")),
+    (("false", "false", "namax66", "false"), ("true", "true")),
+    (("false", "true", "admins", "false"), ("false", "false")),
+    (("", "", "namax66", ""), ("false", "false")),
+]:
+    rc, trusted, login = decide(*args)
+    check(rc == 0 and (trusted, login) == want, f"trust{args}: want {want}, got rc={rc} {(trusted, login)}")
+
+check(trust["env"] == {
+    "DIRECT": "${{ steps.caller.outputs.direct }}",
+    "UNTRUSTED_REF": "${{ steps.validate.outputs.untrusted_ref }}",
+    "TEAM": "${{ inputs.team_name }}",
+    "HAS_PAT": "${{ steps.vault_pat.outputs.has_pat }}",
+}, f"trust env: {trust['env']!r}")
+
+first = "steps.trust.outputs.login_before_build == 'true'"
+late = "steps.trust.outputs.login_before_build != 'true'"
+names = [s.get("name") for s in steps]
+by_name = {s.get("name"): s for s in steps}
+check([s.get("name") for s in steps if "docker/login-action" in str(s.get("uses"))]
+      == ["Log in to GHCR", "Log in to GHCR after the build"], f"registry logins: {names}")
+for name, cond in [("Log in to GHCR", first), ("Build and push", first), ("Build without registry credentials", late),
+                   ("Log in to GHCR after the build", late), ("Push the built image", late)]:
+    check(by_name[name].get("if") == cond, f"{name} if: {by_name[name].get('if')!r}")
+order = [names.index(n) for n in ("Decide source trust", "Log in to GHCR", "Build without registry credentials",
+                                  "Log in to GHCR after the build", "Push the built image")]
+check(order == sorted(order), f"step order: {names}")
+oci = by_id["build_oci"]["with"]
+check("secrets" not in oci and "secret-envs" not in oci and "secret-files" not in oci,
+      "the credential-free build must receive no secrets")
+check(oci["push"] is False and oci["outputs"].startswith("type=oci,"), f"oci build outputs: {oci!r}")
+for key in ("context", "file", "build-args", "labels"):
+    check(oci[key] == push["with"][key], f"the two builds differ in {key}")
 
 if failures:
     for f in failures:

@@ -607,7 +607,47 @@ jobs:
           fi
 
       # --- Build & Push ---
+      # Whose Dockerfile is about to run. A registry login made before the build
+      # is used by BuildKit for FROM and COPY --from, so it lets the Dockerfile
+      # read every private package the credential can read, and the
+      # github_token secret below hands it the credential itself. Both are for
+      # trusted source only. A tenant's direct dispatch is not: its source can
+      # be any public repository at any commit, including a fork's commit in an
+      # mctlhq repository, which the ref check above cannot recognise. A tenant
+      # with its own bound PAT still logs in first, with that PAT.
+      #
+      # release-deploy.yaml calls (direct != true) are trusted: their image and
+      # repository are bound by release-bindings.yaml. team_name on a direct
+      # dispatch is bound to a tenant by Argo's validation (tpl-validate-tenant).
+      - name: Decide source trust
+        id: trust
+        env:
+          DIRECT: ${{ steps.caller.outputs.direct }}
+          UNTRUSTED_REF: ${{ steps.validate.outputs.untrusted_ref }}
+          TEAM: ${{ inputs.team_name }}
+          HAS_PAT: ${{ steps.vault_pat.outputs.has_pat }}
+        run: |
+          set -euo pipefail
+          trusted=false
+          if [ "$UNTRUSTED_REF" = "false" ]; then
+            if [ "$DIRECT" = "false" ]; then
+              trusted=true
+            else
+              case "$TEAM" in
+                platform|admins|labs) trusted=true ;;
+              esac
+            fi
+          fi
+          login_before_build=false
+          if [ "$trusted" = "true" ] || [ "$HAS_PAT" = "true" ]; then
+            login_before_build=true
+          fi
+          echo "trusted=${trusted}" >> "$GITHUB_OUTPUT"
+          echo "login_before_build=${login_before_build}" >> "$GITHUB_OUTPUT"
+          echo "trusted source: ${trusted}; registry login before build: ${login_before_build}"
+
       - name: Log in to GHCR
+        if: steps.trust.outputs.login_before_build == 'true'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
@@ -656,6 +696,24 @@ jobs:
             [registry."docker.io"]
               mirrors = ["mirror.gcr.io"]
 
+      # Untrusted source is built with no registry credential on the runner and
+      # exported to a file. The login comes afterwards, and the file is pushed
+      # as it is: a second build would resolve base images again, this time
+      # with the credential. No secrets here, ever.
+      - name: Build without registry credentials
+        id: build_oci
+        if: steps.trust.outputs.login_before_build != 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ inputs.dockerfile_path }}
+          push: false
+          outputs: type=oci,dest=${{ runner.temp }}/image.oci.tar
+          build-args: |
+            APP_VERSION=${{ inputs.git_ref }}
+          labels: |
+            org.opencontainers.image.revision=${{ steps.source_rev.outputs.revision }}
+
       # The publication boundary. Policy and gate are read again from main, since
       # both can have changed during the run. A build then takes minutes, so this
       # narrows the race with another run for the same tag rather than closing it.
@@ -700,6 +758,7 @@ jobs:
 
       - name: Build and push
         id: push
+        if: steps.trust.outputs.login_before_build == 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -721,11 +780,11 @@ jobs:
           # the workflow checks out and builds that repo's own Dockerfile: a
           # caller cannot both name a trusted repo here AND run an
           # attacker-controlled Dockerfile. Other repos get an empty value, so
-          # a malicious Dockerfile elsewhere never receives the token. A
-          # pull-request ref gets an empty value too, whatever the repo: its
-          # Dockerfile is the PR author's (#1029).
+          # a malicious Dockerfile elsewhere never receives the token. The repo
+          # name alone is not enough, since a fork's commit is reachable under
+          # it, so the source must also be trusted ("Decide source trust").
           secrets: |
-            github_token=${{ contains(fromJSON('["mctlhq/mctl-web","mctlhq/mctl-docs","mctlhq/mctl-academy"]'), inputs.repo) && steps.validate.outputs.untrusted_ref != 'true' && secrets.GITHUB_TOKEN || '' }}
+            github_token=${{ contains(fromJSON('["mctlhq/mctl-web","mctlhq/mctl-docs","mctlhq/mctl-academy"]'), inputs.repo) && steps.trust.outputs.trusted == 'true' && secrets.GITHUB_TOKEN || '' }}
           # Overrides any LABEL of the same name in the source Dockerfile.
           labels: |
             org.opencontainers.image.revision=${{ steps.source_rev.outputs.revision }}
@@ -736,6 +795,30 @@ jobs:
             ${{ inputs.image_name }}:${{ inputs.image_tag }}
             ${{ steps.caller.outputs.direct != 'true' && format('{0}:latest', inputs.image_name) || '' }}
 
+      - name: Log in to GHCR after the build
+        if: steps.trust.outputs.login_before_build != 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ steps.ghcr_token.outputs.username }}
+          password: ${{ steps.ghcr_token.outputs.token }}
+
+      - name: Push the built image
+        if: steps.trust.outputs.login_before_build != 'true'
+        env:
+          DIRECT: ${{ steps.caller.outputs.direct }}
+          IMAGE_NAME: ${{ inputs.image_name }}
+          IMAGE_TAG: ${{ inputs.image_tag }}
+        run: |
+          set -euo pipefail
+          tags=("$IMAGE_TAG")
+          if [ "$DIRECT" != "true" ]; then tags+=(latest); fi
+          for tag in "${tags[@]}"; do
+            skopeo copy --all --preserve-digests --retry-times 3 \
+              --dest-authfile "${DOCKER_CONFIG:-$HOME/.docker}/config.json" \
+              "oci-archive:${RUNNER_TEMP}/image.oci.tar" "docker://${IMAGE_NAME}:${tag}"
+          done
+
       # The digest is the identity a later deploy or promote pins
       # (mctl-gitops#2652). An empty or malformed value is a failed read, not
       # "no digest": the step fails rather than hand a caller something that
@@ -744,7 +827,7 @@ jobs:
       - name: Record image digest
         id: digest
         env:
-          DIGEST: ${{ steps.push.outputs.digest }}
+          DIGEST: ${{ steps.push.outputs.digest || steps.build_oci.outputs.digest }}
           IMAGE_NAME: ${{ inputs.image_name }}
         run: |
           set -euo pipefail
