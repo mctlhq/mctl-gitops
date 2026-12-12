@@ -113,6 +113,11 @@ externalSecret:
     - secretKey: ACADEMY_MCP_PILOT_CLAUDE_CLIENT
       remoteKey: teams/labs/mctl-academy
       property: ACADEMY_MCP_PILOT_CLAUDE_CLIENT
+# Rolls the pod so it reads ACADEMY_MCP_PILOT_CLAUDE_CLIENT, which the ExternalSecret
+# gained after the pod started (mctl-academy#746 stage C). Same effect as
+# `kubectl rollout restart`; change the value to roll again.
+podAnnotations:
+  kubectl.kubernetes.io/restartedAt: "2026-12-12T17:20:00Z"
 extraContainers: []
 # One-shot operator Jobs for the personal-MCP pilot (mctl-academy
 # docs/mcp-pilot-operator-runbook.md). Nothing here runs by default: every Job is
