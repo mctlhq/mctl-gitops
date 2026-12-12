@@ -4,6 +4,7 @@
   - Pin mctl-api to a current commit SHA.
   - Re-verify the G0 hook list (`handleOAuthToken` grant types, `resource` binding, `jwtPayload` claims, JWKS/`kid`, `aud` enforcement from mctl-api#805, `OAUTH_MCP_RESOURCES` from mctl-api#1062/#1064).
   - Cover service principals and grants, revocation paths and audit.
+  - Cover the access token claims and per-resource minting policies, and which verifiers would enforce a tenant and scope limit.
   - Cover the principal status cache across replicas, the shared one-time `jti` store and which resource servers check current state or only verify offline.
   - Inventory the ZITADEL issuer, JWKS, token-exchange and trust-registration capability.
 
@@ -22,9 +23,9 @@
   - a README that marks the model NON-NORMATIVE.
 
   DoD: `go vet ./... && go test ./...` passes offline, with no `go.sum` and no network.
-- [ ] 5. Positive and negative tests T1-T28 below in `model_test.go` (depends on 4).
+- [ ] 5. Positive and negative tests T1-T32 below in `model_test.go` (depends on 4).
 
-  DoD: all tests pass under `go test -race`. For each of T3, T4, T6, T7, T9, T11, T12, T18, T21, T22, T23 and T26 the README names the check that was removed and the test that then failed.
+  DoD: all tests pass under `go test -race`. For each of T3, T4, T6, T7, T9, T11, T12, T18, T21, T22, T23, T26, T29, T30, T31 and T32 the README names the check that was removed and the test that then failed.
 - [ ] 6. CI wiring in `.github/workflows/workflow-tests.yml` (depends on 4): add `docs/spikes/mcp-agent-identity/**` to both path filters, plus a setup-go step and a `go vet` and `go test` step.
 
   DoD: the workflow runs the new module on a PR that touches it, and the G0 step is unchanged.
@@ -46,7 +47,7 @@
 Each negative test asserts the reason code and that nothing was minted, stored or sent.
 
 Inbound binding:
-- [ ] T1. Positive: red's trusted IdP issues an ID-JAG for alice-red to red's client, `aud` = MCTL AS, resource listed for red. The token carries `sub=prn_alice`, tenant red, that client, `aud` = that resource, the intersected scope, `exp <= idjag.exp`, and there is no refresh token.
+- [ ] T1. Positive: red's trusted IdP issues an ID-JAG for alice-red to red's client, `aud` = MCTL AS, resource listed for red. The token carries `sub=prn_alice`, tenant red, the issuing grant, that client, `aud` = that resource, the intersected scope, `exp` = the earlier of `idjag.exp` and now plus TTL, and there is no refresh token.
 - [ ] T2. Untrusted issuer: `issuer_untrusted`. Wrong or unexpected IdP `tenant` claim: `idp_tenant_mismatch`. Wrong `typ`: `typ_invalid`.
 - [ ] T3. Wrong or multi-valued `aud`: `audience_mismatch`.
 - [ ] T4. Foreign client: no client authentication (`client_unauthenticated`); an authenticated client with no trust entry, and blue's client presenting red's ID-JAG (`client_untrusted`); red's client presenting an ID-JAG whose `client_id` names another client (`client_mismatch`).
@@ -58,13 +59,13 @@ Inbound binding:
 Replay, clocks and keys:
 - [ ] T9. Concurrent redemption of one ID-JAG by many goroutines across two verifier instances sharing one store, each with its own client assertion: exactly one success.
 - [ ] T10. Replay store failing on read or write: server error, nothing minted. An ID-JAG refused by an earlier check does not consume its `jti`.
-- [ ] T11. Clock skew: two instances with clocks apart by up to `D`; after the first redemption no instance accepts the assertion at any later time, including just past `exp + skew` on the slow clock. Expired, not-yet-valid and over-long assertions are refused.
-- [ ] T12. Rotation: new and retained `kid` accepted, removed `kid` refused no later than the maximum key-set age. Unknown `kid` floods cause at most one fetch per interval. A failed fetch with a stale cache is a server error, not `key_unknown`.
+- [ ] T11. Clock skew: replica A runs fast and B slow, `D` apart. A redeems; B tries the same ID-JAG after the record would have expired without the `D` term but while the assertion still passes B's time checks, and gets `replayed`. No later attempt succeeds. Expired, not-yet-valid, over-long and `iat`-less assertions are refused.
+- [ ] T12. Rotation: new and retained `kid` accepted, removed `kid` refused no later than the maximum key-set age. Unknown `kid` floods cause at most one fetch per interval. With a failing fetch and a cache past its maximum age, both a known `kid` and an unknown one get a server error and nothing is minted.
 
 Offboarding:
-- [ ] T13. After a principal is disabled, a fresh ID-JAG (new `jti`) is refused; the same for removed membership and a revoked link.
-- [ ] T14. An already issued token: refused at call time by a resource server that checks state; accepted until `exp` by an offline verifier, and the test asserts that bound.
-- [ ] T15. Removed at the IdP only: the unused ID-JAG is accepted until `exp + skew` and refused after, and the token never outlives the ID-JAG.
+- [ ] T13. Both verifier instances first redeem successfully for alice-red. After disable on one, a fresh ID-JAG (new `jti`) presented to the other is refused at once; the same for removed membership and a revoked link.
+- [ ] T14. An already issued token, with the status cache of a second resource server warmed before the disable: refused by the instance that handled it at once, accepted by the other until the cache TTL and refused after; accepted by an offline verifier until `exp` and refused after.
+- [ ] T15. Removed at the IdP only: an unused ID-JAG redeemed just before `exp` yields a token that dies at `exp`; between `exp` and `exp + skew` no token is issued.
 - [ ] T16. Stale grant: a grant removed after mint refuses the tool call at call time.
 
 Other grants and policy:
@@ -77,11 +78,17 @@ Outbound:
 - [ ] T21. Credential isolation: a record stored for one (principal, tenant, client, AS, resource) is not returned when any one of the five differs, one case per element, including the same user in another tenant and a foreign audience. A record whose stored key disagrees with the lookup key is not used.
 - [ ] T22. No pass-through: an upstream token is never sent to another resource or across a redirect to another origin.
 - [ ] T23. Lifetime: unusable after `min(exp, received + max_cache_age) - skew`; a response without expiry is not cached; a refresh token from the EMA grant is discarded.
-- [ ] T24. Offboarding: after disable, membership removal, link revocation or config removal, no use and no refresh happens; unreadable state also blocks use.
-- [ ] T25. Upstream revocation failing or unsupported is recorded as unknown with the expiry bound, not as revoked.
-- [ ] T26. A revocation racing an in-flight redemption leaves no stored credential.
+- [ ] T24. Offboarding: after disable, membership removal, link revocation or config removal, no use and no refresh happens; unreadable state also blocks use. A delegated credential stops being usable and refreshable when policy withdraws the fallback or the upstream gains or has had EMA, including for a new client instance sharing the store.
+- [ ] T25. Upstream revocation failing or unsupported is recorded as unknown with the expiry bound, or with no bound when the token had no expiry, never as revoked.
+- [ ] T26. A revocation racing an in-flight redemption leaves no stored credential and causes no resource request, for a cacheable and a non-cacheable token.
 - [ ] T27. Fallback happens only for a successfully read metadata document without the ID-JAG profile and a tenant policy allowing delegated OAuth. A failed fetch, `invalid_grant`, a refused exchange, an offboarded user and a withdrawn profile fail closed.
-- [ ] T28. The IdP subject-token credential is not usable for another principal, tenant, IdP or IdP client, and is deleted on offboarding.
+- [ ] T28. The IdP subject-token credential is not usable for another principal, tenant, IdP or IdP client, is deleted on offboarding, and is not used past its maximum age since interactive sign-in even when a fake IdP keeps exchanging and refreshing it.
+
+Token limits, trust and destinations:
+- [ ] T29. A principal holding grants in red and blue, with a red token of narrow scope: a blue target and a tool outside the scope are refused although current grants allow them; a token from the new grants without a tenant or scope claim is refused; the authorization-code baseline is unchanged.
+- [ ] T30. A trust entry listing an admin-only, Bridge read or reserved resource, or one whose verifiers do not enforce token limits, mints nothing, even for a principal the existing policy would allow.
+- [ ] T31. A forged signature under a trusted `iss` and known `kid`, `alg` none or another algorithm, and two trust entries matching one request are all refused.
+- [ ] T32. A substituted authorization server in resource metadata, a substituted token or revocation endpoint in AS metadata, and a redirect from each credential-bearing request: the substitute or target receives no request.
 
 ## Rollback
 
