@@ -21,7 +21,7 @@ The `.github` repository holds the roadmap, plans and spike evidence. It holds n
   - `handleOAuthMeta` and `handleProtectedResourceMeta` are in `internal/api/router.go`.
   - Canonical per-tool, action-time authorization lives in `internal/auth/principal_authz.go:PrincipalAuthz.Apply` and `internal/api/tenant_authz_principal.go:authorizeSubject` (503 when it cannot decide).
   - `internal/mcp/owner_tools.go:ownerOnlyCallMiddleware` is the precedent for keeping "decided no" separate from "could not verify".
-  - G0a (mctl-api#805) has since been specified to add EdDSA/ES256, JWKS, `kid` and `aud` enforcement. The deployed state at a current SHA is not re-verified here.
+  - These are historical facts at that SHA. The current state is under "Re-verified on 2026-12-12".
 - `docs/spikes/mcp-gateway-g0/` is the precedent for a stdlib-only, offline Go reference model:
   - `go.mod` declares module `mctl.ai/spikes/mcpgatewayg0`, go 1.22.
   - `model/token.go` holds an Ed25519 JWT with a JWKS and a `FakeClock`. `model/exchange.go` holds an RFC 8693-shaped exchanger, and `model/policy.go` the effective-policy cache.
@@ -37,11 +37,19 @@ The `.github` repository holds the roadmap, plans and spike evidence. It holds n
 - `roadmap/schemas/spike-definition.schema.json` and `.github/ISSUE_TEMPLATE/spike.yml` govern any later spike manifest or issue. Manifest publication for #412 is a separate follow-up, per the issue.
 - AGENTS.md lists each spike report under "Spikes".
 
-Deployed state checked:
-- `mctl_list_services team=admins`: 8 catalogue services (mctl-agents-worker*, mctl-design, mctl-docs, mctl-support, mctl-web, umami). **mctl-api is not among them.**
-- `mctl_get_service_config admins/mctl-api`: error "service not found: admins/mctl-api". This is a failed read, not proof that mctl-api is absent or unconfigured.
-- `$MCTL_GITOPS_ROOT/services/`: tenants admins, karabu, labs, namax66, redloop. `services/admins/` has no `mctl-api` directory. A grep for `OAUTH_MCP_RESOURCES` and for client-credentials or jwt-bearer configuration in `services/` found nothing. That only means the setting is not in these files. It does not mean the setting is unconfigured.
-- Not observed: deployed mctl-api version, enabled grant types, `OAUTH_MCP_RESOURCES` contents, signing algorithm, ZITADEL version and token-exchange capability. All of these are UNKNOWN, and the gap is recorded under Open questions.
+### Re-verified on 2026-12-12
+
+Code at `mctl-api@106b123c`, deployment at `mctl-gitops@f3d305abb`. These are [CODE] and [CONFIG] reads, not [LIVE]. The inventory task re-pins them.
+
+- [CONFIG] mctl-api is declared in `bootstrap/templates/mctl-platform/mctl-api.yaml`: `replicaCount: 2`, image `4.186.3`, `OAUTH_JWT_SIGNING_ALG: EdDSA`, `OAUTH_JWT_REQUIRE_AUD: "true"`, `OAUTH_JWT_ACCEPT_HS256: "false"`. No `OAUTH_TOKEN_TTL` or `OAUTH_MCP_RESOURCES` entry appears in the template env; `envFrom` secrets were not read, so both are UNKNOWN there.
+- [CODE] `internal/api/oauth_handlers.go` accepts only `authorization_code` and `refresh_token`. The access token TTL defaults to 1 h with a 24 h ceiling (`cmd/api/main.go`).
+- [CODE] `private_key_jwt` client authentication exists for CIMD clients (`internal/auth/cimd/assertion.go`): maximum assertion lifetime 5 min, clock skew 1 min, exactly one audience.
+- [CODE] A one-time `jti` record already works across replicas: `internal/auth/oauth_cimd.go:consumeJTI` calls `flowstore.PutOnce` (one `INSERT ... ON CONFLICT` on Postgres) and fails closed. Without a flow store it falls back to process memory, which an ID-JAG adapter must not accept. Its retention is `exp + skew - now`, with no term for divergence between replica clocks.
+- [CODE] Principal status is cached for 5 min (`internal/principals/resolver.go:CacheTTL`). `Forget` clears only the replica that handled the disable, so with 2 replicas the other can keep answering "active" for up to that TTL.
+- [CODE] Disabling a principal or revoking its sessions ends refresh, not access tokens already issued (`internal/auth/oauth_server.go:RevokePrincipalSessions`).
+- [CODE] `external_identities` is unique on (`provider`, `issuer`, `subject`). It has no IdP tenant column, which a multi-tenant issuer needs (ID-JAG draft-04 section 3.1).
+- [DOC] Line I is paused (.github#236, 2026-11-15). The domain servers' mctl doors (I1-I5) are planned there, not delivered, so a Role A pilot cannot assume any domain MCP server accepts an mctl token. Each repository's state is UNKNOWN until the inventory checks it.
+- Not observed: live runtime configuration, `envFrom` secret contents, ZITADEL version and token-exchange capability.
 
 ## Proposed solution
 
@@ -66,16 +74,31 @@ Sections:
 4. **Compatibility matrix.** Rows are hosts and SDKs: Claude, the Agent SDK, the MCP TypeScript, Python and Go SDKs, ZITADEL, and the agents in `agent-client-compatibility/agents.json`. Columns are capabilities: EMA client role, EMA AS role, client credentials, interceptors, and authorization-code fallback. Every cell is one of `documented`, `fixture-tested`, `live-proven` or `unknown`. Cells start from `agents.json` where it applies. No cell is upgraded without its evidence.
 5. **Role design.** The roles are kept distinct: user delegation, client credentials, SSO and service identity.
    - **EMA Role A (MCTL as RS/AS).**
-     - The extension point is a new `urn:ietf:params:oauth:grant-type:jwt-bearer` branch in `handleOAuthToken`. It accepts an ID-JAG only from a trust-registry entry: issuer, JWKS URI, allowed client ids and allowed resources, set per tenant.
-     - Each accepted ID-JAG must map through an explicit, existing principal link to a canonical `prn_` with membership in the tenant.
-     - The minted token is a normal mctl-api access token. Its `aud` is one `OAUTH_MCP_RESOURCES` entry, its scope is the intersection of request, ID-JAG and current grants, and its `exp <= idjag.exp`.
-     - A `jti` replay cache is kept.
-     - Downstream doors are unchanged: they still verify mctl tokens through JWKS and still authorize per tool at call time.
+     - The extension point is a new `urn:ietf:params:oauth:grant-type:jwt-bearer` branch in `handleOAuthToken`. Authorization server metadata advertises `urn:ietf:params:oauth:grant-profile:id-jag` only while the branch is enabled.
+     - **Trust entry**, the one allowed set: enterprise issuer; expected IdP `tenant` claim or its required absence; JWKS URI and one asymmetric algorithm; MCTL tenant; one client id; allowed resources; allowed scopes; maximum assertion lifetime. (issuer, IdP tenant, client id) is unique, so a request selects one MCTL tenant and cannot choose another. Subjects come from explicit links only: (issuer, IdP tenant, `sub`) to `prn_`. There is no just-in-time linking.
+     - **Check order**, each with its own reason code: client authentication; `typ`; issuer; entry for (issuer, IdP tenant, authenticated client); signature and key; `aud`; `client_id` equals the authenticated client; time claims and lifetime; `jti` present; `resource`; subject link; principal status and membership; scope; atomic `jti` consume; mint. Only the last two change state. `resource` and `scope` are optional in EMA; requiring them is a deliberate fail-closed choice.
+     - **Replay**: single use, in the shared store, reusing the mechanism of `flowstore.PutOnce` under a new kind. Retention is `exp + skew - now + D`. Model defaults follow mctl-api (lifetime 5 min, skew 1 min) with `D = 2 x skew`; a real IdP may issue longer lifetimes, which the matrix records.
+     - **Keys**: cached per JWKS URI with a maximum age and a bounded refetch rate. Removing a key takes effect within the maximum age; removing the trust entry takes effect on the next request, because entries are read per request.
+     - **Token**: a normal mctl-api access token. `aud` is one registered resource, `exp <= idjag.exp`, no refresh token. Downstream authorization stays per tool at call time.
+     - **Offboarding bounds**, which the report fills per path:
+
+       | Event | New ID-JAG | Token already issued |
+       | --- | --- | --- |
+       | Principal disabled in MCTL | Refused at once (uncached read) | Refused after at most the status cache TTL where status is checked; until `exp` at an offline verifier |
+       | Tenant membership removed | Refused once the membership source shows it (its delay is UNKNOWN) | Refused at call time where membership is checked; until `exp` offline |
+       | Identity link revoked | Refused at once | Until `exp`, unless the principal is also disabled |
+       | Removed at the IdP only | IdP should issue none (UNKNOWN per IdP); an unused ID-JAG works until `exp + skew` | Until `exp`, which is not after the ID-JAG's |
+       | Trust entry or client removed | Refused at once | Until `exp` |
+       | IdP signing key removed | Refused within the maximum key-set age | Until `exp` |
+
    - **EMA Role B (Workspace/PA as client).**
-     - The client performs RFC 8693 at the enterprise IdP, gets an ID-JAG, and redeems it through RFC 7523 at the upstream AS.
-     - Credentials are isolated per user and per upstream. Nothing is passed through, and no shared enterprise credential exists.
-     - PA can reuse the client contract but holds no Workspace grants.
-     - The fallback is delegated OAuth where the upstream allows it. Otherwise the client fails closed.
+     - The client performs RFC 8693 at the enterprise IdP, gets an ID-JAG, and redeems it through RFC 7523 at the upstream AS. It verifies that the upstream resource metadata (RFC 9728) names that AS and that the AS metadata issuer matches.
+     - **Upstream credential key**: (principal, MCTL tenant, client id at the upstream, upstream AS issuer, resource). One user in two tenants, two clients, two servers or two resources holds separate records. The IdP subject-token credential has its own key: (principal, MCTL tenant, IdP issuer, IdP client id). ID-JAGs are never stored.
+     - **Lifetime**: usable until `min(exp, received + max_cache_age) - skew`. No expiry means no caching. No refresh token is kept for the EMA grant: a new token needs a new ID-JAG, so IdP offboarding takes effect within one access token lifetime or the cache age.
+     - **Delegated OAuth credentials** (fallback) may carry refresh tokens. They use the same key and the same checks, and are never refreshed for an offboarded principal.
+     - **Revocation**: the state check before every use is the gate; deleting records is cleanup. Each connection carries a revocation epoch in the shared store, and a write succeeds only if the epoch is unchanged since the redemption started. Upstream revocation (RFC 7009) is best effort and its failure is recorded as unknown.
+     - Nothing is passed through, and no shared enterprise credential exists. PA can reuse the client contract but holds no Workspace grants.
+     - **Fallback** to delegated OAuth needs a successful metadata read that lacks the ID-JAG profile, plus tenant policy allowing it. Everything else fails closed.
    - **Client credentials (SEP-1046).**
      - The client authenticates with `private_key_jwt` (RFC 7523 client authentication), never a shared secret.
      - The token's subject is a service principal from `unified-identity`, bound to one tenant and one resource.
@@ -94,18 +117,21 @@ Sections:
 The model is a new, self-contained Go module, `mctl.ai/spikes/mcpagentidentity`, go 1.22, with no `go.sum`. It reuses the G0 approach (Ed25519 JWT, JWKS, `FakeClock`) by copying the small helpers. It does not import G0, so G0's evidence stays frozen.
 
 Layout:
-- `model/idjag.go`: ID-JAG claims and verifier, covering issuer trust registry, `aud`, `resource`, `client_id`, `exp`/`iat` skew, and the `jti` replay cache.
+- `model/idjag.go`: trust entries, ID-JAG claims and the verifier with its check order and reason codes.
+- `model/keys.go`: the key-set cache with maximum age, bounded refetch and failed-fetch handling.
+- `model/replay.go`: the put-once store interface, a shared in-memory implementation used by two verifier instances, and a failing implementation.
 - `model/authserver.go`: the jwt-bearer and client-credentials grants, the authorization-code baseline stub, scope intersection, and `unsupported_grant_type`.
 - `model/principal.go`: principals (human, service), explicit links, tenant memberships, revocation and grants.
 - `model/downstream.go`: per-tool, action-time authorization that re-reads current grants and ignores `_meta`, headers and client-asserted tenant.
 - `model/interceptor.go`: the narrowing-only adapter, with fail-to-canonical behaviour on error or timeout.
-- `model/client.go`: the Role B client. It runs the token exchange against a fake IdP, redeems at a fake upstream AS, and keeps a per-user, per-upstream credential store.
+- `model/client.go`: the Role B client. It runs the token exchange against a fake IdP and redeems at a fake upstream AS.
+- `model/credstore.go`: the credential store with the five-part key, lifetimes, revocation epochs and use-time checks.
 - `fixtures/`:
   - two users (alice-red, bob-blue) in two tenants (red, blue);
   - one trusted IdP and one untrusted IdP;
-  - one trusted client and one untrusted client;
+  - two trusted clients (one per trust entry) and one registered client with no trust entry;
   - one service principal;
-  - a resource registry;
+  - a resource registry with one registered resource that no tenant entry lists;
   - fixture-only keys.
 - `model_test.go`: the positive and negative tests listed in tasks.md.
 
@@ -130,6 +156,7 @@ Add one line under "Spikes" in `AGENTS.md` pointing at the report, with verdict 
 - **Risks and mitigations:**
   - *The spike reads as approval.* Mitigation: the report's status line says "proposed, planning only". Every verdict lists its separate owner gate, and no child issue gets `agents:intake`.
   - *Specification maturity is mistaken for host support.* Mitigation: the matrix vocabulary is documented, fixture-tested, live-proven or unknown, and an explicit non-claim forbids promoting a cell without evidence.
-  - *A stale inventory.* Mitigation: every row is pinned to a SHA and a retrieval date. Unobserved facts are UNKNOWN. The mctl-api deployed config gap from this run is carried forward explicitly.
+  - *A stale inventory.* Mitigation: every row is pinned to a SHA and a retrieval date. Unobserved facts are UNKNOWN. Secret-sourced and live configuration is carried forward as UNKNOWN.
+  - *The synthetic store proves less than a database.* The model shows the contract (put-once, epoch compare-and-set) with in-process concurrency under `go test -race`. It proves nothing about Postgres or real replicas, and the report says so.
   - *Fixture keys are mistaken for secrets.* Mitigation: the same README note as G0 states they are public test vectors and sign nothing outside the tests.
   - *Scope overlaps with #416, #426, #374 and #393.* Mitigation: the report's ownership table restates each boundary from the issue body. This spike owns only protocol and security design.

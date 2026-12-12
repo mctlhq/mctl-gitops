@@ -4,6 +4,7 @@
   - Pin mctl-api to a current commit SHA.
   - Re-verify the G0 hook list (`handleOAuthToken` grant types, `resource` binding, `jwtPayload` claims, JWKS/`kid`, `aud` enforcement from mctl-api#805, `OAUTH_MCP_RESOURCES` from mctl-api#1062/#1064).
   - Cover service principals and grants, revocation paths and audit.
+  - Cover the principal status cache across replicas, the shared one-time `jti` store and which resource servers check current state or only verify offline.
   - Inventory the ZITADEL issuer, JWKS, token-exchange and trust-registration capability.
 
   DoD: every row has an evidence tag, a SHA or path, and a path state (ENABLED, EXCLUDED_BY_SCOPE or UNKNOWN). The mctl-api deployed-config gap from this run is recorded as UNKNOWN unless it is pinned from its real source.
@@ -16,14 +17,14 @@
 
   DoD: every cell is documented, fixture-tested, live-proven or unknown. No live-proven cell exists without a recorded observation.
 - [ ] 4. Create the Go module `docs/spikes/mcp-agent-identity/` (`mctl.ai/spikes/mcpagentidentity`, go 1.22, stdlib only) with:
-  - `model/{idjag,authserver,principal,downstream,interceptor,client}.go`;
-  - `fixtures/` (two users, two tenants, trusted and untrusted IdP and client, a service principal, the resource registry, fixture-only keys);
+  - `model/{idjag,keys,replay,authserver,principal,downstream,interceptor,client,credstore}.go`;
+  - `fixtures/` (two users, two tenants, trusted and untrusted IdP, the clients listed in design.md, a service principal, the resource registry, fixture-only keys);
   - a README that marks the model NON-NORMATIVE.
 
   DoD: `go vet ./... && go test ./...` passes offline, with no `go.sum` and no network.
-- [ ] 5. Positive and negative tests T1-T16 below in `model_test.go` (depends on 4).
+- [ ] 5. Positive and negative tests T1-T28 below in `model_test.go` (depends on 4).
 
-  DoD: all tests pass, and at least T3, T6 and T11 are shown to fail when the corresponding check is removed (mutation note in the README).
+  DoD: all tests pass under `go test -race`. For each of T3, T4, T6, T7, T9, T11, T12, T18, T21, T22, T23 and T26 the README names the check that was removed and the test that then failed.
 - [ ] 6. CI wiring in `.github/workflows/workflow-tests.yml` (depends on 4): add `docs/spikes/mcp-agent-identity/**` to both path filters, plus a setup-go step and a `go vet` and `go test` step.
 
   DoD: the workflow runs the new module on a PR that touches it, and the G0 step is unchanged.
@@ -42,22 +43,45 @@
 
 ## Tests
 
-- [ ] T1. Positive Role A: a trusted IdP issues an ID-JAG for alice-red, aud = MCTL AS, resource = a registered audience, and tenant red. The minted token carries `sub=prn_alice`, tenant red, the client and `aud` = that resource, with scope equal to the intersection and `exp <= idjag.exp`.
-- [ ] T2. Wrong issuer (untrusted IdP) is refused with reason `issuer_untrusted`.
-- [ ] T3. Wrong `aud` is refused with `audience_mismatch`, and a `resource` not in the registry is refused with `resource_unregistered`.
-- [ ] T4. An untrusted `client_id` for a trusted issuer is refused with `client_untrusted`.
-- [ ] T5. A revoked principal is refused, and the same ID-JAG accepted before revocation cannot be redeemed afterwards.
-- [ ] T6. Cross-tenant: an ID-JAG for alice-red that requests tenant blue is refused. No email, group or default-tenant fallback grants access.
-- [ ] T7. Replay: a second redemption of the same `jti` is refused. An expired ID-JAG is refused. A removed `kid` is refused after rotation, and a retained `kid` is accepted.
-- [ ] T8. Stale grant: a grant removed after the token was minted causes the downstream tool call to be refused at call time.
-- [ ] T9. Unsupported IdP or grant: an IdP with no token-exchange support, or an unknown grant type, returns `unsupported_grant_type`. The authorization-code baseline still succeeds.
-- [ ] T10. Client credentials: a `private_key_jwt` client gets a service-principal token bound to one tenant and one resource. A shared-secret attempt is refused. A service token cannot call a human-only tool. Disabling a user does not revoke the service token, which is covered by its own rotation test.
-- [ ] T11. Interceptor narrowing: an interceptor allow on a tool the canonical policy denies stays denied. An interceptor deny on a canonically allowed tool is denied.
-- [ ] T12. Interceptor failure: an error, a timeout or a missing interceptor yields the canonical decision. An unknown tool is denied by default.
-- [ ] T13. Metadata is not authority: `_meta` or headers that assert a principal, tenant or role change no decision.
-- [ ] T14. Role B: the client obtains an ID-JAG through the token exchange and redeems it at the upstream AS. Credentials for bob-blue are never readable when acting for alice-red. Nothing is passed through: the upstream token is never sent to a different resource.
-- [ ] T15. Role B fallback: an upstream without EMA support uses the delegated authorization-code fallback where it is allowed. Otherwise the client fails closed with an explicit error.
-- [ ] T16. Hidden and unknown tools return an identical error, as in G0 T7.
+Each negative test asserts the reason code and that nothing was minted, stored or sent.
+
+Inbound binding:
+- [ ] T1. Positive: red's trusted IdP issues an ID-JAG for alice-red to red's client, `aud` = MCTL AS, resource listed for red. The token carries `sub=prn_alice`, tenant red, that client, `aud` = that resource, the intersected scope, `exp <= idjag.exp`, and there is no refresh token.
+- [ ] T2. Untrusted issuer: `issuer_untrusted`. Wrong or unexpected IdP `tenant` claim: `idp_tenant_mismatch`. Wrong `typ`: `typ_invalid`.
+- [ ] T3. Wrong or multi-valued `aud`: `audience_mismatch`.
+- [ ] T4. Foreign client: no client authentication (`client_unauthenticated`); an authenticated client with no trust entry, and blue's client presenting red's ID-JAG (`client_untrusted`); red's client presenting an ID-JAG whose `client_id` names another client (`client_mismatch`).
+- [ ] T5. Unlinked subject, and a subject whose only link is to another issuer or IdP tenant: `subject_unlinked`. No email or group match helps.
+- [ ] T6. Foreign tenant: a subject linked under red's issuer and IdP tenant whose principal is a member of blue only is refused (`not_member`); a request parameter naming tenant blue is refused.
+- [ ] T7. Foreign resource: a resource registered on the server but not listed for red (`resource_not_allowed`); an unregistered one (`resource_unregistered`); a requested `resource` differing from the claim (`resource_mismatch`); a missing or multi-valued claim.
+- [ ] T8. Empty scope intersection is refused; a scope outside the trust entry never appears in a token.
+
+Replay, clocks and keys:
+- [ ] T9. Concurrent redemption of one ID-JAG by many goroutines across two verifier instances sharing one store, each with its own client assertion: exactly one success.
+- [ ] T10. Replay store failing on read or write: server error, nothing minted. An ID-JAG refused by an earlier check does not consume its `jti`.
+- [ ] T11. Clock skew: two instances with clocks apart by up to `D`; after the first redemption no instance accepts the assertion at any later time, including just past `exp + skew` on the slow clock. Expired, not-yet-valid and over-long assertions are refused.
+- [ ] T12. Rotation: new and retained `kid` accepted, removed `kid` refused no later than the maximum key-set age. Unknown `kid` floods cause at most one fetch per interval. A failed fetch with a stale cache is a server error, not `key_unknown`.
+
+Offboarding:
+- [ ] T13. After a principal is disabled, a fresh ID-JAG (new `jti`) is refused; the same for removed membership and a revoked link.
+- [ ] T14. An already issued token: refused at call time by a resource server that checks state; accepted until `exp` by an offline verifier, and the test asserts that bound.
+- [ ] T15. Removed at the IdP only: the unused ID-JAG is accepted until `exp + skew` and refused after, and the token never outlives the ID-JAG.
+- [ ] T16. Stale grant: a grant removed after mint refuses the tool call at call time.
+
+Other grants and policy:
+- [ ] T17. Unsupported IdP or grant returns `unsupported_grant_type`; the authorization-code baseline still succeeds.
+- [ ] T18. Client credentials: a `private_key_jwt` client gets a service-principal token bound to one tenant and one resource; a shared secret is refused; the token cannot call a human-only tool; disabling a user does not revoke it, and credential rotation does.
+- [ ] T19. Interceptor narrowing: an allow on a canonically denied tool stays denied; a deny on an allowed tool is denied. Error, timeout or absence yields the canonical decision; an unknown tool is denied.
+- [ ] T20. `_meta` or headers asserting a principal, tenant or role change no decision. Hidden and unknown tools return an identical error.
+
+Outbound:
+- [ ] T21. Credential isolation: a record stored for one (principal, tenant, client, AS, resource) is not returned when any one of the five differs, one case per element, including the same user in another tenant and a foreign audience. A record whose stored key disagrees with the lookup key is not used.
+- [ ] T22. No pass-through: an upstream token is never sent to another resource or across a redirect to another origin.
+- [ ] T23. Lifetime: unusable after `min(exp, received + max_cache_age) - skew`; a response without expiry is not cached; a refresh token from the EMA grant is discarded.
+- [ ] T24. Offboarding: after disable, membership removal, link revocation or config removal, no use and no refresh happens; unreadable state also blocks use.
+- [ ] T25. Upstream revocation failing or unsupported is recorded as unknown with the expiry bound, not as revoked.
+- [ ] T26. A revocation racing an in-flight redemption leaves no stored credential.
+- [ ] T27. Fallback happens only for a successfully read metadata document without the ID-JAG profile and a tenant policy allowing delegated OAuth. A failed fetch, `invalid_grant`, a refused exchange, an offboarded user and a withdrawn profile fail closed.
+- [ ] T28. The IdP subject-token credential is not usable for another principal, tenant, IdP or IdP client, and is deleted on offboarding.
 
 ## Rollback
 
