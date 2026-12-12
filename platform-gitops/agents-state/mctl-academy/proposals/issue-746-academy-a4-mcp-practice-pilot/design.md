@@ -209,6 +209,27 @@ Date parsing: match `^\d{4}-\d{2}-\d{2}$`, compute `Date.UTC(y, m - 1, d)`, and 
 Example: D = 2027-01-04 gives 2027-01-04T00:00:00.000Z inclusive to 2027-02-03T00:00:00.000Z
 exclusive (last instant inside: 2027-02-02T23:59:59.999Z).
 
+**Amendment of 2026-12-12 (Claude added alongside ChatGPT, not swapped in).** The owner decided
+that C adds Claude to the pilot instead of replacing ChatGPT with it: switching hosts at C would
+cut the working ChatGPT pilot off for the rest of the window. Superseding text, for the allowed
+host rule above and for "after it to Claude" in D2-P and D3-P:
+
+- allowed hosts: `chatgpt.com` for the whole window; `claude.ai` as well while
+  `now >= start(C)`, and never if C is unset;
+- a new optional Vault value, `ACADEMY_MCP_PILOT_CLAUDE_CLIENT`, holds one exact `claude.ai`
+  client id by the `ACADEMY_MCP_PILOT_CLIENT` rule. If it is missing, there is no second client.
+  If it is malformed, not on `claude.ai`, or set without C, it is invalid and the pilot is off;
+- the pilot pair: the token's user id equals `ACADEMY_MCP_PILOT_USER`, and its client id exactly
+  equals one of the configured client ids whose origin is an allowed host at that instant,
+  inside the window;
+- unchanged: one user, one window, no wildcard. A `claude.ai` id in `ACADEMY_MCP_PILOT_CLIENT`
+  is still the pilot's only from C.
+
+Activation of C still needs its own owner yes on #746. It also needs the Claude client id in
+Vault, the `secretKey`/`property` mapping for `ACADEMY_MCP_PILOT_CLAUDE_CLIENT` in
+`services/labs/mctl-academy/values.yaml`, and `ACADEMY_MCP_PILOT_CLAUDE_FROM`. Implementation:
+mctlhq/mctl-academy#901.
+
 ## Trust boundary and accepted risks
 
 Under decision T:
