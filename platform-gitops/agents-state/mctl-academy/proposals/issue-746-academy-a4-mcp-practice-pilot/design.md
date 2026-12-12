@@ -100,6 +100,21 @@ Hosts cache a view by URI, so a connection made before the change needs its tool
 Other in-card refusals are still error results and stay invisible in ChatGPT; that is a known
 gap, not covered by this amendment.
 
+**Amendment of 2026-12-12 (view 1.4.0: results Back, source links).** The answer feedback named
+its sources by title only, with no address and nothing to click, so a learner could not read
+them; and the results list of a finished session had no way back to its summary. Superseding text
+for the link rule of issue-708 (`design.md:149`, "a link appears only with `openLinks` and the
+fixed Academy origin"), for the practice view only: besides the Academy link, each feedback
+source whose address parses with the `https:` scheme is a link that the view asks the host to
+open (`ui/open-link`), only when the host declares `openLinks`; without it, or when the host
+refuses, the address is shown as text. No other scheme is used, and the view still holds no
+literal URL but the Academy origin (T10). The addresses come only from the question bank's
+sources, which the content lint holds to the SOURCES.md allowlist. The projection sends each
+title and link pair once (several excerpts of one page were one entry repeated). Back hides the
+results list and returns to the summary without a tool call. The served view becomes
+`ui://academy/session/1.4.0`; 1.3.0 stays pinned. Implementation: mctlhq/mctl-academy#905 and
+mctlhq/mctl-academy#906.
+
 ## Scopes and consent
 
 Under `ACADEMY_PRACTICE_SCOPES=on` a separate `practiceScopes` list joins the provider's
