@@ -501,7 +501,7 @@ jobs:
 
       - name: Unit-test build-image's input validation
         # git_ref, image_name and image_tag refuse control characters, and a
-        # pull-request ref gets neither the GH_PACKAGES_TOKEN BuildKit secret
+        # pull-request ref gets neither the github_token BuildKit secret
         # nor a minted App token (gitops#1029). Runs the step's own script.
         run: python3 tests/test_build_image_validate_inputs.py
 
