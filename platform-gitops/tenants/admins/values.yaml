@@ -38,6 +38,9 @@ tenant:
   preview:
     quotas:
       requests.memory: "256Mi"
+      # 2026-12-10: cpu 1 -> 100m. Empty preview; 100m still fits two pods at
+      # the 50m LimitRange defaultRequest, so a rolling update can surge.
+      requests.cpu: "100m"
   quotas:
     # Bumped 2026-05-30: requests.cpu "1" left only ~60m headroom at
     # steady-state (940m used), so a deploy/rollback workflow pod (100m

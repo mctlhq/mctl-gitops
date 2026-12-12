@@ -15,6 +15,12 @@ tenant:
     - userId: moonqua
       principalId: prn_01M8YX3GVWPB6S4GKJH87Q4FBV
       role: owner
+  preview:
+    quotas:
+      requests.memory: "256Mi"
+      # 2026-12-10: cpu 1 -> 100m. Empty preview; 100m still fits two pods at
+      # the 50m LimitRange defaultRequest, so a rolling update can surge.
+      requests.cpu: "100m"
   quotas:
     requests.cpu: "100m"
     requests.memory: "256Mi"
