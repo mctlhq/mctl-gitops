@@ -1,6 +1,6 @@
 """build-image.yaml "Validate inputs": control-character and shape guard for
 git_ref / image_name / image_tag, and the pull-request-ref classification that
-withholds the GH_PACKAGES_TOKEN BuildKit secret and the App token
+withholds the github_token BuildKit secret and the App token
 (mctlhq/mctl-gitops#1029 items 1 and 3, #764).
 
 Runs the step's own script, extracted from the workflow, under bash.
@@ -85,7 +85,7 @@ check(app["if"] == "steps.vault_pat.outputs.has_pat != 'true' && steps.validate.
 push = by_id["push"]
 check(push["with"]["secrets"] == (
     "github_token=${{ contains(fromJSON('[\"mctlhq/mctl-web\",\"mctlhq/mctl-docs\",\"mctlhq/mctl-academy\"]'), "
-    "inputs.repo) && steps.validate.outputs.untrusted_ref != 'true' && secrets.GH_PACKAGES_TOKEN || '' }}\n"),
+    "inputs.repo) && steps.validate.outputs.untrusted_ref != 'true' && secrets.GITHUB_TOKEN || '' }}\n"),
     f"github_token secret: {push['with']['secrets']!r}")
 
 if failures:
