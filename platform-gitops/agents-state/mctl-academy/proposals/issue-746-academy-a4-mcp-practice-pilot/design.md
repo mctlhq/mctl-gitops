@@ -116,6 +116,21 @@ Step-up: an eligible request without a required scope gets the HTTP 403 `insuffi
 challenge with the union of baseline, consented and required scopes. Whether a host steps up is
 unverified (acceptance R-stepup); if not, the operator sets the consent fallback (O4, R16).
 
+**Amendment of 2026-12-12 (one consent for read and write).** Under R16 as written, a host that
+connected in the write phase saw a consent page with the read scope only, and got
+`academy:practice.write` only by connecting and allowing a second time, because write was added
+only once the stored consent already held read. Claude showed this on 2026-12-12. The owner judged
+two Allow clicks for one connection unacceptable. Superseding text for R16:
+
+- R16. WHILE `ACADEMY_MCP_PRACTICE_CONSENT_FALLBACK` is exactly `on` THE SYSTEM SHALL, for the
+  pilot pair only, add `academy:practice.read` to the consent request inside the window, and
+  `academy:practice.write` to the same request WHEN the write phase is effective.
+
+R15 is unchanged and still holds: the consent page names each scope with its own label and copy,
+and no practice scope is granted without it. Nothing changes outside the pilot pair, its window
+and its phases, for `prompt=none`, or for the re-run after the consent page. The fallback no
+longer reads the stored consent. Implementation: mctlhq/mctl-academy#904.
+
 The consent page hides Allow on an unknown scope (`OAuthConsentView.vue:47,245`) until PR2 adds
 labels to `SCOPE_LABELS` (`oauthConsent.ts:9-11`).
 A narrowed consent revokes the pair (`migrations/1755300000000_oauth-revocation.mjs:141-151`).
