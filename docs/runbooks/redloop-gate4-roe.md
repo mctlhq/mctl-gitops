@@ -245,7 +245,8 @@ the way. It is a proposal; nothing in this PR changes Cloudflare.
 - **DECIDED (2026-11-18): not approved.** No WAF bypass and no scanner
   exception. Nothing below is to be implemented for this Gate 4 window.
 - **Constraint:** `mctl.ai` is on the Free plan. The custom-rules phase
-  allows 5 rules and 4 are in use, so this would take the last slot.
+  allows 5 rules and all 5 are in use (the fifth is
+  `block_page_insights_verifier`), so there is no free slot for this rule.
 - **Bot Fight Mode:** off for the zone (`fight_mode: false`, read
   2026-11-17), so there is no Bot Fight Mode block to skip. The
   `block_spoofed_crawlers` rule only matches clients that claim to be a
