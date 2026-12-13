@@ -115,6 +115,40 @@ results list and returns to the summary without a tool call. The served view bec
 `ui://academy/session/1.4.0`; 1.3.0 stays pinned. Implementation: mctlhq/mctl-academy#905 and
 mctlhq/mctl-academy#906.
 
+**Amendment of 2026-12-13 (typed refusals as results; view 1.6.0).** The amendment of 2026-12-12
+(no open session) left every other in-card refusal an error result, invisible in ChatGPT: the
+host hands the view no `structuredContent` for a result with `isError`, so the card reads a
+refused write as an unknown outcome ("could not confirm", observed on chatgpt.com on 2026-12-12,
+recorded on mctlhq/mctl-academy#747) and a refused read as unreadable. View 1.5.0 works around
+the write case by reading the session again; it cannot name the refusal, and a refused read has
+no workaround. Superseding text for "every other refusal stays a typed error": a session tool
+whose request passed authorization and was then refused by the service or the content gate
+answers a result without `isError`, with the same `structuredContent` the error carried
+(`{ error: { code } }`, plus `snapshot` where the code carries one) and the same `_meta` (course
+key, answerable flag, receipt) under the same rules. Its `content` stays the fixed refusal line
+naming the code (R11), so a model that reads the result still reads a refusal. No session tool declares an
+`outputSchema` (an SDK validates a result without `isError` against it); one added later must
+admit this refusal shape, with and without `snapshot`. This covers the
+service codes (`not_found` by session id, `mode_not_available`, `version_conflict`,
+`stale_item`, `question_unavailable`, `session_finished`, `item_already_answered`,
+`daily_limit_reached`, `session_busy`, `temporarily_unavailable`), `content_not_permitted`, and
+the phase and runtime refusals `not_available` and `unavailable`. Unchanged and still error
+results: the authorization refusals (`unauthorized`, `insufficient_scope`, `invalid_token`), so a
+host still sees a failed call it may answer by reconnecting; the per-learner limit (fixed `429`
+line); an unmapped failure (fixed line, unknown outcome, R11); schema errors and unknown tools
+(R9, R10). Nothing about what is written changes: a refusal still writes nothing, and the timing
+line still logs the refusal code as its outcome, never `ok`. The served view becomes
+`ui://academy/session/1.6.0`: 1.5.0 plus one reading, a result without `isError` whose
+`structuredContent` carries `error.code` is the typed refusal it already handles; it keeps
+reading the error shape too, and looks for `error.code` before it reads a success. 1.5.0 stays
+pinned. A host that cached 1.5.0 keeps it until its tools are refreshed once (ChatGPT: "Refresh
+tools"), the step every earlier view change needed. Until then 1.5.0 reads the new shape no worse
+than ChatGPT's error today and never as a recorded answer: its success readers need `feedback`,
+`resumed` or `summary`, which no refusal carries, so a refused write is unknown (then its
+recheck) and a refused read is unreadable; the one refusal it takes as success is a finish
+refused `session_finished` with a finished snapshot, which it shows as ended, and the session
+has ended.
+
 ## Scopes and consent
 
 Under `ACADEMY_PRACTICE_SCOPES=on` a separate `practiceScopes` list joins the provider's
