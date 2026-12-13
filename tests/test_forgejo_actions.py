@@ -16,25 +16,39 @@ for key in ("DEFAULT_REPO_UNITS", "DEFAULT_FORK_REPO_UNITS", "DEFAULT_MIRROR_REP
     assert "repo.actions" not in config["repository"][key].split(","), key
 docs = yaml.safe_load_all((root / "infra-components/data/forgejo/reconcile.yaml").read_text())
 tf = next(d["data"]["main.tf"] for d in docs if d and d["kind"] == "ConfigMap")
-expr = re.search(r"^\s*has_actions\s*=\s*(.*)$", tf, re.M).group(1)
-# Evaluate the exact condition for each possible repository in one console call.
+managed, pilot = tf.split('resource "forgejo_repository" "actions_pilot"')
+assert re.search(r'has_actions\s*= false\s*$', managed.split('resource "forgejo_repository" "this"')[1], re.M)
+assert 'for key, r in local.repos' in pilot and 'condition     = local.pilot_valid' in pilot
+assert 'name               = "actions-smoke"' in pilot
+settings = managed.rsplit("locals {", 1)[1].split("\n}", 1)[0]
+each = re.search(r"^\s*for_each\s*=\s*(.*)$", pilot, re.M).group(1)
+enable = re.search(r"^\s*has_actions\s*=\s*(.*)$", pilot, re.M).group(1)
+opt = {"owner": "demo", "enabled": True}
 cases = [
-    ({}, {}, False),
-    ({"actions_pilot": "demo/ci"}, {}, False),
-    ({"actions_pilot": "other/ci"}, {"synthetic": True}, False),
-    ({"actions_pilot": "demo/ci"}, {"synthetic": "true"}, False),
-    ({"actions_pilot": "demo/ci"}, {"synthetic": True, "branches": [{"name": "main"}]}, False),
-    ({"actions_pilot": "demo/ci"}, {"synthetic": True, "branches": None}, False),
-    ({"actions_pilot": "demo/ci"}, {"synthetic": True}, True),
-    ({"actions_pilot": "demo/ci"}, {"synthetic": True, "branches": []}, True),
+    (None, [], False),
+    (opt, [], True),
+    ({**opt, "enabled": False}, [], False),
+    ({**opt, "enabled": "true"}, [], False),
+    ({**opt, "owner": "missing"}, [], False),
+    ({**opt, "branches": {}}, [], False),
+    (opt, {}, False),
+    (opt, [{"name": "seed"}], False),
+    (opt, [{"name": "old", "branches": []}], False),
 ]
-checks = []
-for manifest, repo, expected in cases:
-    actual = (expr.replace("local.m.", json.dumps(manifest) + ".")
-              .replace("each.key", '"demo/ci"').replace("each.value.", json.dumps(repo) + "."))
-    checks.append(f"({actual}) == {json.dumps(expected)}")
 with tempfile.TemporaryDirectory() as tmp:
-    result = subprocess.run(["tofu", "console", "-no-color"], cwd=tmp, text=True, check=True,
-                            input="alltrue([" + ", ".join(checks) + "])\n", stdout=subprocess.PIPE)
-assert result.stdout.strip() == "true", result.stdout
-print("PASS Actions server, three repository defaults and eight pilot cases")
+    Path(tmp, "main.tf").write_text("""
+variable "manifest" { type = string }
+locals {
+  m = jsondecode(var.manifest)
+  orgs = { for o in local.m.orgs : o.name => o }
+""" + settings + "\n}\n")
+    for cfg, repos, expected in cases:
+        manifest = {"orgs": [{"name": "demo", "repos": repos}]}
+        if cfg is not None:
+            manifest["actions_pilot"] = cfg
+        result = subprocess.run(["tofu", "console", "-no-color", "-var", "manifest=" + json.dumps(manifest)],
+                                cwd=tmp, text=True, check=True, input=(
+                                    f"length({each}) == 1 && local.pilot_valid && ({enable})\n"
+                                ), stdout=subprocess.PIPE)
+        assert result.stdout.strip() == json.dumps(expected), (cfg, repos, result.stdout)
+print("PASS Actions server, repository defaults, permanent seed exclusion and nine pilot cases")
