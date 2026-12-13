@@ -85,6 +85,8 @@ From these, the spike gives a separate verdict for each role: ADOPT_THIN_ADAPTER
 - WHEN the spike recommends any follow-up THE SYSTEM SHALL describe it as a separately scoped work item with its owner repository, its dependency and its own owner approval gate. It SHALL NOT claim production readiness from specification maturity alone.
 - WHEN the reference model's tests run in CI (`.github/workflows/workflow-tests.yml`) THE SYSTEM SHALL execute them offline, with the Go standard library only and fixture-only keys, and every positive and negative case SHALL pass. Every negative case SHALL be paired with a control in which the same setup without the defect succeeds, so that an implementation that always refuses fails the suite.
 
+- THE SYSTEM SHALL satisfy the approval conditions C1-C6 in tasks.md. Where a condition conflicts with other text of this proposal, the condition wins.
+
 ## Out of scope
 
 - Implementing any grant type, verifier, interceptor or trust registration in mctl-api, ZITADEL, mctl-agents, Workspace/PA or any domain MCP server.

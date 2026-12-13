@@ -94,6 +94,17 @@ Token limits, trust and destinations:
 - [ ] T33. One authorization server serving two resources returns a token for the other one, at redemption and at refresh: refused whether the response `resource` or the token audience says so, also for a server configured as single-resource. A response with no evidence stores and sends nothing. An ID-JAG naming another resource is not redeemed.
 - [ ] T34. A valid access token presented to a second resource where its principal, tenant, scope and current grants would all pass is refused for its audience, for tokens from the new grants and from the authorization-code baseline.
 
+## Approval conditions
+
+The last review of `ffb4fc3ec` left these findings open. The owner decided to carry them as conditions of approval instead of revising the model again. They override conflicting text above. Tasks 4, 5 and 7 are not done until each one is met.
+
+- **C1 (P1), restoration cut-off.** The ID-JAG cut-off after a revocation change must cover the largest modelled offset between the issuer clock and the clock that stamps the record (at least `skew + D`), stated as a parameter. `change_time + skew` alone is not enough. Test a restoration at the worst-case offset.
+- **C2 (P1), credential ownership at acquisition.** A credential obtained by sign-in, token exchange or a delegated callback is stored only if its verified subject is linked to the canonical principal that started the transaction, and the response is bound to that transaction. Add a swapped-user acquisition test, including the delegated fallback.
+- **C3 (P2), IdP credential revocation domain.** The IdP credential has no resource in its key, so it must not carry a resource's connection epoch. It records the revocation generation and its own epoch per (principal, tenant, IdP issuer, IdP client id). Disconnecting one resource must not invalidate it for another. Test two resources that share an IdP client through disconnect and reconnect.
+- **C4 (P2), concurrent client assertion replay.** Race one client assertion with two distinct valid ID-JAGs on both replicas: exactly one issuance.
+- **C5 (P2), inbound token passthrough.** Give the inbound bearer token a distinct fixture value and assert that it is absent from every outbound request, headers and bodies included.
+- **C6 (P2), current-state correction.** At `mctl-api@106b123c` the revocation of refresh sessions after a principal disable is best effort (`internal/api/handlers_identity_link.go`): the disable succeeds even if it fails, and those sessions then renew into refused tokens. The inventory and the residual-access table record that failure path.
+
 ## Rollback
 
 All changes are additive documentation, an isolated Go module and one CI step in `.github`. Rollback is a single revert of the PR. It removes the report, the module, the AGENTS.md line and the workflow step. No production, gitops, IdP or database state is touched, so nothing else needs to be undone. If only the CI step misbehaves, revert the `workflow-tests.yml` hunk alone. G0's module and step are unaffected.
