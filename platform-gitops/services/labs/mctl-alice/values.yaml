@@ -108,6 +108,7 @@ ingress:
 # start only, and nothing in the cluster rolls a Deployment on a Secret change.
 podAnnotations:
   mctl.ai/watchdog-secret-revision: "1"
+  mctl.ai/dialogs-secret-revision: "1"
 envFrom:
   - secretRef:
       name: mctl-alice-secrets
@@ -117,6 +118,11 @@ envFrom:
   # MctlAliceWatchdogAbsent fires); the service itself starts either way.
   - secretRef:
       name: mctl-alice-watchdog
+      optional: true
+  # Optional: Yandex Dialogs skills (mctlhq/mctl-alice#246). Without it
+  # POST /dialogs/* answers 404 and the service starts as before.
+  - secretRef:
+      name: mctl-alice-dialogs
       optional: true
 # PostgreSQL storage backend: SQLite data (oauth.db & telemetry.db) from the
 # dedicated 10Gi PVC was backed up out-of-band prior to cutover. Dedicated
@@ -138,6 +144,20 @@ extraExternalSecrets:
       - secretKey: DEVICE_WATCHDOG_DEVICE_ID
         remoteKey: teams/labs/mctl-alice/watchdog
         property: device_id
+  # Yandex Dialogs skills (mctlhq/mctl-alice#246, mctl-alice >= 2.24.0). Its own
+  # Secret, like the watchdog one, so a missing entry cannot stop the main
+  # Secret. skills: the DIALOGS_SKILLS JSON (skill ids and secret hashes, no
+  # plain secret). mctl_token: the read-only service:dialogs-status token of
+  # mctl-api, limited to mctl_get_service_status for team labs.
+  labs-mctl-alice-dialogs:
+    targetSecret: mctl-alice-dialogs
+    data:
+      - secretKey: DIALOGS_SKILLS
+        remoteKey: teams/labs/mctl-alice/dialogs
+        property: skills
+      - secretKey: DIALOGS_MCTL_TOKEN
+        remoteKey: teams/labs/mctl-alice/dialogs
+        property: mctl_token
 externalSecret:
   targetSecret: mctl-alice-secrets
   data:
