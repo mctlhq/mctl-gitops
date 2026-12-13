@@ -364,9 +364,9 @@ data:
       private        = true
       auto_init      = false
       default_branch = each.value.default_branch
-      # Repositories are seeded from forks whose upstream workflows must never
-      # run here; Actions are off at the instance level too.
-      has_actions  = false
+      # Only one explicit, unseeded synthetic repository may opt in.
+      # Never inherit workflows from a branch sync, even on a stale opt-in.
+      has_actions  = try(local.m.actions_pilot == each.key && each.value.synthetic == true && length(try(each.value.branches, [])) == 0, false)
       has_packages = false
       # Removing a repo from the manifest archives it instead of deleting code.
       archive_on_destroy = true

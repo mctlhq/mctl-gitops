@@ -13,7 +13,7 @@ community fork of Gitea, running in the `forgejo` namespace.
 | Vault | `secret/platform/forgejo`, `secret/platform/forgejo/database`, `secret/platform/forgejo/r2-backup` |
 | R2 | bucket `forgejo-backup`, account API token `forgejo-backup (mctl-gitops forgejo-backup CronJob)` — Object Read & Write on that bucket only |
 
-Phase 1 is web + git over HTTPS only: no SSH, no Forgejo Actions, no mirrors,
+Web and git use HTTPS. SSH and mirrors remain disabled,
 registration closed, nothing visible without signing in.
 
 ## First deploy
@@ -139,6 +139,17 @@ Restore:
   - split the change into two PRs and merge the second only once the first
     is live;
   - make the in-between state work on its own.
+
+## Actions pilot
+
+The server accepts Actions. Repository defaults omit the Actions unit for new, forked and mirrored repositories. The reconciler keeps it off on managed repositories unless the private manifest selects exactly one `actions_pilot` string of the form `org/repo` and the matching repository has `"synthetic": true` with no seeded branches. Use a fresh, empty private repository with restricted owners. Never relabel a former seed. These defaults do not prevent an administrator from manually changing settings.
+
+1. After sync, check health, private sign-in, repository settings and the runner inventory. Do not register a shared runner. Verify that existing repositories and all branch sync destinations still have Actions disabled. Do not opt in until the server change is live.
+2. Apply the two fields through the existing private manifest process. Confirm the next reconcile enables only the intended repository. Confirm there are no unreviewed branches, triggers, secrets or inherited runners.
+3. Use [repository-scoped registration](https://forgejo.org/docs/latest/admin/actions/registration/) with an ephemeral runner in a disposable isolated environment. Use one-job mode. Keep registration material out of git, commands recorded by CI, logs and artifacts. Do not mount a host container socket, cluster token, shared working directory or deployment credential. Permit access only to the Forgejo endpoint. Never run untrusted code in the runner process.
+4. Push a reviewed synthetic workflow with one shell step and no checkout or external actions. Check that the job reports success on its commit, the runner is retired, and a control repository cannot submit work. Logs expire after seven days and artifacts default to one day. Monitor the data volume. This pilot supplies no standing runner or production build permission.
+
+Rollback by removing the manifest opt-in, confirming reconciliation, cancelling queued jobs and removing any remaining registrations. Revert the server change through a reviewed GitOps PR to disable Actions globally. Recheck sign-in, HTTPS git, backup and reconciliation. Do not undo repository commits or delete the data volume.
 
 ## Declarative organisations
 
@@ -301,7 +312,7 @@ after that needs the DB backup.
 ## Later phases (not deployed)
 
 - Pull mirrors of mctlhq repositories (read-only GitHub token from Vault).
-- Forgejo Actions with a separate `forgejo-runner` Deployment.
+- Persistent runner capacity after the disposable pilot.
 - SSH: a Traefik TCP entrypoint plus a DNS-only host, since the Cloudflare
   proxy does not carry SSH.
 - Native OIDC login (Zitadel) instead of local accounts; the reconciler's
