@@ -8,7 +8,11 @@ Rollback consists of reverting the test and validation step.
 ## Contract
 
 Render one template for investigation and one for implementation. Each sample
-submission uses a cluster template reference with one opaque execution ID.
+submission uses a cluster template reference. The pair shares one synthetic
+execution ID. Both names use the API reservation format with a fixed test
+suffix. The controller probe enables strict template references, assigns
+different synthetic Workflow UIDs and checks the resulting Pod owner and label.
+The sample suffix is never a real reservation.
 The job names, runner account and exchange audience match mctlhq/mctl-api#1325.
 Only the trusted controller gets the projected token at the default path used
 by mctlhq/mctl-agents#1217. Kubernetes token automount is disabled. Argo's init

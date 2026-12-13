@@ -84,7 +84,7 @@ spec:
 apiVersion: argoproj.io/v1alpha1
 kind: Workflow
 metadata:
-  name: private-{{ $scope }}-fixture
+  name: mctl-agents-private-{{ $scope }}-1234abcd
 spec:
   workflowTemplateRef:
     name: mctl-agents-private-{{ $scope }}
@@ -92,5 +92,5 @@ spec:
   arguments:
     parameters:
       - name: execution_id
-        value: we_fixture_{{ $scope }}
+        value: we_fixture_shared
 {{ end }}

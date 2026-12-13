@@ -252,19 +252,19 @@ def main():
     require(len(fixtures) == 4, "unexpected objects")
     for scope in SCOPES:
         name = "mctl-agents-private-" + scope
-        selected = [d for d in fixtures if d["metadata"]["name"] in (name, f"private-{scope}-fixture")]
+        selected = [d for d in fixtures if d["metadata"]["name"] in (name, name + "-1234abcd")]
         spec = one(selected, "ClusterWorkflowTemplate")
         template(spec, scope)
         require(
             one(selected, "Workflow")
             == {
                 "workflowTemplateRef": {"name": name, "clusterScope": True},
-                "arguments": {"parameters": [{"name": "execution_id", "value": "we_fixture_" + scope}]},
+                "arguments": {"parameters": [{"name": "execution_id", "value": "we_fixture_shared"}]},
             },
             "unexpected submission",
         )
         for d in selected:
-            expected = name if d["kind"] == "ClusterWorkflowTemplate" else f"private-{scope}-fixture"
+            expected = name if d["kind"] == "ClusterWorkflowTemplate" else name + "-1234abcd"
             require(d["metadata"] == {"name": expected}, "unexpected metadata")
             if opts.export:
                 (opts.export / f"{scope}-{d['kind']}.json").write_text(json.dumps(d))
@@ -304,7 +304,7 @@ def main():
                 "unexpected executor identity",
             )
             controller = next(c for c in p["containers"] if c["name"] == "controller")
-            require(controller["args"] == [scope, "we_fixture_" + scope], "execution substitution")
+            require(controller["args"] == [scope, "we_fixture_shared"], "execution substitution")
             print(scope, "controller Pod OK")
         print(scope, "template, submission and negative cases OK")
 
