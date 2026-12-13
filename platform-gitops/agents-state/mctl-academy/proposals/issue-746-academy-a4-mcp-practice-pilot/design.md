@@ -126,7 +126,9 @@ whose request passed authorization and was then refused by the service or the co
 answers a result without `isError`, with the same `structuredContent` the error carried
 (`{ error: { code } }`, plus `snapshot` where the code carries one) and the same `_meta` (course
 key, answerable flag, receipt) under the same rules. Its `content` stays the fixed refusal line
-naming the code (R11), so a model that reads the result still reads a refusal. This covers the
+naming the code (R11), so a model that reads the result still reads a refusal. No session tool declares an
+`outputSchema` (an SDK validates a result without `isError` against it); one added later must
+admit this refusal shape, with and without `snapshot`. This covers the
 service codes (`not_found` by session id, `mode_not_available`, `version_conflict`,
 `stale_item`, `question_unavailable`, `session_finished`, `item_already_answered`,
 `daily_limit_reached`, `session_busy`, `temporarily_unavailable`), `content_not_permitted`, and
