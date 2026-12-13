@@ -398,6 +398,9 @@ data:
       archive_on_destroy = true
 
       lifecycle {
+        # Removing or changing the owner must never archive a live pilot.
+        # Keep the identity stable during rollback and toggle enabled only.
+        prevent_destroy = true
         precondition {
           condition     = local.pilot_valid
           error_message = "The Actions pilot requires a dedicated managed org with an empty repos list and a boolean enabled flag."

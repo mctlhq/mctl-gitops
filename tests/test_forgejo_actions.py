@@ -51,4 +51,37 @@ locals {
                                     f"length({each}) == 1 && local.pilot_valid && ({enable})\n"
                                 ), stdout=subprocess.PIPE)
         assert result.stdout.strip() == json.dumps(expected), (cfg, repos, result.stdout)
-print("PASS Actions server, repository defaults, permanent seed exclusion and nine pilot cases")
+    print("PASS Actions server, repository defaults, permanent seed exclusion and nine pilot cases")
+
+    # Keep state across evaluations. Exercise the same Terraform instance keys
+    # and lifecycle with a built-in resource, without any Forgejo credentials.
+    protect = re.search(r"^\s*prevent_destroy\s*=\s*true\s*$", pilot, re.M).group(0)
+    with Path(tmp, "main.tf").open("a") as module:
+        module.write(f"""
+resource "terraform_data" "pilot" {{
+  for_each = {each}
+  input = {enable}
+  lifecycle {{
+    {protect}
+    precondition {{
+      condition = local.pilot_valid
+      error_message = "invalid pilot"
+    }}
+  }}
+}}
+""")
+    def plan(operation, cfg):
+        manifest = {"orgs": [{"name": name, "repos": []} for name in ("demo", "other")]}
+        if cfg is not None:
+            manifest["actions_pilot"] = cfg
+        args = ["tofu", operation, "-no-color", "-input=false", "-var", "manifest=" + json.dumps(manifest)]
+        if operation == "apply":
+            args.append("-auto-approve")
+        return subprocess.run(args, cwd=tmp, text=True, capture_output=True)
+    assert plan("apply", opt).returncode == 0
+    for change in (None, {"enabled": False}, {**opt, "owner": "other"}):
+        refusal = plan("plan", change)
+        assert refusal.returncode != 0 and "prevent_destroy" in refusal.stderr, refusal.stderr
+    disable = plan("apply", {**opt, "enabled": False})
+    assert disable.returncode == 0 and "0 destroyed" in disable.stdout, disable.stderr
+print("PASS pilot owner loss, removal and rename blocked, disable in place allowed")
