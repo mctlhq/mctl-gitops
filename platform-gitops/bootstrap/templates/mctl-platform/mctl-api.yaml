@@ -396,6 +396,12 @@ spec:
             GIT_CONFIG_KEY_0: "safe.directory"
             GIT_CONFIG_VALUE_0: "*"
             LOKI_URL: "http://loki-stack.monitoring.svc.cluster.local:3100"
+            # Span export to the platform Collector over OTLP/HTTP (the only
+            # protocol mctl-api speaks). Needs an image that does not forward
+            # caller baggage or export caller addresses and raw paths: do not
+            # sync this ahead of that release. Rollback: delete this line;
+            # export goes off, trace ids are still issued.
+            OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector.monitoring.svc.cluster.local:4318"
             # Agent run token exchange (mctlhq/mctl-agents#737): the audience
             # an agent pod's projected ServiceAccount token must carry for
             # POST /api/v1/agent-run-tokens/exchange. Unset disables the route

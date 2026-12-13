@@ -843,6 +843,29 @@ check(
     "a disabled tempo candidate must not leave a Loki derived field pointing at tempo-eval",
 )
 
+# mctl-api as a producer: it must export to the collector's in-cluster Service
+# (never a public hostname) from a namespace the collector's NetworkPolicy
+# admits; a miss drops every span with only a rate-limited warning in the pod.
+api_apps = find(committed_docs, "Application", name="admins-mctl-api")
+check(len(api_apps) == 1, f"expected one admins-mctl-api Application, got {len(api_apps)}")
+if api_apps:
+    api_env = yaml.safe_load(api_apps[0]["spec"]["sources"][0]["helm"]["values"])["env"]
+    check(
+        api_env.get("OTEL_EXPORTER_OTLP_ENDPOINT") == "http://otel-collector.monitoring.svc.cluster.local:4318",
+        f"mctl-api OTLP endpoint must be the collector Service, got {api_env.get('OTEL_EXPORTER_OTLP_ENDPOINT')!r}",
+    )
+    netpol = yaml.safe_load(
+        (ROOT / "platform-gitops/infra-components/observability/otel-collector/networkpolicy.yaml").read_text()
+    )
+    admitted = {
+        peer["namespaceSelector"].get("matchLabels", {}).get("kubernetes.io/metadata.name")
+        for rule in netpol["spec"]["ingress"]
+        if any(port.get("port") == 4318 for port in rule["ports"])
+        for peer in rule["from"]
+    }
+    api_ns = api_apps[0]["spec"]["destination"]["namespace"]
+    check(api_ns in admitted, f"collector NetworkPolicy does not admit mctl-api's namespace {api_ns!r} on 4318")
+
 if failures:
     for f in failures:
         print(f"FAIL: {f}", file=sys.stderr)
