@@ -48,6 +48,7 @@ any legitimate future edit to the collector config must regenerate it.
 
 Run: python3 tests/test_otel_collector_backends_render.py
 """
+import re
 import pathlib
 import subprocess
 import sys
@@ -849,7 +850,19 @@ check(
 api_apps = find(committed_docs, "Application", name="admins-mctl-api")
 check(len(api_apps) == 1, f"expected one admins-mctl-api Application, got {len(api_apps)}")
 if api_apps:
-    api_env = yaml.safe_load(api_apps[0]["spec"]["sources"][0]["helm"]["values"])["env"]
+    api_values = yaml.safe_load(api_apps[0]["spec"]["sources"][0]["helm"]["values"])
+    api_env = api_values["env"]
+    # Merging syncs automatically, so export must not be switched on for an
+    # image that would export caller data: 4.187.0 and older keep client
+    # addresses and raw paths on spans and forward caller baggage. This also
+    # rejects a later rollback below that line while export stays on.
+    api_tag = str(api_values["image"]["tag"])
+    if api_env.get("OTEL_EXPORTER_OTLP_ENDPOINT"):
+        check(
+            re.fullmatch(r"\d+\.\d+\.\d+", api_tag) is not None
+            and tuple(map(int, api_tag.split("."))) > (4, 187, 0),
+            f"mctl-api {api_tag} must not export spans: bump image.tag to the release with the telemetry redaction first",
+        )
     check(
         api_env.get("OTEL_EXPORTER_OTLP_ENDPOINT") == "http://otel-collector.monitoring.svc.cluster.local:4318",
         f"mctl-api OTLP endpoint must be the collector Service, got {api_env.get('OTEL_EXPORTER_OTLP_ENDPOINT')!r}",
