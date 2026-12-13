@@ -1886,6 +1886,7 @@ jobs:
         run: |
           python3 -m pip install --quiet pyyaml
           python3 tests/test_forgejo_reconcile_teams.py
+          python3 tests/test_forgejo_actions.py
 
   # The declarative Vault human sign-in root. Like zitadel-iac, the in-cluster
   # Job applies it after merge, so formatting, provider schema errors and a
