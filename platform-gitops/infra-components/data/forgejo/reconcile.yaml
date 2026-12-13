@@ -63,6 +63,17 @@ data:
     variable "manifest" {
       description = "JSON desired state: {users: [...], orgs: [...]}."
       type        = string
+
+      # Validate before for_each. A malformed opt-in must not collapse to
+      # zero resources, including the very first time it is requested.
+      validation {
+        condition = !can(jsondecode(var.manifest).actions_pilot) || try(
+          length(trimspace(jsondecode(var.manifest).actions_pilot.owner)) > 0 &&
+          jsonencode(jsondecode(var.manifest).actions_pilot.owner) == jsonencode(tostring(jsondecode(var.manifest).actions_pilot.owner)),
+          false
+        )
+        error_message = "The Actions pilot requires a nonempty owner string."
+      }
     }
 
     # For what svalabs/forgejo has no resource for. Same per-run token.

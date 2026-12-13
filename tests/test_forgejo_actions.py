@@ -36,8 +36,8 @@ cases = [
     (opt, [{"name": "old", "branches": []}], False),
 ]
 with tempfile.TemporaryDirectory() as tmp:
-    Path(tmp, "main.tf").write_text("""
-variable "manifest" { type = string }
+    variable = re.search(r'^variable "manifest" \{.*?^\}', tf, re.S | re.M).group(0)
+    Path(tmp, "main.tf").write_text(variable + """
 locals {
   m = jsondecode(var.manifest)
   orgs = { for o in local.m.orgs : o.name => o }
@@ -78,8 +78,14 @@ resource "terraform_data" "pilot" {{
         if operation == "apply":
             args.append("-auto-approve")
         return subprocess.run(args, cwd=tmp, text=True, capture_output=True)
+    assert plan("plan", None).returncode == 0
+    for malformed in ({"enabled": True}, {"enabled": False}, {}, "demo", {"owner": None},
+                      {"owner": 12}, {"owner": " "}, {"owner": []}):
+        refusal = plan("plan", malformed)
+        assert refusal.returncode != 0 and "nonempty owner" in refusal.stderr, refusal.stderr
+    print("PASS malformed pilot rejected even without prior state")
     assert plan("apply", opt).returncode == 0
-    for change in (None, {"enabled": False}, {**opt, "owner": "other"}):
+    for change in (None, {**opt, "owner": "other"}):
         refusal = plan("plan", change)
         assert refusal.returncode != 0 and "prevent_destroy" in refusal.stderr, refusal.stderr
     disable = plan("apply", {**opt, "enabled": False})
