@@ -8,6 +8,33 @@
 # is missing, which is a 403 inside whichever service made the call rather than
 # an error at the edge.
 
+# Page insights (`site_insights_sharing`) stays on for the zone, for the public
+# websites only. Cloudflare leaves a page out when its `Cloudflare-Verifier`
+# user agent is blocked by a WAF custom rule:
+# https://developers.cloudflare.com/agent-readiness/features/page-insights/
+#
+# This is an ALLOWLIST: the rule below blocks the verifier everywhere except the
+# pages listed here, so wildcard, tenant and future hosts are excluded without
+# being named. A new public website or a new public page has to be added here.
+# Hosts that mix a landing page with MCP, OAuth or API paths list their public
+# pages only. `www` is not listed: it is redirected to the apex before custom
+# rules run.
+locals {
+  page_insights_public = [
+    # Landing site; /api/* is the landing form's submit and provisioning API.
+    "(http.host eq \"mctl.ai\" and not starts_with(http.request.uri.path, \"/api/\"))",
+    # Static documentation site.
+    "http.host eq \"docs.mctl.ai\"",
+    "(http.host eq \"academy.mctl.ai\" and (http.request.uri.path in {\"/\" \"/practice\" \"/mcp-guide\" \"/privacy\" \"/support\" \"/terms\" \"/robots.txt\" \"/sitemap.xml\"} or starts_with(http.request.uri.path, \"/courses/\")))",
+    "(http.host eq \"tg.mctl.ai\" and (http.request.uri.path in {\"/\" \"/platforms\" \"/assistants\" \"/demo\" \"/examples\" \"/security\" \"/limits\" \"/privacy\" \"/terms\" \"/docs\" \"/robots.txt\" \"/sitemap.xml\"} or starts_with(http.request.uri.path, \"/docs/\")))",
+    "(http.host eq \"alice.mctl.ai\" and http.request.uri.path in {\"/\" \"/setup\" \"/about\" \"/security\" \"/privacy\" \"/terms\" \"/en/\" \"/en/setup\" \"/en/about\" \"/en/security\" \"/en/privacy\" \"/en/terms\" \"/robots.txt\" \"/sitemap.xml\"})",
+    "(http.host eq \"seerrsense.mctl.ai\" and http.request.uri.path in {\"/\" \"/setup\" \"/support\" \"/privacy\" \"/terms\" \"/robots.txt\" \"/sitemap.xml\"})",
+    "(http.host in {\"coolify.mctl.ai\" \"rewards.mctl.ai\"} and http.request.uri.path in {\"/\" \"/privacy\" \"/terms\" \"/robots.txt\" \"/sitemap.xml\"})",
+    # Single public page each; the rest is sign-in, MCP and linking.
+    "(http.host in {\"gm.mctl.ai\" \"glovo.mctl.ai\"} and http.request.uri.path in {\"/\" \"/robots.txt\"})",
+  ]
+}
+
 resource "cloudflare_ruleset" "firewall_custom" {
   description = ""
   kind        = "zone"
@@ -68,6 +95,16 @@ resource "cloudflare_ruleset" "firewall_custom" {
       enabled     = false
       expression  = "(http.host eq \"staging-redloop.mctl.ai\")"
       ref         = "block_staging_redloop_emergency"
+    },
+    # Keep service hosts and non-page paths out of shared page insights. See
+    # local.page_insights_public above. This is the fifth and last custom rule
+    # the Free plan allows.
+    {
+      action      = "block"
+      description = "mctl.ai: page insights verifier sees public website pages only"
+      enabled     = true
+      expression  = "(lower(http.user_agent) contains \"cloudflare-verifier\" and not (${join(" or ", local.page_insights_public)}))"
+      ref         = "block_page_insights_verifier"
     },
   ]
   zone_id = local.zone_id

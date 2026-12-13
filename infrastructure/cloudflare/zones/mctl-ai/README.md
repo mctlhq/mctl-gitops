@@ -6,7 +6,7 @@ Access one — different roots, different blockers.
 
 ## Scope
 
-34 objects: 18 DNS records, the `http_request_firewall_custom` ruleset (two rules),
+34 objects: 18 DNS records, the `http_request_firewall_custom` ruleset (five rules, the Free plan limit),
 the `http_request_dynamic_redirect` ruleset (`www.mctl.ai` to the apex), the
 `http_response_headers_transform` ruleset (`X-Robots-Tag: noindex` on `app`, `api`
 and `labs-pelican-proxy`, `noindex.tf`; created here, not imported), eleven
@@ -56,6 +56,17 @@ The rule names the apex host only. `git.mctl.ai` serves repository archives and
 tenant apps serve downloads with the same extensions; widening the host match
 to the zone would break them. If the landing site ever publishes a downloadable
 archive, remove its extension from the list in the same change.
+
+## The page insights block
+
+`site_insights_sharing` is on for the zone. The last rule of the custom ruleset
+blocks the `Cloudflare-Verifier` user agent everywhere except the public website
+pages in `local.page_insights_public` (`firewall.tf`), which is how Cloudflare
+documents excluding pages from
+[page insights](https://developers.cloudflare.com/agent-readiness/features/page-insights/).
+It is an allowlist: a new public website or page is not shared until it is added
+there. It uses the last free custom-rule slot, so another rule means merging it
+into an existing one or changing the plan.
 
 ## State
 
