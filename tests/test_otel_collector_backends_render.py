@@ -857,27 +857,36 @@ if api_apps:
     # addresses and raw paths on spans and forward caller baggage. This also
     # rejects a later rollback below that line while export stays on.
     api_tag = str(api_values["image"]["tag"])
-    if api_env.get("OTEL_EXPORTER_OTLP_ENDPOINT"):
+    api_endpoint = api_env.get("OTEL_EXPORTER_OTLP_ENDPOINT")
+    # No endpoint means export is off, which is the documented rollback and
+    # must stay mergeable. Everything below only applies while export is on.
+    if api_endpoint:
         check(
             re.fullmatch(r"\d+\.\d+\.\d+", api_tag) is not None
             and tuple(map(int, api_tag.split("."))) > (4, 187, 0),
             f"mctl-api {api_tag} must not export spans: bump image.tag to the release with the telemetry redaction first",
         )
-    check(
-        api_env.get("OTEL_EXPORTER_OTLP_ENDPOINT") == "http://otel-collector.monitoring.svc.cluster.local:4318",
-        f"mctl-api OTLP endpoint must be the collector Service, got {api_env.get('OTEL_EXPORTER_OTLP_ENDPOINT')!r}",
-    )
-    netpol = yaml.safe_load(
-        (ROOT / "platform-gitops/infra-components/observability/otel-collector/networkpolicy.yaml").read_text()
-    )
-    admitted = {
-        peer["namespaceSelector"].get("matchLabels", {}).get("kubernetes.io/metadata.name")
-        for rule in netpol["spec"]["ingress"]
-        if any(port.get("port") == 4318 for port in rule["ports"])
-        for peer in rule["from"]
-    }
-    api_ns = api_apps[0]["spec"]["destination"]["namespace"]
-    check(api_ns in admitted, f"collector NetworkPolicy does not admit mctl-api's namespace {api_ns!r} on 4318")
+        check(
+            api_endpoint == "http://otel-collector.monitoring.svc.cluster.local:4318",
+            f"mctl-api OTLP endpoint must be the collector Service, got {api_endpoint!r}",
+        )
+        netpol = yaml.safe_load(
+            (ROOT / "platform-gitops/infra-components/observability/otel-collector/networkpolicy.yaml").read_text()
+        )
+        # Only a TCP 4318 rule admits OTLP/HTTP, and a peer narrowed by a
+        # podSelector is not counted as admitting the whole namespace.
+        admitted = {
+            peer["namespaceSelector"].get("matchLabels", {}).get("kubernetes.io/metadata.name")
+            for rule in netpol["spec"]["ingress"]
+            if any(
+                port.get("port") == 4318 and port.get("protocol", "TCP") == "TCP"
+                for port in rule.get("ports", [])
+            )
+            for peer in rule.get("from", [])
+            if "namespaceSelector" in peer and "podSelector" not in peer
+        }
+        api_ns = api_apps[0]["spec"]["destination"]["namespace"]
+        check(api_ns in admitted, f"collector NetworkPolicy does not admit mctl-api's namespace {api_ns!r} on TCP 4318")
 
 if failures:
     for f in failures:
