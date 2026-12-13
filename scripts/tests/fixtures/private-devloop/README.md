@@ -1,0 +1,73 @@
+# S3 private proposal fixtures
+
+These offline fixtures live outside the Argo CD application paths. The images
+use the reserved .invalid domain. There is no runner, executor identity, RBAC,
+credential, endpoint or usable image supplied here. Never submit these objects.
+Rollback consists of reverting the test and validation step.
+
+## Contract
+
+Render one template for investigation and one for implementation. Each sample
+submission uses a cluster template reference with one opaque execution ID.
+The job names, runner account and exchange audience match mctlhq/mctl-api#1325.
+Only the trusted controller gets the projected token at the default path used
+by mctlhq/mctl-agents#1217. Kubernetes token automount is disabled. Argo's init
+and wait containers have their own executor identity.
+
+The layout initializer must create a workspace for the producer group and a
+separate mode 0700 control directory for UID 10001. The producer gets only the
+workspace subdirectory of the job volume. Private proposal bytes must stay in
+that single memory-backed emptyDir or move directly to or from S2. The two
+containers start concurrently. A trusted supervisor must coordinate checkout,
+readiness and writer termination before taking a snapshot. A success file in the
+workspace cannot authorize publication. The controller must check the verified
+job and run on every operation. No retry or artifact path is defined.
+
+Argo v3.7.14 mirrors main container mounts into wait. Neither member of the
+container set is named main. Keep volumes template-local because discovery of
+workflow-level volumes looks at the container set's shared mounts. Recheck both
+behaviors on upgrade. See the [controller source](https://github.com/argoproj/argo-workflows/blob/ca37b537cd34d18029146a755bf42a9b2364c49b/workflow/controller/workflowpod.go).
+
+## Checks
+
+From the repository root with Helm 3.16.4, Python 3 and PyYAML, run the same
+render and mutation checks as manifest CI.
+
+```sh
+python3 scripts/validate-private-devloop.py
+```
+
+The worker check also renders the three current base-service Deployments and
+their ExternalSecrets. It checks declared references only. Existing public
+credentials remain in place. The check cannot establish actual secret values,
+permissions or the absence of out-of-band mutations.
+
+For controller-level evidence, use a disposable checkout of Argo Workflows
+v3.7.14 at the commit above, its matching CLI, and Go compatible with its
+go.mod. The following commands assume ARGO_SRC points to that checkout.
+The test uses upstream fake Kubernetes clients. It writes synthetic Pod specs
+to a temporary directory. It never starts the containers.
+
+```sh
+set -eu
+d=scripts/tests/fixtures/private-devloop
+export S3_RENDER_DIR="$(mktemp -d)"
+trap 'rm -rf "$S3_RENDER_DIR"' EXIT
+helm lint --strict "$d"
+helm template test "$d" > "$S3_RENDER_DIR/render.yaml"
+argo lint --strict --offline "$S3_RENDER_DIR/render.yaml"
+python3 scripts/validate-private-devloop.py --export "$S3_RENDER_DIR"
+cp "$d/controller_test.go.txt" "$ARGO_SRC/workflow/controller/private_devloop_test.go"
+(cd "$ARGO_SRC" && go test -p 3 -vet=off ./workflow/controller -run '^TestPrivateDevLoop$' -count=1)
+python3 scripts/validate-private-devloop.py --pods "$S3_RENDER_DIR"
+```
+
+## Outstanding gates
+
+Argo injects a shared runtime volume at /var/run/argo. It must never carry
+private output. A separate trust boundary for untrusted code, enforced
+egress, log suppression, writer quiescence and cleanup after termination
+remain unverified. Keep production dispatch disabled. The fake controller
+does not test cluster webhooks, the platform completion hook, Vault, network
+policy, service account provisioning, token exchange or deletion by kubelet.
+No live private job may be inferred from these results.
