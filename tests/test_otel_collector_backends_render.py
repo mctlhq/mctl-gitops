@@ -883,13 +883,19 @@ if api_apps:
         check(len(collector_apps) == 1, f"expected one otel-collector Application, got {len(collector_apps)}")
         for app_doc in collector_apps:
             collector = yaml.safe_load(app_doc["spec"]["sources"][0]["helm"]["values"])
-            otlp_http = (collector.get("config", {}).get("receivers", {}).get("otlp") or {}).get("protocols", {})
+            config = collector.get("config", {})
+            otlp = (config.get("receivers") or {}).get("otlp") or {}
+            traces = (config.get("service", {}).get("pipelines") or {}).get("traces") or {}
+            # Exact values, not presence: a loopback bind, a remapped port, a
+            # disabled Service or a pipeline without otlp all drop every span.
             check(
                 app_doc["spec"]["destination"]["namespace"] == "monitoring"
                 and collector.get("fullnameOverride") == "otel-collector"
-                and collector.get("ports", {}).get("otlp-http", {}).get("enabled") is True
-                and "http" in otlp_http,
-                "the otel-collector Application no longer serves OTLP/HTTP as otel-collector.monitoring",
+                and collector.get("service", {}).get("enabled", True) is True
+                and collector.get("ports", {}).get("otlp-http") == {"enabled": True}
+                and (otlp.get("protocols") or {}).get("http") == {"endpoint": "0.0.0.0:4318"}
+                and "otlp" in traces.get("receivers", []),
+                "the otel-collector Application no longer takes OTLP/HTTP traces at otel-collector.monitoring:4318",
             )
         # The rules mean nothing unless this policy still guards the collector.
         check(
