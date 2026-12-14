@@ -1415,3 +1415,51 @@ entries:
     owner: labs/seerrsense
     tracked_by: mctlhq/mctl-gitops#3279
     reason: 'Baseline: containers.base-service.env.SEERR_URL points at public https://media.mctl.ai; owner to move it to an internal <DEP>_INTERNAL_URL under #3279, or reclassify with evidence (link generation, audience, issuer never fetched).'
+  - source: platform-gitops/services/admins/mctl-mcp-runtime/values.yaml
+    workload: ConfigMap/mctl-products-s1b
+    variable: configmap.definition.yaml
+    destination: https://mctl.ai/products/mcp
+    class: link-generation
+    owner: admins
+    evidence: mctl-mcp-runtime@f16de59f3dc4 internal/definition/definition.go:478-484
+    reason: Canonical public resource identifier validated as metadata only.
+  - source: platform-gitops/services/admins/mctl-mcp-runtime/values.yaml
+    workload: ConfigMap/mctl-products-s1b
+    variable: configmap.snapshot.json
+    destination: https://academy.mctl.ai/practice
+    class: link-generation
+    owner: admins
+    evidence: mctl-mcp-runtime@f16de59f3dc4 internal/resolver/resolver.go:78-124
+    reason: Public product evidence link returned as static response data.
+  - source: platform-gitops/services/admins/mctl-mcp-runtime/values.yaml
+    workload: ConfigMap/mctl-products-s1b
+    variable: configmap.snapshot.json
+    destination: https://alice.mctl.ai/en/
+    class: link-generation
+    owner: admins
+    evidence: mctl-mcp-runtime@f16de59f3dc4 internal/resolver/resolver.go:78-124
+    reason: Public product evidence link returned as static response data.
+  - source: platform-gitops/services/admins/mctl-mcp-runtime/values.yaml
+    workload: ConfigMap/mctl-products-s1b
+    variable: configmap.snapshot.json
+    destination: https://docs.mctl.ai
+    class: link-generation
+    owner: admins
+    evidence: mctl-mcp-runtime@f16de59f3dc4 internal/resolver/resolver.go:78-124
+    reason: Public product evidence link returned as static response data.
+  - source: platform-gitops/services/admins/mctl-mcp-runtime/values.yaml
+    workload: ConfigMap/mctl-products-s1b
+    variable: configmap.snapshot.json
+    destination: https://mctl.ai
+    class: link-generation
+    owner: admins
+    evidence: mctl-mcp-runtime@f16de59f3dc4 internal/resolver/resolver.go:78-124
+    reason: Public product evidence link returned as static response data.
+  - source: platform-gitops/services/admins/mctl-mcp-runtime/values.yaml
+    workload: ConfigMap/mctl-products-s1b
+    variable: configmap.snapshot.json
+    destination: https://tg.mctl.ai
+    class: link-generation
+    owner: admins
+    evidence: mctl-mcp-runtime@f16de59f3dc4 internal/resolver/resolver.go:78-124
+    reason: Public product evidence link returned as static response data.
