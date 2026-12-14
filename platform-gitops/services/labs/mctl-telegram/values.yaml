@@ -12,8 +12,8 @@ strategy:
   rollingUpdate: null
 image:
   repository: ghcr.io/mctlhq/mctl-telegram
-  tag: "0.166.0"
-  digest: "sha256:2c0742b0dbf68614d9391f3d8079c53b8fab1a49dfe69fd578c7b409fda69afe"
+  tag: "0.167.0"
+  digest: "sha256:fdb3241d6f58981b9d0dd10d5a778b737d45a1f2c79b7c1716114b7a8d5cc0b4"
 imagePullSecrets:
   - name: ghcr-credentials
 service:
