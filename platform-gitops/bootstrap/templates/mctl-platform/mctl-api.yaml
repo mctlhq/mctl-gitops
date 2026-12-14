@@ -865,7 +865,9 @@ spec:
           # dialogsStatus.enabled in bootstrap/values.yaml; the chart's
           # reference is optional, so a Secret that has not synced yet leaves
           # the principal disabled instead of failing the pod. Read at start:
-          # a token written after this rollout needs a pod restart.
+          # if the Secret syncs after the pod started (a fresh bootstrap),
+          # the principal stays off until the next mctl-api restart; mctl-api
+          # itself keeps working, so the API is not held for it.
           dialogsStatusTokenSecret: mctl-api-dialogs-status
           dialogsStatusTeams: "labs"
           {{- end }}
