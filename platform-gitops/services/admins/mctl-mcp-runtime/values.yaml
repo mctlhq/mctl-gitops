@@ -1,0 +1,207 @@
+# S1b public catalog. Keep the Service internal until verification passes.
+image:
+  repository: ghcr.io/mctlhq/mctl-mcp-runtime
+  tag: "sha-f16de59f3dc4"
+  digest: "sha256:14c392d85c3560a9b5c658d631ded7e29d80d2a58c4aebc88f3cfeb069871fcb"
+imagePullSecrets:
+  - name: ghcr-credentials
+ingress:
+  enabled: false
+strategy:
+  type: Recreate
+automountServiceAccountToken: false
+writablePaths: []
+containerSecurityContext:
+  runAsUser: 65532
+  runAsGroup: 65532
+service:
+  port: 8080
+resources:
+  requests:
+    cpu: 25m
+    memory: 48Mi
+  limits:
+    cpu: 200m
+    memory: 128Mi
+env:
+  EXPECTED_CONTENT: "sha256:68989df01945304eeb498456434e73a5a4356e9a5ddf14e4adfe6ccd1080ef51"
+  EXPECTED_REVISION: "sha256:12f3862158c1b0ec5eb194de0463d45a00e4aaee84b5acfd1d700b942ab60fc0"
+extraVolumes:
+  - name: catalog
+    configMap:
+      name: mctl-products-s1b
+      defaultMode: 292
+extraVolumeMounts:
+  - name: catalog
+    mountPath: /config
+    readOnly: true
+configMaps:
+  mctl-products-s1b:
+    definition.yaml: |
+      apiVersion: mcpdecl.mctl.ai/v1alpha1
+      kind: MCPServerDefinition
+      metadata:
+        tenant: admins
+        endpoint: products
+      spec:
+        endpoint:
+          resource: https://mctl.ai/products/mcp
+          aliases: []
+        auth:
+          mode: anonymous
+        content:
+          snapshot: snapshot.json
+          digest: "sha256:68989df01945304eeb498456434e73a5a4356e9a5ddf14e4adfe6ccd1080ef51"
+          approvedBy: mctl-owner
+          sourceRef: mctlhq/.github#450-comment-7662195625
+        limits:
+          maxRequestBytes: 16384
+          maxConcurrentCalls: 4
+          callTimeout: 5s
+          maxResponseBytes: 262144
+          onOversize: refuse
+          maxItemsPerPage: 50
+        tools:
+          - id: catalog_list_products
+            effect: read
+            description: List public products with their evidence links.
+            inputSchema:
+              type: object
+              properties:
+                cursor: { type: string, maxLength: 128 }
+              additionalProperties: false
+            outputSchema:
+              type: object
+              required: [items]
+              properties:
+                items:
+                  type: array
+                  maxItems: 50
+                  items:
+                    type: object
+                    required: [name, title]
+                    properties:
+                      name: { type: string, maxLength: 64 }
+                      title: { type: string, maxLength: 200 }
+                      links: { type: array, maxItems: 10, items: { type: string, maxLength: 512 } }
+                    additionalProperties: false
+                nextCursor: { type: string, maxLength: 128 }
+              additionalProperties: false
+            source: { kind: static, collection: products, op: list, fields: [name, title, links] }
+          - id: catalog_get_product
+            effect: read
+            description: Get one public product by its name.
+            inputSchema:
+              type: object
+              required: [name]
+              properties: { name: { type: string, pattern: "^[a-z0-9-]{1,64}$" } }
+              additionalProperties: false
+            outputSchema:
+              type: object
+              required: [name, title]
+              properties:
+                name: { type: string, maxLength: 64 }
+                title: { type: string, maxLength: 200 }
+                summary: { type: string, maxLength: 2000 }
+                links: { type: array, maxItems: 10, items: { type: string, maxLength: 512 } }
+              additionalProperties: false
+            source: { kind: static, collection: products, op: getByKey, key: name, arg: name, fields: [name, title, summary, links] }
+      provenance:
+        compiler: mcpdecl-s1b-v1
+        compilerInputDigest: "sha256:d412c354596e00d4f2681e58c7c8afa66c9e88d9d1455c19d0179e1e2289968d"
+        reviewedIn: mctlhq/.github#450-comment-7662195625
+    snapshot.json: |
+      {
+        "products": [
+          {
+            "name": "academy",
+            "title": "MCTL Academy",
+            "summary": "Practice exercises for AI courses.",
+            "links": [
+              "https://academy.mctl.ai/practice"
+            ]
+          },
+          {
+            "name": "alice",
+            "title": "Alice MCP",
+            "summary": "Beta connector for controlling smart speakers.",
+            "links": [
+              "https://alice.mctl.ai/en/"
+            ]
+          },
+          {
+            "name": "docs",
+            "title": "MCTL Docs",
+            "summary": "Setup guides and documentation for MCTL tools.",
+            "links": [
+              "https://docs.mctl.ai/"
+            ]
+          },
+          {
+            "name": "mctl",
+            "title": "MCTL",
+            "summary": "Self-service Kubernetes platform for deploying applications with GitOps.",
+            "links": [
+              "https://mctl.ai/"
+            ]
+          },
+          {
+            "name": "streamline",
+            "title": "Streamline",
+            "summary": "Self-hosted media manager. An experimental fork adds a local MCP server for movie releases and download queue management.",
+            "links": [
+              "https://github.com/mashkovd/streamline/blob/8b25f9b2b4ec53891ef59c61dc29e4a805fa246f/docs/wiki/Media-MCP.md"
+            ]
+          },
+          {
+            "name": "telegram",
+            "title": "Telegram MCP",
+            "summary": "Unofficial connector for Telegram.",
+            "links": [
+              "https://tg.mctl.ai/"
+            ]
+          }
+        ]
+      }
+extraObjects:
+  - apiVersion: batch/v1
+    kind: Job
+    metadata:
+      name: mctl-products-verify
+      annotations:
+        argocd.argoproj.io/hook: PostSync
+        argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    spec:
+      activeDeadlineSeconds: 120
+      backoffLimit: 1
+      template:
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          imagePullSecrets:
+            - name: ghcr-credentials
+          securityContext:
+            runAsNonRoot: true
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: verify
+              image: ghcr.io/mctlhq/mctl-mcp-runtime:verify-f16de59f3dc4@sha256:ac7f1d46852a487e52d650fb26342a89d40911182d5c330c8ee396d9e567bdd5
+              args: ["-service", "admins-mctl-mcp-runtime-base-service"]
+              env:
+                - name: EXPECTED_CONTENT
+                  value: "sha256:68989df01945304eeb498456434e73a5a4356e9a5ddf14e4adfe6ccd1080ef51"
+                - name: EXPECTED_REVISION
+                  value: "sha256:12f3862158c1b0ec5eb194de0463d45a00e4aaee84b5acfd1d700b942ab60fc0"
+              resources:
+                requests:
+                  cpu: 25m
+                  memory: 32Mi
+                limits:
+                  cpu: 200m
+                  memory: 96Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
