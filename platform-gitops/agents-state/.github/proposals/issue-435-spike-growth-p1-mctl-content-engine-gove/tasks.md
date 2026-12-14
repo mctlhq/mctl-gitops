@@ -4,6 +4,11 @@ Precondition (owner, not implementer): issue #435 is brought in line with the cu
 `.github/ISSUE_TEMPLATE/spike.yml` (title prefix `spike: `, `Source:`/`Question:`/
 `Outcomes:`/`Lifecycle:`/`Related:`/`Why mctl:` lines, template labels) before the
 DevLoop is approved, per `AGENTS.md`.
+Status 2026-12-14: title prefix and body lines are done. Template labels were deliberately
+not added; the owner decides whether to waive that part before approving.
+
+Amendment 2026-12-14: the three full drafts already exist in mctl-telegram#1724. The
+implementer works in mctlhq/.github only and does not rewrite, copy or publish them.
 
 - [ ] 1. Pin evidence revisions. Record 40-hex commits for mctlhq/.github, mctl-gitops,
   mctl-web, mctl-telegram, mctl-docs, mctl-academy and mctl-agents. Read each public source
@@ -24,22 +29,29 @@ DevLoop is approved, per `AGENTS.md`.
   conditions, the 1-5 scoring rubric and the `INCONCLUSIVE (baseline not supplied)` rule
   are all written down.
 - [ ] 5. Reference model `docs/spikes/content-engine/content_check.py` and its JSON
-  schemas. — DoD: stdlib only, no network. It implements the brief, manifest, claim,
-  secret, duplicate, consent and injection checks; findings are JSON lines; exit codes
+  schemas, seeded from mctl-telegram `docs/growthloop-pilot/check_claims.py` at
+  `28d01ad82ca068fe684155fa22b946d6e8b37cd2` (no second validator). — DoD: stdlib only, no network. It implements the brief, manifest, claim,
+  secret, duplicate, consent, injection and forbidden-claim checks; findings are JSON
+  lines; exit codes
   are 0 and 1; matched secrets are never echoed.
 - [ ] 6. Fixtures: passing and negative (depends on 5). — DoD: negative fixtures exist for
   prompt injection, an unsupported claim, a private or non-allowlisted source, a
-  secret-shaped string (built at test time), a duplicate canonical intent, and missing
-  consent.
+  secret-shaped string (built at test time), a duplicate canonical intent (also against
+  `/docs`, `/platforms` and `/security`), missing consent, a forbidden claim
+  ("end-to-end encrypted", "compliant", "official partner", ranking or growth guarantee)
+  and a per-client hidden-chat claim.
 - [ ] 7. Three candidates under `docs/spikes/content-engine/candidates/`:
   `connect-telegram-mcp`, `mcp-apps-interop-matrix` and `secure-remote-mcp-server`. Each
-  has a brief, sources, claims and a draft outline (depends on 1, 5). — DoD: each draft
-  carries the draft banner and links the existing canonical onboarding. 100% of claim
-  anchors are supported or qualified. Host cells not observed live are
-  `UNKNOWN (not observed)`. All three pass `content_check.py`.
+  has a brief, sources, claims and a `draft-ref.json` pointing at the full draft in
+  mctl-telegram#1724 at `28d01ad82ca068fe684155fa22b946d6e8b37cd2` or a later owner-named commit
+  (depends on 1, 5). — DoD: each draft is marked as a draft and links the existing canonical
+  onboarding. 100% of claim anchors are supported or qualified. Host cells not observed live
+  are `NOT_TESTED`. All three pass `content_check.py`. Each reviewer verdict names the exact
+  draft SHA and digest, or the report says `BLOCKED_REVIEW`.
 - [ ] 8. CE5 measurement proposal and backlog section (depends on 2). — DoD: per-property
-  GSC 28-day windows, aggregate Umami (stats.mctl.ai), #433 first permitted MCP action,
-  a 6-8 week review feeding OD-7, KEEP/ITERATE/STOP/INCONCLUSIVE, UNKNOWN for missing
+  GSC 28-day windows, aggregate Umami (stats.mctl.ai), #433 first permitted MCP action
+  (by the #433 definition, not restated), small-cohort suppression, UNKNOWN for missing
+  attribution, the manual #434 weekly digest, a 6-8 week review feeding OD-7, KEEP/ITERATE/STOP/INCONCLUSIVE, UNKNOWN for missing
   data and no growth guarantee. The mctl-telegram#1517 candidate and the hypotheses are
   recorded as backlog with evidence kept separate from inference.
 - [ ] 9. `roadmap/spikes/content-engine.yaml` SpikeDefinition (depends on 2). — DoD:
@@ -66,7 +78,8 @@ DevLoop is approved, per `AGENTS.md`.
   `untrusted-instruction` and changes no other check result.
 - [ ] T5. A secret fixture shows the finding output contains the rule id and location
   but not the matched value.
-- [ ] T6. `content_check.py` run on each of the three candidates exits 0.
+- [ ] T6. `content_check.py` run on each of the three candidates, against a read-only clone
+  at the commit named in `draft-ref.json`, exits 0. A digest mismatch is a failure.
 - [ ] T7. A diff check shows that every pre-existing line of
   `organic-discovery-growth.yaml` is unchanged.
 

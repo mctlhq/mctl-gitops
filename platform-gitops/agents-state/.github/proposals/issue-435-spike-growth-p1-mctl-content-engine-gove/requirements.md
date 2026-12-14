@@ -21,6 +21,25 @@ a review-only manifest diff that adds an unbound OD-14 work item. Writing articl
 destination repos, publishing and measuring outcomes are separate exact-scope candidates
 that the owner must approve one at a time.
 
+## Amendment 2026-12-14 (issue #435, amendment of 2026-12-13)
+
+This amendment supersedes any conflicting text in the older sections of the three files.
+
+- Pilot scope is exactly three **full** English Markdown drafts (front matter, dated
+  claim-source manifest, synthetic examples, CTA) for one product, tg.mctl.ai, English-first.
+- The drafts already exist as review-only work in the property repository: draft PR
+  mctlhq/mctl-telegram#1724, head `28d01ad82ca068fe684155fa22b946d6e8b37cd2`, under
+  `docs/growthloop-pilot/`. They are not published and no served page changed. Their
+  independent review is `BLOCKED_REVIEW`: one wording item from round 3 was fixed afterwards
+  and not re-reviewed.
+- This proposal's implementer works in mctlhq/.github only and writes nothing into property
+  repositories. The spike report cites the drafts by exact commit and content digest.
+- The canonical destination is the existing tg.mctl.ai pages: `/docs` (article A),
+  `/platforms` (B), `/security` and the Local Bridge docs (C). Each needs a separate,
+  separately approved mctl-telegram change.
+- Ceilings of 90 reviewer minutes and USD 10 per article are confirmed as ceilings only.
+  They are not spending authorization.
+
 ## User stories
 
 - AS the platform owner I WANT an audited inventory of existing content sources,
@@ -82,13 +101,14 @@ that the owner must approve one at a time.
   thread without a recorded consent reference THEN THE SYSTEM SHALL fail the
   missing-consent check.
 - WHEN the three editorial candidates are delivered THE SYSTEM SHALL provide, per
-  candidate, a brief, a dated source manifest and a claim map in which 100% of material
-  claims are supported or explicitly qualified, all passing the reference checks. The
-  candidates are (1) Connect Telegram to ChatGPT or Claude via MCP, (2) MCP Apps
+  candidate, a full English draft with front matter, synthetic examples and a CTA, a brief,
+  a dated source manifest and a claim map in which 100% of material claims are supported or
+  explicitly qualified, all passing the reference checks. The candidates are (1) Connect Telegram to ChatGPT or Claude via MCP, (2) MCP Apps
   interoperability matrix, (3) Secure remote MCP server.
 - WHILE a host behaviour (ChatGPT, Claude, Grok Chat, Grok Bot) has not been observed live
-  in this spike THE SYSTEM SHALL mark the corresponding matrix cell `UNKNOWN (not
-  observed)` and SHALL NOT state support or non-support.
+  in this spike THE SYSTEM SHALL mark the corresponding matrix cell `NOT_TESTED` and
+  SHALL NOT state support or non-support. The matrix SHALL separate tool invocation,
+  rendering and fallback, and SHALL keep Grok Chat and Grok Bot in separate rows.
 - THE SYSTEM SHALL record in the report, before any pilot model execution:
   - pilot thresholds (source support 100% of material claims; reviewer minutes per
     article ceiling; model spend per article ceiling; zero secret/PII findings; zero
@@ -104,11 +124,33 @@ that the owner must approve one at a time.
   - per-article landing and CTA;
   - qualified non-brand GSC impressions and clicks in 28-day comparable windows;
   - approved aggregate Umami events;
-  - first permitted MCP action through #433 where observable.
+  - first permitted MCP action through #433 where observable. Activation SHALL use the
+    single definition owned by #433, without restating or changing it here: UTC cohorts,
+    the first meaningful permitted action within 24h and 7d of the successful-connection
+    timestamp, and mature denominators. It is not D7 retention.
+  - small cohorts suppressed, missing article-to-account attribution recorded as
+    `UNKNOWN` (not zero), no cookie, fingerprint or identity join, and no causal claim from
+    a pre/post comparison;
+  - the manual read-only weekly digest of #434 as the decision surface before any
+    dashboard.
 
   The proposal SHALL include a 6-8 week review. Missing data is recorded as `UNKNOWN`,
   and the proposal SHALL make no growth guarantee.
 - THE SYSTEM SHALL add an entry for the new spike report under `# Spikes` in `AGENTS.md`.
+- WHEN the three drafts are delivered THE SYSTEM SHALL bind each reviewer finding and
+  verdict to the exact draft SHA and content digest, and SHALL report `BLOCKED_REVIEW` if an
+  independent reviewer is unavailable; self-review is never counted.
+- WHEN a draft cites a host, plan or version THE SYSTEM SHALL record host, exact version,
+  date and result, or `NOT_TESTED`.
+- IF measurement data lack attribution, privacy-safe denominators, cost or reviewer time
+  THEN THE SYSTEM SHALL report `UNKNOWN`, not zero, and SHALL return `INCONCLUSIVE`.
+- IF a draft is changed after approval THEN THE SYSTEM SHALL treat the approval as void and
+  SHALL restart the exact-revision review.
+- IF a draft claims "end-to-end encrypted", "compliant", "official partner", a ranking or
+  growth guarantee, or per-client hidden-chat control THEN THE SYSTEM SHALL fail the check.
+
+Publication-dependent measurement (GSC, Umami, activation and the weekly digest) is a later
+phase behind a separate exact-revision approval. Until then those figures are `UNKNOWN`.
 
 ## Out of scope
 
@@ -140,11 +182,12 @@ that the owner must approve one at a time.
   fixed before DevLoop or `agents:intake`. This proposal assumes the owner fixes the
   issue before approving implementation, and it proposes `Source:
   mctlhq/.github#349 OD-14` as the dedup key.
-- Canonical article destination is not decided. No blog/content path can be observed
-  from this clone (mctl-web, mctl-telegram and mctl-docs source is not checked out here).
-  CE0 must inventory it. The working assumption is per-property canonical pages owned by
-  the property repo (tg.mctl.ai content in mctl-telegram, mctl.ai in mctl-web), not a
-  central blog.
+  Update 2026-12-14: the title prefix and the body lines are fixed. The template labels
+  were deliberately not added, because `agents:intake` would start DevLoop intake. The
+  owner decides at approval time whether the label part of the precondition is waived.
+- Canonical article destination: resolved. The audit in mctl-telegram#1724 found
+  tg.mctl.ai pages Go-embedded in mctl-telegram `internal/web` and no blog path in
+  mctl-telegram or mctl-web. Existing canonical pages are enriched; no central blog.
 - Spike outcomes are proposed as `REUSE_DEVLOOP_PILOT`, `MANUAL_EDITORIAL_ONLY`,
   `EVALUATE_THIRD_PARTY` and `NO_GO`. The KEEP / ITERATE / STOP / INCONCLUSIVE vocabulary
   is the later post-publication verdict (OD-7), not the spike verdict. The owner may
@@ -156,5 +199,5 @@ that the owner must approve one at a time.
   revision, and live-only evidence (host screenshots, vendor pricing pages) is marked
   `UNKNOWN (not observed)`.
 - No human manual baseline briefs exist yet. Who writes the three baselines, and by when?
-- Numeric pilot ceilings (model spend and reviewer minutes per article) need owner
-  confirmation. Proposed defaults are in design.md.
+- Numeric pilot ceilings: confirmed 2026-12-14 as ceilings only (90 reviewer minutes and
+  USD 10 per article), not spending authorization.
