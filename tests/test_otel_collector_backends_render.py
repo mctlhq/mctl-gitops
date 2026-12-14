@@ -873,20 +873,20 @@ if api_apps:
         netpol = yaml.safe_load(
             (ROOT / "platform-gitops/infra-components/observability/otel-collector/networkpolicy.yaml").read_text()
         )
-        # Only a TCP 4318 rule admits OTLP/HTTP, and a peer narrowed by a
-        # podSelector is not counted as admitting the whole namespace.
-        admitted = {
-            peer["namespaceSelector"].get("matchLabels", {}).get("kubernetes.io/metadata.name")
-            for rule in netpol["spec"]["ingress"]
-            if any(
+        api_ns = api_apps[0]["spec"]["destination"]["namespace"]
+        # Every selector term narrows a peer (labels, expressions, podSelector
+        # are all ANDed), so only the exact whole-namespace form counts, and
+        # only in a TCP 4318 rule. Anything else fails until it is reviewed.
+        whole_namespace = {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": api_ns}}}
+        admitted = any(
+            whole_namespace in rule.get("from", [])
+            and any(
                 port.get("port") == 4318 and port.get("protocol", "TCP") == "TCP"
                 for port in rule.get("ports", [])
             )
-            for peer in rule.get("from", [])
-            if "namespaceSelector" in peer and "podSelector" not in peer
-        }
-        api_ns = api_apps[0]["spec"]["destination"]["namespace"]
-        check(api_ns in admitted, f"collector NetworkPolicy does not admit mctl-api's namespace {api_ns!r} on TCP 4318")
+            for rule in netpol["spec"]["ingress"]
+        )
+        check(admitted, f"collector NetworkPolicy does not admit mctl-api's namespace {api_ns!r} on TCP 4318")
 
 if failures:
     for f in failures:
