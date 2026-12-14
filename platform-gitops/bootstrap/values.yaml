@@ -477,11 +477,12 @@ supportIncidentProducer:
 #   1. printf '%s' "$(openssl rand -hex 32)" \
 #        | vault kv put secret/platform/mctl-api/dialogs-status token=-
 #      (a new path, so put is safe; use kv patch -method=rw once it exists).
-#   2. enabled: true below creates the mctl-api-dialogs-status Secret;
-#      nothing restarts.
-#   3. A separate change passes it to mctl-api (dialogsStatusTokenSecret,
-#      dialogsStatusTeams in mctl-api.yaml); mctl-api rolls and reads it.
-#   Done 2026-12-14: step 1.
+#   2. Setting enabled: true (mctl-gitops#3406) created the
+#      mctl-api-dialogs-status Secret; nothing restarted.
+#   3. A separate change (mctl-gitops#3410) passes it to mctl-api
+#      (dialogsStatusTokenSecret, dialogsStatusTeams in mctl-api.yaml); the
+#      pod reads it at its next start.
+#   Done 2026-12-14: steps 1-2; step 3 is #3410.
 dialogsStatus:
   enabled: true
 

@@ -10,12 +10,13 @@ spec:
     - repoURL: https://github.com/mctlhq/mctl-api.git
       # Pinned to a commit, not `main` (mctlhq/mctl-gitops#2528, hold P7): a
       # chart change merged to mctl-api main must not reach production without
-      # a GitOps change. ddb6f57e is the 4.180.0 release commit (image live).
-      # The chart differs from the previous pin a91f7fb4 (4.171.0) only by the
-      # optional secret slot of the self-service access page (mctl-api#1201),
-      # empty by default. Move this pin in a reviewed PR, at a release commit
-      # whose image is deployed.
-      targetRevision: ddb6f57e6755b3a6977f265606c76e73120e789c
+      # a GitOps change. 087b04cb is the 4.189.0 release commit (image live).
+      # The chart differs from the previous pin ddb6f57e (4.180.0) by the
+      # optional dialogs-status token slot (mctl-api#1326, set below) and by
+      # GITHUB_BEARER_MODE="", which mctl-api treats as unset (the image
+      # default). Move this pin in a reviewed PR, at a release commit whose
+      # image is deployed.
+      targetRevision: 087b04cbc3af90126ed040e4ceaac843d0a48515
       path: helm
       helm:
         releaseName: mctl-api
@@ -855,6 +856,20 @@ spec:
           # synced yet leaves the principal disabled instead of failing the
           # pod.
           supportIncidentProducerTokenSecret: mctl-api-support-incident-producer
+          {{- end }}
+          {{- if (default dict .Values.dialogsStatus).enabled }}
+
+          # The dialogs-status token (mctlhq/mctl-api#1326), from the
+          # mctl-api-dialogs-status ExternalSecret, bound to tenant labs (the
+          # Yandex Dialogs skill of mctl-alice). Gated with it on
+          # dialogsStatus.enabled in bootstrap/values.yaml; the chart's
+          # reference is optional, so a Secret that has not synced yet leaves
+          # the principal disabled instead of failing the pod. Read at start:
+          # if the Secret syncs after the pod started (a fresh bootstrap),
+          # the principal stays off until the next mctl-api restart; mctl-api
+          # itself keeps working, so the API is not held for it.
+          dialogsStatusTokenSecret: mctl-api-dialogs-status
+          dialogsStatusTeams: "labs"
           {{- end }}
           {{- if (default dict .Values.surfaceTelegramToken).enabled }}
 

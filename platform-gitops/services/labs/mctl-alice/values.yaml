@@ -108,6 +108,8 @@ ingress:
 # start only, and nothing in the cluster rolls a Deployment on a Secret change.
 podAnnotations:
   mctl.ai/watchdog-secret-revision: "1"
+  # Same, for the two Yandex Dialogs Secrets below.
+  mctl.ai/dialogs-secret-revision: "1"
 envFrom:
   - secretRef:
       name: mctl-alice-secrets
@@ -118,6 +120,16 @@ envFrom:
   - secretRef:
       name: mctl-alice-watchdog
       optional: true
+  # Required on purpose: env is read at start only, so an optional entry
+  # would let a fresh bootstrap start the pod before External Secrets creates
+  # these Secrets and leave Dialogs off until the next restart. Required, the
+  # kubelet holds the container (CreateContainerConfigError) and retries until
+  # both exist. External Secrets keeps a Secret it created when a later Vault
+  # read fails, so this cannot stop a running deployment from restarting.
+  - secretRef:
+      name: mctl-alice-dialogs
+  - secretRef:
+      name: mctl-alice-dialogs-token
 # PostgreSQL storage backend: SQLite data (oauth.db & telemetry.db) from the
 # dedicated 10Gi PVC was backed up out-of-band prior to cutover. Dedicated
 # volume persistence is removed in favor of shared-pg in platform-db.
@@ -140,10 +152,10 @@ extraExternalSecrets:
         property: device_id
   # Yandex Dialogs skills (mctlhq/mctl-alice#246, mctl-alice >= 2.24.0). Its own
   # Secret, like the watchdog one, so a missing entry cannot stop the main
-  # Secret. Neither this Secret nor the token one below is read by the pod
-  # yet: envFrom is added in a separate change once both exist, so a restart
-  # cannot race their creation by External Secrets. skills: the DIALOGS_SKILLS JSON (skill ids and secret hashes, no
-  # plain secret).
+  # Secret. The pod reads it and the token one below through required
+  # envFrom entries, added in a later change than the Secrets so a restart
+  # could not race their creation. skills: the DIALOGS_SKILLS JSON (skill
+  # ids and secret hashes, no plain secret).
   labs-mctl-alice-dialogs:
     targetSecret: mctl-alice-dialogs
     data:
