@@ -177,7 +177,7 @@ it. It also rejects the forbidden claims listed in requirements.md. Its files:
   in Python to stay stdlib-only.
 - `content_check.py` with functions `check_brief`, `check_manifest`, `check_claims`,
   `check_secrets`, `check_duplicates`, `check_consent` and `check_injection`, plus a CLI
-  `python -I content_check.py <candidate-dir> --inventory inventory.json`. Exit code is
+  `python -I content_check.py <candidate-dir> --inventory inventory.json --drafts-repo <clone-dir>`. Exit code is
   0 when the candidate passes and 1 when it has findings. An input it cannot read, including
   a missing inventory, pinned commit or draft, is an `unreadable-input` finding, never an
   empty value or a skipped check. Findings are JSON lines with a
@@ -196,8 +196,9 @@ it. It also rejects the forbidden claims listed in requirements.md. Its files:
   - Duplicate check: the inventory records each existing canonical URL with its intent key.
     The canonical intent key (normalized query + property, without the URL) must not collide
     with another brief or an inventory entry, and the target URL must not be an inventory
-    URL. A brief with target mode `enrich` may collide with the one inventory entry whose URL
-    it updates. `related_urls` take no part in the check.
+    URL. A brief with target mode `enrich` must have a target URL equal to an inventory entry
+    URL, and may collide only with that entry; an `enrich` brief with no matching entry is a
+    finding. `related_urls` take no part in the check.
   - Consent check: CE6 repurposing entries and third-party quotes require
     `consent_ref`.
 - `fixtures/` contains passing candidates and negative fixtures for: prompt injection in

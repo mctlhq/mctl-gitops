@@ -101,7 +101,8 @@ This amendment supersedes any conflicting text in the older sections of the thre
   same canonical intent THEN THE SYSTEM SHALL report a duplicate and exit non-zero. A brief
   with target mode `enrich` whose target URL is that existing page is an update of it, not a
   duplicate. Two briefs with the same intent remain duplicates in either mode, and a `new`
-  brief that repeats the intent of an existing page remains a duplicate.
+  brief that repeats the intent of an existing page remains a duplicate. An `enrich` brief
+  whose target URL is not in the inventory SHALL be reported, because there is no page to update.
 - IF a brief proposes a channel repurposing (CE6) or uses a user-supplied quote or
   thread without a recorded consent reference THEN THE SYSTEM SHALL fail the
   missing-consent check.
@@ -147,7 +148,8 @@ This amendment supersedes any conflicting text in the older sections of the thre
 - THE SYSTEM SHALL add an entry for the new spike report under `# Spikes` in `AGENTS.md`.
 - WHEN the three drafts are delivered THE SYSTEM SHALL bind each reviewer finding and
   verdict to the exact draft SHA and content digest, and SHALL report `BLOCKED_REVIEW` if an
-  independent reviewer is unavailable; self-review is never counted.
+  independent reviewer is unavailable; self-review is never counted. A verdict for another
+  SHA or digest than the one in the current draft reference is not a verdict for this draft.
 - WHEN a draft cites a host, plan or version THE SYSTEM SHALL record host, exact version,
   date and result, or `NOT_TESTED`.
 - IF measurement data lack attribution, privacy-safe denominators, cost or reviewer time
