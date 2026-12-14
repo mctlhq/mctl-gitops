@@ -41,15 +41,17 @@ implementer works in mctlhq/.github only and does not rewrite, copy or publish t
   `enrich` of the same page is not a finding), missing consent, a forbidden claim
   ("end-to-end encrypted", "compliant", "official partner", ranking or growth guarantee)
   and a per-client hidden-chat claim, two briefs with one intent and different target URLs,
-  and an unreadable input (missing inventory, pinned commit or draft).
+  an `enrich` brief whose URL is not in the inventory, and an unreadable input (missing
+  inventory, pinned commit or draft).
 - [ ] 7. Three candidates under `docs/spikes/content-engine/candidates/`:
   `connect-telegram-mcp`, `mcp-apps-interop-matrix` and `secure-remote-mcp-server`. Each
   has a brief, sources, claims and a `draft-ref.json` pointing at the full draft in
   mctl-telegram#1724 at `28d01ad82ca068fe684155fa22b946d6e8b37cd2` or a later owner-named commit
   (depends on 1, 5). — DoD: each draft is marked as a draft and links the existing canonical
   onboarding. 100% of claim anchors are supported or qualified. Host cells not observed live
-  are `NOT_TESTED`. All three pass `content_check.py`. Each reviewer verdict names the exact
-  draft SHA and digest, or the report says `BLOCKED_REVIEW`.
+  are `NOT_TESTED`. All three pass `content_check.py`. Each reviewer verdict names a draft SHA
+  and digest equal to those in the current `draft-ref.json`; otherwise the report says
+  `BLOCKED_REVIEW`.
 - [ ] 8. CE5 measurement proposal and backlog section (depends on 2). — DoD: per-property
   GSC 28-day windows, aggregate Umami (stats.mctl.ai), #433 first meaningful permitted MCP action
   (by the #433 definition, not restated), small-cohort suppression, UNKNOWN for missing
