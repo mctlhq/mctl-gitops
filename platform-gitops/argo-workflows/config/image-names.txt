@@ -69,6 +69,7 @@ grant admins mctl-design
 grant admins mctl-docs
 grant admins mctl-glovo
 grant admins mctl-support
+grant admins mctl-mcp-runtime
 grant admins mctl-web
 
 # labs: platform-owned products deployed as labs services.
