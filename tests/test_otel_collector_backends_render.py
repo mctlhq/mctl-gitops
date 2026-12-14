@@ -857,6 +857,11 @@ if api_apps:
     # addresses and raw paths on spans and forward caller baggage. This also
     # rejects a later rollback below that line while export stays on.
     api_tag = str(api_values["image"]["tag"])
+    # Other OTEL_ variables turn export on by themselves (TRACES_ENDPOINT),
+    # redirect it, silence it or add caller ids, so only the one below is
+    # allowed. Secrets mounted through envFrom are outside this check.
+    otel_extra = sorted(k for k in api_env if k.startswith("OTEL_") and k != "OTEL_EXPORTER_OTLP_ENDPOINT")
+    check(not otel_extra, f"mctl-api must not set other OTEL_ variables without a review of this guard: {otel_extra}")
     api_endpoint = api_env.get("OTEL_EXPORTER_OTLP_ENDPOINT")
     # No endpoint means export is off, which is the documented rollback and
     # must stay mergeable. Everything below only applies while export is on.
@@ -872,6 +877,33 @@ if api_apps:
         )
         netpol = yaml.safe_load(
             (ROOT / "platform-gitops/infra-components/observability/otel-collector/networkpolicy.yaml").read_text()
+        )
+        # The URL is only right while the collector still serves it.
+        collector_apps = find(committed_docs, "Application", name="otel-collector")
+        check(len(collector_apps) == 1, f"expected one otel-collector Application, got {len(collector_apps)}")
+        for app_doc in collector_apps:
+            collector = yaml.safe_load(app_doc["spec"]["sources"][0]["helm"]["values"])
+            otlp_http = (collector.get("config", {}).get("receivers", {}).get("otlp") or {}).get("protocols", {})
+            check(
+                app_doc["spec"]["destination"]["namespace"] == "monitoring"
+                and collector.get("fullnameOverride") == "otel-collector"
+                and collector.get("ports", {}).get("otlp-http", {}).get("enabled") is True
+                and "http" in otlp_http,
+                "the otel-collector Application no longer serves OTLP/HTTP as otel-collector.monitoring",
+            )
+        # The rules mean nothing unless this policy still guards the collector.
+        check(
+            netpol["kind"] == "NetworkPolicy"
+            and netpol["metadata"]["namespace"] == "monitoring"
+            and "Ingress" in netpol["spec"]["policyTypes"]
+            and netpol["spec"]["podSelector"]
+            == {
+                "matchLabels": {
+                    "app.kubernetes.io/name": "opentelemetry-collector",
+                    "app.kubernetes.io/instance": "otel-collector",
+                }
+            },
+            "collector NetworkPolicy no longer selects the otel-collector pods in monitoring for ingress",
         )
         api_ns = api_apps[0]["spec"]["destination"]["namespace"]
         # Every selector term narrows a peer (labels, expressions, podSelector
