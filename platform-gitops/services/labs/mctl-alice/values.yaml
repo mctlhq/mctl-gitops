@@ -140,19 +140,29 @@ extraExternalSecrets:
         property: device_id
   # Yandex Dialogs skills (mctlhq/mctl-alice#246, mctl-alice >= 2.24.0). Its own
   # Secret, like the watchdog one, so a missing entry cannot stop the main
-  # Secret. Not read by the pod yet: envFrom is added in a separate change once
-  # this Secret exists, so a restart cannot race its creation. skills: the DIALOGS_SKILLS JSON (skill ids and secret hashes, no
-  # plain secret). mctl_token: the read-only service:dialogs-status token of
-  # mctl-api, limited to mctl_get_service_status for team labs.
+  # Secret. Neither this Secret nor the token one below is read by the pod
+  # yet: envFrom is added in a separate change once both exist, so a restart
+  # cannot race their creation by External Secrets. skills: the DIALOGS_SKILLS JSON (skill ids and secret hashes, no
+  # plain secret).
   labs-mctl-alice-dialogs:
     targetSecret: mctl-alice-dialogs
     data:
       - secretKey: DIALOGS_SKILLS
         remoteKey: teams/labs/mctl-alice/dialogs
         property: skills
+  # The read-only service:dialogs-status token of mctl-api (mctlhq/mctl-api#1326),
+  # limited to mctl_get_service_status for team labs. The same Vault value
+  # mctl-api reads (bootstrap/values.yaml dialogsStatus), on a platform path,
+  # hence the cluster-wide store.
+  labs-mctl-alice-dialogs-token:
+    store: vault-backend
+    storeKind: ClusterSecretStore
+    refreshInterval: 1h
+    targetSecret: mctl-alice-dialogs-token
+    data:
       - secretKey: DIALOGS_MCTL_TOKEN
-        remoteKey: teams/labs/mctl-alice/dialogs
-        property: mctl_token
+        remoteKey: secret/data/platform/mctl-api/dialogs-status
+        property: token
 externalSecret:
   targetSecret: mctl-alice-secrets
   data:
