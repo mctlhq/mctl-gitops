@@ -2,8 +2,10 @@
 # Bearer token of the dialogs-status principal (service:dialogs-status,
 # mctlhq/mctl-api#1326): it may only call the MCP tool
 # mctl_get_service_status, and the REST status read that tool makes, for the
-# tenants in dialogsStatusTeams (mctl-api.yaml). Rendered only when
-# dialogsStatus.enabled is true in bootstrap/values.yaml.
+# tenants in dialogsStatusTeams. Rendered only when dialogsStatus.enabled is
+# true in bootstrap/values.yaml. mctl-api does not read it yet: the chart
+# values that pass it to the pod come in a separate change once this Secret
+# exists, so the restart that change causes cannot race its creation.
 #
 # Its own ExternalSecret and file for the same reasons as
 # mctl-api-usage-writer.yaml. The value lives on its own Vault path, read by
