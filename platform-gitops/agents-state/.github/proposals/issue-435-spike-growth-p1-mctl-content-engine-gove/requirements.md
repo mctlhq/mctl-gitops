@@ -81,7 +81,7 @@ This amendment supersedes any conflicting text in the older sections of the thre
   SHALL keep `lifecycle: proposed`.
 - THE SYSTEM SHALL provide a stdlib-only Python reference model in
   `docs/spikes/content-engine/` that validates a content brief and a source manifest.
-  The brief carries query/intent, audience, canonical target URL, duplicate check, CTA,
+  The brief carries query/intent, audience, canonical target URL, target mode (`enrich` or `new`), duplicate check, CTA,
   priority and source confidence. The manifest carries URL, retrieved-at date, content
   hash, allowlist class and license note. The model also validates a claim-to-source map
   against fixed schemas.
@@ -96,7 +96,10 @@ This amendment supersedes any conflicting text in the older sections of the thre
 - IF a draft or brief matches a secret-shaped pattern or a listed private-identifier
   pattern THEN THE SYSTEM SHALL fail the check without echoing the matched value.
 - IF two briefs, or a brief and an existing canonical URL in the inventory, target the
-  same canonical intent THEN THE SYSTEM SHALL report a duplicate and exit non-zero.
+  same canonical intent THEN THE SYSTEM SHALL report a duplicate and exit non-zero. A brief
+  with target mode `enrich` whose target URL is that existing page is an update of it, not a
+  duplicate. Two briefs with the same intent remain duplicates in either mode, and a `new`
+  brief that repeats the intent of an existing page remains a duplicate.
 - IF a brief proposes a channel repurposing (CE6) or uses a user-supplied quote or
   thread without a recorded consent reference THEN THE SYSTEM SHALL fail the
   missing-consent check.
@@ -124,7 +127,7 @@ This amendment supersedes any conflicting text in the older sections of the thre
   - per-article landing and CTA;
   - qualified non-brand GSC impressions and clicks in 28-day comparable windows;
   - approved aggregate Umami events;
-  - first permitted MCP action through #433 where observable. Activation SHALL use the
+  - first meaningful permitted MCP action through #433 where observable. Activation SHALL use the
     single definition owned by #433, without restating or changing it here: UTC cohorts,
     the first meaningful permitted action within 24h and 7d of the successful-connection
     timestamp, and mature denominators. It is not D7 retention.
@@ -196,8 +199,8 @@ phase behind a separate exact-revision approval. Until then those figures are `U
   so the existing completion semantics are preserved.
 - Whether the implementer run can fetch live public web sources. If it cannot, source
   manifest entries are pinned to repository commits and public docs read at a given
-  revision, and live-only evidence (host screenshots, vendor pricing pages) is marked
-  `UNKNOWN (not observed)`.
+  revision, and live-only evidence is marked `NOT_TESTED` for host behaviour (including host
+  screenshots) and `UNKNOWN (not observed)` for anything else, such as vendor pricing pages.
 - No human manual baseline briefs exist yet. Who writes the three baselines, and by when?
 - Numeric pilot ceilings: confirmed 2026-12-14 as ceilings only (90 reviewer minutes and
   USD 10 per article), not spending authorization.

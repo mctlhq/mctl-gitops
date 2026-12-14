@@ -105,7 +105,7 @@ tags, an evidence pin table (40-hex commits), and a proposed verdict only.
   - destination URL and CTA: the property owner;
   - release controls: the existing CI and branch protection of each property repo;
   - repurposing: the Product Updates prepare flow mctl-telegram#440/#683;
-  - measurement: GSC, Umami (stats.mctl.ai), #433 first permitted MCP action, and the
+  - measurement: GSC, Umami (stats.mctl.ai), #433 first meaningful permitted MCP action, and the
     OD-7 evaluation.
 
   The table also records a manual baseline vs workflow comparison of cost and steps.
@@ -141,7 +141,7 @@ tags, an evidence pin table (40-hex commits), and a proposed verdict only.
   - Per-article landing URL and CTA.
   - Qualified non-brand GSC impressions/clicks in 28-day comparable windows.
   - Aggregate Umami events only, and only those the owner approves.
-  - #433 first permitted MCP action where observable, by the single #433 definition (UTC
+  - #433 first meaningful permitted MCP action where observable, by the single #433 definition (UTC
     cohorts, 24h and 7d from the successful-connection timestamp, mature denominators, not
     D7 retention).
   - Small-cohort suppression; missing article-to-account attribution is `UNKNOWN`, not
@@ -192,7 +192,8 @@ it. It also rejects the forbidden claims listed in requirements.md. Its files:
     patterns ("ignore previous", "you are now", tool-call syntax). A match is flagged as
     `untrusted-instruction`. A match never alters any other result.
   - Duplicate check: the canonical intent key (normalized query + property + target URL)
-    must not collide with another brief or with an inventory URL.
+    must not collide with another brief or with an inventory URL. A brief with target mode
+    `enrich` may name the inventory URL it updates; that is not a collision.
   - Consent check: CE6 repurposing entries and third-party quotes require
     `consent_ref`.
 - `fixtures/` contains passing candidates and negative fixtures for: prompt injection in

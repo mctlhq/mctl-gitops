@@ -37,7 +37,8 @@ implementer works in mctlhq/.github only and does not rewrite, copy or publish t
 - [ ] 6. Fixtures: passing and negative (depends on 5). — DoD: negative fixtures exist for
   prompt injection, an unsupported claim, a private or non-allowlisted source, a
   secret-shaped string (built at test time), a duplicate canonical intent (also against
-  `/docs`, `/platforms` and `/security`), missing consent, a forbidden claim
+  `/docs`, `/platforms` and `/security` with target mode `new`; a passing fixture shows that
+  `enrich` of the same page is not a finding), missing consent, a forbidden claim
   ("end-to-end encrypted", "compliant", "official partner", ranking or growth guarantee)
   and a per-client hidden-chat claim.
 - [ ] 7. Three candidates under `docs/spikes/content-engine/candidates/`:
@@ -49,7 +50,7 @@ implementer works in mctlhq/.github only and does not rewrite, copy or publish t
   are `NOT_TESTED`. All three pass `content_check.py`. Each reviewer verdict names the exact
   draft SHA and digest, or the report says `BLOCKED_REVIEW`.
 - [ ] 8. CE5 measurement proposal and backlog section (depends on 2). — DoD: per-property
-  GSC 28-day windows, aggregate Umami (stats.mctl.ai), #433 first permitted MCP action
+  GSC 28-day windows, aggregate Umami (stats.mctl.ai), #433 first meaningful permitted MCP action
   (by the #433 definition, not restated), small-cohort suppression, UNKNOWN for missing
   attribution, the manual #434 weekly digest, a 6-8 week review feeding OD-7, KEEP/ITERATE/STOP/INCONCLUSIVE, UNKNOWN for missing
   data and no growth guarantee. The mctl-telegram#1517 candidate and the hypotheses are
