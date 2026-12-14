@@ -138,21 +138,12 @@ extraExternalSecrets:
       - secretKey: DEVICE_WATCHDOG_DEVICE_ID
         remoteKey: teams/labs/mctl-alice/watchdog
         property: device_id
-  # Yandex Dialogs skills (mctlhq/mctl-alice#246, mctl-alice >= 2.24.0). Its own
-  # Secret, like the watchdog one, so a missing entry cannot stop the main
-  # Secret. Not read by the pod yet: envFrom is added in a separate change once
-  # this Secret exists, so a restart cannot race its creation. skills: the DIALOGS_SKILLS JSON (skill ids and secret hashes, no
-  # plain secret). mctl_token: the read-only service:dialogs-status token of
-  # mctl-api, limited to mctl_get_service_status for team labs.
-  labs-mctl-alice-dialogs:
-    targetSecret: mctl-alice-dialogs
-    data:
-      - secretKey: DIALOGS_SKILLS
-        remoteKey: teams/labs/mctl-alice/dialogs
-        property: skills
-      - secretKey: DIALOGS_MCTL_TOKEN
-        remoteKey: teams/labs/mctl-alice/dialogs
-        property: mctl_token
+  # Yandex Dialogs skills (mctlhq/mctl-alice#246): the labs-mctl-alice-dialogs
+  # ExternalSecret from mctlhq/mctl-gitops#3399 is removed until the Vault entry
+  # teams/labs/mctl-alice/dialogs (properties skills and mctl_token) exists.
+  # Merged before that entry, it could not sync and kept the Argo CD app
+  # Degraded from 2026-12-14; the pod never read its Secret. Re-add the block
+  # from #3399 once the entry is written.
 externalSecret:
   targetSecret: mctl-alice-secrets
   data:
