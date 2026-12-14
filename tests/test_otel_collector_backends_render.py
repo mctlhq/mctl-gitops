@@ -849,7 +849,24 @@ check(
 # admits; a miss drops every span with only a rate-limited warning in the pod.
 api_apps = find(committed_docs, "Application", name="admins-mctl-api")
 check(len(api_apps) == 1, f"expected one admins-mctl-api Application, got {len(api_apps)}")
+
+
+def check_only_inline_values(app_doc, helm_keys):
+    """This test reads helm.values, so nothing else may override it."""
+    name = app_doc["metadata"]["name"]
+    spec = app_doc["spec"]
+    first, rest = spec["sources"][0], spec["sources"][1:]
+    check(
+        "source" not in spec
+        and set(first["helm"]) == helm_keys
+        and not any("helm" in source or "chart" in source for source in rest),
+        f"{name}: only an inline helm.values may configure the chart (no valuesObject, valueFiles, "
+        "parameters or second chart source) without a review of this guard",
+    )
+
+
 if api_apps:
+    check_only_inline_values(api_apps[0], {"releaseName", "values"})
     api_values = yaml.safe_load(api_apps[0]["spec"]["sources"][0]["helm"]["values"])
     api_env = api_values["env"]
     # Merging syncs automatically, so export must not be switched on for an
@@ -867,6 +884,10 @@ if api_apps:
     # must stay mergeable. Everything below only applies while export is on.
     if api_endpoint:
         check(
+            api_values["image"].get("repository") == "ghcr.io/mctlhq/mctl-api",
+            "mctl-api must run its own image while export is on: the tag floor means nothing for another one",
+        )
+        check(
             re.fullmatch(r"\d+\.\d+\.\d+", api_tag) is not None
             and tuple(map(int, api_tag.split("."))) > (4, 187, 0),
             f"mctl-api {api_tag} must not export spans: bump image.tag to the release with the telemetry redaction first",
@@ -878,10 +899,25 @@ if api_apps:
         netpol = yaml.safe_load(
             (ROOT / "platform-gitops/infra-components/observability/otel-collector/networkpolicy.yaml").read_text()
         )
+        api_ns = api_apps[0]["spec"]["destination"]["namespace"]
+        # Ingress is only half: an egress policy on the producer side, or a
+        # proxy, would drop the spans as silently.
+        producer_docs = list(committed_docs)
+        for manifest in sorted((ROOT / "platform-gitops/infra-components/mctl-platform/mctl-api").glob("*.yaml")):
+            producer_docs += list(yaml.safe_load_all(manifest.read_text()))
+        egress_policies = [
+            d["metadata"]["name"]
+            for d in find(producer_docs, "NetworkPolicy", namespace=api_ns)
+            if "Egress" in d["spec"].get("policyTypes", []) or "egress" in d["spec"]
+        ]
+        check(not egress_policies, f"egress policy in {api_ns} needs a review of this guard: {egress_policies}")
+        proxies = sorted(k for k in api_env if k.upper() in ("HTTP_PROXY", "ALL_PROXY"))
+        check(not proxies, f"a proxy for mctl-api needs a review of this guard: {proxies}")
         # The URL is only right while the collector still serves it.
         collector_apps = find(committed_docs, "Application", name="otel-collector")
         check(len(collector_apps) == 1, f"expected one otel-collector Application, got {len(collector_apps)}")
         for app_doc in collector_apps:
+            check_only_inline_values(app_doc, {"values"})
             collector = yaml.safe_load(app_doc["spec"]["sources"][0]["helm"]["values"])
             config = collector.get("config", {})
             otlp = (config.get("receivers") or {}).get("otlp") or {}
@@ -911,7 +947,6 @@ if api_apps:
             },
             "collector NetworkPolicy no longer selects the otel-collector pods in monitoring for ingress",
         )
-        api_ns = api_apps[0]["spec"]["destination"]["namespace"]
         # Every selector term narrows a peer (labels, expressions, podSelector
         # are all ANDed), so only the exact whole-namespace form counts, and
         # only in a TCP 4318 rule. Anything else fails until it is reviewed.
