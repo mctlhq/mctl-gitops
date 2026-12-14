@@ -108,6 +108,8 @@ ingress:
 # start only, and nothing in the cluster rolls a Deployment on a Secret change.
 podAnnotations:
   mctl.ai/watchdog-secret-revision: "1"
+  # Same, for the two Yandex Dialogs Secrets below.
+  mctl.ai/dialogs-secret-revision: "1"
 envFrom:
   - secretRef:
       name: mctl-alice-secrets
@@ -117,6 +119,14 @@ envFrom:
   # MctlAliceWatchdogAbsent fires); the service itself starts either way.
   - secretRef:
       name: mctl-alice-watchdog
+      optional: true
+  # Optional: without them the Yandex Dialogs endpoint answers that it is
+  # not configured; the service itself starts either way.
+  - secretRef:
+      name: mctl-alice-dialogs
+      optional: true
+  - secretRef:
+      name: mctl-alice-dialogs-token
       optional: true
 # PostgreSQL storage backend: SQLite data (oauth.db & telemetry.db) from the
 # dedicated 10Gi PVC was backed up out-of-band prior to cutover. Dedicated
@@ -140,19 +150,27 @@ extraExternalSecrets:
         property: device_id
   # Yandex Dialogs skills (mctlhq/mctl-alice#246, mctl-alice >= 2.24.0). Its own
   # Secret, like the watchdog one, so a missing entry cannot stop the main
-  # Secret. Not read by the pod yet: envFrom is added in a separate change once
-  # this Secret exists, so a restart cannot race its creation. skills: the DIALOGS_SKILLS JSON (skill ids and secret hashes, no
-  # plain secret). mctl_token: the read-only service:dialogs-status token of
-  # mctl-api, limited to mctl_get_service_status for team labs.
+  # Secret. skills: the DIALOGS_SKILLS JSON (skill ids and secret hashes, no
+  # plain secret).
   labs-mctl-alice-dialogs:
     targetSecret: mctl-alice-dialogs
     data:
       - secretKey: DIALOGS_SKILLS
         remoteKey: teams/labs/mctl-alice/dialogs
         property: skills
+  # The read-only service:dialogs-status token of mctl-api (mctlhq/mctl-api#1326),
+  # limited to mctl_get_service_status for team labs. The same Vault value
+  # mctl-api reads (bootstrap/values.yaml dialogsStatus), on a platform path,
+  # hence the cluster-wide store.
+  labs-mctl-alice-dialogs-token:
+    store: vault-backend
+    storeKind: ClusterSecretStore
+    refreshInterval: 1h
+    targetSecret: mctl-alice-dialogs-token
+    data:
       - secretKey: DIALOGS_MCTL_TOKEN
-        remoteKey: teams/labs/mctl-alice/dialogs
-        property: mctl_token
+        remoteKey: secret/data/platform/mctl-api/dialogs-status
+        property: token
 externalSecret:
   targetSecret: mctl-alice-secrets
   data:
