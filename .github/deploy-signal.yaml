@@ -71,6 +71,11 @@ services:
   # the deployed tags; the tag is moved by hand.
   - path: platform-gitops/services/labs/argocd-mcp/values.yaml
     pinned_to: "0.9.1-portal.2"
+  # Private source repo mctlhq/mctl-mcp-runtime publishes no GitHub releases
+  # (verified 2026-12-15); images are built per commit and the tag is moved by
+  # hand.
+  - path: platform-gitops/services/admins/mctl-mcp-runtime/values.yaml
+    pinned_to: "sha-f16de59f3dc4"
 
   # --- not watched ---
   # These repositories publish no GitHub releases, so there is no release tag
