@@ -40,7 +40,8 @@ implementer works in mctlhq/.github only and does not rewrite, copy or publish t
   `/docs`, `/platforms` and `/security` with target mode `new`; a passing fixture shows that
   `enrich` of the same page is not a finding), missing consent, a forbidden claim
   ("end-to-end encrypted", "compliant", "official partner", ranking or growth guarantee)
-  and a per-client hidden-chat claim.
+  and a per-client hidden-chat claim, two briefs with one intent and different target URLs,
+  and an unreadable input (missing inventory, pinned commit or draft).
 - [ ] 7. Three candidates under `docs/spikes/content-engine/candidates/`:
   `connect-telegram-mcp`, `mcp-apps-interop-matrix` and `secure-remote-mcp-server`. Each
   has a brief, sources, claims and a `draft-ref.json` pointing at the full draft in
@@ -80,7 +81,8 @@ implementer works in mctlhq/.github only and does not rewrite, copy or publish t
 - [ ] T5. A secret fixture shows the finding output contains the rule id and location
   but not the matched value.
 - [ ] T6. `content_check.py` run on each of the three candidates, against a read-only clone
-  at the commit named in `draft-ref.json`, exits 0. A digest mismatch is a failure.
+  at the commit named in `draft-ref.json`, exits 0. A digest mismatch is a failure. A clone
+  without that commit, or without a readable draft in it, exits 1 with `unreadable-input`.
 - [ ] T7. A diff check shows that every pre-existing line of
   `organic-discovery-growth.yaml` is unchanged.
 

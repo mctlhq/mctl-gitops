@@ -177,8 +177,10 @@ it. It also rejects the forbidden claims listed in requirements.md. Its files:
   in Python to stay stdlib-only.
 - `content_check.py` with functions `check_brief`, `check_manifest`, `check_claims`,
   `check_secrets`, `check_duplicates`, `check_consent` and `check_injection`, plus a CLI
-  `python -I content_check.py <candidate-dir> [--inventory inventory.json]`. Exit code is
-  0 when the candidate passes and 1 when it has findings. Findings are JSON lines with a
+  `python -I content_check.py <candidate-dir> --inventory inventory.json`. Exit code is
+  0 when the candidate passes and 1 when it has findings. An input it cannot read, including
+  a missing inventory, pinned commit or draft, is an `unreadable-input` finding, never an
+  empty value or a skipped check. Findings are JSON lines with a
   rule id and location; matched secret values are never printed.
   - Allowlist: `https://` only. Host classes are public docs, public GitHub repo blob
     URLs at a 40-hex commit, and vendor public pages. It rejects private issue/PR URLs
@@ -191,9 +193,11 @@ it. It also rejects the forbidden claims listed in requirements.md. Its files:
   - Injection check: retrieved snippets in the manifest are scanned for directive
     patterns ("ignore previous", "you are now", tool-call syntax). A match is flagged as
     `untrusted-instruction`. A match never alters any other result.
-  - Duplicate check: the canonical intent key (normalized query + property + target URL)
-    must not collide with another brief or with an inventory URL. A brief with target mode
-    `enrich` may name the inventory URL it updates; that is not a collision.
+  - Duplicate check: the inventory records each existing canonical URL with its intent key.
+    The canonical intent key (normalized query + property, without the URL) must not collide
+    with another brief or an inventory entry, and the target URL must not be an inventory
+    URL. A brief with target mode `enrich` may collide with the one inventory entry whose URL
+    it updates. `related_urls` take no part in the check.
   - Consent check: CE6 repurposing entries and third-party quotes require
     `consent_ref`.
 - `fixtures/` contains passing candidates and negative fixtures for: prompt injection in

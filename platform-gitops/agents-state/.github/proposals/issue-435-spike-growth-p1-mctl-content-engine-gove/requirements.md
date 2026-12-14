@@ -35,8 +35,10 @@ This amendment supersedes any conflicting text in the older sections of the thre
 - This proposal's implementer works in mctlhq/.github only and writes nothing into property
   repositories. The spike report cites the drafts by exact commit and content digest.
 - The canonical destination is the existing tg.mctl.ai pages: `/docs` (article A),
-  `/platforms` (B), `/security` and the Local Bridge docs (C). Each needs a separate,
-  separately approved mctl-telegram change.
+  `/platforms` (B) and `/security` (C). Article C also links the Local Bridge docs: they are
+  recorded in the brief as `related_urls`, not as a second canonical URL. Each change needs a
+  separate, separately approved mctl-telegram change whose approval names every page it
+  edits, related ones included.
 - Ceilings of 90 reviewer minutes and USD 10 per article are confirmed as ceilings only.
   They are not spending authorization.
 
@@ -103,6 +105,9 @@ This amendment supersedes any conflicting text in the older sections of the thre
 - IF a brief proposes a channel repurposing (CE6) or uses a user-supplied quote or
   thread without a recorded consent reference THEN THE SYSTEM SHALL fail the
   missing-consent check.
+- IF the checker cannot read a required input (brief, source manifest, claim map, inventory,
+  draft reference, the pinned commit or the draft in it) THEN THE SYSTEM SHALL report it as
+  unreadable and exit non-zero, and SHALL NOT treat the input as empty or a check as passed.
 - WHEN the three editorial candidates are delivered THE SYSTEM SHALL provide, per
   candidate, a full English draft with front matter, synthetic examples and a CTA, a brief,
   a dated source manifest and a claim map in which 100% of material claims are supported or
