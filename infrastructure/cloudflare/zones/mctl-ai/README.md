@@ -8,8 +8,8 @@ Access one — different roots, different blockers.
 
 34 objects: 18 DNS records, the `http_request_firewall_custom` ruleset (five rules, the Free plan limit),
 the `http_request_dynamic_redirect` ruleset (`www.mctl.ai` to the apex), the
-`http_response_headers_transform` ruleset (`X-Robots-Tag: noindex` on `app`, `api`
-and `labs-pelican-proxy`, `noindex.tf`; created here, not imported), eleven
+`http_response_headers_transform` ruleset (`X-Robots-Tag: noindex` on `app`, `api`,
+`labs-pelican-proxy`, `tg-preview` and the `labs-` alias hosts, `noindex.tf`; created here, not imported), eleven
 Email Routing forward rules, the catch-all, and the worker route
 `mctl.ai/api/*` → `mctl-landing-form` (`workers.tf`, #1179). The route is owned
 here; the worker script and its secrets stay in Wrangler (`mctlhq/mctl-web`,
