@@ -52,10 +52,10 @@ filter (`|=`) before `| json`; it is much cheaper than parsing every entry.
 
 ```logql
 {namespace="vault", container="vault", stream="stdout"}
-  |= "secret/data/teams/erpact/"
+  |= "secret/data/teams/<tenant>/"
   | json
   | type = "response" and request_operation = "read"
-  | request_path =~ "secret/data/teams/erpact/.*"
+  | request_path =~ "secret/data/teams/<tenant>/.*"
   | line_format "{{.time}} {{.request_path}} by {{.auth_display_name}} {{.auth_metadata_email}}{{.auth_metadata_service_account_namespace}}/{{.auth_metadata_service_account_name}} from {{.request_remote_address}} {{.error}}"
 ```
 
@@ -87,7 +87,7 @@ gives it):
 
 ```logql
 {namespace="vault", container="vault", stream="stdout"}
-  |= "service_account_namespace\":\"erpact\""
+  |= "service_account_namespace\":\"<tenant>\""
   | json
   | type = "response"
   | line_format "{{.time}} {{.auth_metadata_service_account_name}} {{.request_operation}} {{.request_path}} {{.error}}"

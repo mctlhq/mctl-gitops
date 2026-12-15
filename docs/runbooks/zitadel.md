@@ -194,7 +194,7 @@ roles yet.
   "vault", "workflows", "frappe", "github_login"}` (`preferred_language` is
   optional, default `en`; `argocd`, `vault` and `workflows` are optional,
   default `false`, see "Argo CD sign-in" and "Vault sign-in" below, and
-  `iac/workflows.tf`; `frappe` is for tenant `erpact` only, see "ERPact copy
+  `iac/workflows.tf`; `frappe` is for tenant `<tenant>` only, see "Tenant ERP copy
   sign-in"; `github_login` is optional, see "GitHub login claim"). This repository is public,
   so the list is never in git. ExternalSecret `zitadel-iac-users` finds every
   secret under the path and folds them into `users.json` for the pod.
@@ -212,9 +212,9 @@ roles yet.
   **Adding a tenant** is a new secret. The hourly CronJob `zitadel-iac` (or
   the next sync) creates them. No PR is needed, because only data changes.
 - **Removing a user or a tenant** plans a `delete`, which the guard refuses
-  unless that address (e.g. `zitadel_human_user.tenant["erpact/alice"]`) is in
+  unless that address (e.g. `zitadel_human_user.tenant["<tenant>/alice"]`) is in
   `allowedDeletes`. The user's Argo CD grant goes with it
-  (`zitadel_user_grant.argocd_tenant["erpact/alice"]`, see below), and a tenant
+  (`zitadel_user_grant.argocd_tenant["<tenant>/alice"]`, see below), and a tenant
   also takes its `argocd_tenant` role, project grant, `argocd_groups` action
   and trigger. List every one of those addresses. Add them in a PR for that
   one change, and empty the list again afterwards.
@@ -455,7 +455,7 @@ ZITADEL preset, so the connection is WorkOS "Custom OIDC":
   2026-10-14: `user.human.email.changed` and `user.human.email.verified` in
   the same instant). Whoever can write the Vault entry therefore decides,
   unchecked, which address Anthropic and Frappe (which matches users by
-  `email` alone, see ERPact above) see for that person. Check the address
+  `email` alone, see the tenant ERP copy above) see for that person. Check the address
   belongs to them before writing it.
 
 ### GitHub login claim (#1500 phase 1)
@@ -742,13 +742,13 @@ All state is in the `zitadel` database on shared-pg, backed up by CNPG to R2
 database to a point in time, keep the masterkey from Vault unchanged, and
 restart both Deployments.
 
-### ERPact copy sign-in (#1501) - removed
+### Tenant ERP copy sign-in (#1501) - removed
 
-The Frappe sign-in of the ERPact copy (project `ERPact`, the `erpact-frappe`
-OIDC application, the `erpactVerifiedEmail` actions, the grants, and the
-Secrets `erpact-oidc-zitadel` and `erpact-frappe-users`) was removed when the
-copy left this cluster; ERPact runs on its own CLO cluster. The history of
-`iac/erpact.tf` has the design. The tenant organization `erpact` and its users
+The Frappe sign-in of the tenant ERP copy (project `<tenant>`, the `<tenant>-frappe`
+OIDC application, the `<tenant>VerifiedEmail` actions, the grants, and the
+Secrets `<tenant>-oidc-zitadel` and `<tenant>-frappe-users`) was removed when the
+copy left this cluster; that tenant runs on its own cluster. The history of
+`iac/<tenant>.tf` has the design. The tenant organization `<tenant>` and its users
 stay: Forgejo signs in through ZITADEL and its accounts are linked to them.
 The Frappe user grants were forgotten from state (`removed` blocks) rather than
 destroyed, so no user name had to be listed in `allowedDeletes`; destroying the
@@ -860,8 +860,8 @@ ones.
 
 ### Consolidating a tenant login into an existing platform-admin login
 
-Preserve the destination user's ID and existing roles. Add `frappe_access: true` to its Vault entry for grant-only ERPact SSO
-access before retiring an ERPact tenant user. An opted-in Kubernetes admin
+Preserve the destination user's ID and existing roles. Add `frappe_access: true` to its Vault entry for grant-only tenant ERP SSO
+access before retiring a tenant user. An opted-in Kubernetes admin
 can carry additional existing tenant roles via `kubectl_tenants` in its Vault
 entry; those roles are added to `kubernetes-admins`, never substituted for it.
 Verify destination grants live before removing the source entry from Vault.

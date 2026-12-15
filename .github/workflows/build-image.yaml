@@ -134,7 +134,7 @@ jobs:
     permissions:
       contents: read
       packages: write
-      # OIDC JWTs: Vault JWT auth (ROADMAP 3.3, no long-lived VAULT_TOKEN)
+      # OIDC JWTs: Vault JWT auth (no long-lived VAULT_TOKEN)
       # and the mctl-api repository-binding check in "Check source repository".
       id-token: write
     steps:

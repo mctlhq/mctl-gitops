@@ -260,9 +260,9 @@ A pod stuck in `CreateContainerConfigError` means the Vault secret is missing.
 
 Forgejo's built-in registry serves `git.mctl.ai/<org>/<image>:<tag>`. It is
 used for images that must not be in `ghcr.io/mctlhq` (one org-wide pull
-credential). The ERPact copy was the only user: its build workflow
-(`erpact-images.yaml`) was removed in 2026-11 with the copy, and the images
-already pushed stay in `git.mctl.ai/erpact/`.
+credential). The tenant ERP copy was the only user: its build workflow
+(`<tenant>-images.yaml`) was removed in 2026-11 with the copy, and the images
+already pushed stay in `git.mctl.ai/<tenant>/`.
 
 Who can pull and push. Forgejo decides package access for an org by the
 **highest team permission** the account holds in that org, regardless of the
@@ -295,12 +295,12 @@ over the cap is refused, and the fix is deleting old versions, not raising
 the cap past what the volume holds. Forgejo's own cleanup rules exist only in
 the web UI, with no API, so they cannot be declared; a deleted version is
 unlinked at once and its blobs are removed by the `cleanup_packages` cron at
-midnight, once they are over 24 hours old. (`erpact-images.yaml` used to keep
+midnight, once they are over 24 hours old. (`<tenant>-images.yaml` used to keep
 the newest 10 semver tags per image; with it gone, nothing prunes.)
 
 Known behaviour: org members with write (Owners, Developers, write teams)
 can push and delete every package of the org, not only the CI account. For
-erpact that includes the developer accounts. Accepted as is (2026-10-04).
+that tenant this includes the developer accounts. Accepted as is (2026-10-04).
 
 ## Upgrades
 
