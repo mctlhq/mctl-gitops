@@ -77,7 +77,10 @@ probes:
     timeoutSeconds: 3
     failureThreshold: 3
 ingress:
-  enabled: true
+  # Public access closed 2026-12-15 to reduce the public footprint. The
+  # Deployment, Service, database and secrets stay in place; to restore the
+  # public route, set enabled back to true (hosts and TLS below are unchanged).
+  enabled: false
   hosts:
     # Short primary host. The longer labs-* hosts stay as working aliases so
     # existing links/bookmarks keep working.
