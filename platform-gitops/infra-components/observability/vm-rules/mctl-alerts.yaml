@@ -390,9 +390,9 @@ spec:
     # Without these the platform can stay broken indefinitely without firing
     # any alert — exactly what happened to the `external-secrets` Application
     # 2026-05-01 → 2026-05-07 (Health=Degraded for 6 days, no incident raised,
-    # GitOps loop wedged across 11 child apps). See
-    # ~/.claude/projects/-Users-dmitriimashkov-PycharmProjects-mctlhq/memory/
-    # reference_eso_storedversion_recovery.md for the recovery drill.
+    # GitOps loop wedged across 11 child apps). The recovery drill lives in
+    # the operator's notes (reference_eso_storedversion_recovery), outside
+    # this repository.
     - name: mctl.argocd
       rules:
         # The three rules below aggregate with `max by (...)` instead of
