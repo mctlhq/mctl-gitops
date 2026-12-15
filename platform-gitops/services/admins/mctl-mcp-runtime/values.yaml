@@ -1,4 +1,4 @@
-# S1b public catalog. Keep the Service internal until verification passes.
+# S1b read-only public catalog. The primary Ingress stays disabled.
 image:
   repository: ghcr.io/mctlhq/mctl-mcp-runtime
   tag: "sha-f16de59f3dc4"
@@ -220,3 +220,26 @@ extraObjects:
                 readOnlyRootFilesystem: true
                 capabilities:
                   drop: ["ALL"]
+  # Per Cloudflare visitor and Traefik replica. This header is not an identity.
+  - apiVersion: traefik.io/v1alpha1
+    kind: Middleware
+    metadata:
+      name: mctl-products-ratelimit
+    spec:
+      rateLimit:
+        average: 10
+        period: 1s
+        burst: 20
+        sourceCriterion:
+          requestHeaderName: CF-Connecting-IP
+extraIngresses:
+  - hosts:
+      - mctl.ai
+    path: /products/mcp
+    pathType: Exact
+    annotations:
+      traefik.ingress.kubernetes.io/router.middlewares: admins-mctl-products-ratelimit@kubernetescrd
+    tls:
+      - hosts:
+          - mctl.ai
+        secretName: mctl-web-tls
