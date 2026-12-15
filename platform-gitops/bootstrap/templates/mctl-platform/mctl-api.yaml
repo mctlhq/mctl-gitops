@@ -139,7 +139,6 @@ spec:
               mctlhq/mctl-support,
               mctlhq/mctl-telegram,
               mctlhq/mctl-web,
-              mctlhq/newton-mcp-gateway,
               mctlhq/pfeifenpatenschaft-backend,
               mctlhq/portfolio,
               mctlhq/projects-mcp,
