@@ -30,7 +30,6 @@ rules as the truth.
 | mctl-loyalty | 1 | no | no | no | 0 | classic |
 | seerrsense | 1 | no | no | no | 1 | ruleset |
 | bridge-step0-sandbox | 1 | no | no | no | 1 | ruleset |
-| newton-mcp-gateway | 1 | no | no | no | 2 | ruleset |
 
 What the table does and does not say:
 
