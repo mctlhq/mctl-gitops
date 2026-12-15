@@ -106,6 +106,6 @@ logs in with OIDC (`permissions.id-token: write`). Confirmed end to end on
 2026-08-15 (`infrastructure/k3s-preview/cluster-bootstrap/vault-config/README.md`).
 Do **not** `vault auth enable jwt` again and do not widen the provisioner.
 
-## F18 — PSS restricted / cosign (Horizon 3)
+## F18 — PSS restricted / cosign (deferred)
 
 Out of scope. PSS stays `enforce=baseline`. Cosign/admission is deferred.
