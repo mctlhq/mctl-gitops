@@ -73,7 +73,7 @@ ingress:
     - secretName: mctl-getmatch-tls
       hosts:
         - jb.mctl.ai
-    - gm.mctl.ai
+        - gm.mctl.ai
         - getmatch.mctl.ai
         - labs-mctl-getmatch.mctl.ai
 # Non-root on a read-only root filesystem. The image pins its user to
