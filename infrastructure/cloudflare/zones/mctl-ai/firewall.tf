@@ -31,7 +31,7 @@ locals {
     "(http.host eq \"seerrsense.mctl.ai\" and http.request.uri.path in {\"/\" \"/setup\" \"/support\" \"/privacy\" \"/terms\" \"/robots.txt\" \"/sitemap.xml\"})",
     "(http.host in {\"coolify.mctl.ai\" \"rewards.mctl.ai\"} and http.request.uri.path in {\"/\" \"/privacy\" \"/terms\" \"/robots.txt\" \"/sitemap.xml\"})",
     # Single public page each; the rest is sign-in, MCP and linking.
-    "(http.host in {\"gm.mctl.ai\" \"glovo.mctl.ai\"} and http.request.uri.path in {\"/\" \"/robots.txt\"})",
+    "(http.host in {\"jb.mctl.ai\" \"gm.mctl.ai\" \"glovo.mctl.ai\"} and http.request.uri.path in {\"/\" \"/robots.txt\"})",
   ]
 }
 
