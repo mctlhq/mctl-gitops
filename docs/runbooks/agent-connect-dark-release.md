@@ -22,8 +22,7 @@ Observed in the repositories on 2026-12-03 (mctl-api `main`, mctl-gitops
   and the decide-page callback `https://connect.mctl.ai/collab/callback`. No
   environment variable moves them, so no other name can serve Connect.
 - **There is one cluster, and it is production.** The cluster is named
-  `mctl-preprod`, but `docs/soc2/system-description.md` states that there is no
-  separate production cluster: preprod *is* the running platform. A "preprod"
+  `mctl-preprod`, but there is no separate production cluster: preprod *is* the running platform. A "preprod"
   for Connect can only mean a separate namespace and database on this cluster,
   or no cluster at all.
 - Default boot (the pods run 4.185.0, checked 2026-12-03 through a

@@ -9,7 +9,7 @@
 ---
 # Isolated preview namespace. Production workloads stay in {{ $tenantName }};
 # preview-deploy Helm releases and their ExternalSecrets live here so a branch
-# build cannot mount live tenant credentials (ROADMAP 3.1).
+# build cannot mount live tenant credentials.
 apiVersion: v1
 kind: Namespace
 metadata:

@@ -7,8 +7,8 @@ accepted, and the controls that *are* in git.
 
 ## F11 — single control plane (accepted)
 
-A second control-plane node is deferred until the first paying customer
-(ROADMAP Horizon 2). Losing the CP node takes down the API server until
+A second control-plane node is deferred until demand justifies it.
+Losing the CP node takes down the API server until
 Terraform rebuild + restore (`docs/runbooks/restore.md`).
 Failure-path checklist and monitoring status:
 `docs/runbooks/control-plane-failure-paths.md`.
@@ -34,7 +34,7 @@ Compensating controls in place:
 2. Restore Vault, then Postgres, in that order — ESO depends on Vault
    (`docs/runbooks/restore.md`).
 3. Restore etcd from R2 (`s3://mctl-etcd-snapshots/k3s-preview`). Off-cluster
-   snapshots have been live since 2026-08-15 (gitops#841; ROADMAP 2.1).
+   snapshots have been live since 2026-08-15 (gitops#841).
    Procedure: `docs/runbooks/restore.md` §3. A full restore *drill* has not
    been run — presence in S3 is confirmed, not a throwaway-cluster restore.
 
@@ -106,7 +106,6 @@ logs in with OIDC (`permissions.id-token: write`). Confirmed end to end on
 2026-08-15 (`infrastructure/k3s-preview/cluster-bootstrap/vault-config/README.md`).
 Do **not** `vault auth enable jwt` again and do not widen the provisioner.
 
-## F18 — PSS restricted / cosign (Horizon 3)
+## F18 — PSS restricted / cosign (deferred)
 
-Out of scope. PSS stays `enforce=baseline`. Cosign/admission is ROADMAP
-Horizon 3.
+Out of scope. PSS stays `enforce=baseline`. Cosign/admission is deferred.

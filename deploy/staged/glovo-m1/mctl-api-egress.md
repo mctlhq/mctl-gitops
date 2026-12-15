@@ -45,7 +45,7 @@ name only, **L** = inferred.
 | loki-stack (monitoring) | 3100 | `LOKI_URL`, live Service | H |
 | argo-workflows-server | 2746 | workflow operations, live Service | M |
 | backstage | 7007 | live Service, portal calls | M |
-| erpact deployer (public `deployer.erpact.online`) | 443 | `ERPACT_DEPLOYER_URL` in mctl-api.yaml; covered by the public 443 rule. The in-cluster `erpact:8000` path is retired and deliberately not allowed | H |
+| tenant site deployer (public hostname) | 443 | deployer URL in mctl-api.yaml; covered by the public 443 rule. The in-cluster deployer path is retired and deliberately not allowed | H |
 | zitadel / zitadel-login | 8080 / 3000 | OIDC, live Services; may go via public host instead | M |
 | public HTTPS (auth, GitHub, Cloudflare R2, claude.ai) | 443 | ZITADEL issuer host (`auth.mctl.ai`; `DEX_ISSUER_URL` is unset), `ARGO_LOGS_R2_ENDPOINT`, `OAUTH_CIMD_ALLOWED_HOSTS`, issuer host | M |
 | other DB URLs (`*_DB_URL` via envFrom Secret) | 5432 | host unreadable by rule (Secret .data) | **L** |
