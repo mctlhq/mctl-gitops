@@ -588,10 +588,10 @@ reservedPlatformHosts:
   stats.mctl.ai: [admins]
   # mctl-rules public host (services/labs/mctl-rules).
   rules.mctl.ai: [labs]
-  # Job Feed (services/labs/mctl-getmatch): jb.mctl.ai is primary, gm.mctl.ai
-  # stays served as a fallback, getmatch.mctl.ai only redirects to jb.mctl.ai
+  # Job Feed (services/labs/mctl-getmatch): jf.mctl.ai is primary, gm.mctl.ai
+  # stays served as a fallback, getmatch.mctl.ai only redirects to jf.mctl.ai
   # until it is removed.
-  jb.mctl.ai: [labs]
+  jf.mctl.ai: [labs]
   gm.mctl.ai: [labs]
   getmatch.mctl.ai: [labs]
   # mctl-support public host (services/admins/mctl-support).

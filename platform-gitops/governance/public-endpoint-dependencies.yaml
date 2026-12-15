@@ -822,11 +822,11 @@ entries:
   - source: platform-gitops/services/labs/mctl-getmatch/values.yaml
     workload: Deployment/labs-mctl-getmatch-base-service
     variable: containers.base-service.env.PUBLIC_URL
-    destination: https://jb.mctl.ai
+    destination: https://jf.mctl.ai
     class: pending-migration
     owner: labs/mctl-getmatch
     tracked_by: mctlhq/mctl-gitops#3279
-    reason: 'Baseline: containers.base-service.env.PUBLIC_URL points at public https://jb.mctl.ai; owner to move it to an internal <DEP>_INTERNAL_URL under #3279, or reclassify with evidence (link generation, audience, issuer never fetched).'
+    reason: 'Baseline: containers.base-service.env.PUBLIC_URL points at public https://jf.mctl.ai; owner to move it to an internal <DEP>_INTERNAL_URL under #3279, or reclassify with evidence (link generation, audience, issuer never fetched).'
   - source: platform-gitops/services/labs/mctl-getmatch/values.yaml
     workload: Deployment/labs-mctl-getmatch-base-service
     variable: containers.base-service.env.ALIAS_HOSTS
