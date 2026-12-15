@@ -164,6 +164,14 @@ configMaps:
         ]
       }
 extraObjects:
+  # As in mctl-academy, hook-only edits do not trigger an Argo sync.
+  # Track the exact verifier image separately from the mounted catalog.
+  - apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: mctl-products-verifier-version
+    data:
+      image: &verifierImage ghcr.io/mctlhq/mctl-mcp-runtime:verify-16a455463ab9@sha256:a2221d76b806bacc4062295540e25dddfcf038af6c58f30fa09791d50a60be40
   - apiVersion: batch/v1
     kind: Job
     metadata:
@@ -177,6 +185,11 @@ extraObjects:
       template:
         spec:
           restartPolicy: Never
+          # Query the complete Service name before applying search suffixes.
+          dnsConfig:
+            options:
+              - name: ndots
+                value: "1"
           automountServiceAccountToken: false
           imagePullSecrets:
             - name: ghcr-credentials
@@ -188,7 +201,7 @@ extraObjects:
               type: RuntimeDefault
           containers:
             - name: verify
-              image: ghcr.io/mctlhq/mctl-mcp-runtime:verify-f16de59f3dc4@sha256:ac7f1d46852a487e52d650fb26342a89d40911182d5c330c8ee396d9e567bdd5
+              image: *verifierImage
               args: ["-service", "admins-mctl-mcp-runtime-base-service"]
               env:
                 - name: EXPECTED_CONTENT
