@@ -80,6 +80,10 @@ spec:
               - name: job
                 mountPath: /workspace
                 subPath: workspace
+              - name: job
+                mountPath: /source
+                subPath: source
+                readOnly: true
 ---
 apiVersion: argoproj.io/v1alpha1
 kind: Workflow

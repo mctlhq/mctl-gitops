@@ -113,7 +113,10 @@ def mounts(containers, rendered=False):
         if name == "controller":
             expected.append({"name": "exchange", "mountPath": "/var/run/secrets/mctl-api", "readOnly": True})
         elif name == "producer":
-            expected = [{"name": "job", "mountPath": "/workspace", "subPath": "workspace"}]
+            expected = [
+                {"name": "job", "mountPath": "/workspace", "subPath": "workspace"},
+                {"name": "job", "mountPath": "/source", "subPath": "source", "readOnly": True},
+            ]
         require(volumes == expected, f"unexpected {name} mounts")
         ctx = c["securityContext"]
         require(
@@ -280,6 +283,11 @@ def main():
             ((*producer, "envFrom"), [{"secretRef": {"name": "unexpected"}}]),
             ((*producer, "volumeMounts", 0, "subPath"), "control"),
             ((*producer, "volumeMounts", 0, "name"), "exchange"),
+            ((*producer, "volumeMounts", 0, "subPath"), "source"),
+            ((*producer, "volumeMounts", 1, "readOnly"), False),
+            ((*producer, "volumeMounts", 1, "subPath"), "control"),
+            ((*producer, "volumeMounts", 1, "mountPath"), "/job"),
+            ((*producer, "volumeMounts", 1, "name"), "exchange"),
         ]:
             reject(lambda s, scope=scope: template(s, scope), spec, path, value)
         if opts.pods:

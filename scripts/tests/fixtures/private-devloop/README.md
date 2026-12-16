@@ -18,9 +18,23 @@ Only the trusted controller gets the projected token at the default path used
 by mctlhq/mctl-agents#1217. Kubernetes token automount is disabled. Argo's init
 and wait containers have their own executor identity.
 
-The layout initializer must create a workspace for the producer group and a
-separate mode 0700 control directory for UID 10001. The producer gets only the
-workspace subdirectory of the job volume. Private proposal bytes must stay in
+The layout initializer must create fixed, distinct source, workspace and
+control directories under /job before Kubernetes binds the two producer
+subpaths. UID 10001 owns all three. Keep control at mode 0700. Mount source
+read-only at /source and workspace separately at /workspace. Neither the
+parent directory nor the token volume may be visible to the producer.
+
+For an offline rehearsal, stage under the source directory with both parent
+directories initially at mode 0700. After validating the tree and the grant,
+allow the job group to read source files (0440) and traverse their directories
+(0750). Keep output parents at 0750. Grant write access only to the dedicated
+output leaf (0770). Producer UID 10002 uses group 20000 and umask 0027 so
+the controller can snapshot regular files. Keep these permissions within
+the single per-job volume. A separate supervisor must verify quiescence and
+stop the producer before snapshotting, including any child processes.
+Volume modes alone cannot establish an independent trust boundary.
+
+Private proposal bytes must stay in
 that single memory-backed emptyDir or move directly to or from S2. The two
 containers start concurrently. A trusted supervisor must coordinate checkout,
 readiness and writer termination before taking a snapshot. A success file in the
