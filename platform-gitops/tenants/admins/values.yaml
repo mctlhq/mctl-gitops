@@ -73,7 +73,10 @@ tenant:
     # Added 2026-10-20: a PVC count alone does not bound storage; every
     # PVC on the default class is a billed Hetzner volume.
     requests.storage: "20Gi"
-    services: "10"
+    # Bumped 2026-12-16: 10 -> 20. All 10 Service objects were in use, so a
+    # new service or preview Service could not be created; on 2026-12-14 the
+    # namespace raised incident 5173aef8 ("services quota 10/10").
+    services: "20"
   limitRange:
     enabled: true
     default:
