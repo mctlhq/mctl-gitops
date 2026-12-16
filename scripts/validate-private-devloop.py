@@ -15,33 +15,36 @@ RUNNER = "mctl-agents-private-runner"
 EXECUTOR = "mctl-agents-private-executor"
 TOKEN = {"audience": "mctl-api-agent-run", "expirationSeconds": 600, "path": "token"}
 SCOPES = ("investigate", "implement")
+WORKFLOW_UIDS = {
+    "investigate": "11111111-1111-4111-8111-111111111111",
+    "implement": "22222222-2222-4222-8222-222222222222",
+}
+# Operators must be able to disable telemetry, change rollout and tune
+# resource limits without editing a credential check during an incident.
 WORKER_ENV = {
-    "OTEL_EXPORTER_OTLP_ENDPOINT": "http://otel-collector.monitoring.svc.cluster.local:4318",
-    "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
-    "OTEL_RESOURCE_ATTRIBUTES": "service.namespace=default",
-    "LIFECYCLE_ROLLOUT_MODE": "observe",
-    "LOG_LEVEL": "info",
-    "MCTL_TRACE_ARGO_PARAM": "true",
-    "MCTL_TRACE_WORKFLOW_TYPES": "DevLoopWorkflow",
-    "TEMPORAL_ADDRESS": "temporal-frontend.temporal.svc.cluster.local:7233",
-    "TEMPORAL_NAMESPACE": "mctl-agents",
+    "OTEL_EXPORTER_OTLP_ENDPOINT",
+    "OTEL_EXPORTER_OTLP_PROTOCOL",
+    "OTEL_RESOURCE_ATTRIBUTES",
+    "LIFECYCLE_ROLLOUT_MODE",
+    "LOG_LEVEL",
+    "MCTL_TRACE_ARGO_PARAM",
+    "MCTL_TRACE_WORKFLOW_TYPES",
+    "TEMPORAL_ADDRESS",
+    "TEMPORAL_NAMESPACE",
 }
 WORKER_ROLES = {
     "mctl-agents-worker": (
         "control",
         {
-            "EXECUTION_REQUEST_DISPATCHER": "true",
-            "GITHUB_TOKEN_FILE": "/var/run/secrets/github/GITHUB_TOKEN",
-            "MALLOC_ARENA_MAX": "2",
-            "MCTL_POLICY_APPROVALS": "mctl-api",
-            "PYTHONDONTWRITEBYTECODE": "1",
+            "EXECUTION_REQUEST_DISPATCHER",
+            "GITHUB_TOKEN_FILE",
+            "MALLOC_ARENA_MAX",
+            "MCTL_POLICY_APPROVALS",
+            "PYTHONDONTWRITEBYTECODE",
         },
     ),
-    "mctl-agents-worker-exec": ("execution", {}),
-    "mctl-agents-worker-implement": (
-        "implementation",
-        {"IMPLEMENTATION_MAX_CONCURRENT_ACTIVITIES": "3"},
-    ),
+    "mctl-agents-worker-exec": ("execution", set()),
+    "mctl-agents-worker-implement": ("implementation", {"IMPLEMENTATION_MAX_CONCURRENT_ACTIVITIES"}),
 }
 
 
@@ -88,32 +91,56 @@ def check_worker(docs, name):
         and "args" not in container,
         "unexpected worker command",
     )
-    expected_env = {**WORKER_ENV, **extra}
     env = container.get("env", [])
     require(
-        len(env) == len(expected_env)
-        and all(set(v) == {"name", "value"} for v in env)
-        and {v["name"]: v["value"] for v in env} == expected_env,
+        all(set(v) == {"name", "value"} and isinstance(v["value"], str) for v in env)
+        and len(env) == len({v["name"] for v in env})
+        and {v["name"] for v in env} <= WORKER_ENV | extra,
         "unexpected worker environment",
     )
-    for volume in pod.get("volumes", []):
-        if set(volume) == {"name", "emptyDir"}:
-            continue
+    if role == "control":
         require(
-            name == "mctl-agents-worker"
-            and volume
-            == {
+            {"name": "GITHUB_TOKEN_FILE", "value": "/var/run/secrets/github/GITHUB_TOKEN"} in env,
+            "missing or redirected GitHub credential file",
+        )
+    volumes = [{"name": "writable-tmp", "emptyDir": {}}]
+    mounted = [{"name": "writable-tmp", "mountPath": "/tmp"}]
+    if role == "control":
+        volumes.insert(
+            0,
+            {
                 "name": "github-token",
                 "secret": {
                     "secretName": secret,
                     "items": [{"key": "GITHUB_TOKEN", "path": "GITHUB_TOKEN"}],
                 },
             },
-            "unexpected worker volume",
         )
+        mounted.insert(0, {"name": "github-token", "mountPath": "/var/run/secrets/github", "readOnly": True})
+        volumes.append({"name": "writable-home-app-local", "emptyDir": {}})
+        mounted.append({"name": "writable-home-app-local", "mountPath": "/home/app/.local"})
+    require(pod.get("volumes") == volumes, "unexpected worker volumes")
+    require(container.get("volumeMounts") == mounted, "unexpected worker mounts")
+    require(
+        not any(
+            pod.get(k) for k in ("hostPID", "hostIPC", "hostNetwork", "serviceAccount", "serviceAccountName")
+        )
+        and not container["securityContext"].get("privileged")
+        and container["securityContext"].get("allowPrivilegeEscalation") is False
+        and container["securityContext"].get("capabilities") == {"drop": ["ALL"]},
+        "unexpected worker identity or privileges",
+    )
+    lifecycle = container.get("lifecycle", {})
+    require(
+        set(lifecycle) <= {"preStop"}
+        and set(lifecycle.get("preStop", {})) <= {"sleep"}
+        and not container.get("volumeDevices"),
+        "unexpected worker hook or device",
+    )
     external = one(docs, "ExternalSecret")
     require(
-        external["target"] == {"name": secret, "creationPolicy": "Owner"} and not external.get("dataFrom"),
+        set(external) == {"refreshInterval", "secretStoreRef", "target", "data"}
+        and external["target"] == {"name": secret, "creationPolicy": "Owner"},
         "unknown secret source",
     )
     expected = {"MCTL_TOKEN": ("platform/mctl-agents", "mctl-token")}
@@ -134,7 +161,15 @@ def check_worker(docs, name):
     for entry in external["data"]:
         ref = entry["remoteRef"]
         require(
-            expected.get(entry["secretKey"]) == (ref["key"], ref["property"]),
+            set(entry) == {"secretKey", "remoteRef"}
+            and ref
+            == {
+                "key": expected[entry["secretKey"]][0],
+                "property": expected[entry["secretKey"]][1],
+                "conversionStrategy": "Default",
+                "decodingStrategy": "None",
+                "metadataPolicy": "None",
+            },
             "worker secret remapped",
         )
 
@@ -147,6 +182,39 @@ def argo_template(spec):
     for c in [*result["initContainers"], *containers]:
         c["resources"] = {}
     return result
+
+
+def pod_identity(meta, scope):
+    name = f"mctl-agents-private-{scope}-1234abcd"
+    require(
+        meta
+        == {
+            "name": name,
+            "namespace": "argo-workflows",
+            "creationTimestamp": None,
+            "labels": {
+                "workflows.argoproj.io/completed": "false",
+                "workflows.argoproj.io/workflow": name,
+            },
+            "annotations": {
+                "kubectl.kubernetes.io/default-container": "producer",
+                "workflows.argoproj.io/node-id": name,
+                "workflows.argoproj.io/node-name": name,
+                "workflows.argoproj.io/pod-gc-strategy": "OnPodCompletion/5s",
+            },
+            "ownerReferences": [
+                {
+                    "apiVersion": "argoproj.io/v1alpha1",
+                    "kind": "Workflow",
+                    "name": name,
+                    "uid": WORKFLOW_UIDS[scope],
+                    "controller": True,
+                    "blockOwnerDeletion": True,
+                }
+            ],
+        },
+        "unexpected fixture Pod owner, labels or metadata",
+    )
 
 
 def pod_environment(c, scope, embedded):
@@ -174,10 +242,7 @@ def pod_environment(c, scope, embedded):
     expected = {}
     if name in ("init", "wait"):
         literals["ARGO_WORKFLOW_NAME"] = workflow
-        literals["ARGO_WORKFLOW_UID"] = {
-            "investigate": "11111111-1111-4111-8111-111111111111",
-            "implement": "22222222-2222-4222-8222-222222222222",
-        }[scope]
+        literals["ARGO_WORKFLOW_UID"] = WORKFLOW_UIDS[scope]
         for field in ("name", "uid"):
             key = "ARGO_POD_" + field.upper()
             expected[key] = {
@@ -395,16 +460,40 @@ def main():
         index = next(i for i, d in enumerate(docs) if d["kind"] == "Deployment")
         base = (index, "spec", "template", "spec", "containers", 0)
         env = docs[index]["spec"]["template"]["spec"]["containers"][0]["env"]
+        # Exercise documented incident controls independently of the current values.
+        adjusted = deepcopy(docs)
+        check_env = adjusted[index]["spec"]["template"]["spec"]["containers"][0]
+        check_env["env"] = [v for v in env if v["name"] == "GITHUB_TOKEN_FILE"] + [
+            {"name": "LOG_LEVEL", "value": "debug"},
+            {"name": "LIFECYCLE_ROLLOUT_MODE", "value": "off"},
+        ]
+        if name == "mctl-agents-worker":
+            check_env["env"].append({"name": "EXECUTION_REQUEST_DISPATCHER", "value": "false"})
+            reject(
+                lambda d, name=name: worker(d, name),
+                docs,
+                base + ("env",),
+                [v for v in env if v["name"] != "GITHUB_TOKEN_FILE"],
+            )
+            reject(lambda d, name=name: worker(d, name), adjusted, base + ("env", 0, "value"), "/other")
+        elif name == "mctl-agents-worker-implement":
+            check_env["env"].append({"name": "IMPLEMENTATION_MAX_CONCURRENT_ACTIVITIES", "value": "2"})
+        worker(adjusted, name)
         for path, value in [
             (("env",), [*env, {"name": "PRIVATE_WRITER_API_KEY", "value": "fixture"}]),
-            (("env", 0, "value"), "unapproved"),
+            (("env", 0, "name"), "PRIVATE_ACCESS"),
             (
                 ("env", 0, "valueFrom"),
                 {"secretKeyRef": {"name": "other", "key": "key"}},
             ),
-            (("env", 0), env[1]),
+            (("env",), [*env, env[0]]),
             (("envFrom",), [{"secretRef": {"name": "other"}}]),
             (("args",), ["unexpected"]),
+            (("volumeMounts",), []),
+            (("volumeMounts", 0, "mountPath"), "/other"),
+            (("volumeMounts", 0, "readOnly"), False),
+            (("securityContext", "privileged"), True),
+            (("lifecycle",), {"postStart": {"exec": {"command": ["other"]}}}),
         ]:
             reject(lambda d, name=name: worker(d, name), docs, base + path, value)
         reject(
@@ -462,10 +551,16 @@ def main():
             reject(lambda s, scope=scope: template(s, scope), spec, path, value)
         if opts.pods:
             pod = json.loads((opts.pods / f"{scope}-pod.json").read_text())
-            require(
-                pod["metadata"]["namespace"] == "argo-workflows",
-                "wrong workflow namespace",
-            )
+            pod_identity(pod["metadata"], scope)
+            for path, value in [
+                (("ownerReferences", 0, "uid"), "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"),
+                (("ownerReferences", 0, "controller"), False),
+                (("ownerReferences", 0, "name"), "other"),
+                (("labels", "workflows.argoproj.io/workflow"), "other"),
+                (("labels", "mctl.ai/scm-private-read"), "true"),
+                (("namespace",), "other"),
+            ]:
+                reject(lambda meta, scope=scope: pod_identity(meta, scope), pod["metadata"], path, value)
             p = pod["spec"]
             require(
                 set(p)

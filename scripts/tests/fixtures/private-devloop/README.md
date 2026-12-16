@@ -56,8 +56,10 @@ python3 scripts/validate-private-devloop.py
 ```
 
 The worker check renders the three current base-service Deployments and
-their ExternalSecrets. It compares literal environment names and values,
-role commands, envFrom and secret references against reviewed settings.
+their ExternalSecrets. It checks literal environment names, role commands,
+envFrom and secret references. Operators can still change rollout values,
+turn off telemetry and tune concurrency. Only the control worker may use
+the GitHub credential file. The path, key and read-only mount must agree.
 A failure names the worker. Inspect the rendered Deployment privately,
 confirm the change with the owner and update WORKER_ENV or WORKER_ROLES in
 the validator only for reviewed public settings. Do not put credentials
@@ -72,7 +74,9 @@ The test uses upstream fake Kubernetes clients in the argo-workflows
 namespace. It writes synthetic Pod specs to a temporary directory. It
 never starts the containers. The Pod check compares Argo variables, field
 references, embedded template, commands, images and volume mounts for all
-five containers. Revisit the expected injection on each Argo upgrade.
+five containers. It checks each Pod's role-specific owner UID, name,
+namespace, labels and annotations against the fixture. Revisit the
+expected injection on each Argo upgrade.
 The fixture runner uses the upstream fake controller's executor image.
 
 ```sh
