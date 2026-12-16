@@ -1518,6 +1518,11 @@ jobs:
           python3 -m pip install --quiet pyyaml
           python3 tests/test_base_service_security_context.py
 
+      - name: Render the Streamline pilot routes and backing Service
+        run: |
+          python3 -m pip install --quiet pyyaml
+          python3 tests/test_streamline_pilot_ingress.py
+
       - name: Unit-test base-service's containerPort on both workload kinds
         # service.containerPort moves only the container; the Service and
         # Ingress stay on service.port (gitops#1933 broke docs.mctl.ai by

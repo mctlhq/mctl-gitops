@@ -1,0 +1,99 @@
+# Synthetic fixtures only. No production media, connected devices or OAuth secrets.
+image:
+  repository: ghcr.io/mctlhq/mctl-mcp-runtime
+  tag: "streamline-6274ffae9eb6"
+  digest: "sha256:5b4c38bf0af1999f2a4b860cf8d3e93940dfdf3c3ca2cbbb0f78bb92fced65cb"
+imagePullSecrets:
+  - name: ghcr-credentials
+# One process owns this pilot's ephemeral sessions and approvals.
+replicaCount: 1
+strategy:
+  type: Recreate
+ingress:
+  enabled: false
+service:
+  port: 8080
+backstage:
+  kubernetesId: streamline-pilot
+automountServiceAccountToken: false
+writablePaths: []
+containerSecurityContext:
+  runAsUser: 65532
+  runAsGroup: 65532
+resources:
+  requests:
+    cpu: 25m
+    memory: 48Mi
+  limits:
+    cpu: 250m
+    memory: 128Mi
+podAnnotations:
+  checksum/streamline-pilot-public: "ace9c81e33adfaef53d1f007fe3266927443e43d1110787cb2abcfa02ef52270"
+extraVolumes:
+  - name: trust
+    configMap:
+      name: streamline-pilot-public
+      defaultMode: 292
+extraVolumeMounts:
+  - name: trust
+    mountPath: /config
+    readOnly: true
+# Public Ed25519 verification key and the public ChatGPT RS256 keys.
+# Retire or refresh by 2027-01-15 22:20 UTC. Expired pins fail readiness.
+configMaps:
+  streamline-pilot-public:
+    public.json: |
+      {"client_keys":{"keys":[{"alg":"RS256","e":"AQAB","kid":"cimd-20260428030119","kty":"RSA","n":"y09nMyYX6LhSgS3YmbLOZrFoR8SffxG0kM5gQ5PKpHVMzbAu__-7rf0_Q_pwhVa9vxJzv3cRkGnXKNWKOHDdEXp8YFPVUql4NcDjDdS_0w0uos8gazoa7Td47qVquxOsG3861l8oKEh-E4r5C_6w6Sx0Rl2WEEs2-dmvn3fwH9PkLCQOo4tsNAEnrW_ge2vQE-pFo-kJp5QRRiX2w0YvaMFtIfEvNbdPSJ3xd7NbGrvRt279HrxgDLGUvpbeWrCsp3D7HdR2QZn-9MZp7CHPlMGtFgN9aIB4Guf7qYlRiC3Ja0ZI22jSMct6xrI-90XX4AK2FhiWmYOmjV_2d3vEVw","use":"sig"}]},"owner":"45enDaQRFEIt1yBJGj4JqY7j1b_NFHuWTHoCY94g78E","until":1800051632}
+extraObjects:
+  - apiVersion: traefik.io/v1alpha1
+    kind: Middleware
+    metadata:
+      name: streamline-pilot-rate
+    spec:
+      rateLimit:
+        average: 10
+        period: 1s
+        burst: 20
+        sourceCriterion:
+          requestHeaderName: CF-Connecting-IP
+  - apiVersion: networking.k8s.io/v1
+    kind: Ingress
+    metadata:
+      name: streamline-pilot
+      annotations:
+        cert-manager.io/cluster-issuer: letsencrypt-prod
+        traefik.ingress.kubernetes.io/router.middlewares: labs-streamline-pilot-rate@kubernetescrd
+    spec:
+      ingressClassName: traefik
+      tls:
+        - hosts: [streamline-pilot.mctl.ai]
+          secretName: streamline-pilot-tls
+      rules:
+        - host: streamline-pilot.mctl.ai
+          http:
+            paths:
+              - path: /streamline/mcp
+                pathType: Exact
+                backend: &service
+                  service:
+                    name: labs-streamline-pilot-base-service
+                    port:
+                      number: 8080
+              - path: /.well-known/oauth-protected-resource/streamline/mcp
+                pathType: Exact
+                backend: *service
+              - path: /.well-known/oauth-protected-resource
+                pathType: Exact
+                backend: *service
+              - path: /.well-known/oauth-authorization-server
+                pathType: Exact
+                backend: *service
+              - path: /authorize
+                pathType: Exact
+                backend: *service
+              - path: /approve
+                pathType: Exact
+                backend: *service
+              - path: /oauth/token
+                pathType: Exact
+                backend: *service
