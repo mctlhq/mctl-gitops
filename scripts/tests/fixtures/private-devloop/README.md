@@ -55,16 +55,25 @@ render and mutation checks as manifest CI.
 python3 scripts/validate-private-devloop.py
 ```
 
-The worker check also renders the three current base-service Deployments and
-their ExternalSecrets. It checks declared references only. Existing public
-credentials remain in place. The check cannot establish actual secret values,
-permissions or the absence of out-of-band mutations.
+The worker check renders the three current base-service Deployments and
+their ExternalSecrets. It compares literal environment names and values,
+role commands, envFrom and secret references against reviewed settings.
+A failure names the worker. Inspect the rendered Deployment privately,
+confirm the change with the owner and update WORKER_ENV or WORKER_ROLES in
+the validator only for reviewed public settings. Do not put credentials
+in a literal or allowlist. Existing public credentials remain in place.
+The check cannot establish actual secret values, permissions or the
+absence of out-of-band mutations.
 
 For controller-level evidence, use a disposable checkout of Argo Workflows
 v3.7.14 at the commit above, its matching CLI, and Go compatible with its
 go.mod. The following commands assume ARGO_SRC points to that checkout.
-The test uses upstream fake Kubernetes clients. It writes synthetic Pod specs
-to a temporary directory. It never starts the containers.
+The test uses upstream fake Kubernetes clients in the argo-workflows
+namespace. It writes synthetic Pod specs to a temporary directory. It
+never starts the containers. The Pod check compares Argo variables, field
+references, embedded template, commands, images and volume mounts for all
+five containers. Revisit the expected injection on each Argo upgrade.
+The fixture runner uses the upstream fake controller's executor image.
 
 ```sh
 set -eu

@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import re
 import subprocess
 from copy import deepcopy
 from pathlib import Path
@@ -14,6 +15,34 @@ RUNNER = "mctl-agents-private-runner"
 EXECUTOR = "mctl-agents-private-executor"
 TOKEN = {"audience": "mctl-api-agent-run", "expirationSeconds": 600, "path": "token"}
 SCOPES = ("investigate", "implement")
+WORKER_ENV = {
+    "OTEL_EXPORTER_OTLP_ENDPOINT": "http://otel-collector.monitoring.svc.cluster.local:4318",
+    "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
+    "OTEL_RESOURCE_ATTRIBUTES": "service.namespace=default",
+    "LIFECYCLE_ROLLOUT_MODE": "observe",
+    "LOG_LEVEL": "info",
+    "MCTL_TRACE_ARGO_PARAM": "true",
+    "MCTL_TRACE_WORKFLOW_TYPES": "DevLoopWorkflow",
+    "TEMPORAL_ADDRESS": "temporal-frontend.temporal.svc.cluster.local:7233",
+    "TEMPORAL_NAMESPACE": "mctl-agents",
+}
+WORKER_ROLES = {
+    "mctl-agents-worker": (
+        "control",
+        {
+            "EXECUTION_REQUEST_DISPATCHER": "true",
+            "GITHUB_TOKEN_FILE": "/var/run/secrets/github/GITHUB_TOKEN",
+            "MALLOC_ARENA_MAX": "2",
+            "MCTL_POLICY_APPROVALS": "mctl-api",
+            "PYTHONDONTWRITEBYTECODE": "1",
+        },
+    ),
+    "mctl-agents-worker-exec": ("execution", {}),
+    "mctl-agents-worker-implement": (
+        "implementation",
+        {"IMPLEMENTATION_MAX_CONCURRENT_ACTIVITIES": "3"},
+    ),
+}
 
 
 def require(ok, message):
@@ -33,18 +62,40 @@ def one(docs, kind):
 
 
 def worker(docs, name):
+    try:
+        check_worker(docs, name)
+    except (ValueError, KeyError, TypeError) as exc:
+        reason = str(exc) if type(exc) is ValueError else "unexpected schema"
+        raise ValueError(f"DevLoop isolation for {name}: {reason}. See {FIXTURE}/README.md") from None
+
+
+def check_worker(docs, name):
     pod = one(docs, "Deployment")["template"]["spec"]
     require(pod.get("automountServiceAccountToken") is False, "worker automount")
-    require(not pod.get("initContainers") and len(pod["containers"]) == 1, "unexpected worker containers")
+    require(
+        not pod.get("initContainers") and not pod.get("ephemeralContainers") and len(pod["containers"]) == 1,
+        "unexpected worker containers",
+    )
     container = pod["containers"][0]
     secret = name + "-secrets"
-    require(container.get("envFrom") == [{"secretRef": {"name": secret}}], "unknown worker envFrom")
-    for env in container.get("env", []):
-        require(
-            ("valueFrom" not in env and "TOKEN" not in env["name"].upper())
-            or env == {"name": "GITHUB_TOKEN_FILE", "value": "/var/run/secrets/github/GITHUB_TOKEN"},
-            "unexpected worker credential",
-        )
+    require(
+        container.get("envFrom") == [{"secretRef": {"name": secret}}],
+        "unknown worker envFrom",
+    )
+    role, extra = WORKER_ROLES[name]
+    require(
+        container.get("command") == ["python", "-m", "orchestrator.temporal.worker", "--role", role]
+        and "args" not in container,
+        "unexpected worker command",
+    )
+    expected_env = {**WORKER_ENV, **extra}
+    env = container.get("env", [])
+    require(
+        len(env) == len(expected_env)
+        and all(set(v) == {"name", "value"} for v in env)
+        and {v["name"]: v["value"] for v in env} == expected_env,
+        "unexpected worker environment",
+    )
     for volume in pod.get("volumes", []):
         if set(volume) == {"name", "emptyDir"}:
             continue
@@ -53,7 +104,10 @@ def worker(docs, name):
             and volume
             == {
                 "name": "github-token",
-                "secret": {"secretName": secret, "items": [{"key": "GITHUB_TOKEN", "path": "GITHUB_TOKEN"}]},
+                "secret": {
+                    "secretName": secret,
+                    "items": [{"key": "GITHUB_TOKEN", "path": "GITHUB_TOKEN"}],
+                },
             },
             "unexpected worker volume",
         )
@@ -79,7 +133,63 @@ def worker(docs, name):
     )
     for entry in external["data"]:
         ref = entry["remoteRef"]
-        require(expected.get(entry["secretKey"]) == (ref["key"], ref["property"]), "worker secret remapped")
+        require(
+            expected.get(entry["secretKey"]) == (ref["key"], ref["property"]),
+            "worker secret remapped",
+        )
+
+
+def argo_template(spec):
+    result = deepcopy(spec["templates"][0])
+    result.update(inputs={}, outputs={}, metadata={})
+    containers = result["containerSet"]["containers"]
+    containers[0]["args"][1] = "we_fixture_shared"
+    for c in [*result["initContainers"], *containers]:
+        c["resources"] = {}
+    return result
+
+
+def pod_environment(c, scope, embedded):
+    """Accept only fields injected by the pinned, offline Argo controller."""
+    name = c["name"]
+    workflow = f"mctl-agents-private-{scope}-1234abcd"
+    require("envFrom" not in c, "unexpected pod envFrom")
+    values = c.get("env", [])
+    env = {v["name"]: v for v in values}
+    require(len(env) == len(values), "duplicate pod environment")
+    deadline = env.get("ARGO_DEADLINE", {}).get("value", "")
+    require(
+        re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", deadline),
+        "invalid Argo deadline",
+    )
+    literals = {
+        "ARGO_CONTAINER_NAME": name,
+        "ARGO_NODE_ID": workflow,
+        "ARGO_INCLUDE_SCRIPT_OUTPUT": "false",
+        "ARGO_DEADLINE": deadline,
+        "ARGO_PROGRESS_FILE": "/var/run/argo/progress",
+        "ARGO_PROGRESS_PATCH_TICK_DURATION": "1m0s",
+        "ARGO_PROGRESS_FILE_TICK_DURATION": "3s",
+    }
+    expected = {}
+    if name in ("init", "wait"):
+        literals["ARGO_WORKFLOW_NAME"] = workflow
+        literals["ARGO_WORKFLOW_UID"] = {
+            "investigate": "11111111-1111-4111-8111-111111111111",
+            "implement": "22222222-2222-4222-8222-222222222222",
+        }[scope]
+        for field in ("name", "uid"):
+            key = "ARGO_POD_" + field.upper()
+            expected[key] = {
+                "name": key,
+                "valueFrom": {"fieldRef": {"apiVersion": "v1", "fieldPath": "metadata." + field}},
+            }
+    if name in ("init", "layout"):
+        raw = env.get("ARGO_TEMPLATE", {}).get("value", "null")
+        require(json.loads(raw) == embedded, "unexpected embedded template")
+        literals["ARGO_TEMPLATE"] = raw
+    expected.update({k: {"name": k, "value": v} for k, v in literals.items()})
+    require(env == expected, "unexpected pod environment")
 
 
 def mounts(containers, rendered=False):
@@ -111,11 +221,22 @@ def mounts(containers, rendered=False):
             continue
         expected = [{"name": "job", "mountPath": "/job"}]
         if name == "controller":
-            expected.append({"name": "exchange", "mountPath": "/var/run/secrets/mctl-api", "readOnly": True})
+            expected.append(
+                {
+                    "name": "exchange",
+                    "mountPath": "/var/run/secrets/mctl-api",
+                    "readOnly": True,
+                }
+            )
         elif name == "producer":
             expected = [
                 {"name": "job", "mountPath": "/workspace", "subPath": "workspace"},
-                {"name": "job", "mountPath": "/source", "subPath": "source", "readOnly": True},
+                {
+                    "name": "job",
+                    "mountPath": "/source",
+                    "subPath": "source",
+                    "readOnly": True,
+                },
             ]
         require(volumes == expected, f"unexpected {name} mounts")
         ctx = c["securityContext"]
@@ -163,10 +284,17 @@ def template(spec, scope):
     )
     require(
         spec["securityContext"]
-        == {"runAsNonRoot": True, "fsGroup": 20000, "seccompProfile": {"type": "RuntimeDefault"}},
+        == {
+            "runAsNonRoot": True,
+            "fsGroup": 20000,
+            "seccompProfile": {"type": "RuntimeDefault"},
+        },
         "pod context",
     )
-    require(spec["arguments"] == {"parameters": [{"name": "execution_id"}]}, "job parameters")
+    require(
+        spec["arguments"] == {"parameters": [{"name": "execution_id"}]},
+        "job parameters",
+    )
     (t,) = spec["templates"]
     require(
         set(t) == {"name", "volumes", "initContainers", "containerSet"}
@@ -177,7 +305,10 @@ def template(spec, scope):
         t["volumes"]
         == [
             {"name": "job", "emptyDir": {"medium": "Memory", "sizeLimit": "256Mi"}},
-            {"name": "exchange", "projected": {"sources": [{"serviceAccountToken": TOKEN}]}},
+            {
+                "name": "exchange",
+                "projected": {"sources": [{"serviceAccountToken": TOKEN}]},
+            },
         ],
         "job volumes",
     )
@@ -217,6 +348,33 @@ def reject(check, obj, path, value):
     raise ValueError(f"mutation accepted at {path}")
 
 
+def check_pod_container(c, scope, embedded):
+    pod_environment(c, scope, embedded)
+    name = c["name"]
+    flags = ["--loglevel", "info", "--log-format", "text", "--gloglevel", ""]
+    allowed = {"name", "image", "command", "resources", "volumeMounts", "env"}
+    if name in ("init", "wait"):
+        command = ["argoexec", name, *flags]
+        image = "quay.io/argoproj/argoexec:v0.0.0"
+    else:
+        allowed.add("securityContext")
+        originals = [
+            *embedded["initContainers"],
+            *embedded["containerSet"]["containers"],
+        ]
+        original = next(v for v in originals if v["name"] == name)
+        image = original["image"]
+        command = original["command"]
+        if name != "layout":
+            allowed.add("args")
+            command = ["/var/run/argo/argoexec", "emissary", *flags, "--", *command]
+            require(c.get("args") == original["args"], "unexpected controller arguments")
+    require(
+        set(c) == allowed and c["image"] == image and c["command"] == command and c["resources"] == {},
+        "unexpected pod container",
+    )
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--export", type=Path)
@@ -224,12 +382,10 @@ def main():
     opts = parser.parse_args()
     workers = sorted((ROOT / "platform-gitops/services/admins").glob("mctl-agents-worker*"))
     require(
-        [p.name for p in workers]
-        == ["mctl-agents-worker", "mctl-agents-worker-exec", "mctl-agents-worker-implement"],
+        [p.name for p in workers] == sorted(WORKER_ROLES),
         "review new worker identities",
     )
-    for suffix in ("", "-exec", "-implement"):
-        name = "mctl-agents-worker" + suffix
+    for name in WORKER_ROLES:
         docs = render(
             "platform-gitops/helm-charts/base-service",
             "-f",
@@ -237,6 +393,20 @@ def main():
         )
         worker(docs, name)
         index = next(i for i, d in enumerate(docs) if d["kind"] == "Deployment")
+        base = (index, "spec", "template", "spec", "containers", 0)
+        env = docs[index]["spec"]["template"]["spec"]["containers"][0]["env"]
+        for path, value in [
+            (("env",), [*env, {"name": "PRIVATE_WRITER_API_KEY", "value": "fixture"}]),
+            (("env", 0, "value"), "unapproved"),
+            (
+                ("env", 0, "valueFrom"),
+                {"secretKeyRef": {"name": "other", "key": "key"}},
+            ),
+            (("env", 0), env[1]),
+            (("envFrom",), [{"secretRef": {"name": "other"}}]),
+            (("args",), ["unexpected"]),
+        ]:
+            reject(lambda d, name=name: worker(d, name), docs, base + path, value)
         reject(
             lambda d, name=name: worker(d, name),
             docs,
@@ -291,11 +461,58 @@ def main():
         ]:
             reject(lambda s, scope=scope: template(s, scope), spec, path, value)
         if opts.pods:
-            p = json.loads((opts.pods / f"{scope}-pod.json").read_text())["spec"]
+            pod = json.loads((opts.pods / f"{scope}-pod.json").read_text())
             require(
-                p["serviceAccountName"] == RUNNER and p["automountServiceAccountToken"] is False, "pod identity"
+                pod["metadata"]["namespace"] == "argo-workflows",
+                "wrong workflow namespace",
             )
-            mounts(p["initContainers"] + p["containers"], rendered=True)
+            p = pod["spec"]
+            require(
+                set(p)
+                == {
+                    "volumes",
+                    "initContainers",
+                    "containers",
+                    "restartPolicy",
+                    "activeDeadlineSeconds",
+                    "serviceAccountName",
+                    "automountServiceAccountToken",
+                    "securityContext",
+                }
+                and p["securityContext"] == spec["securityContext"]
+                and 0 < p["activeDeadlineSeconds"] <= spec["activeDeadlineSeconds"],
+                "unexpected pod spec",
+            )
+            require(
+                p["serviceAccountName"] == RUNNER and p["automountServiceAccountToken"] is False,
+                "pod identity",
+            )
+            containers = p["initContainers"] + p["containers"]
+            require(
+                [c["name"] for c in p["initContainers"]] == ["init", "layout"],
+                "unexpected init sequence",
+            )
+            mounts(containers, rendered=True)
+            embedded = argo_template(spec)
+            for c in containers:
+                check_pod_container(c, scope, embedded)
+                for path, value in [
+                    (("envFrom",), [{"secretRef": {"name": "other"}}]),
+                    (
+                        ("env", 0, "valueFrom"),
+                        {"secretKeyRef": {"name": "other", "key": "key"}},
+                    ),
+                    (("env",), [*c["env"], {"name": "OTHER", "value": "fixture"}]),
+                    (("env",), [*c["env"], c["env"][0]]),
+                    (("image",), "fixture.invalid/unexpected"),
+                    (("command",), ["unexpected"]),
+                ]:
+                    reject(
+                        lambda v, scope=scope, embedded=embedded: check_pod_container(v, scope, embedded),
+                        c,
+                        path,
+                        value,
+                    )
             require(p["restartPolicy"] == "Never", "pod retry")
             volumes = {v["name"]: v for v in p["volumes"]}
             require(
@@ -304,15 +521,20 @@ def main():
                 "controller volume set",
             )
             for key in ("var-run-argo", "tmp-dir-argo"):
-                require(volumes[key] == {"name": key, "emptyDir": {}}, "unexpected Argo runtime volume")
+                require(
+                    volumes[key] == {"name": key, "emptyDir": {}},
+                    "unexpected Argo runtime volume",
+                )
             for v in spec["templates"][0]["volumes"]:
                 require(volumes[v["name"]] == v, "changed volume source")
             require(
-                volumes["exec-sa-token"]["secret"]["secretName"] == EXECUTOR + ".service-account-token",
+                volumes["exec-sa-token"]
+                == {
+                    "name": "exec-sa-token",
+                    "secret": {"secretName": EXECUTOR + ".service-account-token"},
+                },
                 "unexpected executor identity",
             )
-            controller = next(c for c in p["containers"] if c["name"] == "controller")
-            require(controller["args"] == [scope, "we_fixture_shared"], "execution substitution")
             print(scope, "controller Pod OK")
         print(scope, "template, submission and negative cases OK")
 

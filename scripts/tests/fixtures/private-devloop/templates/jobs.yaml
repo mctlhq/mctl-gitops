@@ -97,4 +97,4 @@ spec:
     parameters:
       - name: execution_id
         value: we_fixture_shared
-{{ end }}
+{{- end }}
