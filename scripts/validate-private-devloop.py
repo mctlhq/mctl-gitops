@@ -80,6 +80,13 @@ def check_worker(docs, name):
         "unexpected worker containers",
     )
     container = pod["containers"][0]
+    require(
+        re.fullmatch(
+            r"ghcr\.io/mctlhq/mctl-agents:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}(?:@sha256:[a-f0-9]{64})?",
+            container["image"],
+        ),
+        "unexpected worker image repository",
+    )
     secret = name + "-secrets"
     require(
         container.get("envFrom") == [{"secretRef": {"name": secret}}],
@@ -91,9 +98,10 @@ def check_worker(docs, name):
         and "args" not in container,
         "unexpected worker command",
     )
-    env = container.get("env", [])
+    env = container["env"] if container.get("env") is not None else []
     require(
-        all(set(v) == {"name", "value"} and isinstance(v["value"], str) for v in env)
+        isinstance(env, list)
+        and all(set(v) == {"name", "value"} and isinstance(v["value"], str) for v in env)
         and len(env) == len({v["name"] for v in env})
         and {v["name"] for v in env} <= WORKER_ENV | extra,
         "unexpected worker environment",
@@ -137,6 +145,9 @@ def check_worker(docs, name):
         and not container.get("volumeDevices"),
         "unexpected worker hook or device",
     )
+    for probe in ("startupProbe", "readinessProbe", "livenessProbe"):
+        settings = container.get(probe) or {}
+        require("exec" not in settings, "unexpected worker exec probe")
     external = one(docs, "ExternalSecret")
     require(
         set(external) == {"refreshInterval", "secretStoreRef", "target", "data"}
@@ -459,11 +470,15 @@ def main():
         worker(docs, name)
         index = next(i for i, d in enumerate(docs) if d["kind"] == "Deployment")
         base = (index, "spec", "template", "spec", "containers", 0)
-        env = docs[index]["spec"]["template"]["spec"]["containers"][0]["env"]
         # Exercise documented incident controls independently of the current values.
         adjusted = deepcopy(docs)
         check_env = adjusted[index]["spec"]["template"]["spec"]["containers"][0]
-        check_env["env"] = [v for v in env if v["name"] == "GITHUB_TOKEN_FILE"] + [
+        current = check_env.pop("env", None) or []
+        if name != "mctl-agents-worker":
+            worker(adjusted, name)
+            check_env["env"] = []
+            worker(adjusted, name)
+        check_env["env"] = [v for v in current if v["name"] == "GITHUB_TOKEN_FILE"] + [
             {"name": "LOG_LEVEL", "value": "debug"},
             {"name": "LIFECYCLE_ROLLOUT_MODE", "value": "off"},
         ]
@@ -473,12 +488,14 @@ def main():
                 lambda d, name=name: worker(d, name),
                 docs,
                 base + ("env",),
-                [v for v in env if v["name"] != "GITHUB_TOKEN_FILE"],
+                [v for v in current if v["name"] != "GITHUB_TOKEN_FILE"],
             )
             reject(lambda d, name=name: worker(d, name), adjusted, base + ("env", 0, "value"), "/other")
         elif name == "mctl-agents-worker-implement":
             check_env["env"].append({"name": "IMPLEMENTATION_MAX_CONCURRENT_ACTIVITIES", "value": "2"})
         worker(adjusted, name)
+        # Mutation paths below operate on this known non-empty fixture.
+        env = check_env["env"]
         for path, value in [
             (("env",), [*env, {"name": "PRIVATE_WRITER_API_KEY", "value": "fixture"}]),
             (("env", 0, "name"), "PRIVATE_ACCESS"),
@@ -494,8 +511,12 @@ def main():
             (("volumeMounts", 0, "readOnly"), False),
             (("securityContext", "privileged"), True),
             (("lifecycle",), {"postStart": {"exec": {"command": ["other"]}}}),
+            (("startupProbe",), {"exec": {"command": ["other"]}}),
+            (("readinessProbe",), {"exec": {"command": ["other"]}}),
+            (("livenessProbe",), {"exec": {"command": ["other"]}}),
+            (("image",), "fixture.invalid/other:test"),
         ]:
-            reject(lambda d, name=name: worker(d, name), docs, base + path, value)
+            reject(lambda d, name=name: worker(d, name), adjusted, base + path, value)
         reject(
             lambda d, name=name: worker(d, name),
             docs,
