@@ -79,6 +79,11 @@ The [control worker values](../../../../platform-gitops/services/admins/mctl-age
 explain why all three workers intentionally omit probes. They poll Temporal
 and do not serve HTTP. Restoring the base chart's HTTP probes would break
 these workers. Review a future health endpoint and its probes together.
+Both worker and container security contexts are checked in full. The
+container inherits the approved UID and group from its Pod. Pod and container
+fields that would override this boundary require review. The preload
+DaemonSet must use IfNotPresent so an uncached node can pull the staged
+digest. Worker scheduling, resources and rollout timing remain adjustable.
 
 The worker check inspects literal environment names, role commands, exec probes,
 envFrom and secret references. Operators can still change rollout values,

@@ -15,6 +15,19 @@ BASE_SERVICE = "platform-gitops/helm-charts/base-service"
 # Review the rendered command independently of a change to the chart's script.
 PREPULL_VERIFY_SHA256 = "619432f674ae99d7ce388080ea446976c6b852ee077e8fb2c6ebcfa56c704c9b"
 SCHEDULING = {"nodeSelector", "affinity", "tolerations"}
+WORKER_POD_SECURITY = {
+    "fsGroup": 1000,
+    "runAsGroup": 1000,
+    "runAsNonRoot": True,
+    "runAsUser": 1000,
+    "seccompProfile": {"type": "RuntimeDefault"},
+}
+WORKER_CONTAINER_SECURITY = {
+    "allowPrivilegeEscalation": False,
+    "capabilities": {"drop": ["ALL"]},
+    "readOnlyRootFilesystem": True,
+    "runAsNonRoot": True,
+}
 TEAM = "admins"
 FIXTURE = "scripts/tests/fixtures/private-devloop"
 RUNNER = "mctl-agents-private-runner"
@@ -178,6 +191,7 @@ def check_prepull(template, kind, release, base, deployment):
             pod["automountServiceAccountToken"] is False
             and c["name"] == "hold"
             and c["command"] == ["sleep", "infinity"]
+            and c["imagePullPolicy"] == "IfNotPresent"
             and re.fullmatch(r"ghcr\.io/mctlhq/mctl-agents:[A-Za-z0-9_.-]+@sha256:[0-9a-f]{64}", c["image"]),
             "unexpected prepull DaemonSet",
         )
@@ -223,6 +237,39 @@ def check_worker(docs, name):
         "unexpected worker containers",
     )
     container = pod["containers"][0]
+    # These are the credential-bearing public workers. Review any new
+    # execution, networking, identity or injection surfaces explicitly.
+    require(
+        set(pod)
+        <= {
+            "containers",
+            "automountServiceAccountToken",
+            "imagePullSecrets",
+            "securityContext",
+            "volumes",
+            "terminationGracePeriodSeconds",
+            "priorityClassName",
+            "topologySpreadConstraints",
+        }
+        | SCHEDULING
+        and set(container)
+        <= {
+            "name",
+            "image",
+            "imagePullPolicy",
+            "securityContext",
+            "command",
+            "ports",
+            "resources",
+            "env",
+            "envFrom",
+            "lifecycle",
+            "volumeMounts",
+        }
+        and container["name"] == "base-service"
+        and container["imagePullPolicy"] in ("Always", "IfNotPresent"),
+        "unexpected worker pod or container fields",
+    )
     require(
         re.fullmatch(
             r"ghcr\.io/mctlhq/mctl-agents:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}(?:@sha256:[a-f0-9]{64})?",
@@ -276,16 +323,9 @@ def check_worker(docs, name):
     require(pod.get("volumes") == volumes, "unexpected worker volumes")
     require(container.get("volumeMounts") == mounted, "unexpected worker mounts")
     require(
-        not any(
-            pod.get(k) for k in ("hostPID", "hostIPC", "hostNetwork", "serviceAccount", "serviceAccountName")
-        )
-        and pod.get("imagePullSecrets") == [{"name": "ghcr-credentials"}]
-        and pod["securityContext"].get("runAsNonRoot") is True
-        and pod["securityContext"].get("seccompProfile") == {"type": "RuntimeDefault"}
-        and container["securityContext"].get("readOnlyRootFilesystem") is True
-        and not container["securityContext"].get("privileged")
-        and container["securityContext"].get("allowPrivilegeEscalation") is False
-        and container["securityContext"].get("capabilities") == {"drop": ["ALL"]},
+        pod.get("imagePullSecrets") == [{"name": "ghcr-credentials"}]
+        and pod["securityContext"] == WORKER_POD_SECURITY
+        and container["securityContext"] == WORKER_CONTAINER_SECURITY,
         "unexpected worker identity or privileges",
     )
     lifecycle = container.get("lifecycle", {})
@@ -294,12 +334,6 @@ def check_worker(docs, name):
         and set(lifecycle.get("preStop", {})) <= {"sleep"}
         and not container.get("volumeDevices"),
         "unexpected worker hook or device",
-    )
-    # All three Temporal workers explicitly disable the base-service HTTP
-    # probes. They have no HTTP listener. Review any new probe with the worker.
-    require(
-        not {"startupProbe", "readinessProbe", "livenessProbe"}.intersection(container),
-        "unexpected probe on a non-HTTP worker",
     )
     external = one(docs, "ExternalSecret")
     require(
@@ -653,6 +687,11 @@ def main():
         # Mutation paths below operate on this known non-empty fixture.
         env = check_env["env"]
         for path, value in [
+            (("securityContext", "runAsNonRoot"), False),
+            (("securityContext", "runAsUser"), 0),
+            (("securityContext", "seccompProfile"), {"type": "Unconfined"}),
+            (("imagePullPolicy",), "Never"),
+            (("name",), "other"),
             (("env",), [*env, {"name": "OTEL_RESOURCE_ATTRIBUTES", "value": "worker.label=$(MCTL_TOKEN)"}]),
             (("env",), [*env, {"name": "PRIVATE_WRITER_API_KEY", "value": "fixture"}]),
             (("env", 0, "name"), "PRIVATE_ACCESS"),
@@ -675,6 +714,14 @@ def main():
             (("image",), "fixture.invalid/other:test"),
         ]:
             reject(lambda d, name=name: worker(d, name), adjusted, base + path, value)
+        for field, value in [
+            ("securityContext", {**WORKER_POD_SECURITY, "runAsUser": 0}),
+            ("hostNetwork", True),
+            ("serviceAccountName", "other"),
+        ]:
+            reject(
+                lambda d, name=name: worker(d, name), docs, (index, "spec", "template", "spec", field), value
+            )
         reject(
             lambda d, name=name: worker(d, name),
             docs,
@@ -725,6 +772,12 @@ def main():
                         ["sh", "-c", "exit 0"],
                     )
                 else:
+                    reject(
+                        lambda d, name=name: worker(d, name),
+                        docs,
+                        pod + ("containers", 0, "imagePullPolicy"),
+                        "Never",
+                    )
                     scheduled = deepcopy(docs)
                     for field, value in (
                         ("nodeSelector", {"zone": "fixture"}),
