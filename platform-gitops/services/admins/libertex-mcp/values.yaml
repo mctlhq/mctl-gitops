@@ -1,0 +1,39 @@
+# Service: libertex-mcp
+# Team: admins
+
+# Chart: base-service
+
+image:
+  repository: ghcr.io/mctlhq/libertex-mcp
+  tag: "0.0.2"
+imagePullSecrets:
+  - name: ghcr-credentials
+service:
+  port: 8080
+backstage:
+  kubernetesId: libertex-mcp
+resources:
+  requests:
+    cpu: 200m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+env:
+  APP_ENV: production
+  MCP_TRANSPORT: http
+  ENABLE_TRADING: "false"
+  SESSION_FILE: /tmp/libertex-session.json
+ingress:
+  enabled: true
+  hosts:
+    - admins-libertex-mcp.mctl.ai
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+  tls:
+    - secretName: libertex-mcp-tls
+      hosts:
+        - admins-libertex-mcp.mctl.ai
+containerSecurityContext:
+  runAsUser: 10001
+  runAsGroup: 10001
