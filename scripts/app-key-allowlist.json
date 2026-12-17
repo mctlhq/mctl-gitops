@@ -40,23 +40,18 @@
       ],
       ".github/workflows/release-deploy.yml": [
         "AGENTS_APP_PRIVATE_KEY"
+      ],
+      ".github/workflows/release-please.yml": [
+        "AGENTS_APP_PRIVATE_KEY"
       ]
     },
     "mctl-api": {
-      ".github/workflows/portal-allowlist-dispatch.yml": [
-        "AGENTS_APP_PRIVATE_KEY"
-      ],
       ".github/workflows/release-please.yml": [
         "AGENTS_APP_PRIVATE_KEY"
       ]
     },
     "mctl-claude-remote": {
       ".github/workflows/build.yml": [
-        "AGENTS_APP_PRIVATE_KEY"
-      ]
-    },
-    "mctl-coolify-mcp": {
-      ".github/workflows/portal-allowlist-dispatch.yml": [
         "AGENTS_APP_PRIVATE_KEY"
       ]
     },
@@ -92,9 +87,6 @@
       ]
     },
     "mctl-telegram": {
-      ".github/workflows/portal-allowlist-dispatch.yml": [
-        "AGENTS_APP_PRIVATE_KEY"
-      ],
       ".github/workflows/release-please.yml": [
         "AGENTS_APP_PRIVATE_KEY"
       ]
@@ -124,9 +116,6 @@
       ]
     },
     "seerrsense": {
-      ".github/workflows/portal-allowlist-dispatch.yml": [
-        "AGENTS_APP_PRIVATE_KEY"
-      ],
       ".github/workflows/release-please.yml": [
         "AGENTS_APP_PRIVATE_KEY"
       ]
