@@ -205,19 +205,21 @@ def check_prepull(template, kind, release, base, deployment):
             and c["name"] == "hold"
             and c["command"] == ["sleep", "infinity"]
             and c["imagePullPolicy"] == "IfNotPresent"
-            and re.fullmatch(r"ghcr\.io/mctlhq/mctl-agents:[A-Za-z0-9_.-]+@sha256:[0-9a-f]{64}", c["image"]),
+            and re.fullmatch(r"ghcr\.io/mctlhq/mctl-agents:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}@sha256:[0-9a-f]{64}", c["image"]),
             "unexpected prepull DaemonSet",
         )
         return
     require(
-        pod["serviceAccountName"] == "prepull-verifier"
+        template["metadata"]["labels"]
+        == {"app.kubernetes.io/name": "base-service-prepull-verify", "app.kubernetes.io/instance": release}
+        and pod["serviceAccountName"] == "prepull-verifier"
         and pod["restartPolicy"] == "Never"
         and c["name"] == "verify"
         and len(c["command"]) == 3
         and c["command"][:2] == ["sh", "-c"]
         and hashlib.sha256(c["command"][2].encode()).hexdigest() == PREPULL_VERIFY_SHA256
         and re.fullmatch(
-            r"ghcr\.io/mctlhq/mctl-workflow-tools:[A-Za-z0-9_.-]+@sha256:[0-9a-f]{64}", c["image"]
+            r"ghcr\.io/mctlhq/mctl-workflow-tools:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}@sha256:[0-9a-f]{64}", c["image"]
         ),
         "unexpected prepull verifier",
     )
@@ -769,7 +771,23 @@ def main():
             for kind in ("DaemonSet", "Job"):
                 i = next(i for i, d in enumerate(docs) if d["kind"] == kind)
                 pod = (i, "spec", "template", "spec")
+                image = docs[i]["spec"]["template"]["spec"]["containers"][0]["image"]
+                repo, ref = image.split(":", 1)
+                digest = ref.split("@", 1)[1]
+                for tag in ("-stage", ".stage", "x" * 129):
+                    reject(
+                        lambda d, name=name: worker(d, name),
+                        docs,
+                        pod + ("containers", 0, "image"),
+                        f"{repo}:{tag}@{digest}",
+                    )
                 if kind == "Job":
+                    reject(
+                        lambda d, name=name: worker(d, name),
+                        docs,
+                        (i, "spec", "template", "metadata", "labels", "batch.kubernetes.io/job-name"),
+                        "other",
+                    )
                     env = docs[i]["spec"]["template"]["spec"]["containers"][0]["env"]
                     selector = next(n for n, entry in enumerate(env) if entry["name"] == "POD_SELECTOR")
                     reject(
