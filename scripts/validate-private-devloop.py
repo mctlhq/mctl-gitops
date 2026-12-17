@@ -272,6 +272,8 @@ def check_resources(resources):
 
 def check_worker(docs, name):
     deployment = one(docs, "Deployment")
+    replicas = deployment.get("replicas", 1)
+    require(type(replicas) is int and 0 <= replicas < 2**31, "invalid worker replica count")
     template = deployment["template"]
     labels = {"app.kubernetes.io/name": "base-service", "app.kubernetes.io/instance": TEAM + "-" + name}
     require(
@@ -388,6 +390,11 @@ def check_worker(docs, name):
             "unexpected worker hook",
         )
     external = one(docs, "ExternalSecret")
+    interval = re.fullmatch(r"([0-9]+)([smh])", external["refreshInterval"])
+    require(
+        interval and int(interval[1]) * {"s": 1, "m": 60, "h": 3600}[interval[2]] < 2**63 // 10**9,
+        "invalid secret refresh duration",
+    )
     require(
         set(external) == {"refreshInterval", "secretStoreRef", "target", "data"}
         and external["target"] == {"name": secret, "creationPolicy": "Owner"},
@@ -437,8 +444,7 @@ def argo_template(spec):
 def pod_identity(meta, scope):
     name = f"mctl-agents-private-{scope}-1234abcd"
     require(
-        meta
-        == {
+        same_fields(meta, {
             "name": name,
             "namespace": "argo-workflows",
             "creationTimestamp": None,
@@ -462,7 +468,7 @@ def pod_identity(meta, scope):
                     "blockOwnerDeletion": True,
                 }
             ],
-        },
+        }),
         "unexpected fixture Pod owner, labels or metadata",
     )
 
@@ -553,17 +559,16 @@ def mounts(containers, rendered=False):
                     "readOnly": True,
                 },
             ]
-        require(volumes == expected, f"unexpected {name} mounts")
+        require(same_fields(volumes, expected), f"unexpected {name} mounts")
         ctx = c["securityContext"]
         require(
-            ctx
-            == {
+            same_fields(ctx, {
                 "runAsUser": 10002 if name == "producer" else 10001,
                 "runAsGroup": 20000,
                 "readOnlyRootFilesystem": True,
                 "allowPrivilegeEscalation": False,
                 "capabilities": {"drop": ["ALL"]},
-            },
+            }),
             "unsafe container context",
         )
 
@@ -598,12 +603,11 @@ def template(spec, scope):
         "retention",
     )
     require(
-        spec["securityContext"]
-        == {
+        same_fields(spec["securityContext"], {
             "runAsNonRoot": True,
             "fsGroup": 20000,
             "seccompProfile": {"type": "RuntimeDefault"},
-        },
+        }),
         "pod context",
     )
     require(
@@ -714,6 +718,10 @@ def main():
         base = (index, "spec", "template", "spec", "containers", 0)
         for path in (("selector", "matchLabels"), ("template", "metadata", "labels")):
             reject(lambda d, name=name: worker(d, name), docs, (index, "spec", *path, "drift"), "true")
+        secret_index = next(i for i, d in enumerate(docs) if d["kind"] == "ExternalSecret")
+        reject(lambda d, name=name: worker(d, name), docs, (secret_index, "spec", "refreshInterval"), "tomorrow")
+        for replicas in (-1, True, 2**31):
+            reject(lambda d, name=name: worker(d, name), docs, (index, "spec", "replicas"), replicas)
         # Mutate both sides of the inequality independently of operator tuning.
         oversized = {"requests": {"cpu": "200m", "memory": "3Gi"}, "limits": {"cpu": "100m", "memory": "8Gi"}}
         reject(lambda d, name=name: worker(d, name), docs, base + ("resources",), oversized)
@@ -912,14 +920,18 @@ def main():
         selected = [d for d in fixtures if d["metadata"]["name"] in (name, name + "-1234abcd")]
         spec = one(selected, "ClusterWorkflowTemplate")
         template(spec, scope)
-        require(
-            one(selected, "Workflow")
-            == {
-                "workflowTemplateRef": {"name": name, "clusterScope": True},
-                "arguments": {"parameters": [{"name": "execution_id", "value": "we_fixture_shared"}]},
-            },
-            "unexpected submission",
-        )
+        def submission(value, name=name):
+            require(
+                same_fields(value, {
+                    "workflowTemplateRef": {"name": name, "clusterScope": True},
+                    "arguments": {"parameters": [{"name": "execution_id", "value": "we_fixture_shared"}]},
+                }),
+                "unexpected submission",
+            )
+
+        workflow = one(selected, "Workflow")
+        submission(workflow)
+        reject(submission, workflow, ("workflowTemplateRef", "clusterScope"), 1)
         for d in selected:
             require(
                 d["apiVersion"] == "argoproj.io/v1alpha1"
@@ -933,6 +945,7 @@ def main():
         t = ("templates", 0)
         producer = (*t, "containerSet", "containers", 1)
         for path, value in [
+            (("securityContext", "runAsNonRoot"), 1),
             (("automountServiceAccountToken",), True),
             (("podSpecPatch",), "{}"),
             ((*t, "outputs"), {"artifacts": []}),
@@ -954,6 +967,7 @@ def main():
             pod_identity(pod["metadata"], scope)
             for path, value in [
                 (("ownerReferences", 0, "uid"), "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"),
+                (("ownerReferences", 0, "controller"), 1),
                 (("ownerReferences", 0, "controller"), False),
                 (("ownerReferences", 0, "name"), "other"),
                 (("labels", "workflows.argoproj.io/workflow"), "other"),
@@ -974,7 +988,7 @@ def main():
                     "automountServiceAccountToken",
                     "securityContext",
                 }
-                and p["securityContext"] == spec["securityContext"]
+                and same_fields(p["securityContext"], spec["securityContext"])
                 and 0 < p["activeDeadlineSeconds"] <= spec["activeDeadlineSeconds"],
                 "unexpected pod spec",
             )
