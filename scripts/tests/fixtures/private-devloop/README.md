@@ -55,8 +55,15 @@ render and mutation checks as manifest CI.
 python3 scripts/validate-private-devloop.py
 ```
 
-The worker check renders the three current base-service Deployments and
-their ExternalSecrets. It checks literal environment names, role commands,
+The worker check uses the ApplicationSet release and namespace for all
+three roles. It checks the complete resource inventory and effective
+namespace, including the control worker's image preloading DaemonSet,
+verification Job and ServiceAccount. An extra workload or duplicate
+resource fails validation. Both auxiliary workloads must be free of
+worker credential mounts. Staging a new image before moving the Deployment
+is supported. The verifier must still refer to the Deployment's image.
+
+The worker check inspects literal environment names, role commands, exec probes,
 envFrom and secret references. Operators can still change rollout values,
 turn off telemetry and tune concurrency. Only the control worker may use
 the GitHub credential file. The path, key and read-only mount must agree.

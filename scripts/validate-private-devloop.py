@@ -10,6 +10,8 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+BASE_SERVICE = "platform-gitops/helm-charts/base-service"
+TEAM = "admins"
 FIXTURE = "scripts/tests/fixtures/private-devloop"
 RUNNER = "mctl-agents-private-runner"
 EXECUTOR = "mctl-agents-private-executor"
@@ -53,8 +55,8 @@ def require(ok, message):
         raise ValueError(message)
 
 
-def render(chart, *args):
-    raw = subprocess.check_output(["helm", "template", "test", chart, *args], cwd=ROOT)
+def render(chart, *args, release="test"):
+    raw = subprocess.check_output(["helm", "template", release, chart, *args], cwd=ROOT)
     return list(yaml.safe_load_all(raw))
 
 
@@ -66,14 +68,122 @@ def one(docs, kind):
 
 def worker(docs, name):
     try:
+        worker_inventory(docs, name)
         check_worker(docs, name)
-    except (ValueError, KeyError, TypeError) as exc:
+    except (ValueError, KeyError, TypeError, IndexError, AttributeError) as exc:
         reason = str(exc) if type(exc) is ValueError else "unexpected schema"
         raise ValueError(f"DevLoop isolation for {name}: {reason}. See {FIXTURE}/README.md") from None
 
 
+def worker_inventory(docs, name):
+    # The ApplicationSet derives the namespace and release from the service path.
+    release = TEAM + "-" + name
+    base = release + "-base-service"
+    expected = {
+        ("v1", "Service", base),
+        ("apps/v1", "Deployment", base),
+        ("external-secrets.io/v1beta1", "ExternalSecret", base),
+    }
+    if name == "mctl-agents-worker":
+        expected.update(
+            {
+                ("v1", "ServiceAccount", "prepull-verifier"),
+                ("apps/v1", "DaemonSet", base + "-prepull"),
+                ("batch/v1", "Job", base + "-prepull-verify"),
+            }
+        )
+    for doc in docs:
+        meta = doc["metadata"]
+        require(meta.get("namespace", TEAM) == TEAM, "unexpected resource namespace")
+        identity = (doc["apiVersion"], doc["kind"], meta["name"])
+        require(identity in expected, "unexpected or duplicate chart resource")
+        expected.remove(identity)
+        if doc["kind"] == "ServiceAccount":
+            require(set(doc) == {"apiVersion", "kind", "metadata"}, "unexpected verifier credentials")
+    require(not expected, "missing worker resource")
+    if name == "mctl-agents-worker":
+        target = one(docs, "Deployment")["template"]["spec"]["containers"][0]["image"]
+        for kind in ("Job", "DaemonSet"):
+            check_prepull(one(docs, kind)["template"], kind, release, base, target)
+
+
+def check_prepull(template, kind, release, base, target):
+    """The image preload and verification pods must have no worker secrets."""
+    pod = template["spec"]
+    verify = kind == "Job"
+    specific = (
+        {"restartPolicy", "serviceAccountName"}
+        if verify
+        else {"terminationGracePeriodSeconds", "automountServiceAccountToken"}
+    )
+    require(
+        not template["metadata"].get("annotations")
+        and set(pod) == {"containers", "imagePullSecrets", "securityContext"} | specific
+        and pod["imagePullSecrets"] == [{"name": "ghcr-credentials"}]
+        and pod["securityContext"]
+        == {
+            "runAsGroup": 65534,
+            "runAsNonRoot": True,
+            "runAsUser": 65534,
+            "seccompProfile": {"type": "RuntimeDefault"},
+        }
+        and len(pod["containers"]) == 1,
+        "unexpected prepull identity, volume or container",
+    )
+    c = pod["containers"][0]
+    keys = {"name", "image", "command", "securityContext", "resources"}
+    require(
+        set(c) == keys | ({"env"} if verify else {"imagePullPolicy"})
+        and c["securityContext"]
+        == {
+            "allowPrivilegeEscalation": False,
+            "capabilities": {"drop": ["ALL"]},
+            "readOnlyRootFilesystem": True,
+        },
+        "unexpected prepull container fields",
+    )
+    if not verify:
+        require(
+            pod["automountServiceAccountToken"] is False
+            and c["name"] == "hold"
+            and c["command"] == ["sleep", "infinity"]
+            and re.fullmatch(r"ghcr\.io/mctlhq/mctl-agents:[A-Za-z0-9_.-]+@sha256:[0-9a-f]{64}", c["image"]),
+            "unexpected prepull DaemonSet",
+        )
+        return
+    require(
+        pod["serviceAccountName"] == "prepull-verifier"
+        and pod["restartPolicy"] == "Never"
+        and c["name"] == "verify"
+        and c["command"] == ["sh", "-c", (ROOT / BASE_SERVICE / "files/prepull-verify.sh").read_text()]
+        and re.fullmatch(
+            r"ghcr\.io/mctlhq/mctl-workflow-tools:[A-Za-z0-9_.-]+@sha256:[0-9a-f]{64}", c["image"]
+        ),
+        "unexpected prepull verifier",
+    )
+    env = {e["name"]: e for e in c["env"]}
+    wait = env.get("RBAC_WAIT_SECONDS", {}).get("value", "")
+    require(len(env) == len(c["env"]) and re.fullmatch("[0-9]+", wait), "unexpected verifier environment")
+    literals = {
+        "DEPLOYMENT": base,
+        "CONTAINER": "base-service",
+        "DAEMONSET": base + "-prepull",
+        "POD_SELECTOR": "app.kubernetes.io/name=base-service-prepull,app.kubernetes.io/instance=" + release,
+        "RBAC_WAIT_SECONDS": wait,
+        "TARGET_REF": target,
+    }
+    expected = {k: {"name": k, "value": v} for k, v in literals.items()}
+    expected["NAMESPACE"] = {
+        "name": "NAMESPACE",
+        "valueFrom": {"fieldRef": {"fieldPath": "metadata.namespace"}},
+    }
+    require(env == expected, "unexpected verifier environment source")
+
+
 def check_worker(docs, name):
-    pod = one(docs, "Deployment")["template"]["spec"]
+    template = one(docs, "Deployment")["template"]
+    require(not template["metadata"].get("annotations"), "unreviewed worker pod annotations")
+    pod = template["spec"]
     require(pod.get("automountServiceAccountToken") is False, "worker automount")
     require(
         not pod.get("initContainers") and not pod.get("ephemeralContainers") and len(pod["containers"]) == 1,
@@ -133,6 +243,10 @@ def check_worker(docs, name):
         not any(
             pod.get(k) for k in ("hostPID", "hostIPC", "hostNetwork", "serviceAccount", "serviceAccountName")
         )
+        and pod.get("imagePullSecrets") == [{"name": "ghcr-credentials"}]
+        and pod["securityContext"].get("runAsNonRoot") is True
+        and pod["securityContext"].get("seccompProfile") == {"type": "RuntimeDefault"}
+        and container["securityContext"].get("readOnlyRootFilesystem") is True
         and not container["securityContext"].get("privileged")
         and container["securityContext"].get("allowPrivilegeEscalation") is False
         and container["securityContext"].get("capabilities") == {"drop": ["ALL"]},
@@ -463,9 +577,12 @@ def main():
     )
     for name in WORKER_ROLES:
         docs = render(
-            "platform-gitops/helm-charts/base-service",
+            BASE_SERVICE,
+            "--namespace",
+            TEAM,
             "-f",
-            f"platform-gitops/services/admins/{name}/values.yaml",
+            f"platform-gitops/services/{TEAM}/{name}/values.yaml",
+            release=TEAM + "-" + name,
         )
         worker(docs, name)
         index = next(i for i, d in enumerate(docs) if d["kind"] == "Deployment")
@@ -524,6 +641,34 @@ def main():
             [{"name": "exchange", "projected": {}}],
         )
         external = next(i for i, d in enumerate(docs) if d["kind"] == "ExternalSecret")
+        for i in range(len(docs)):
+            reject(lambda d, name=name: worker(d, name), docs, (i, "metadata", "namespace"), "other")
+        extra = {
+            "apiVersion": "batch/v1",
+            "kind": "Job",
+            "metadata": {"name": "other"},
+            "spec": {
+                "template": {
+                    "spec": {
+                        "containers": [
+                            {"name": "other", "envFrom": [{"secretRef": {"name": name + "-secrets"}}]}
+                        ]
+                    }
+                }
+            },
+        }
+        reject(lambda d, name=name: worker(d, name), [*docs, None], (-1,), extra)
+        if name == "mctl-agents-worker":
+            for kind in ("DaemonSet", "Job"):
+                i = next(i for i, d in enumerate(docs) if d["kind"] == kind)
+                pod = (i, "spec", "template", "spec")
+                for path, value in [
+                    (("volumes",), [{"name": "other", "secret": {"secretName": name + "-secrets"}}]),
+                    (("containers", 0, "envFrom"), [{"secretRef": {"name": name + "-secrets"}}]),
+                    (("containers", 0, "command"), ["other"]),
+                    (("initContainers",), [{"name": "other"}]),
+                ]:
+                    reject(lambda d, name=name: worker(d, name), docs, pod + path, value)
         reject(
             lambda d, name=name: worker(d, name),
             docs,
@@ -547,6 +692,11 @@ def main():
             "unexpected submission",
         )
         for d in selected:
+            require(
+                d["apiVersion"] == "argoproj.io/v1alpha1"
+                and set(d) == {"apiVersion", "kind", "metadata", "spec"},
+                "unexpected workflow document",
+            )
             expected = name if d["kind"] == "ClusterWorkflowTemplate" else name + "-1234abcd"
             require(d["metadata"] == {"name": expected}, "unexpected metadata")
             if opts.export:
