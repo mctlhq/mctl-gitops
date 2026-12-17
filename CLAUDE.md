@@ -156,6 +156,10 @@ URL instead of a public `*.mctl.ai` host (convention, plaintext threat model,
 per-caller contract, the #3279 caller table), see
 `docs/runbooks/in-cluster-service-discovery.md`.
 
+For the M1 design that takes mctl-api to Argo CD over authenticated internal
+TLS, without moving the live URL, see `docs/runbooks/argocd-internal-api.md`.
+`ARGOCD_URL` stays `https://ops.mctl.ai` until a later migration GO.
+
 ## Terraform (k3s-preview cluster)
 
 See `infrastructure/k3s-preview/README.md` for full runbook.
