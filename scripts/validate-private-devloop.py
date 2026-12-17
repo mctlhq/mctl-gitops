@@ -72,6 +72,11 @@ def require(ok, message):
         raise ValueError(message)
 
 
+def same_fields(actual, expected):
+    # Python equality collapses booleans and integers. Kubernetes does not.
+    return json.dumps(actual, sort_keys=True) == json.dumps(expected, sort_keys=True)
+
+
 def render(chart, *args, release="test"):
     raw = subprocess.check_output(["helm", "template", release, chart, *args], cwd=ROOT)
     return list(yaml.safe_load_all(raw))
@@ -177,13 +182,12 @@ def check_prepull(template, kind, release, base, deployment):
         not template["metadata"].get("annotations")
         and set(pod) == {"containers", "imagePullSecrets", "securityContext"} | specific
         and pod["imagePullSecrets"] == [{"name": "ghcr-credentials"}]
-        and pod["securityContext"]
-        == {
+        and same_fields(pod["securityContext"], {
             "runAsGroup": 65534,
             "runAsNonRoot": True,
             "runAsUser": 65534,
             "seccompProfile": {"type": "RuntimeDefault"},
-        }
+        })
         and len(pod["containers"]) == 1,
         "unexpected prepull identity, volume or container",
     )
@@ -192,12 +196,11 @@ def check_prepull(template, kind, release, base, deployment):
     keys = {"name", "image", "command", "securityContext", "resources"}
     require(
         set(c) == keys | ({"env"} if verify else {"imagePullPolicy"})
-        and c["securityContext"]
-        == {
+        and same_fields(c["securityContext"], {
             "allowPrivilegeEscalation": False,
             "capabilities": {"drop": ["ALL"]},
             "readOnlyRootFilesystem": True,
-        },
+        }),
         "unexpected prepull container fields",
     )
     if not verify:
@@ -370,20 +373,20 @@ def check_worker(docs, name):
         volumes.append({"name": "writable-home-app-local", "emptyDir": {}})
         mounted.append({"name": "writable-home-app-local", "mountPath": "/home/app/.local"})
     require(pod.get("volumes") == volumes, "unexpected worker volumes")
-    require(container.get("volumeMounts") == mounted, "unexpected worker mounts")
+    require(same_fields(container.get("volumeMounts"), mounted), "unexpected worker mounts")
     require(
         pod.get("imagePullSecrets") == [{"name": "ghcr-credentials"}]
-        and pod["securityContext"] == WORKER_POD_SECURITY
-        and container["securityContext"] == WORKER_CONTAINER_SECURITY,
+        and same_fields(pod["securityContext"], WORKER_POD_SECURITY)
+        and same_fields(container["securityContext"], WORKER_CONTAINER_SECURITY),
         "unexpected worker identity or privileges",
     )
-    lifecycle = container.get("lifecycle", {})
-    require(
-        set(lifecycle) <= {"preStop"}
-        and set(lifecycle.get("preStop", {})) <= {"sleep"}
-        and not container.get("volumeDevices"),
-        "unexpected worker hook or device",
-    )
+    if "lifecycle" in container:
+        seconds = container["lifecycle"]["preStop"]["sleep"]["seconds"]
+        require(
+            type(seconds) is int and 0 < seconds < 2**63
+            and container["lifecycle"] == {"preStop": {"sleep": {"seconds": seconds}}},
+            "unexpected worker hook",
+        )
     external = one(docs, "ExternalSecret")
     require(
         set(external) == {"refreshInterval", "secretStoreRef", "target", "data"}
@@ -711,7 +714,9 @@ def main():
         base = (index, "spec", "template", "spec", "containers", 0)
         for path in (("selector", "matchLabels"), ("template", "metadata", "labels")):
             reject(lambda d, name=name: worker(d, name), docs, (index, "spec", *path, "drift"), "true")
-        reject(lambda d, name=name: worker(d, name), docs, base + ("resources", "requests", "memory"), "4Gi")
+        # Mutate both sides of the inequality independently of operator tuning.
+        oversized = {"requests": {"cpu": "200m", "memory": "3Gi"}, "limits": {"cpu": "100m", "memory": "8Gi"}}
+        reject(lambda d, name=name: worker(d, name), docs, base + ("resources",), oversized)
         # Exercise documented incident controls independently of the current values.
         adjusted = deepcopy(docs)
         check_env = adjusted[index]["spec"]["template"]["spec"]["containers"][0]
@@ -736,9 +741,17 @@ def main():
         elif name == "mctl-agents-worker-implement":
             check_env["env"].append({"name": "IMPLEMENTATION_MAX_CONCURRENT_ACTIVITIES", "value": "2"})
         worker(adjusted, name)
+        tuned = deepcopy(adjusted)
+        target = tuned[index]["spec"]["template"]["spec"]["containers"][0]
+        target["resources"] = {"requests": {"cpu": "1m", "memory": "3Gi"}, "limits": {"memory": "8Gi"}}
+        target["lifecycle"] = {"preStop": {"sleep": {"seconds": 5}}}
+        worker(tuned, name)
         # Mutation paths below operate on this known non-empty fixture.
         env = check_env["env"]
         for path, value in [
+            (("securityContext", "runAsNonRoot"), 1),
+            (("lifecycle",), {"preStop": {}}),
+            (("lifecycle",), {"preStop": {"sleep": {"seconds": True}}}),
             (("securityContext", "runAsNonRoot"), False),
             (("securityContext", "runAsUser"), 0),
             (("securityContext", "seccompProfile"), {"type": "Unconfined"}),
@@ -811,8 +824,8 @@ def main():
                 reject(
                     lambda d, name=name: worker(d, name),
                     docs,
-                    pod + ("containers", 0, "resources", "limits", "cpu"),
-                    "1m",
+                    pod + ("containers", 0, "resources"),
+                    oversized,
                 )
                 image = docs[i]["spec"]["template"]["spec"]["containers"][0]["image"]
                 repo, ref = image.split(":", 1)
