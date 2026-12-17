@@ -188,6 +188,7 @@ def check_prepull(template, kind, release, base, deployment):
         "unexpected prepull identity, volume or container",
     )
     c = pod["containers"][0]
+    check_resources(c["resources"])
     keys = {"name", "image", "command", "securityContext", "resources"}
     require(
         set(c) == keys | ({"env"} if verify else {"imagePullPolicy"})
@@ -242,8 +243,40 @@ def check_prepull(template, kind, release, base, deployment):
     require(env == expected, "unexpected verifier environment source")
 
 
+def check_resources(resources):
+    # The worker charts use millicores and binary memory units. Keep values
+    # tunable and check each request against its corresponding limit.
+    def quantity(key, value):
+        if key == "cpu":
+            match = re.fullmatch(r"([0-9]+)(m?)", str(value))
+            require(match, "unexpected worker CPU quantity")
+            return int(match[1]) * (1 if match[2] else 1000)
+        match = re.fullmatch(r"([0-9]+)(Ki|Mi|Gi)", str(value))
+        require(match, "unexpected worker memory quantity")
+        return int(match[1]) * {"Ki": 1, "Mi": 1024, "Gi": 1024**2}[match[2]]
+
+    requests, limits = resources["requests"], resources["limits"]
+    require(
+        set(resources) == {"requests", "limits"}
+        and set(requests) == {"cpu", "memory"}
+        and {"memory"} <= set(limits) <= set(requests),
+        "unexpected worker resources",
+    )
+    for key, value in requests.items():
+        amount = quantity(key, value)
+        require(amount > 0 and (key not in limits or amount <= quantity(key, limits[key])), "invalid worker budget")
+
+
 def check_worker(docs, name):
-    template = one(docs, "Deployment")["template"]
+    deployment = one(docs, "Deployment")
+    template = deployment["template"]
+    labels = {"app.kubernetes.io/name": "base-service", "app.kubernetes.io/instance": TEAM + "-" + name}
+    require(
+        deployment["selector"] == {"matchLabels": labels}
+        and template["metadata"]["labels"] == labels
+        and one(docs, "Service")["selector"] == labels,
+        "worker selectors or labels differ",
+    )
     require(not template["metadata"].get("annotations"), "unreviewed worker pod annotations")
     pod = template["spec"]
     require(pod.get("automountServiceAccountToken") is False, "worker automount")
@@ -252,6 +285,7 @@ def check_worker(docs, name):
         "unexpected worker containers",
     )
     container = pod["containers"][0]
+    check_resources(container["resources"])
     # These are the credential-bearing public workers. Review any new
     # execution, networking, identity or injection surfaces explicitly.
     require(
@@ -675,6 +709,9 @@ def main():
         worker(docs, name)
         index = next(i for i, d in enumerate(docs) if d["kind"] == "Deployment")
         base = (index, "spec", "template", "spec", "containers", 0)
+        for path in (("selector", "matchLabels"), ("template", "metadata", "labels")):
+            reject(lambda d, name=name: worker(d, name), docs, (index, "spec", *path, "drift"), "true")
+        reject(lambda d, name=name: worker(d, name), docs, base + ("resources", "requests", "memory"), "4Gi")
         # Exercise documented incident controls independently of the current values.
         adjusted = deepcopy(docs)
         check_env = adjusted[index]["spec"]["template"]["spec"]["containers"][0]
@@ -771,6 +808,12 @@ def main():
             for kind in ("DaemonSet", "Job"):
                 i = next(i for i, d in enumerate(docs) if d["kind"] == kind)
                 pod = (i, "spec", "template", "spec")
+                reject(
+                    lambda d, name=name: worker(d, name),
+                    docs,
+                    pod + ("containers", 0, "resources", "limits", "cpu"),
+                    "1m",
+                )
                 image = docs[i]["spec"]["template"]["spec"]["containers"][0]["image"]
                 repo, ref = image.split(":", 1)
                 digest = ref.split("@", 1)[1]

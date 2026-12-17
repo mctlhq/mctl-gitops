@@ -84,6 +84,13 @@ container inherits the approved UID and group from its Pod. Pod and container
 fields that would override this boundary require review. The preload
 DaemonSet must use IfNotPresent so an uncached node can pull the staged
 digest. Worker scheduling, resources and rollout timing remain adjustable.
+Keep Deployment and Service selectors aligned with the worker Pod labels.
+The preload DaemonSet must roll out the staged digest and select exactly
+the Pods watched by the verifier. Its Job has separate labels.
+For these charts express CPU in whole cores or millicores and memory
+in Ki, Mi or Gi. Check positive requests against memory and optional CPU
+limits for each worker and both preload containers. These checks cover
+the reviewed chart conventions. Cluster admission is still a separate gate.
 
 The worker check inspects literal environment names, role commands, exec probes,
 envFrom and secret references. Operators can still change rollout values,
