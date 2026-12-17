@@ -143,8 +143,21 @@ def worker_inventory(docs, name):
     require(not expected, "missing worker resource")
     if name == "mctl-agents-worker":
         deployment = one(docs, "Deployment")["template"]["spec"]
+        daemon = one(docs, "DaemonSet")
+        labels = prepull_labels(release)
+        require(
+            set(daemon) == {"selector", "updateStrategy", "template"}
+            and daemon["updateStrategy"] == {"type": "RollingUpdate", "rollingUpdate": {"maxUnavailable": "100%"}}
+            and daemon["selector"] == {"matchLabels": labels}
+            and daemon["template"]["metadata"]["labels"] == labels,
+            "unexpected prepull rollout or selector",
+        )
         for kind in ("Job", "DaemonSet"):
             check_prepull(one(docs, kind)["template"], kind, release, base, deployment)
+
+
+def prepull_labels(release):
+    return {"app.kubernetes.io/name": "base-service-prepull", "app.kubernetes.io/instance": release}
 
 
 def check_prepull(template, kind, release, base, deployment):
@@ -215,7 +228,7 @@ def check_prepull(template, kind, release, base, deployment):
         "DEPLOYMENT": base,
         "CONTAINER": "base-service",
         "DAEMONSET": base + "-prepull",
-        "POD_SELECTOR": "app.kubernetes.io/name=base-service-prepull,app.kubernetes.io/instance=" + release,
+        "POD_SELECTOR": ",".join(f"{k}={v}" for k, v in prepull_labels(release).items()),
         "RBAC_WAIT_SECONDS": wait,
         "TARGET_REF": deployment["containers"][0]["image"],
     }
@@ -757,6 +770,14 @@ def main():
                 i = next(i for i, d in enumerate(docs) if d["kind"] == kind)
                 pod = (i, "spec", "template", "spec")
                 if kind == "Job":
+                    env = docs[i]["spec"]["template"]["spec"]["containers"][0]["env"]
+                    selector = next(n for n, entry in enumerate(env) if entry["name"] == "POD_SELECTOR")
+                    reject(
+                        lambda d, name=name: worker(d, name),
+                        docs,
+                        pod + ("containers", 0, "env", selector, "value"),
+                        "app.kubernetes.io/name=base-service-prepull",
+                    )
                     for field, value in (
                         ("completions", 0),
                         ("parallelism", 0),
@@ -778,6 +799,14 @@ def main():
                         pod + ("containers", 0, "imagePullPolicy"),
                         "Never",
                     )
+                    for path, value in (
+                        (("updateStrategy",), {"type": "OnDelete"}),
+                        (("updateStrategy", "rollingUpdate", "maxUnavailable"), 0),
+                        (("selector", "matchLabels"), {"app.kubernetes.io/name": "base-service-prepull"}),
+                        (("selector", "matchExpressions"), []),
+                        (("template", "metadata", "labels", "app.kubernetes.io/instance"), "other"),
+                    ):
+                        reject(lambda d, name=name: worker(d, name), docs, (i, "spec", *path), value)
                     scheduled = deepcopy(docs)
                     for field, value in (
                         ("nodeSelector", {"zone": "fixture"}),
