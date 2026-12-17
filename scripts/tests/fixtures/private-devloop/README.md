@@ -62,6 +62,15 @@ verification Job and ServiceAccount. An extra workload or duplicate
 resource fails validation. Both auxiliary workloads must be free of
 worker credential mounts. Staging a new image before moving the Deployment
 is supported. The verifier must still refer to the Deployment's image.
+The DaemonSet mirrors worker node selectors, affinity and tolerations.
+Resource annotations must preserve the PreSync service account and Job
+ordering. Only the control Deployment may optionally use Replace. A Skip hook on a
+required resource fails validation. The rendered verifier command must
+match PREPULL_VERIFY_SHA256 even if a chart change also replaces the script.
+For an intentional change review the script and its refusal cases first,
+then compare the rendered bytes with the digest from
+`sha256sum platform-gitops/helm-charts/base-service/files/prepull-verify.sh`.
+Include the reviewed digest update in the same PR.
 
 The worker check inspects literal environment names, role commands, exec probes,
 envFrom and secret references. Operators can still change rollout values,

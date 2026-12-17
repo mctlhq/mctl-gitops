@@ -1,6 +1,7 @@
 """Render S3 fixtures and real worker charts. No API client or cluster access."""
 
 import argparse
+import hashlib
 import json
 import re
 import subprocess
@@ -11,6 +12,9 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE_SERVICE = "platform-gitops/helm-charts/base-service"
+# Review the rendered command independently of a change to the chart's script.
+PREPULL_VERIFY_SHA256 = "619432f674ae99d7ce388080ea446976c6b852ee077e8fb2c6ebcfa56c704c9b"
+SCHEDULING = {"nodeSelector", "affinity", "tolerations"}
 TEAM = "admins"
 FIXTURE = "scripts/tests/fixtures/private-devloop"
 RUNNER = "mctl-agents-private-runner"
@@ -98,16 +102,27 @@ def worker_inventory(docs, name):
         identity = (doc["apiVersion"], doc["kind"], meta["name"])
         require(identity in expected, "unexpected or duplicate chart resource")
         expected.remove(identity)
+        annotations = {}
+        if doc["kind"] in ("ServiceAccount", "Job"):
+            annotations = {
+                "argocd.argoproj.io/hook": "PreSync",
+                "argocd.argoproj.io/sync-wave": "-1" if doc["kind"] == "ServiceAccount" else "0",
+                "argocd.argoproj.io/hook-delete-policy": "BeforeHookCreation",
+            }
+        elif doc["kind"] == "Deployment" and name == "mctl-agents-worker" and meta.get("annotations"):
+            # replaceOnSync can be removed after the Recreate transition.
+            annotations = {"argocd.argoproj.io/sync-options": "Replace=true"}
+        require(meta.get("annotations", {}) == annotations, "unexpected " + doc["kind"] + " annotations")
         if doc["kind"] == "ServiceAccount":
             require(set(doc) == {"apiVersion", "kind", "metadata"}, "unexpected verifier credentials")
     require(not expected, "missing worker resource")
     if name == "mctl-agents-worker":
-        target = one(docs, "Deployment")["template"]["spec"]["containers"][0]["image"]
+        deployment = one(docs, "Deployment")["template"]["spec"]
         for kind in ("Job", "DaemonSet"):
-            check_prepull(one(docs, kind)["template"], kind, release, base, target)
+            check_prepull(one(docs, kind)["template"], kind, release, base, deployment)
 
 
-def check_prepull(template, kind, release, base, target):
+def check_prepull(template, kind, release, base, deployment):
     """The image preload and verification pods must have no worker secrets."""
     pod = template["spec"]
     verify = kind == "Job"
@@ -116,6 +131,10 @@ def check_prepull(template, kind, release, base, target):
         if verify
         else {"terminationGracePeriodSeconds", "automountServiceAccountToken"}
     )
+    if not verify:
+        for key in SCHEDULING:
+            require(pod.get(key) == deployment.get(key), "prepull scheduling differs from worker")
+        specific |= SCHEDULING.intersection(pod)
     require(
         not template["metadata"].get("annotations")
         and set(pod) == {"containers", "imagePullSecrets", "securityContext"} | specific
@@ -155,7 +174,9 @@ def check_prepull(template, kind, release, base, target):
         pod["serviceAccountName"] == "prepull-verifier"
         and pod["restartPolicy"] == "Never"
         and c["name"] == "verify"
-        and c["command"] == ["sh", "-c", (ROOT / BASE_SERVICE / "files/prepull-verify.sh").read_text()]
+        and len(c["command"]) == 3
+        and c["command"][:2] == ["sh", "-c"]
+        and hashlib.sha256(c["command"][2].encode()).hexdigest() == PREPULL_VERIFY_SHA256
         and re.fullmatch(
             r"ghcr\.io/mctlhq/mctl-workflow-tools:[A-Za-z0-9_.-]+@sha256:[0-9a-f]{64}", c["image"]
         ),
@@ -170,7 +191,7 @@ def check_prepull(template, kind, release, base, target):
         "DAEMONSET": base + "-prepull",
         "POD_SELECTOR": "app.kubernetes.io/name=base-service-prepull,app.kubernetes.io/instance=" + release,
         "RBAC_WAIT_SECONDS": wait,
-        "TARGET_REF": target,
+        "TARGET_REF": deployment["containers"][0]["image"],
     }
     expected = {k: {"name": k, "value": v} for k, v in literals.items()}
     expected["NAMESPACE"] = {
@@ -643,6 +664,12 @@ def main():
         external = next(i for i, d in enumerate(docs) if d["kind"] == "ExternalSecret")
         for i in range(len(docs)):
             reject(lambda d, name=name: worker(d, name), docs, (i, "metadata", "namespace"), "other")
+            reject(
+                lambda d, name=name: worker(d, name),
+                docs,
+                (i, "metadata", "annotations"),
+                {**docs[i]["metadata"].get("annotations", {}), "argocd.argoproj.io/hook": "Skip"},
+            )
         extra = {
             "apiVersion": "batch/v1",
             "kind": "Job",
@@ -662,6 +689,24 @@ def main():
             for kind in ("DaemonSet", "Job"):
                 i = next(i for i, d in enumerate(docs) if d["kind"] == kind)
                 pod = (i, "spec", "template", "spec")
+                if kind == "Job":
+                    reject(
+                        lambda d, name=name: worker(d, name),
+                        docs,
+                        pod + ("containers", 0, "command"),
+                        ["sh", "-c", "exit 0"],
+                    )
+                else:
+                    scheduled = deepcopy(docs)
+                    for field, value in (
+                        ("nodeSelector", {"zone": "fixture"}),
+                        ("affinity", {"nodeAffinity": {}}),
+                        ("tolerations", [{"key": "fixture", "operator": "Exists"}]),
+                    ):
+                        scheduled[index]["spec"]["template"]["spec"][field] = value
+                        scheduled[i]["spec"]["template"]["spec"][field] = value
+                        reject(lambda d, name=name: worker(d, name), scheduled, pod + (field,), None)
+                    worker(scheduled, name)
                 for path, value in [
                     (("volumes",), [{"name": "other", "secret": {"secretName": name + "-secrets"}}]),
                     (("containers", 0, "envFrom"), [{"secretRef": {"name": name + "-secrets"}}]),
