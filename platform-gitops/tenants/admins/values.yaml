@@ -73,7 +73,8 @@ tenant:
     # Added 2026-10-20: a PVC count alone does not bound storage; every
     # PVC on the default class is a billed Hetzner volume.
     requests.storage: "20Gi"
-    services: "10"
+    # Bumped 2026-12-18: 10 -> 20 to unblock libertex-mcp Service creation in admins.
+    services: "20"
   limitRange:
     enabled: true
     default:
