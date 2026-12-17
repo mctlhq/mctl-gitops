@@ -98,10 +98,15 @@ owner decision on #3279: either this threat model, or the internal TLS
 pattern of #3282 (a cert-manager CA and a TLS-only ClusterIP endpoint).
 Today that is:
 - Vault (M13, M14);
-- the Argo CD API (M1);
 - mctl-support's A2A endpoint (M11);
 - the Argo Workflows server (M17);
 - the tg and alice MCP and OAuth endpoints (M18 to M22).
+
+M1 (the Argo CD API) left this list on 2026-12-11. The owner chose
+authenticated internal TLS. The design is
+`docs/runbooks/argocd-internal-api.md`. It does not migrate the caller:
+`ARGOCD_URL` stays `https://ops.mctl.ai` until a later proposal and GO.
+Plaintext on `argocd-server:80` is not that decision.
 
 A row found later with a non-mctl-api target joins this list.
 
@@ -177,7 +182,7 @@ not applicable, with evidence; or a blocker.
 | host (Service) | rows | host-specific controls and answers |
 | --- | --- | --- |
 | `api.mctl.ai` (`mctl-api.mctl-api:8080`) | M2-M10, M12, M15, M16 | **Path allowlist on the Ingress:** 13 prefixes are published, and the Service serves every route. The only extra root route is `/metrics`, which mctl-api serves only to requests without forwarded headers (`clusterOnly`, `internal/api/security.go:44@654514096`). Answer: **not a blocker**. It exposes telemetry only, and `argo-workflows`, `admins` and `monitoring` already reach it. Each PR names it. **Sticky cookie** on the Service (`mctl_api_affinity`): **not applicable**. It serves the browser identity-link flow (`bootstrap/templates/mctl-platform/mctl-api.yaml:26-30,37-41`), and MCP is stateless (`internal/mcp/server.go:259@654514096`). **Host-based routing or tenant derivation:** the only dispatch by `Host` is the reserved Connect host (`internal/api/connect_host.go:110@654514096`). Any other `Host`, the Service name included, gets the router that serves `api.mctl.ai`. The tenant and principal come from the token, so this is **also enforced by the service**. **Rate limits:** the authenticated `/api/v1` and `/mcp` group limits per user or principal (`internal/api/router.go:785,802,852@654514096`), not per IP, so they are **also enforced by the service**. The per-IP limits on the unauthenticated OAuth routes are not used by these callers. `X-Forwarded-For` is trusted only from the Traefik pods (`TRUSTED_PROXY_CIDRS`, `bootstrap/templates/mctl-platform/mctl-api.yaml:514`), so a direct caller cannot spoof its client IP. |
-| `ops.mctl.ai` (`argocd-server.argocd:80`) | M1 | Argo CD RBAC on mctl-api's Argo CD token: **also enforced by the service**. Network: argocd-server admits only the Traefik pods and `labs-argocd-mcp`, on port 8080, today. Blocked on the owner's transport decision. |
+| `ops.mctl.ai` (`argocd-server.argocd:80`) | M1 | Argo CD RBAC on mctl-api's Argo CD token: **also enforced by the service**. Network: argocd-server admits only the Traefik pods and `labs-argocd-mcp`, on port 8080, today. Transport decided 2026-12-11: authenticated internal TLS (`docs/runbooks/argocd-internal-api.md`). Not migrated. The public host, Ingress and NetworkPolicy stay until a later GO. |
 | `support.mctl.ai` (`admins-mctl-support-base-service.admins:8080`) | M11 | Not in the AS skip rule. Token audience `https://support.mctl.ai` (mctl-support `src/mctl_support/config.py:37@f16c86589`): **also enforced by the service**. Blocked on owner decision and code-first. |
 | `secrets.mctl.ai` (`vault-active.vault:8200`) | M13, M14 | Vault token and policy: **also enforced by the service**. Replies carry secret values. Blocked on the owner's transport decision. |
 | `workflows.mctl.ai` (`argo-workflows-server.argo-workflows:2746`) | M17 | **Blocker for plaintext:** Traefik reaches this backend over TLS today. Needs internal TLS or an owner decision. |
@@ -200,7 +205,7 @@ carries them with their class.
 
 | row | class | workload -> target | evidence | edge controls | verdict |
 | --- | --- | --- | --- | --- | --- |
-| M1 | runtime-request | mctl-api Argo CD client -> ops | `bootstrap/templates/mctl-platform/mctl-api.yaml:113`; mctl-api `cmd/api/main.go:2138@654514096` | ops line | **blocked: owner decision** (Argo CD) |
+| M1 | runtime-request | mctl-api Argo CD client -> ops | `bootstrap/templates/mctl-platform/mctl-api.yaml:113`; mctl-api `cmd/api/main.go:2138@654514096` | ops line | **transport decided, not migrated** (authenticated internal TLS, #3327; `docs/runbooks/argocd-internal-api.md`; `ARGOCD_URL` stays `https://ops.mctl.ai` until a later GO) |
 | M2 | runtime-request | mctl-agents Temporal workers (admins) -> api | mctl-agents `orchestrator/temporal/mctl_client.py:15`, `orchestrator/work_context/client.py:89`, https-only at `:172@f7df0f8d8` | api line | **blocked: code-first** (https-only clients). Covered by the owner decision once the code ships. |
 | M3 | runtime-request | mctl-agents Argo pods -> api | `argo-workflows/cluster-templates/wft-lifecycle-bootstrap.yaml:289` (deliberately unset), same code defaults as M2 | api line | **blocked: code-first** (as M2) |
 | M4 | runtime-request | mctl-agents usage collector -> api | `argo-workflows/cluster-templates/cwft-mctl-agents-usage-collector.yaml:167`; mctl-agents `orchestrator/usage_ledger.py:121,505@f7df0f8d8` | api line | **blocked: code-first** (the usage ledger refuses a non-https base URL when it holds a token) |
@@ -281,4 +286,5 @@ Two limits of that file, to keep in mind when reconciling:
 | C1 | M15, M16 | mctl-api, a new ingress rule for the Backstage pod | this runbook |
 | later | M10 | mctl-api, ZITADEL egress and signing-key rotation | A, E, F, C1 landed |
 | code-first | M2, M3, M4, M6, M9 | mctl-api | a change in mctl-agents or mctl-glovo first |
-| blocked | M1, M11, M13, M14, M17, M18 to M22 | non-mctl-api | a separate owner decision on #3279 |
+| decided, not migrated | M1 | authenticated internal TLS to Argo CD | design `docs/runbooks/argocd-internal-api.md`; live `ARGOCD_URL` stays public until a later GO |
+| blocked | M11, M13, M14, M17, M18 to M22 | non-mctl-api | a separate owner decision on #3279 |
