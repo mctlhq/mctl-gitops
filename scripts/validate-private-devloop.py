@@ -142,7 +142,7 @@ def worker_inventory(docs, name):
                 and type(spec["backoffLimit"]) is int
                 and spec["backoffLimit"] == 0
                 and type(spec["activeDeadlineSeconds"]) is int
-                and spec["activeDeadlineSeconds"] > 0,
+                and 0 < spec["activeDeadlineSeconds"] < 2**63,
                 "unexpected prepull Job execution policy",
             )
     require(not expected, "missing worker resource")
@@ -272,8 +272,17 @@ def check_resources(resources):
 
 def check_worker(docs, name):
     deployment = one(docs, "Deployment")
+    # Control and implementation require a single active worker during an
+    # update. The execution worker currently uses the Deployment default.
+    strategy = deployment.get("strategy", {})
+    if name == "mctl-agents-worker-exec":
+        require(strategy in ({}, {"type": "RollingUpdate"}), "unexpected execution worker strategy")
+    else:
+        require(strategy == {"type": "Recreate"}, "unexpected singleton worker strategy")
     replicas = deployment.get("replicas", 1)
     require(type(replicas) is int and 0 <= replicas < 2**31, "invalid worker replica count")
+    if name == "mctl-agents-worker-implement":
+        require(replicas == 1, "implementation worker must remain a singleton")
     template = deployment["template"]
     labels = {"app.kubernetes.io/name": "base-service", "app.kubernetes.io/instance": TEAM + "-" + name}
     require(
@@ -599,7 +608,7 @@ def template(spec, scope):
     require(
         spec["archiveLogs"] is False
         and spec["podGC"] == {"strategy": "OnPodCompletion"}
-        and spec["activeDeadlineSeconds"] == 1800,
+        and type(spec["activeDeadlineSeconds"]) is int and spec["activeDeadlineSeconds"] == 1800,
         "retention",
     )
     require(
@@ -621,14 +630,13 @@ def template(spec, scope):
         "unexpected step or output",
     )
     require(
-        t["volumes"]
-        == [
+        same_fields(t["volumes"], [
             {"name": "job", "emptyDir": {"medium": "Memory", "sizeLimit": "256Mi"}},
             {
                 "name": "exchange",
                 "projected": {"sources": [{"serviceAccountToken": TOKEN}]},
             },
-        ],
+        ]),
         "job volumes",
     )
     require(set(t["containerSet"]) == {"containers"}, "shared mount or retry")
@@ -720,6 +728,10 @@ def main():
             reject(lambda d, name=name: worker(d, name), docs, (index, "spec", *path, "drift"), "true")
         secret_index = next(i for i, d in enumerate(docs) if d["kind"] == "ExternalSecret")
         reject(lambda d, name=name: worker(d, name), docs, (secret_index, "spec", "refreshInterval"), "tomorrow")
+        conflict = {"type": "Recreate", "rollingUpdate": {"maxSurge": 1}}
+        reject(lambda d, name=name: worker(d, name), docs, (index, "spec", "strategy"), conflict)
+        if name == "mctl-agents-worker-implement":
+            reject(lambda d, name=name: worker(d, name), docs, (index, "spec", "replicas"), 2)
         for replicas in (-1, True, 2**31):
             reject(lambda d, name=name: worker(d, name), docs, (index, "spec", "replicas"), replicas)
         # Mutate both sides of the inequality independently of operator tuning.
@@ -866,6 +878,7 @@ def main():
                         ("suspend", True),
                         ("backoffLimit", 1),
                         ("activeDeadlineSeconds", 0),
+                        ("activeDeadlineSeconds", 2**63),
                     ):
                         reject(lambda d, name=name: worker(d, name), docs, (i, "spec", field), value)
                     reject(
@@ -946,6 +959,8 @@ def main():
         producer = (*t, "containerSet", "containers", 1)
         for path, value in [
             (("securityContext", "runAsNonRoot"), 1),
+            (("activeDeadlineSeconds",), 1800.0),
+            ((*t, "volumes", 1, "projected", "sources", 0, "serviceAccountToken", "expirationSeconds"), 600.0),
             (("automountServiceAccountToken",), True),
             (("podSpecPatch",), "{}"),
             ((*t, "outputs"), {"artifacts": []}),
@@ -989,6 +1004,7 @@ def main():
                     "securityContext",
                 }
                 and same_fields(p["securityContext"], spec["securityContext"])
+                and type(p["activeDeadlineSeconds"]) is int
                 and 0 < p["activeDeadlineSeconds"] <= spec["activeDeadlineSeconds"],
                 "unexpected pod spec",
             )
@@ -1035,7 +1051,7 @@ def main():
                     "unexpected Argo runtime volume",
                 )
             for v in spec["templates"][0]["volumes"]:
-                require(volumes[v["name"]] == v, "changed volume source")
+                require(same_fields(volumes[v["name"]], v), "changed volume source")
             require(
                 volumes["exec-sa-token"]
                 == {
