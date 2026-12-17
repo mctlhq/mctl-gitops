@@ -115,6 +115,18 @@ def worker_inventory(docs, name):
         require(meta.get("annotations", {}) == annotations, "unexpected " + doc["kind"] + " annotations")
         if doc["kind"] == "ServiceAccount":
             require(set(doc) == {"apiVersion", "kind", "metadata"}, "unexpected verifier credentials")
+        if doc["kind"] == "Job":
+            # A normal single Pod Job must actually run the PreSync verifier.
+            # No custom completion, suspension or success policy.
+            spec = doc["spec"]
+            require(
+                set(spec) == {"template", "backoffLimit", "activeDeadlineSeconds"}
+                and type(spec["backoffLimit"]) is int
+                and spec["backoffLimit"] == 0
+                and type(spec["activeDeadlineSeconds"]) is int
+                and spec["activeDeadlineSeconds"] > 0,
+                "unexpected prepull Job execution policy",
+            )
     require(not expected, "missing worker resource")
     if name == "mctl-agents-worker":
         deployment = one(docs, "Deployment")["template"]["spec"]
@@ -232,7 +244,10 @@ def check_worker(docs, name):
     env = container["env"] if container.get("env") is not None else []
     require(
         isinstance(env, list)
-        and all(set(v) == {"name", "value"} and isinstance(v["value"], str) for v in env)
+        and all(
+            set(v) == {"name", "value"} and isinstance(v["value"], str) and "$(" not in v["value"]
+            for v in env
+        )
         and len(env) == len({v["name"] for v in env})
         and {v["name"] for v in env} <= WORKER_ENV | extra,
         "unexpected worker environment",
@@ -280,9 +295,12 @@ def check_worker(docs, name):
         and not container.get("volumeDevices"),
         "unexpected worker hook or device",
     )
-    for probe in ("startupProbe", "readinessProbe", "livenessProbe"):
-        settings = container.get(probe) or {}
-        require("exec" not in settings, "unexpected worker exec probe")
+    # All three Temporal workers explicitly disable the base-service HTTP
+    # probes. They have no HTTP listener. Review any new probe with the worker.
+    require(
+        not {"startupProbe", "readinessProbe", "livenessProbe"}.intersection(container),
+        "unexpected probe on a non-HTTP worker",
+    )
     external = one(docs, "ExternalSecret")
     require(
         set(external) == {"refreshInterval", "secretStoreRef", "target", "data"}
@@ -635,6 +653,7 @@ def main():
         # Mutation paths below operate on this known non-empty fixture.
         env = check_env["env"]
         for path, value in [
+            (("env",), [*env, {"name": "OTEL_RESOURCE_ATTRIBUTES", "value": "worker.label=$(MCTL_TOKEN)"}]),
             (("env",), [*env, {"name": "PRIVATE_WRITER_API_KEY", "value": "fixture"}]),
             (("env", 0, "name"), "PRIVATE_ACCESS"),
             (
@@ -652,6 +671,7 @@ def main():
             (("startupProbe",), {"exec": {"command": ["other"]}}),
             (("readinessProbe",), {"exec": {"command": ["other"]}}),
             (("livenessProbe",), {"exec": {"command": ["other"]}}),
+            (("livenessProbe",), {"httpGet": {"path": "/healthz", "port": "http"}}),
             (("image",), "fixture.invalid/other:test"),
         ]:
             reject(lambda d, name=name: worker(d, name), adjusted, base + path, value)
@@ -690,6 +710,14 @@ def main():
                 i = next(i for i, d in enumerate(docs) if d["kind"] == kind)
                 pod = (i, "spec", "template", "spec")
                 if kind == "Job":
+                    for field, value in (
+                        ("completions", 0),
+                        ("parallelism", 0),
+                        ("suspend", True),
+                        ("backoffLimit", 1),
+                        ("activeDeadlineSeconds", 0),
+                    ):
+                        reject(lambda d, name=name: worker(d, name), docs, (i, "spec", field), value)
                     reject(
                         lambda d, name=name: worker(d, name),
                         docs,

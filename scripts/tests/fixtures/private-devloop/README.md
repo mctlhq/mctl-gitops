@@ -72,6 +72,14 @@ then compare the rendered bytes with the digest from
 `sha256sum platform-gitops/helm-charts/base-service/files/prepull-verify.sh`.
 Include the reviewed digest update in the same PR.
 
+The verifier runs as a single Job with the default completion policy,
+no retries and a positive deadline. Each worker uses literal environment
+values. Even an allowlisted setting must not expand a value from envFrom.
+The [control worker values](../../../../platform-gitops/services/admins/mctl-agents-worker/values.yaml)
+explain why all three workers intentionally omit probes. They poll Temporal
+and do not serve HTTP. Restoring the base chart's HTTP probes would break
+these workers. Review a future health endpoint and its probes together.
+
 The worker check inspects literal environment names, role commands, exec probes,
 envFrom and secret references. Operators can still change rollout values,
 turn off telemetry and tune concurrency. Only the control worker may use
