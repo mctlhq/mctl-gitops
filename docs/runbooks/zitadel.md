@@ -760,8 +760,14 @@ The separate Streamline Pilot project has no tenant grants. Its public
 web client uses authorization code with PKCE and the single callback
 `https://streamline-pilot.mctl.ai/authorize`. The IaC job writes only
 `clientID` into `zitadel/streamline-pilot-oidc`. Verify the PostSync job
-and the client in the console after reconciliation. Registration leaves
-the pilot workload unchanged.
+and the client in the console after reconciliation. The job also populates
+`labs/streamline-pilot-oidc-zitadel` with the public PKCE client ID
+and a base64url SHA-256 digest of the issuer, client and existing
+owner subject separated by newlines. The target Secret must be
+reconciled by labs-oidc-zitadel before this job runs. Neither step
+changes the workload. On an owner or client change, stop the old
+home process, verify the new identity and restart the workload.
+A previously enrolled Mac must reject an unexpected binding change.
 
 Activation requires a separately reviewed release and an independently
 verified owner subject. Keep user identifiers and bindings out of Git.

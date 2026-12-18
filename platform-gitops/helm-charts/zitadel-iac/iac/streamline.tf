@@ -42,3 +42,37 @@ resource "kubernetes_secret_v1" "streamline_oidc" {
     clientID = zitadel_application_oidc.streamline.client_id
   }
 }
+
+# Select the existing personal account by its stable IaC key. Never use a
+# mutable login, e-mail or first sign-in as proof of ownership. No user or
+# entitlement is provisioned here. The digest matches the pilot's OIDC check.
+locals {
+  streamline_subject = try(zitadel_human_user.platform_admin["dmitrii"].id, "")
+  streamline_digest = trimsuffix(replace(replace(base64sha256(join("\n", [
+    "https://auth.mctl.ai",
+    zitadel_application_oidc.streamline.client_id,
+    local.streamline_subject,
+  ])), "+", "-"), "/", "_"), "=")
+}
+
+resource "kubernetes_secret_v1_data" "streamline_owner" {
+  metadata {
+    name      = "streamline-pilot-oidc-zitadel"
+    namespace = "labs"
+  }
+
+  data = {
+    MCTL_OIDC_CLIENT_ID = zitadel_application_oidc.streamline.client_id
+    MCTL_OWNER_BINDING  = sensitive(local.streamline_digest)
+  }
+
+  field_manager = "zitadel-iac"
+  force         = true
+
+  lifecycle {
+    precondition {
+      condition     = length(local.streamline_subject) > 0
+      error_message = "The existing Streamline owner must be present before enrollment."
+    }
+  }
+}
