@@ -169,6 +169,7 @@ def prepull_labels(release):
 def check_prepull(template, kind, release, base, deployment):
     """The image preload and verification pods must have no worker secrets."""
     pod = template["spec"]
+    check_scheduling(pod)
     verify = kind == "Job"
     specific = (
         {"restartPolicy", "serviceAccountName"}
@@ -277,6 +278,30 @@ def declared_replicas(name):
     return yaml.safe_load(values.read_text())["replicaCount"]
 
 
+def label_part(text):
+    return isinstance(text, str) and re.fullmatch(r"[A-Za-z0-9]([A-Za-z0-9._-]{0,61}[A-Za-z0-9])?", text)
+
+
+def label_key(key):
+    prefix, slash, name = key.rpartition("/")
+    return label_part(name) and (
+        not slash or (
+            0 < len(prefix) <= 253
+            and all(re.fullmatch(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?", part) for part in prefix.split("."))
+        )
+    )
+
+
+def check_scheduling(pod):
+    grace = pod.get("terminationGracePeriodSeconds", 30)
+    require(type(grace) is int and 0 <= grace < 2**63, "invalid worker termination grace period")
+    selector = pod.get("nodeSelector", {})
+    require(isinstance(selector, dict), "unexpected worker node selector")
+    for key, value in selector.items():
+        require(label_key(key) and (value == "" or label_part(value)), "invalid worker node label")
+    check_tolerations(pod.get("tolerations", []))
+
+
 def check_tolerations(entries):
     require(isinstance(entries, list), "invalid toleration list")
     for entry in entries:
@@ -284,7 +309,7 @@ def check_tolerations(entries):
         op, effect = entry.get("operator", "Equal"), entry.get("effect", "")
         require(
             set(entry) <= {"key", "value", "operator", "effect", "tolerationSeconds"}
-            and isinstance(key, str) and isinstance(value, str)
+            and (key == "" or label_key(key)) and (value == "" or label_part(value))
             and ((op == "Equal" and key) or (op == "Exists" and not value))
             and effect in ("", "NoSchedule", "NoExecute", "PreferNoSchedule"),
             "invalid worker toleration",
@@ -306,7 +331,7 @@ def check_worker(docs, name):
         and deployment.get("paused", False) is False,
         "unexpected or paused worker deployment",
     )
-    check_tolerations(deployment["template"]["spec"].get("tolerations", []))
+    check_scheduling(deployment["template"]["spec"])
     # Recreate prevents overlap between versions. Only implementation
     # has a fixed replica invariant (validate-implement-worker-singleton.py).
     strategy = deployment.get("strategy", {})
@@ -782,6 +807,8 @@ def main():
         reject(lambda d, name=name: worker(d, name), docs, (index, "spec", "paused"), True)
         for invalid in (
             {"operator": "Bogus", "key": "fixture"},
+            {"operator": "Exists", "key": "bad/key/extra"},
+            {"operator": "Equal", "key": "node.example/pool", "value": "bad/value"},
             {"operator": "Exists", "value": "other"},
             {"operator": "Equal"},
             {"operator": "Exists", "effect": "NoSchedule", "tolerationSeconds": 1},
@@ -791,6 +818,14 @@ def main():
                 if obj["kind"] == "DaemonSet":
                     obj["spec"]["template"]["spec"]["tolerations"] = [invalid]
             reject(lambda d, name=name: worker(d, name), synced, base[:-2] + ("tolerations",), [invalid])
+        for invalid in ({"pool": "bad/value"}, {"bad./key": "ok"}, {"a" * 64: "ok"}):
+            synced = deepcopy(docs)
+            for obj in synced:
+                if obj["kind"] == "DaemonSet":
+                    obj["spec"]["template"]["spec"]["nodeSelector"] = invalid
+            reject(lambda d, name=name: worker(d, name), synced, base[:-2] + ("nodeSelector",), invalid)
+        for grace in ("soon", True, -1, 2**63):
+            reject(lambda d, name=name: worker(d, name), docs, base[:-2] + ("terminationGracePeriodSeconds",), grace)
         secret_index = next(i for i, d in enumerate(docs) if d["kind"] == "ExternalSecret")
         reject(lambda d, name=name: worker(d, name), docs, (secret_index, "spec", "refreshInterval"), "tomorrow")
         conflict = {"type": "Recreate", "rollingUpdate": {"maxSurge": 1}}
@@ -912,6 +947,7 @@ def main():
             for kind in ("DaemonSet", "Job"):
                 i = next(i for i, d in enumerate(docs) if d["kind"] == kind)
                 pod = (i, "spec", "template", "spec")
+                reject(lambda d, name=name: worker(d, name), docs, pod + ("terminationGracePeriodSeconds",), "soon")
                 reject(
                     lambda d, name=name: worker(d, name),
                     docs,
