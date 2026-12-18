@@ -277,8 +277,36 @@ def declared_replicas(name):
     return yaml.safe_load(values.read_text())["replicaCount"]
 
 
+def check_tolerations(entries):
+    require(isinstance(entries, list), "invalid toleration list")
+    for entry in entries:
+        key, value = entry.get("key", ""), entry.get("value", "")
+        op, effect = entry.get("operator", "Equal"), entry.get("effect", "")
+        require(
+            set(entry) <= {"key", "value", "operator", "effect", "tolerationSeconds"}
+            and isinstance(key, str) and isinstance(value, str)
+            and ((op == "Equal" and key) or (op == "Exists" and not value))
+            and effect in ("", "NoSchedule", "NoExecute", "PreferNoSchedule"),
+            "invalid worker toleration",
+        )
+        if "tolerationSeconds" in entry:
+            seconds = entry["tolerationSeconds"]
+            require(effect == "NoExecute" and type(seconds) is int and 0 <= seconds < 2**63, "invalid toleration time")
+
+
 def check_worker(docs, name):
     deployment = one(docs, "Deployment")
+    service = one(docs, "Service")
+    require(set(service) == {"type", "ports", "selector"} and service["type"] == "ClusterIP", "worker service drift")
+    require(
+        set(deployment) <= {
+            "replicas", "revisionHistoryLimit", "selector", "strategy", "template",
+            "progressDeadlineSeconds", "minReadySeconds", "paused",
+        }
+        and deployment.get("paused", False) is False,
+        "unexpected or paused worker deployment",
+    )
+    check_tolerations(deployment["template"]["spec"].get("tolerations", []))
     # Recreate prevents overlap between versions. Only implementation
     # has a fixed replica invariant (validate-implement-worker-singleton.py).
     strategy = deployment.get("strategy", {})
@@ -749,6 +777,20 @@ def main():
         base = (index, "spec", "template", "spec", "containers", 0)
         for path in (("selector", "matchLabels"), ("template", "metadata", "labels")):
             reject(lambda d, name=name: worker(d, name), docs, (index, "spec", *path, "drift"), "true")
+        service_index = next(i for i, d in enumerate(docs) if d["kind"] == "Service")
+        reject(lambda d, name=name: worker(d, name), docs, (service_index, "spec", "clusterIP"), "not-an-ip")
+        reject(lambda d, name=name: worker(d, name), docs, (index, "spec", "paused"), True)
+        for invalid in (
+            {"operator": "Bogus", "key": "fixture"},
+            {"operator": "Exists", "value": "other"},
+            {"operator": "Equal"},
+            {"operator": "Exists", "effect": "NoSchedule", "tolerationSeconds": 1},
+        ):
+            synced = deepcopy(docs)
+            for obj in synced:
+                if obj["kind"] == "DaemonSet":
+                    obj["spec"]["template"]["spec"]["tolerations"] = [invalid]
+            reject(lambda d, name=name: worker(d, name), synced, base[:-2] + ("tolerations",), [invalid])
         secret_index = next(i for i, d in enumerate(docs) if d["kind"] == "ExternalSecret")
         reject(lambda d, name=name: worker(d, name), docs, (secret_index, "spec", "refreshInterval"), "tomorrow")
         conflict = {"type": "Recreate", "rollingUpdate": {"maxSurge": 1}}
