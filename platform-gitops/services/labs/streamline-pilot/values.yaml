@@ -1,8 +1,17 @@
-# A and B are synthetic. H requires an owner-signed device invitation.
+# A and B are synthetic. H requires MCTL login and a signed device grant.
 image:
   repository: ghcr.io/mctlhq/mctl-mcp-runtime
-  tag: "streamline-34e4e069845e"
-  digest: "sha256:8c6cd0400537d18625c803c81ff23cefd75e23d3cbb2e325e81ae24be3ed62cf"
+  tag: "streamline-91bc66435acb"
+  digest: "sha256:709f511d8145dab4f5eb0462e93a6599b2f60b1063e6494f425ca2185a70c27e"
+envValueFrom:
+  MCTL_OIDC_CLIENT_ID:
+    secretKeyRef:
+      name: streamline-pilot-oidc-zitadel
+      key: MCTL_OIDC_CLIENT_ID
+  MCTL_OWNER_BINDING:
+    secretKeyRef:
+      name: streamline-pilot-oidc-zitadel
+      key: MCTL_OWNER_BINDING
 imagePullSecrets:
   - name: ghcr-credentials
 # One process owns this pilot's ephemeral sessions and approvals.

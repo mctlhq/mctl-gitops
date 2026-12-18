@@ -73,6 +73,16 @@ class PilotTest(unittest.TestCase):
             "sourceCriterion": {"requestHeaderName": "CF-Connecting-IP"},
         })
 
+    def test_mctl_owner_login_requires_both_secret_keys(self):
+        container, = self.one("Deployment")["spec"]["template"]["spec"]["containers"]
+        self.assertFalse(container.get("envFrom"))
+        self.assertEqual(sorted(container["env"], key=lambda entry: entry["name"]), [
+            {"name": key, "valueFrom": {"secretKeyRef": {
+                "name": "streamline-pilot-oidc-zitadel", "key": key,
+            }}}
+            for key in ("MCTL_OIDC_CLIENT_ID", "MCTL_OWNER_BINDING")
+        ])
+
     def test_single_session_owner_and_internal_probes(self):
         deployment = self.one("Deployment")["spec"]
         self.assertEqual(deployment["replicas"], 1)
