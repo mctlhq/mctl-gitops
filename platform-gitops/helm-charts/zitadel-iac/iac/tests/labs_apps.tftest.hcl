@@ -208,3 +208,29 @@ run "each_client_reaches_its_own_secret_in_labs" {
     error_message = "The button reads \"MCTL account\"."
   }
 }
+
+run "streamline_is_a_separate_public_code_client" {
+  command = plan
+  plan_options {
+    target = [kubernetes_secret_v1.streamline_oidc, zitadel_project.labs_app]
+  }
+
+  assert {
+    condition     = zitadel_project.streamline.has_project_check && zitadel_project.streamline.org_id == "100000000000000001" && !contains(keys(local.labs_apps), "streamline-pilot")
+    error_message = "Streamline must stay outside automatic tenant grants."
+  }
+  assert {
+    condition = (
+      zitadel_application_oidc.streamline.auth_method_type == "OIDC_AUTH_METHOD_TYPE_NONE" &&
+      !zitadel_application_oidc.streamline.dev_mode &&
+      toset(zitadel_application_oidc.streamline.redirect_uris) == toset(["https://streamline-pilot.mctl.ai/authorize"]) &&
+      toset(zitadel_application_oidc.streamline.grant_types) == toset(["OIDC_GRANT_TYPE_AUTHORIZATION_CODE"]) &&
+      toset(zitadel_application_oidc.streamline.response_types) == toset(["OIDC_RESPONSE_TYPE_CODE"])
+    )
+    error_message = "Only the Streamline PKCE code flow and exact HTTPS callback are allowed."
+  }
+  assert {
+    condition     = kubernetes_secret_v1.streamline_oidc.metadata[0].namespace == "zitadel" && toset(keys(kubernetes_secret_v1.streamline_oidc.data)) == toset(["clientID"])
+    error_message = "Keep only the client ID in the identity namespace."
+  }
+}

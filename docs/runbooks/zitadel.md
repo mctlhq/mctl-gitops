@@ -754,6 +754,19 @@ The Frappe user grants were forgotten from state (`removed` blocks) rather than
 destroyed, so no user name had to be listed in `allowedDeletes`; destroying the
 project removes them in ZITADEL.
 
+### Streamline pilot sign-in
+
+The separate Streamline Pilot project has no tenant grants. Its public
+web client uses authorization code with PKCE and the single callback
+`https://streamline-pilot.mctl.ai/authorize`. The IaC job writes only
+`clientID` into `zitadel/streamline-pilot-oidc`. Verify the PostSync job
+and the client in the console after reconciliation. Registration leaves
+the pilot workload unchanged.
+
+Activation requires a separately reviewed release and an independently
+verified owner subject. Keep user identifiers and bindings out of Git.
+Never substitute a display name or a login for the subject.
+
 ### Labs apps sign-in ("Log in with MCTL account")
 
 `iac/labs-apps.tf` gives the public labs apps a ZITADEL client each, for an
