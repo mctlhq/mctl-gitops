@@ -343,6 +343,8 @@ spec:
             # more than one token TTL, so the grace ends here.
             # Rollback: delete this line.
             OAUTH_JWT_REQUIRE_AUD: "true"
+            # The admins connector verifies this exact audience using our JWKS.
+            OAUTH_MCP_RESOURCES: '[{"resource":"https://libertex.mctl.ai/mcp","admin_only":true}]'
             # Access-token signing algorithm, step C of mctlhq/mctl-api#805.
             # New tokens are signed EdDSA with the active key of
             # OAUTH_JWT_SIGNING_KEYS (mapped in mctl-api-secrets, kid

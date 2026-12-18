@@ -25,9 +25,8 @@
 # address is their node's. That is why kube-system (hcloud CCM) and monitoring
 # (node-exporter on every node) are no longer listed; neither appears in the
 # audit log, and kubelet probes need no rule because k3s' kube-router accepts
-# traffic from the pod's own node before any policy chain. backstage and
-# admins are dropped too: Backstage reaches Vault through secrets.mctl.ai, and
-# nothing in admins addresses Vault.
+# traffic from the pod's own node before any policy chain. Backstage reaches
+# Vault through secrets.mctl.ai. In admins only libertex-mcp needs Transit.
 #
 # Applied by root-app, which prunes: reverting this file restores the previous
 # allowlist.
@@ -102,8 +101,7 @@ spec:
         # admins/libertex-mcp logs in via auth/kubernetes as the
         # ServiceAccount admins-libertex-mcp (role libertex-mcp) to encrypt
         # and decrypt Libertex sessions with transit key
-        # libertex-transit/libertex-session. Its pod only. Until this rule,
-        # nothing in admins addressed Vault (see the header).
+        # libertex-transit/libertex-session.
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: admins

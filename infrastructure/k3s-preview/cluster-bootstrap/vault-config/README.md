@@ -389,19 +389,25 @@ The deployment sets VAULT_ADDR, VAULT_ROLE and VAULT_JWT_PATH
 ingress allowlist admits only this pod from admins
 (bootstrap/templates/core-infra/vault-netpol.yaml).
 
-Not applied yet. One-time apply (owner, admin token,
-VAULT_ADDR=https://secrets.mctl.ai), from this directory:
+Applied on 2026-12-18. For a new Vault instance, an administrator runs the
+following once from this directory with `VAULT_ADDR=https://secrets.mctl.ai`.
+Keep the existing mount and key when updating a role or policy. Losing the key
+would make stored sessions unreadable.
 
 ```bash
 # 1. Dedicated transit mount and the derived key.
 vault secrets enable -path=libertex-transit transit
-vault write -f libertex-transit/keys/libertex-session type=aes256-gcm96   derived=true exportable=false allow_plaintext_backup=false
+vault write -f libertex-transit/keys/libertex-session type=aes256-gcm96 \
+  derived=true exportable=false allow_plaintext_backup=false
 
 # 2. Policy: update on encrypt and decrypt of that key only.
 vault policy write libertex-mcp vault-policy-libertex-mcp.hcl
 
 # 3. Kubernetes auth role, bound to the one ServiceAccount and audience.
-vault write auth/kubernetes/role/libertex-mcp   bound_service_account_names=admins-libertex-mcp   bound_service_account_namespaces=admins   audience=vault   policies=libertex-mcp   ttl=1h
+vault write auth/kubernetes/role/libertex-mcp \
+  bound_service_account_names=admins-libertex-mcp \
+  bound_service_account_namespaces=admins \
+  audience=vault policies=libertex-mcp ttl=1h
 
 # 4. Check.
 vault read libertex-transit/keys/libertex-session   # derived=true
