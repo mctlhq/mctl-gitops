@@ -293,6 +293,16 @@ def label_key(key):
 
 
 def check_scheduling(pod):
+    # Private workers currently use only node selectors and tolerations.
+    affinity = pod.get("affinity", {})
+    require(
+        isinstance(affinity, dict)
+        and set(affinity) <= {"nodeAffinity", "podAffinity", "podAntiAffinity"}
+        and all(rule == {} for rule in affinity.values()),
+        "unsupported worker affinity",
+    )
+    require("topologySpreadConstraints" not in pod and "priorityClassName" not in pod,
+            "unsupported worker placement or priority")
     grace = pod.get("terminationGracePeriodSeconds", 30)
     require(type(grace) is int and 0 <= grace < 2**63, "invalid worker termination grace period")
     selector = pod.get("nodeSelector", {})
@@ -470,7 +480,7 @@ def check_worker(docs, name):
     if "lifecycle" in container:
         seconds = container["lifecycle"]["preStop"]["sleep"]["seconds"]
         require(
-            type(seconds) is int and 0 < seconds < 2**63
+            type(seconds) is int and 0 < seconds <= pod.get("terminationGracePeriodSeconds", 30)
             and container["lifecycle"] == {"preStop": {"sleep": {"seconds": seconds}}},
             "unexpected worker hook",
         )
@@ -818,6 +828,18 @@ def main():
                 if obj["kind"] == "DaemonSet":
                     obj["spec"]["template"]["spec"]["tolerations"] = [invalid]
             reject(lambda d, name=name: worker(d, name), synced, base[:-2] + ("tolerations",), [invalid])
+        for field, value in (
+            ("affinity", {"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": {
+                "nodeSelectorTerms": [{"matchExpressions": [{"key": "pool", "operator": "Bogus"}]}],
+            }}}),
+            ("topologySpreadConstraints", [{"maxSkew": 0, "topologyKey": "zone", "whenUnsatisfiable": "DoNotSchedule"}]),
+            ("priorityClassName", "unknown"),
+        ):
+            synced = deepcopy(docs)
+            for obj in synced:
+                if obj["kind"] == "DaemonSet":
+                    obj["spec"]["template"]["spec"][field] = value
+            reject(lambda d, name=name: worker(d, name), synced, base[:-2] + (field,), value)
         for invalid in ({"pool": "bad/value"}, {"bad./key": "ok"}, {"a" * 64: "ok"}):
             synced = deepcopy(docs)
             for obj in synced:
@@ -871,7 +893,9 @@ def main():
         target = tuned[index]["spec"]["template"]["spec"]["containers"][0]
         target["resources"] = {"requests": {"cpu": "1m", "memory": "3Gi"}, "limits": {"memory": "8Gi"}}
         target["lifecycle"] = {"preStop": {"sleep": {"seconds": 5}}}
+        tuned[index]["spec"]["template"]["spec"]["terminationGracePeriodSeconds"] = 5
         worker(tuned, name)
+        reject(lambda d, name=name: worker(d, name), tuned, base + ("lifecycle", "preStop", "sleep", "seconds"), 6)
         # Mutation paths below operate on this known non-empty fixture.
         env = check_env["env"]
         for path, value in [
