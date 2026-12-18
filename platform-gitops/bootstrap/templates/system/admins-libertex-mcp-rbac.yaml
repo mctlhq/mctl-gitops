@@ -1,0 +1,24 @@
+# ServiceAccount of admins/libertex-mcp. Its projected token, with the
+# dedicated audience "vault", is how the server logs in to Vault's Kubernetes
+# auth method (role libertex-mcp) to encrypt and decrypt Libertex sessions
+# stored in Postgres with the transit key libertex-transit/libertex-session
+# (mctlhq/mctl-libertex-mcp src/vault.ts).
+#
+# It carries no Kubernetes RBAC. Its only power is the Vault role bound to
+# this exact subject, system:serviceaccount:admins:admins-libertex-mcp; the
+# role's policy allows update on libertex-transit/encrypt/libertex-session
+# and libertex-transit/decrypt/libertex-session and nothing else.
+#
+# WHY THIS LIVES IN BOOTSTRAP AND NOT IN THE SERVICE'S VALUES
+#
+# The name is an authentication identity (the Vault role binds it), so it
+# stays platform-owned, next to labs-mctl-telegram-pa-rbac.yaml, where a
+# tenant config change cannot reach it.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: admins-libertex-mcp
+  namespace: admins
+  labels:
+    app.kubernetes.io/name: libertex-mcp
+    app.kubernetes.io/part-of: mctl-platform

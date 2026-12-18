@@ -99,6 +99,18 @@ spec:
             matchLabels:
               app.kubernetes.io/instance: labs-pa-server
               app.kubernetes.io/name: base-service
+        # admins/libertex-mcp logs in via auth/kubernetes as the
+        # ServiceAccount admins-libertex-mcp (role libertex-mcp) to encrypt
+        # and decrypt Libertex sessions with transit key
+        # libertex-transit/libertex-session. Its pod only. Until this rule,
+        # nothing in admins addressed Vault (see the header).
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: admins
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: admins-libertex-mcp
+              app.kubernetes.io/name: base-service
         # Workflows authenticate via auth/kubernetes/login (provision-database,
         # create-tenant, tpl-vault-write). Workflow pods only, not the Argo
         # server or controller.
