@@ -324,3 +324,14 @@ spec:
   cluster:
     name: shared-pg
   databaseReclaimPolicy: retain
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: admins-libertex-mcp-db
+spec:
+  name: "admins-libertex-mcp"
+  owner: "admins-libertex-mcp"
+  cluster:
+    name: shared-pg
+  databaseReclaimPolicy: retain

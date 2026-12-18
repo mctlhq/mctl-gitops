@@ -5,6 +5,9 @@ metadata:
   namespace: admins
   description: "libertex-mcp service"
   annotations:
+    platform.mctl.me/database: "true"
+    platform.mctl.me/database-team: "admins"
+    platform.mctl.me/database-app: "libertex-mcp"
     backstage.io/kubernetes-label-selector: app.kubernetes.io/instance=admins-libertex-mcp
     backstage.io/kubernetes-id: libertex-mcp
     backstage.io/kubernetes-namespace: admins

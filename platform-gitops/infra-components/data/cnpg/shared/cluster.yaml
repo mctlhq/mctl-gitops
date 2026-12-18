@@ -176,6 +176,7 @@ spec:
       # without it a connection falls through to the reject-all below and the
       # store never initialises.
       - host mctl_collab mctl_collab all scram-sha-256
+      - host admins-libertex-mcp admins-libertex-mcp all scram-sha-256
       - host all all 0.0.0.0/0 reject
 
   managed:
@@ -324,6 +325,12 @@ spec:
         passwordSecret:
           name: mctl-collab-db-creds
       # Team app roles
+      - name: admins-libertex-mcp
+        login: true
+        connectionLimit: 10
+        ensure: present
+        passwordSecret:
+          name: admins-libertex-mcp-db-creds
       - name: admins-mctl-support
         login: true
         connectionLimit: 10

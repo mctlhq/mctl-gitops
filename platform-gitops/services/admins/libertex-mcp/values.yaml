@@ -39,3 +39,9 @@ ingress:
 containerSecurityContext:
   runAsUser: 10001
   runAsGroup: 10001
+envFrom:
+  - secretRef:
+      name: admins-libertex-mcp-db-creds
+dbSecret:
+  vaultPath: teams/admins/libertex-mcp/database
+  secretName: admins-libertex-mcp-db-creds
