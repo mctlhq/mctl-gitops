@@ -371,6 +371,50 @@ Residual risks:
   token and an unwrapped DEK cross the pod network in clear. The owner
   accepted this on 2026-11-29 until #3078 is done.
 
+### libertex-mcp (Libertex session transit)
+
+Used by admins/libertex-mcp (mctlhq/mctl-libertex-mcp, src/vault.ts). When
+DATABASE_URL is set, the Libertex session JSON is encrypted with Vault Transit
+and stored as ciphertext in Postgres. The code always sends a derivation
+context (libertex-mcp/session/v1|<owner_id>), so the key must be derived=true;
+Vault rejects a context on a non-derived key. Defaults in the code: mount
+libertex-transit, key libertex-session, Kubernetes JWT at the default
+ServiceAccount token path unless VAULT_JWT_PATH is set.
+
+The server logs in with Kubernetes auth (role libertex-mcp) using a projected
+token of the platform-owned ServiceAccount admins-libertex-mcp with audience
+vault, mounted at /var/run/secrets/vault/token (same pattern as pa-telegram).
+The deployment sets VAULT_ADDR, VAULT_ROLE and VAULT_JWT_PATH
+(platform-gitops/services/admins/libertex-mcp/values.yaml), and the Vault
+ingress allowlist admits only this pod from admins
+(bootstrap/templates/core-infra/vault-netpol.yaml).
+
+Applied on 2026-12-18. For a new Vault instance, an administrator runs the
+following once from this directory with `VAULT_ADDR=https://secrets.mctl.ai`.
+Keep the existing mount and key when updating a role or policy. Losing the key
+would make stored sessions unreadable.
+
+```bash
+# 1. Dedicated transit mount and the derived key.
+vault secrets enable -path=libertex-transit transit
+vault write -f libertex-transit/keys/libertex-session type=aes256-gcm96 \
+  derived=true exportable=false allow_plaintext_backup=false
+
+# 2. Policy: update on encrypt and decrypt of that key only.
+vault policy write libertex-mcp vault-policy-libertex-mcp.hcl
+
+# 3. Kubernetes auth role, bound to the one ServiceAccount and audience.
+vault write auth/kubernetes/role/libertex-mcp \
+  bound_service_account_names=admins-libertex-mcp \
+  bound_service_account_namespaces=admins \
+  audience=vault policies=libertex-mcp ttl=1h
+
+# 4. Check.
+vault read libertex-transit/keys/libertex-session   # derived=true
+vault policy read libertex-mcp
+vault read auth/kubernetes/role/libertex-mcp
+```
+
 ### vault-human-auth-iac (human sign-in through ZITADEL)
 
 Humans sign in to Vault through ZITADEL (`auth.mctl.ai`) on the `auth/mctl`

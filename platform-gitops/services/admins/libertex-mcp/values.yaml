@@ -24,6 +24,18 @@ env:
   MCP_TRANSPORT: http
   ENABLE_TRADING: "false"
   SESSION_FILE: /tmp/libertex-session.json
+  # Vault Transit for the Postgres session store. Mount and key use the
+  # code defaults (libertex-transit / libertex-session). Kubernetes auth
+  # role libertex-mcp; the owner creates mount, key, policy and role by hand
+  # (infrastructure/k3s-preview/cluster-bootstrap/vault-config/README.md).
+  VAULT_ADDR: http://vault-active.vault.svc.cluster.local:8200
+  VAULT_ROLE: libertex-mcp
+  VAULT_JWT_PATH: /var/run/secrets/vault/token
+  PUBLIC_BASE_URL: https://libertex.mctl.ai
+  # Keep public identifiers for JWT checks. Fetch keys over the cluster network.
+  MCTL_OAUTH_ISSUER: "https://api.mctl.ai"
+  MCTL_RESOURCE: "https://libertex.mctl.ai/mcp"
+  MCTL_JWKS_URL: http://mctl-api.mctl-api.svc.cluster.local:8080/.well-known/jwks.json
 ingress:
   enabled: true
   hosts:
@@ -39,6 +51,26 @@ ingress:
 containerSecurityContext:
   runAsUser: 10001
   runAsGroup: 10001
+# The identity the Vault role libertex-mcp admits (see
+# bootstrap/templates/system/admins-libertex-mcp-rbac.yaml). Sessions in
+# Postgres are encrypted with Vault Transit key libertex-transit/libertex-session
+# (mctl-libertex-mcp src/vault.ts). Only Vault needs a token.
+automountServiceAccountToken: false
+serviceAccount:
+  create: false
+  name: admins-libertex-mcp
+extraVolumes:
+  - name: vault-token
+    projected:
+      sources:
+        - serviceAccountToken:
+            audience: vault
+            expirationSeconds: 3600
+            path: token
+extraVolumeMounts:
+  - name: vault-token
+    mountPath: /var/run/secrets/vault
+    readOnly: true
 envFrom:
   - secretRef:
       name: admins-libertex-mcp-db-creds

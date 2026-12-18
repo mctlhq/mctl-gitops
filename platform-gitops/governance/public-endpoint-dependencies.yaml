@@ -272,6 +272,14 @@ entries:
     reason: 'Baseline: values.env.GLOVO_MCP_RESOURCE points at public https://glovo.mctl.ai/mcp; owner to move it to an internal <DEP>_INTERNAL_URL under #3279, or reclassify with evidence (link generation, audience, issuer never fetched).'
   - source: platform-gitops/bootstrap/values.yaml
     workload: Application/admins-mctl-api
+    variable: values.env.OAUTH_MCP_RESOURCES
+    destination: https://libertex.mctl.ai/mcp
+    class: oauth-audience
+    owner: platform
+    evidence: 'mctl-api@087b04cb internal/auth/oauth_downstream.go:35-47,89-120 and internal/auth/oauth_resource.go:92-94 validate the downstream token audience.'
+    reason: The authorization server matches the resource identifier to issue admin-only tokens without contacting Libertex.
+  - source: platform-gitops/bootstrap/values.yaml
+    workload: Application/admins-mctl-api
     variable: values.env.MCTL_GITHUB_ACTIONS_OIDC
     destination: https://api.mctl.ai
     class: pending-migration
@@ -686,6 +694,30 @@ entries:
     class: outside-in-probe
     owner: platform
     reason: Blackbox probe on purpose measures auth.mctl.ai from outside through the public edge; it is an outside-in check, not a service dependency.
+  - source: platform-gitops/services/admins/libertex-mcp/values.yaml
+    workload: Deployment/admins-libertex-mcp-base-service
+    variable: containers.base-service.env.MCTL_OAUTH_ISSUER
+    destination: https://api.mctl.ai
+    class: oidc-issuer
+    owner: admins/libertex-mcp
+    evidence: 'mctl-libertex-mcp src/oauth.ts:31-39,48-52,100-107,192-194 uses the explicit internal MCTL_JWKS_URL for key retrieval.'
+    reason: External clients discover the public authorization server and the verifier compares the signed issuer literally.
+  - source: platform-gitops/services/admins/libertex-mcp/values.yaml
+    workload: Deployment/admins-libertex-mcp-base-service
+    variable: containers.base-service.env.MCTL_RESOURCE
+    destination: https://libertex.mctl.ai/mcp
+    class: oauth-audience
+    owner: admins/libertex-mcp
+    evidence: 'mctl-libertex-mcp src/public-url.ts resourceUrl and src/oauth.ts:48-52,192-194 advertise the resource and check the token audience locally.'
+    reason: MCP clients request a token for this exact public resource identifier.
+  - source: platform-gitops/services/admins/libertex-mcp/values.yaml
+    workload: Deployment/admins-libertex-mcp-base-service
+    variable: containers.base-service.env.PUBLIC_BASE_URL
+    destination: https://libertex.mctl.ai
+    class: link-generation
+    owner: admins/libertex-mcp
+    evidence: 'mctl-libertex-mcp src/public-url.ts:11-16,31-58 builds browser links and the metadata URL from the configured origin.'
+    reason: Clients and browsers follow these links outside the cluster.
   - source: platform-gitops/services/admins/mctl-support/values.yaml
     workload: Deployment/admins-mctl-support-base-service
     variable: containers.base-service.env.MCTL_AUTH_ISSUER
