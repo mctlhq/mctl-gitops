@@ -15,7 +15,7 @@
 # Argo CD creates the Secrets without data and never owns `.data`
 # (ignoreDifferences in bootstrap/templates/mctl-platform/labs-oidc-zitadel.yaml),
 # so a sync does not wipe what the Job wrote. The Job may only read and patch
-# these two Secrets by name: no create, no list, nothing else in this
+# these three Secrets by name: no create, no list, nothing else in this
 # namespace.
 apiVersion: v1
 kind: Secret
@@ -35,6 +35,17 @@ metadata:
     app.kubernetes.io/component: oidc-zitadel
 type: Opaque
 ---
+# Streamline uses a public PKCE client. The identity job will supply
+# only a client ID and a subject digest in a separate rollout.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: streamline-pilot-oidc-zitadel
+  labels:
+    app.kubernetes.io/name: streamline-pilot
+    app.kubernetes.io/component: oidc-zitadel
+type: Opaque
+---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -44,7 +55,10 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: ["secrets"]
-    resourceNames: ["coolify-mcp-oidc-zitadel", "mctl-academy-oidc-zitadel"]
+    resourceNames:
+      - coolify-mcp-oidc-zitadel
+      - mctl-academy-oidc-zitadel
+      - streamline-pilot-oidc-zitadel
     verbs: ["get", "patch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
