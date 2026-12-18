@@ -1,8 +1,8 @@
-# Synthetic fixtures only. No production media, connected devices or OAuth secrets.
+# A and B are synthetic. H requires an owner-signed device invitation.
 image:
   repository: ghcr.io/mctlhq/mctl-mcp-runtime
-  tag: "streamline-6274ffae9eb6"
-  digest: "sha256:5b4c38bf0af1999f2a4b860cf8d3e93940dfdf3c3ca2cbbb0f78bb92fced65cb"
+  tag: "streamline-46343abf64c9"
+  digest: "sha256:15c767d9b5eae026e2b5860bab9bd6b345c67fca18aa8c18822a687e822e8645"
 imagePullSecrets:
   - name: ghcr-credentials
 # One process owns this pilot's ephemeral sessions and approvals.
@@ -89,6 +89,9 @@ extraObjects:
                 pathType: Exact
                 backend: *service
               - path: /authorize
+                pathType: Exact
+                backend: *service
+              - path: /device
                 pathType: Exact
                 backend: *service
               - path: /approve

@@ -3,7 +3,7 @@ kind: Component
 metadata:
   name: streamline-pilot
   namespace: labs
-  description: "Isolated Streamline MCP simulator with two synthetic profiles"
+  description: "Streamline MCP pilot with isolated demos and an owner-paired device"
   annotations:
     backstage.io/kubernetes-label-selector: app.kubernetes.io/instance=labs-streamline-pilot
     backstage.io/kubernetes-id: streamline-pilot

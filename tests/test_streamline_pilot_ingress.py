@@ -17,6 +17,7 @@ PATHS = {
     "/authorize",
     "/oauth/token",
     "/approve",
+    "/device",
 }
 
 
