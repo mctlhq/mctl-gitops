@@ -32,6 +32,11 @@ env:
   VAULT_ROLE: libertex-mcp
   VAULT_JWT_PATH: /var/run/secrets/vault/token
   PUBLIC_BASE_URL: https://libertex.mctl.ai
+  # mctl-api Bearer OAuth on /mcp: tokens are verified locally against
+  # {MCTL_OAUTH_ISSUER}/.well-known/jwks.json with audience MCTL_RESOURCE.
+  # mctl-api must list MCTL_RESOURCE in its OAUTH_MCP_RESOURCES registry.
+  MCTL_OAUTH_ISSUER: "https://api.mctl.ai"
+  MCTL_RESOURCE: "https://libertex.mctl.ai/mcp"
 ingress:
   enabled: true
   hosts:
