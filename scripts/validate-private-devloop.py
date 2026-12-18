@@ -5,6 +5,7 @@ import hashlib
 import json
 import re
 import subprocess
+from functools import cache
 from copy import deepcopy
 from pathlib import Path
 
@@ -270,16 +271,31 @@ def check_resources(resources):
         require(amount > 0 and (key not in limits or amount <= quantity(key, limits[key])), "invalid worker budget")
 
 
+@cache
+def declared_replicas(name):
+    values = ROOT / "platform-gitops/services" / TEAM / name / "values.yaml"
+    return yaml.safe_load(values.read_text())["replicaCount"]
+
+
 def check_worker(docs, name):
     deployment = one(docs, "Deployment")
-    # Control and implementation require a single active worker during an
-    # update. The execution worker currently uses the Deployment default.
+    # Recreate prevents overlap between versions. Only implementation
+    # has a fixed replica invariant (validate-implement-worker-singleton.py).
     strategy = deployment.get("strategy", {})
     if name == "mctl-agents-worker-exec":
         require(strategy in ({}, {"type": "RollingUpdate"}), "unexpected execution worker strategy")
     else:
-        require(strategy == {"type": "Recreate"}, "unexpected singleton worker strategy")
-    replicas = deployment.get("replicas", 1)
+        require(strategy == {"type": "Recreate"}, "unexpected worker rollout strategy")
+    minimum = deployment.get("minReadySeconds", 0)
+    deadline = deployment.get("progressDeadlineSeconds", 600)
+    history = deployment.get("revisionHistoryLimit", 10)
+    require(
+        type(minimum) is int and type(deadline) is int and 0 <= minimum < deadline < 2**31
+        and type(history) is int and 0 <= history < 2**31,
+        "invalid worker rollout timing or history",
+    )
+    replicas = deployment["replicas"]
+    require(same_fields(replicas, declared_replicas(name)), "worker replica count differs from values")
     require(type(replicas) is int and 0 <= replicas < 2**31, "invalid worker replica count")
     if name == "mctl-agents-worker-implement":
         require(replicas == 1, "implementation worker must remain a singleton")
@@ -300,6 +316,13 @@ def check_worker(docs, name):
     )
     container = pod["containers"][0]
     check_resources(container["resources"])
+    require(
+        same_fields(container["ports"], [{"name": "http", "containerPort": 8080, "protocol": "TCP"}])
+        and same_fields(one(docs, "Service")["ports"], [
+            {"name": "http", "port": 8080, "protocol": "TCP", "targetPort": "http"}
+        ]),
+        "unexpected worker service or container ports",
+    )
     # These are the credential-bearing public workers. Review any new
     # execution, networking, identity or injection surfaces explicitly.
     require(
@@ -730,8 +753,14 @@ def main():
         reject(lambda d, name=name: worker(d, name), docs, (secret_index, "spec", "refreshInterval"), "tomorrow")
         conflict = {"type": "Recreate", "rollingUpdate": {"maxSurge": 1}}
         reject(lambda d, name=name: worker(d, name), docs, (index, "spec", "strategy"), conflict)
-        if name == "mctl-agents-worker-implement":
-            reject(lambda d, name=name: worker(d, name), docs, (index, "spec", "replicas"), 2)
+        reject(lambda d, name=name: worker(d, name), docs, (index, "spec", "replicas"), declared_replicas(name) + 1)
+        timing = deepcopy(docs)
+        timing[index]["spec"].update(minReadySeconds=20, progressDeadlineSeconds=21)
+        worker(timing, name)
+        for deadline in (10, 20, True, 2**31):
+            reject(lambda d, name=name: worker(d, name), timing, (index, "spec", "progressDeadlineSeconds"), deadline)
+        for port in (0, 65536, 8080.0):
+            reject(lambda d, name=name: worker(d, name), docs, base + ("ports", 0, "containerPort"), port)
         for replicas in (-1, True, 2**31):
             reject(lambda d, name=name: worker(d, name), docs, (index, "spec", "replicas"), replicas)
         # Mutate both sides of the inequality independently of operator tuning.
