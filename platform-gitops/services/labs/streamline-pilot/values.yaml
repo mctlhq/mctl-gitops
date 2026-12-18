@@ -1,8 +1,8 @@
 # A and B are synthetic. H requires an owner-signed device invitation.
 image:
   repository: ghcr.io/mctlhq/mctl-mcp-runtime
-  tag: "streamline-46343abf64c9"
-  digest: "sha256:15c767d9b5eae026e2b5860bab9bd6b345c67fca18aa8c18822a687e822e8645"
+  tag: "streamline-34e4e069845e"
+  digest: "sha256:8c6cd0400537d18625c803c81ff23cefd75e23d3cbb2e325e81ae24be3ed62cf"
 imagePullSecrets:
   - name: ghcr-credentials
 # One process owns this pilot's ephemeral sessions and approvals.
