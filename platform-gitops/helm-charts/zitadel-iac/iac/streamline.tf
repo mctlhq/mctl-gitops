@@ -46,13 +46,33 @@ resource "kubernetes_secret_v1" "streamline_oidc" {
 # Select the existing personal account by its stable IaC key. Never use a
 # mutable login, e-mail or first sign-in as proof of ownership. No user or
 # entitlement is provisioned here. The digest matches the pilot's OIDC check.
+# Read the existing account at plan time, independently of any planned
+# human user creation. A missing or ambiguous match pins a disabled state.
+data "zitadel_human_users" "streamline_existing" {
+  count            = contains(keys(local.platform_admins), "dmitrii") ? 1 : 0
+  org_id           = local.mctl_org_id
+  user_name        = sensitive(local.platform_admin_user_names["dmitrii"])
+  user_name_method = "TEXT_QUERY_METHOD_EQUALS"
+}
+
+resource "terraform_data" "streamline_pin" {
+  input = sensitive(try(coalesce(one(data.zitadel_human_users.streamline_existing[0].user_ids), ""), ""))
+  lifecycle {
+    ignore_changes  = [input]
+    prevent_destroy = true
+  }
+}
+
 locals {
   streamline_subject = try(zitadel_human_user.platform_admin["dmitrii"].id, "")
-  streamline_digest = trimsuffix(replace(replace(base64sha256(join("\n", [
+  streamline_matches = local.streamline_subject != "" && local.streamline_subject == terraform_data.streamline_pin.input
+  # An invalid digest prevents the pilot from starting with a different
+  # owner while leaving unrelated identity reconciliation operational.
+  streamline_digest = local.streamline_matches ? trimsuffix(replace(replace(base64sha256(join("\n", [
     "https://auth.mctl.ai",
     zitadel_application_oidc.streamline.client_id,
     local.streamline_subject,
-  ])), "+", "-"), "/", "_"), "=")
+  ])), "+", "-"), "/", "_"), "=") : "disabled"
 }
 
 resource "kubernetes_secret_v1_data" "streamline_owner" {
@@ -69,10 +89,4 @@ resource "kubernetes_secret_v1_data" "streamline_owner" {
   field_manager = "zitadel-iac"
   force         = true
 
-  lifecycle {
-    precondition {
-      condition     = length(local.streamline_subject) > 0
-      error_message = "The existing Streamline owner must be present before enrollment."
-    }
-  }
 }

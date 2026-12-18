@@ -248,7 +248,7 @@ run "streamline_owner_is_bound_to_the_existing_subject" {
   }
   override_resource {
     target = zitadel_human_user.platform_admin
-    values = { id = "fixture-subject" }
+    values = { id = "100000000000000002" }
   }
   override_resource {
     target = zitadel_application_oidc.streamline
@@ -260,7 +260,7 @@ run "streamline_owner_is_bound_to_the_existing_subject" {
       kubernetes_secret_v1_data.streamline_owner.metadata[0].namespace == "labs" &&
       length(kubernetes_secret_v1_data.streamline_owner.data) == 2 &&
       kubernetes_secret_v1_data.streamline_owner.data["MCTL_OIDC_CLIENT_ID"] == "fixture-client" &&
-      kubernetes_secret_v1_data.streamline_owner.data["MCTL_OWNER_BINDING"] == "qtY37p4Cdv1B4sbYUG2NZCKsv8vjCb3Np24xIcKL-vk"
+      kubernetes_secret_v1_data.streamline_owner.data["MCTL_OWNER_BINDING"] == "RpNZNHS0ZSf2fx0Q5ZFritH0N-2bpZ2XNetLb6PHH1M"
     )
     error_message = "The exact issuer, client and immutable subject must match the Mac binding."
   }
@@ -271,5 +271,28 @@ run "streamline_never_falls_back_to_another_admin" {
   plan_options {
     target = [kubernetes_secret_v1_data.streamline_owner]
   }
-  expect_failures = [kubernetes_secret_v1_data.streamline_owner]
+  assert {
+    condition     = kubernetes_secret_v1_data.streamline_owner.data["MCTL_OWNER_BINDING"] == "disabled"
+    error_message = "Missing owner must disable enrollment."
+  }
+}
+
+run "streamline_rejects_recreated_subject" {
+  command = plan
+  variables {
+    platform_admins = jsonencode({
+      dmitrii = jsonencode({ email = "fixture@example.com", first_name = "A", last_name = "B" })
+    })
+  }
+  plan_options {
+    target = [kubernetes_secret_v1_data.streamline_owner]
+  }
+  override_resource {
+    target = zitadel_human_user.platform_admin
+    values = { id = "new-subject" }
+  }
+  assert {
+    condition     = kubernetes_secret_v1_data.streamline_owner.data["MCTL_OWNER_BINDING"] == "disabled"
+    error_message = "A recreated identity cannot inherit access."
+  }
 }

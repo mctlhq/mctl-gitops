@@ -886,3 +886,11 @@ entry; those roles are added to `kubernetes-admins`, never substituted for it.
 Verify destination grants live before removing the source entry from Vault.
 List only the source user and its exact managed grant addresses in
 `allowedDeletes`, and clear that exception after the deletion applies.
+
+The initial enrollment records the pre-existing account ID in
+`terraform_data.streamline_pin`. A missing, ambiguous or different
+identity writes an invalid binding (`disabled`) so new pilot processes
+fail closed. A running pod retains its environment. Revoke access and stop
+the Mac before removing or replacing the owner. To change the pin, verify
+the new identity independently and use a reviewed IaC migration. Do not
+delete the state or silently refresh the pin.
