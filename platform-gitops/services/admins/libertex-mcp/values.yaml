@@ -27,12 +27,14 @@ env:
 ingress:
   enabled: true
   hosts:
+    - libertex.mctl.ai
     - admins-libertex-mcp.mctl.ai
   annotations:
     cert-manager.io/cluster-issuer: letsencrypt-prod
   tls:
     - secretName: libertex-mcp-tls
       hosts:
+        - libertex.mctl.ai
         - admins-libertex-mcp.mctl.ai
 containerSecurityContext:
   runAsUser: 10001
