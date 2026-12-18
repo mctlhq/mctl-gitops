@@ -760,8 +760,14 @@ The separate Streamline Pilot project has no tenant grants. Its public
 web client uses authorization code with PKCE and the single callback
 `https://streamline-pilot.mctl.ai/authorize`. The IaC job writes only
 `clientID` into `zitadel/streamline-pilot-oidc`. Verify the PostSync job
-and the client in the console after reconciliation. Registration leaves
-the pilot workload unchanged.
+and the client in the console after reconciliation. The job also populates
+`labs/streamline-pilot-oidc-zitadel` with the public PKCE client ID
+and a base64url SHA-256 digest of the issuer, client and existing
+owner subject separated by newlines. The target Secret must be
+reconciled by labs-oidc-zitadel before this job runs. Neither step
+changes the workload. On an owner or client change, stop the old
+home process, verify the new identity and restart the workload.
+A previously enrolled Mac must reject an unexpected binding change.
 
 Activation requires a separately reviewed release and an independently
 verified owner subject. Keep user identifiers and bindings out of Git.
@@ -880,3 +886,19 @@ entry; those roles are added to `kubernetes-admins`, never substituted for it.
 Verify destination grants live before removing the source entry from Vault.
 List only the source user and its exact managed grant addresses in
 `allowedDeletes`, and clear that exception after the deletion applies.
+
+The initial enrollment records the pre-existing account ID in
+`terraform_data.streamline_pin`. A missing, ambiguous or different
+identity writes an invalid binding (`disabled`) so new pilot processes
+fail closed. A running pod retains its environment. Revoke access and stop
+the Mac before removing or replacing the owner. To change the pin, verify
+the new identity independently and use a reviewed IaC migration. Do not
+delete the state or silently refresh the pin.
+
+This deployment only proposes an enrollment candidate. First reconciliation
+cannot prove historical ownership. Before any home access, the owner Mac
+must derive its own digest from the original independently verified subject
+and the dedicated client ID. Never enroll by trusting the server's digest,
+the current username alone, or the first person to sign in. If the candidate
+does not match, keep the bridge stopped. A username change can temporarily
+disable enrollment until lookup and the managed account agree again.

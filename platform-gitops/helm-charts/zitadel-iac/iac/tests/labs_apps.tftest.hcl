@@ -173,7 +173,7 @@ run "each_client_reaches_its_own_secret_in_labs" {
     error_message = "Exactly the two apps have a Secret."
   }
   # infra-components/labs/oidc-zitadel.yaml grants the Job patch on these two
-  # names and nothing else.
+  # names alongside the separate Streamline client.
   assert {
     condition = (
       kubernetes_secret_v1_data.labs_app_oidc["coolify-mcp"].metadata[0].name == "coolify-mcp-oidc-zitadel" &&
@@ -221,6 +221,7 @@ run "streamline_is_a_separate_public_code_client" {
   }
   assert {
     condition = (
+      zitadel_application_oidc.streamline.app_type == "OIDC_APP_TYPE_WEB" &&
       zitadel_application_oidc.streamline.auth_method_type == "OIDC_AUTH_METHOD_TYPE_NONE" &&
       !zitadel_application_oidc.streamline.dev_mode &&
       toset(zitadel_application_oidc.streamline.redirect_uris) == toset(["https://streamline-pilot.mctl.ai/authorize"]) &&
@@ -230,7 +231,96 @@ run "streamline_is_a_separate_public_code_client" {
     error_message = "Only the Streamline PKCE code flow and exact HTTPS callback are allowed."
   }
   assert {
-    condition     = kubernetes_secret_v1.streamline_oidc.metadata[0].namespace == "zitadel" && toset(keys(kubernetes_secret_v1.streamline_oidc.data)) == toset(["clientID"])
+    condition     = kubernetes_secret_v1.streamline_oidc.metadata[0].name == "streamline-pilot-oidc" && kubernetes_secret_v1.streamline_oidc.metadata[0].namespace == "zitadel" && toset(keys(kubernetes_secret_v1.streamline_oidc.data)) == toset(["clientID"])
     error_message = "Keep only the client ID in the identity namespace."
+  }
+}
+
+run "streamline_owner_is_bound_to_the_existing_subject" {
+  command = plan
+  variables {
+    platform_admins = jsonencode({
+      dmitrii = jsonencode({ email = "fixture@example.com", first_name = "A", last_name = "B", username = "renamed" })
+    })
+  }
+  plan_options {
+    target = [kubernetes_secret_v1_data.streamline_owner]
+  }
+  override_data {
+    target = data.zitadel_human_users.streamline_existing
+    values = { user_ids = ["100000000000000002"] }
+  }
+  override_resource {
+    target = zitadel_human_user.platform_admin
+    values = { id = "100000000000000002" }
+  }
+  override_resource {
+    target = zitadel_application_oidc.streamline
+    values = { client_id = "fixture-client" }
+  }
+  assert {
+    condition = (
+      kubernetes_secret_v1_data.streamline_owner.metadata[0].name == "streamline-pilot-oidc-zitadel" &&
+      kubernetes_secret_v1_data.streamline_owner.metadata[0].namespace == "labs" &&
+      length(kubernetes_secret_v1_data.streamline_owner.data) == 2 &&
+      kubernetes_secret_v1_data.streamline_owner.data["MCTL_OIDC_CLIENT_ID"] == "fixture-client" &&
+      kubernetes_secret_v1_data.streamline_owner.data["MCTL_OWNER_BINDING"] == "RpNZNHS0ZSf2fx0Q5ZFritH0N-2bpZ2XNetLb6PHH1M"
+    )
+    error_message = "The exact issuer, client and immutable subject must match the Mac binding."
+  }
+}
+
+run "streamline_never_falls_back_to_another_admin" {
+  command = plan
+  plan_options {
+    target = [kubernetes_secret_v1_data.streamline_owner]
+  }
+  assert {
+    condition     = kubernetes_secret_v1_data.streamline_owner.data["MCTL_OWNER_BINDING"] == "disabled"
+    error_message = "Missing owner must disable enrollment."
+  }
+}
+
+run "streamline_rejects_recreated_subject" {
+  command = plan
+  variables {
+    platform_admins = jsonencode({
+      dmitrii = jsonencode({ email = "fixture@example.com", first_name = "A", last_name = "B" })
+    })
+  }
+  plan_options {
+    target = [kubernetes_secret_v1_data.streamline_owner]
+  }
+  override_resource {
+    target = zitadel_human_user.platform_admin
+    values = { id = "new-subject" }
+  }
+  assert {
+    condition     = kubernetes_secret_v1_data.streamline_owner.data["MCTL_OWNER_BINDING"] == "disabled"
+    error_message = "A recreated identity cannot inherit access."
+  }
+}
+
+run "streamline_rejects_ambiguous_lookup" {
+  command = plan
+  variables {
+    platform_admins = jsonencode({
+      dmitrii = jsonencode({ email = "fixture@example.com", first_name = "A", last_name = "B" })
+    })
+  }
+  plan_options {
+    target = [kubernetes_secret_v1_data.streamline_owner]
+  }
+  override_data {
+    target = data.zitadel_human_users.streamline_existing
+    values = { user_ids = ["100000000000000002", "100000000000000003"] }
+  }
+  override_resource {
+    target = zitadel_human_user.platform_admin
+    values = { id = "100000000000000002" }
+  }
+  assert {
+    condition     = kubernetes_secret_v1_data.streamline_owner.data["MCTL_OWNER_BINDING"] == "disabled"
+    error_message = "An ambiguous match must disable enrollment."
   }
 }
