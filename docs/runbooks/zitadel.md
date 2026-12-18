@@ -894,3 +894,11 @@ fail closed. A running pod retains its environment. Revoke access and stop
 the Mac before removing or replacing the owner. To change the pin, verify
 the new identity independently and use a reviewed IaC migration. Do not
 delete the state or silently refresh the pin.
+
+This deployment only proposes an enrollment candidate. First reconciliation
+cannot prove historical ownership. Before any home access, the owner Mac
+must derive its own digest from the original independently verified subject
+and the dedicated client ID. Never enroll by trusting the server's digest,
+the current username alone, or the first person to sign in. If the candidate
+does not match, keep the bridge stopped. A username change can temporarily
+disable enrollment until lookup and the managed account agree again.

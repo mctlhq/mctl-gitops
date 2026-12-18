@@ -55,8 +55,16 @@ data "zitadel_human_users" "streamline_existing" {
   user_name_method = "TEXT_QUERY_METHOD_EQUALS"
 }
 
+# This freezes a candidate for independent confirmation on the Mac.
+# The client cannot stage home access until its locally supplied original
+# subject reproduces the candidate digest. A first lookup alone cannot
+# establish that an account was not replaced before this deployment.
+locals {
+  streamline_live_subject = sensitive(try(coalesce(one(data.zitadel_human_users.streamline_existing[0].user_ids), ""), ""))
+}
+
 resource "terraform_data" "streamline_pin" {
-  input = sensitive(try(coalesce(one(data.zitadel_human_users.streamline_existing[0].user_ids), ""), ""))
+  input = local.streamline_live_subject
   lifecycle {
     ignore_changes  = [input]
     prevent_destroy = true
@@ -65,7 +73,11 @@ resource "terraform_data" "streamline_pin" {
 
 locals {
   streamline_subject = try(zitadel_human_user.platform_admin["dmitrii"].id, "")
-  streamline_matches = local.streamline_subject != "" && local.streamline_subject == terraform_data.streamline_pin.input
+  streamline_matches = (
+    local.streamline_subject != "" &&
+    local.streamline_subject == local.streamline_live_subject &&
+    local.streamline_subject == terraform_data.streamline_pin.input
+  )
   # An invalid digest prevents the pilot from starting with a different
   # owner while leaving unrelated identity reconciliation operational.
   streamline_digest = local.streamline_matches ? trimsuffix(replace(replace(base64sha256(join("\n", [
@@ -88,5 +100,4 @@ resource "kubernetes_secret_v1_data" "streamline_owner" {
 
   field_manager = "zitadel-iac"
   force         = true
-
 }

@@ -246,6 +246,10 @@ run "streamline_owner_is_bound_to_the_existing_subject" {
   plan_options {
     target = [kubernetes_secret_v1_data.streamline_owner]
   }
+  override_data {
+    target = data.zitadel_human_users.streamline_existing
+    values = { user_ids = ["100000000000000002"] }
+  }
   override_resource {
     target = zitadel_human_user.platform_admin
     values = { id = "100000000000000002" }
@@ -294,5 +298,29 @@ run "streamline_rejects_recreated_subject" {
   assert {
     condition     = kubernetes_secret_v1_data.streamline_owner.data["MCTL_OWNER_BINDING"] == "disabled"
     error_message = "A recreated identity cannot inherit access."
+  }
+}
+
+run "streamline_rejects_ambiguous_lookup" {
+  command = plan
+  variables {
+    platform_admins = jsonencode({
+      dmitrii = jsonencode({ email = "fixture@example.com", first_name = "A", last_name = "B" })
+    })
+  }
+  plan_options {
+    target = [kubernetes_secret_v1_data.streamline_owner]
+  }
+  override_data {
+    target = data.zitadel_human_users.streamline_existing
+    values = { user_ids = ["100000000000000002", "100000000000000003"] }
+  }
+  override_resource {
+    target = zitadel_human_user.platform_admin
+    values = { id = "100000000000000002" }
+  }
+  assert {
+    condition     = kubernetes_secret_v1_data.streamline_owner.data["MCTL_OWNER_BINDING"] == "disabled"
+    error_message = "An ambiguous match must disable enrollment."
   }
 }
