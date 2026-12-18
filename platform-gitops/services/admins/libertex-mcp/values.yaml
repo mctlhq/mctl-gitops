@@ -5,7 +5,7 @@
 
 image:
   repository: ghcr.io/mctlhq/libertex-mcp
-  tag: "0.0.2"
+  tag: "0.0.4"
 imagePullSecrets:
   - name: ghcr-credentials
 service:
@@ -45,3 +45,4 @@ envFrom:
 dbSecret:
   vaultPath: teams/admins/libertex-mcp/database
   secretName: admins-libertex-mcp-db-creds
+extraContainers: []
