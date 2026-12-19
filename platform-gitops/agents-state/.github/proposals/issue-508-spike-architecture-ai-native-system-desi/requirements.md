@@ -50,8 +50,7 @@ outline. It stops at `proposed`; no implementer runs.
 - WHEN a score of 4 (operational) is assigned THE SYSTEM SHALL cite a
   deployed artefact (gitops values or a read-only mctl tool answer), not only
   source code.
-- WHEN a score of 5 (measured) is assigned THE SYSTEM SHALL cite a metric,
-  SLO, alert or drill record with a date.
+- WHEN a score of 5 (measured) is assigned THE SYSTEM SHALL cite an actual dated metric observation or drill result, including value, window and provenance; alert/SLO configuration alone is insufficient.
 - IF evidence could not be read (permission denied, rate limit, not found)
   THEN THE SYSTEM SHALL mark the cell UNKNOWN with the failure reason and
   SHALL NOT treat it as absent.
@@ -113,3 +112,7 @@ outline. It stops at `proposed`; no implementer runs.
   search (circuit breakers) are low confidence and must be re-checked.
 - The Medium source list was not fetched (issue states full text not
   verified); only the LinkedIn-derived baseline in the issue body was used.
+
+## AMEND — mandatory evidence and execution gates
+
+The seed is not a completed assessment. Enumerate every original concept against all six repositories, explicitly marking UNKNOWN or justified N/A; merged groups must retain per-concept evidence. Level 3 requires a recorded successful verification at the cited revision; level 4 requires observed deployment and exercised behavior, not configuration alone. Level 5 requires actual dated observations. Missing access is not absence. N/A requires workload/requirements evidence, not absence of a pattern. No approval signal may be sent while the normal DevLoop approval path launches an implementer; finish research through a separately authorized read-only review path. Owner approval of this amendment is not approval of the execution grant.
