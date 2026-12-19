@@ -22,8 +22,8 @@ replicaCount: 1
 # Keep tag directly under repository: the bump matches the two adjacent lines.
 image:
   repository: ghcr.io/mctlhq/agent-worker
-  tag: "0.169.0"
-  digest: "sha256:5049db8ac109ddc55c2566a1a3699c062d6f7acb3397e5764cd9a888ccb19440"
+  tag: "0.170.0"
+  digest: "sha256:2c38cce13f4836a3a31ff3b954c5428ebe33d9c06c752b02e514cd0530aea208"
 imagePullSecrets:
   - name: ghcr-credentials
 ingress:
