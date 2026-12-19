@@ -1,6 +1,6 @@
-status: proposed
-updated_at: '2026-06-04T22:50:52Z'
-updated_by: mctl-agents[bot]
+status: rejected
+updated_at: '2026-12-19T16:09:40Z'
+updated_by: mashkovd
 source:
   type: github_issue
   repo: mctlhq/mctl-pairdesk
@@ -8,3 +8,7 @@ source:
   url: https://github.com/mctlhq/mctl-pairdesk/issues/52
 control:
   requires_human_approval: true
+notes: >-
+  Operator decision: obsolete, the work was delivered outside this proposal.
+  mctlhq/mctl-pairdesk#52 was closed as completed on 2026-06-04:
+  mctlhq/mctl-pairdesk#55 added native confirmation for accept and cancel.
