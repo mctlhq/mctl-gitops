@@ -308,6 +308,9 @@ jobs:
           # real platform-gitops/agent-platform/ catalog itself is fine.
           scripts/validate-agent-platform.py --selftest
 
+      - name: Check private job isolation against rendered DevLoop workers
+        run: python3 scripts/validate-private-devloop.py
+
       - name: Check every changed ExecutionProfile bumped its version
         run: |
           set -euo pipefail
