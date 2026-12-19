@@ -265,3 +265,7 @@ metric is inferred.
 - The optional publication slice (tasks.md) would add a docs-only spike report
   to `.github/docs/spikes/` and an index line in `AGENTS.md`, matching the
   existing spike convention.
+
+## AMEND — evidence corrections (pending independent verification)
+
+Treat the table above as historical seed claims, not final scores. Cap level 3 claims supported only by test source at 2; cap level 4 claims lacking observed deployment and exercised behavior at 2 or 3 if successful verification is recorded; cap level 5 claims supported only by alert/SLO configuration at 4 only if operational evidence exists. Reassess K17 and sharding as UNKNOWN applicability until workload and requirements evidence supports N/A. G2 is a telemetry access gap for this run, not proof metrics do not exist. Re-pin sources and reconcile stale GitOps checkout; enumerate original concepts individually across six repositories and record missing cells explicitly. Prioritize all high-impact and level 4/5 claims for independent evidence verification, not merely random sampling. No aggregate until coverage is explicit. Record reviewer identity, exact proposal commit and digest; no self/advisory receipt as independent assurance.
