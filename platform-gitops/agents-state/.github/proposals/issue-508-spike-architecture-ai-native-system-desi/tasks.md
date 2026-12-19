@@ -1,8 +1,6 @@
 # Tasks: issue-508-spike-architecture-ai-native-system-desi
 
-All tasks are read-only research or docs-only, and run only after the owner's
-independent review and explicit approval of this proposal. No implementer,
-no `agents:intake`, no child issue creation.
+All tasks are read-only research unless separately authorized. No implementer, no `agents:intake`, no child issue creation. The standard DevLoop approval signal starts an implementer: do not send it for this research-only proposal. Use a separately authorized read-only research path; if unavailable, HOLD and report the blocker. Merging this amendment does not authorize execution.
 
 - [ ] 1. Re-pin the six default-branch SHAs and the mctl-gitops SHA; diff
   against design.md's pinned table — DoD: table updated; every cell whose
@@ -53,3 +51,9 @@ Nothing is deployed or mutated. To roll back, mark the proposal rejected in
 GitOps `agents-state`; if task 7 was merged, revert that docs-only PR in
 mctlhq/.github. Amendment comments (task 6) are advisory and can be
 withdrawn by a follow-up comment.
+
+## Mandatory AMEND acceptance before any owner decision
+
+- [ ] Enumerate original concepts × six repositories with explicit UNKNOWN/N/A and rationale; verify every high-impact and level 4/5 claim; record successful test evidence for level 3 and actual dated observations for level 5.
+- [ ] Re-pin all evidence, reconcile GitOps revisions, and distinguish telemetry access denial from missing instrumentation.
+- [ ] Obtain independent review bound to exact revised proposal SHA/digest; confirm a research-only completion path that cannot start Implementer. If unavailable, HOLD. Do not approve the existing or superseding grant automatically.
