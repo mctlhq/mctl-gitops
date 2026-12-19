@@ -52,7 +52,7 @@ Repository revision read: `mctlhq/mctl-agents` main at `8fbdb5c3dfb343da731fcb1c
 - `$MCTL_GITOPS_ROOT/bootstrap/templates/observability/academy-postgres-datasource.yaml`: a precedent for a read-only Postgres datasource that uses a column-level-granted role, with its password injected through an ExternalSecret and `$__env{}`. Its header notes that folder-level access restriction is an open follow-up.
 - `$MCTL_GITOPS_ROOT/infra-components/observability/grafana-dashboards/`: existing dashboards include `mctl-agents-worker-dashboard-configmap.yaml` (Temporal task-queue metrics only) and `mctl-finops-storage-dashboard-configmap.yaml` (storage FinOps). **None of them reads usage-ledger data.**
 - `$MCTL_GITOPS_ROOT/argo-workflows/cluster-templates/cronworkflow-mctl-agents-usage-collector.yaml`: schedule `21 * * * *`, `suspend: false`. The reviewer collector is deployed and active per gitops.
-- `mctl_get_usage_summary(group_by=devloop_stage, since=2026-12-12)`: **failed** with HTTP 403 `agent_scope_denied` (outside this run's investigate scope). Ledger contents were not observed in this run. The issue's 2026-12-08/09 figures are owner-reported and not re-verified (see Open questions in requirements.md).
+- `mctl_get_usage_summary` returned 403 `agent_scope_denied` in the investigate run. The 2026-12-19 amendment read it with operator access; results are in `historical-baseline-2026-12-19.md`.
 - Not observed: the live Grafana version at runtime (only the gitops pin was read), the mctl-api ledger schema and summary SQL (another repository), Tempo span coverage, the plugin's licence and signature.
 
 ## Proposed solution
@@ -127,6 +127,16 @@ The fixtures in `docs/spikes/1101/fixtures/` are synthetic and sanitized. They c
 - an unattributed reviewer bucket.
 
 A `records-schema.md` documents every field and its semantics.
+
+### 4. Amendment from the 2026-12-19 baseline
+- The offline report takes stage timings (Temporal activity times, proposal state history, PR
+  check runs) as a second optional input, `--timings`, sanitized to ids and timestamps, and
+  prints the waiting-time section defined in requirements.md. It still makes no network call.
+- The dashboard draft (section 3) stays in scope because the 2026-12-09 owner amendment asked
+  for it, but the baseline shows it does not address the main bottleneck. Recommendation to the
+  owner: defer it; drop task 6 and T9 if agreed.
+- The smallest change that acts on the bottleneck is a notification-only owner action queue,
+  owned by mctl-agents#907. It is not implemented by this proposal.
 
 ## Alternatives
 

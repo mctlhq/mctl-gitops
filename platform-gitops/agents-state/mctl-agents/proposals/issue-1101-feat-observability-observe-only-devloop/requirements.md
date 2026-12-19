@@ -18,6 +18,16 @@ Most raw dimensions already exist:
 
 What is missing is a consumer. Nothing today joins these into a per-execution efficiency and repeat-work report that has explicit coverage and UNKNOWN semantics. Nothing persists non-terminal quota observations. No dashboard reads the ledger. This proposal delivers the R0 research artefact and a deterministic offline report tool that is exercised only on sanitized fixtures. It also delivers a native-Grafana dashboard draft that is *not* applied to mctl-gitops. Any producer, datasource, alert or rollout change is deferred to separately approved follow-ups.
 
+## Measured baseline (2026-12-19 amendment)
+
+`historical-baseline-2026-12-19.md` in this directory records the 30/60/90-day measurement that
+the investigate run could not make. Its findings bind the scope below:
+
+- Waiting for a human (approval, then merge of a green PR) is the dominant DevLoop latency;
+  agent execution, queueing, pod startup and CI run time are small.
+- Same-head re-review is about 1%, so it is not a target. Review rounds on new heads are.
+- The worker's subscription quota was rejected over a 16h span at least once, seen only in logs.
+
 ## User stories
 
 - AS the platform operator I WANT a per-DevLoop-execution report of token dimensions, attempts, review cycles and outcome SO THAT I can see which executions spent tokens on repeated or unproductive work.
@@ -63,6 +73,16 @@ What is missing is a consumer. Nothing today joins these into a per-execution ef
 - WHERE the draft dashboard uses metric labels THE SYSTEM SHALL restrict them to closed vocabularies (agent, devloop_stage, provider, price_source, outcome, window_kind, quota status). Execution, work-item, PR and session ids SHALL appear only in ledger or trace drill-down links, never as Prometheus/VictoriaMetrics labels.
 - WHILE this proposal is in effect THE SYSTEM SHALL make no change to mctl-gitops, Grafana plugins, datasources, alert rules, `rate_limit.py` behaviour, review gates, #906 ceilings or any runtime path. It SHALL also make no model invocation.
 
+### Waiting time and critical path (2026-12-19 amendment)
+- THE SYSTEM SHALL report, per DevLoop execution where observable, approval wait, implement
+  queue, agent execution, PR checks running and PR idle time, without adding parallel stages
+  together.
+- WHEN an execution is not approved or its PR is not merged THE SYSTEM SHALL report it as
+  censored and SHALL state the censored count next to every percentile.
+- IF the cause of an idle PR cannot be told from recorded events THEN THE SYSTEM SHALL report it
+  as UNKNOWN.
+- THE SYSTEM SHALL NOT treat an unapproved proposal as waste or as a reason to relax approval.
+
 ## Out of scope
 
 - Installing the Claude Code Stats plugin, upgrading Grafana, or applying any dashboard, datasource or alert to mctl-gitops.
@@ -81,5 +101,5 @@ What is missing is a consumer. Nothing today joins these into a per-execution ef
 - Reviewer ledger rows come from `run_usage_collector._ALLOWED_FIELDS` and carry no head SHA or temporal_workflow_id. "Same revision reviewed again" is therefore only attributable via an external reviewer artefact or receipt join. Is ADR-025 review-receipt data an acceptable join source, or must the collector gain a head-SHA field (#507 owner)?
 - Does the pinned `claude-agent-sdk==0.2.136` `RateLimitInfo` expose a `utilization` field and an `allowed_warning` status? The issue cites observed utilization 1.00/1.02, but this run did not verify it from the wheel. Task 2 verifies it; until then utilization is UNKNOWN.
 - The issue says the plugin requires Grafana >=13.2. The deployed Grafana pin is 12.4.2 (`bootstrap/templates/observability/monitoring.yaml`). The plugin's licence, signature and OTLP-only data model were not fetched in this run and stay to be verified in task 3.
-- The production usage summary could not be read: `mctl_get_usage_summary` returned 403 `agent_scope_denied` in this investigate scope. The 2026-12-08/09 figures in the issue are taken as owner-reported, not re-observed.
+- The investigate run got 403 `agent_scope_denied` from `mctl_get_usage_summary`. The ledger was read on 2026-12-19 with existing operator access (see the baseline); the Investigator scope is unchanged.
 - The #1100 baseline is not present in this repository (no `docs/spikes/1100*`). R0 assumes #1100 lands its own diagnostic, and this artefact cross-references it rather than duplicating it.

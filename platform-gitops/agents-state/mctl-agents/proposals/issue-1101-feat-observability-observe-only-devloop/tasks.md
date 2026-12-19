@@ -22,6 +22,11 @@
 - [ ] 6. Draft `docs/spikes/1101/devloop-usage-dashboard.draft.json`. It is a native Grafana dashboard with schemaVersion 39, rows (a) to (d) from design.md, `noValue: "UNKNOWN"` on every panel, closed-label queries, id-based data links and placeholder datasource UIDs. (depends on 3) DoD: T9 passes. The file states that it is not applied to mctl-gitops.
 - [ ] 7. Finish the artefact. Add a sanitized sample report generated from the fixtures, a before/after comparison template (success rate, latency, robustness, token dimensions for matched workloads), the decision **DEFER_PLUGIN_USE_NATIVE** (or whatever tasks 2 and 3 evidence supports), a minimal follow-up plan with owners, the infrastructure and maintenance burden, and the coverage limits. (depends on 5, 6) DoD: there is exactly one decision token, every follow-up names an owner and says "requires separate owner GO", and no estimate is presented as an invoice.
 
+- [ ] 8. (2026-12-19 amendment) Add the `--timings` input and the waiting-time section to the report
+  tool, with sanitized fixtures covering an unapproved loop, an unmerged PR, parallel check
+  runs and an idle gap of unknown cause. Link `historical-baseline-2026-12-19.md` from the
+  research artefact. (depends on 5) DoD: T12 passes; every percentile prints its censored count.
+
 ## Tests
 
 - [ ] T1. `tests/test_devloop_efficiency_report.py::test_totals_match_ledger_semantics`: per-agent, per-stage and per-temporal_workflow_id totals equal `expected-summary.json`. Total input equals input + cache_read + cache_write.
@@ -51,6 +56,9 @@
   - several window kinds are kept apart;
   - an out-of-range epoch degrades to UNKNOWN, the same rule as `rate_limit._epoch_to_iso`.
 - [ ] T11. `test_tool_not_imported_by_runtime`: no module under `orchestrator/` imports `tools.devloop_efficiency_report`. Existing `tests/test_worker_isolation.py` stays green.
+
+- [ ] T12. `test_waiting_time`: parallel check runs are unioned and not summed; censored loops are
+  counted and excluded from percentiles; an idle gap without a recorded cause is UNKNOWN.
 
 ## Rollback
 
