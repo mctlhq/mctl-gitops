@@ -48,10 +48,8 @@ outline. It stops at `proposed`; no implementer runs.
   (repository, SHA, path, and line, test, ADR or deployed artefact) that
   supports exactly that level, and SHALL state confidence (high/medium/low).
 - WHEN a score of 4 (operational) is assigned THE SYSTEM SHALL cite a
-  deployed artefact (gitops values or a read-only mctl tool answer), not only
-  source code.
-- WHEN a score of 5 (measured) is assigned THE SYSTEM SHALL cite a metric,
-  SLO, alert or drill record with a date.
+  observed deployment and exercise of the specific control; configuration alone is insufficient.
+- WHEN a score of 5 (measured) is assigned THE SYSTEM SHALL cite a dated actual measurement or executed drill record; alert definitions and SLO targets alone are insufficient.
 - IF evidence could not be read (permission denied, rate limit, not found)
   THEN THE SYSTEM SHALL mark the cell UNKNOWN with the failure reason and
   SHALL NOT treat it as absent.
@@ -113,3 +111,6 @@ outline. It stops at `proposed`; no implementer runs.
   search (circuit breakers) are low confidence and must be re-checked.
 - The Medium source list was not fetched (issue states full text not
   verified); only the LinkedIn-derived baseline in the issue body was used.
+
+## Binding amendment (owner GO_AMEND)
+Level 3 requires a successful test result tied to the cited revision. Complete every concept × repository cell, splitting grouped concepts where evidence differs; missing evidence is UNKNOWN, not zero. N/A requires workload and requirements justification. Research completion is read-only and does not use the DevLoop acceptance signal, which starts Tier 2. Separate owner authorization is required for publication or implementation. No approval of this proposal grant merely to complete research.
