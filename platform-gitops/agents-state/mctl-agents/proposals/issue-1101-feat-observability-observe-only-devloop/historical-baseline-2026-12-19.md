@@ -179,7 +179,8 @@ subscription is not visible in any source here.
 ## Ranked bottlenecks
 
 1. **Approval wait** (864h of merged-loop path; 30d p90 34h; 30% of loops expired unapproved).
-2. **Green PRs sitting idle** (PR phase 926h; 93% of it idle after green rounds). How much of
+2. **Green PRs sitting idle** (PR phase 926h in the loop cohort; in the separate 1318h GitHub cohort, 93% of
+   the time was idle after green rounds). How much of
    this is waiting for a person and how much is unfixed review findings is **UNKNOWN**.
 3. **Subscription quota exhaustion** of the worker credential: rejections spanning at least
    16h once in 10 days, plus at least three short five-hour episodes. Throughput effect not measured.

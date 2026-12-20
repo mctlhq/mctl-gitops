@@ -23,8 +23,9 @@ What is missing is a consumer. Nothing today joins these into a per-execution ef
 `historical-baseline-2026-12-19.md` in this directory records the 30/60/90-day measurement that
 the investigate run could not make. Its findings bind the scope below:
 
-- Waiting for a human (approval, then merge of a green PR) is the dominant DevLoop latency;
-  agent execution, queueing, pod startup and CI run time are small.
+- Approval wait and idle time on open PRs dominate DevLoop latency; agent execution, queueing,
+  pod startup and CI run time are small. Approval wait is waiting for a human. The cause of the
+  PR idle time (a human, or unfixed review findings) is UNKNOWN.
 - Same-head re-review is about 1% in the fetched runs (full rate unknown), so it is not a target. Review rounds on new heads are.
 - The worker's subscription quota was rejected over a 16h span at least once, seen only in logs.
 
