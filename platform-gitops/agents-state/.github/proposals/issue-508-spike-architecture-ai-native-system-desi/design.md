@@ -265,3 +265,6 @@ metric is inferred.
 - The optional publication slice (tasks.md) would add a docs-only spike report
   to `.github/docs/spikes/` and an index line in `AGENTS.md`, matching the
   existing spike convention.
+
+## Amendment: evidence qualification (supersedes seed scores)
+The seed table is historical candidate evidence, not a validated maturity matrix. Until independently revalidated, all seed scores 3–5 are provisional UNKNOWN at the claimed level; retain lower scores only where independently supported. Alert definitions are not measurements, test files are not successful test runs, and deployment config is not exercise evidence. Mesh/sharding N/A claims become UNKNOWN pending workload/requirements justification. Expand to every K1–K17 × six repositories, splitting compound controls and recording explicit UNKNOWN for omitted cells. Re-pin sources and reconcile GitOps checkout; record risk and trade-offs per gap. Telemetry was inaccessible to this run, not proven absent; coordinate authorized 30/90-day stage evidence with agents#1101. No aggregate until coverage and evidence are validated. Independent review must bind exact revised commit and digest, and verify all high-risk cells plus a reproducible sample. This is a research-only correction; do not signal DevLoop approval to perform research.
