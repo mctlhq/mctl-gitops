@@ -1,8 +1,8 @@
 # A and B are synthetic. H requires MCTL login and a signed device grant.
 image:
   repository: ghcr.io/mctlhq/mctl-mcp-runtime
-  tag: "streamline-a9058e48f1bb"
-  digest: "sha256:40df606ba536441d897ed33856cb801739c7ee5c0bf8a33bd68862eba42d46f7"
+  tag: "streamline-5c8ba5c53afd"
+  digest: "sha256:88ff45809edc4713645d508ec9a3b7a2ad02278fccf72b504dea56e5eb750ede"
 envValueFrom:
   MCTL_OIDC_CLIENT_ID:
     secretKeyRef:
