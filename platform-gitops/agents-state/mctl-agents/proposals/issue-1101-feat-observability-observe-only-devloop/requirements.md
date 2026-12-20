@@ -25,7 +25,7 @@ the investigate run could not make. Its findings bind the scope below:
 
 - Waiting for a human (approval, then merge of a green PR) is the dominant DevLoop latency;
   agent execution, queueing, pod startup and CI run time are small.
-- Same-head re-review is about 1%, so it is not a target. Review rounds on new heads are.
+- Same-head re-review is about 1% in the fetched runs (full rate unknown), so it is not a target. Review rounds on new heads are.
 - The worker's subscription quota was rejected over a 16h span at least once, seen only in logs.
 
 ## User stories

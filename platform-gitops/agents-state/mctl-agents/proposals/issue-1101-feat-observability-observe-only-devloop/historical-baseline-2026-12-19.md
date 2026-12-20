@@ -131,7 +131,9 @@ wall clock.
 | extra runs on the same key | 26 (0.9%) | 101 (1.6%) | 113 (1.2%) |
 
 `issue_comment` runs report the default-branch SHA, so some "extra" runs belong to different PRs
-and the figures above are an upper bound. Codex: 236 substantive runs on 236 heads, no same-head
+and among the fetched runs the figures above overstate repeats. They are not an upper bound for the
+whole period: the capped mctl-academy window is missing runs, so the full repeat rate is
+**UNKNOWN**. Codex: 236 substantive runs on 236 heads, no same-head
 repeat; 446 of 929 runs concluded `failure` (findings and errors are not separated here).
 
 What does repeat is review of **new** heads: in 30d, 1379 branches had 2974 reviewed heads
@@ -144,14 +146,17 @@ Implementer: at most 1 concurrent execution observed, busy 17.7h of about 35 day
 
 From `RateLimitEvent` lines, 2026-12-09 to 12-19 (651 events, 500 pods).
 
+Loki coverage is incomplete (one 6h chunk failed to load), so every count and interval here is an
+observed minimum.
+
 - `seven_day` **rejected** from at least 2026-12-17 10:11 to 12-18 02:15 UTC (reset 12-18 03:00):
-  34 rejected events. No DevLoop investigate or implement was submitted in that window, and the
+  at least 34 rejected events. No DevLoop investigate or implement was submitted in that window, and the
   ledger has **no rows at all** for 12-17 10:11 to 12-18 03:00.
 - `claude-review.yml` still had successful runs of 60s or more in the window (17 around 12-17
   19:00). So either CI review uses a credential that was not exhausted, or those runs did not do
   model work, and in any case the ledger did not record them. Which one is **UNKNOWN**; the
   rejection is established for the worker's credential only.
-- `five_hour` rejected in 3 further episodes (7 events) on 12-09, 12-10 and 12-11.
+- `five_hour` rejected in at least 3 further episodes (at least 7 events) on 12-09, 12-10 and 12-11.
 - Most rejected runs seen are incident-responder runs.
 - Peak reported utilization 0.99 in both window kinds. Utilization is only reported on warnings.
 
@@ -164,7 +169,7 @@ subscription is not visible in any source here.
 | # | Hypothesis | Verdict | Basis |
 |---|---|---|---|
 | H1 | Reviewer is the main resource consumer | CONFIRMED for the list-price estimate (64-68%); quota share UNKNOWN | ledger |
-| H2 | Re-review of one head SHA is a material share | REJECTED (at most 0.9-1.6%) | Actions runs |
+| H2 | Re-review of one head SHA is a material share | INSUFFICIENT_EVIDENCE (0.9-1.6% in fetched runs; one window capped) | Actions runs |
 | H3 | Queue or worker startup limits throughput | REJECTED | pod start p95 25s; queue 0.2% of path |
 | H4 | Context and tool-schema overhead materially raise consumption | INSUFFICIENT_EVIDENCE | no per-component token data |
 | H5 | Subscription rate limits are the main limiter | INSUFFICIENT_EVIDENCE (exhaustion confirmed, share not measurable) | Loki |
@@ -174,13 +179,14 @@ subscription is not visible in any source here.
 ## Ranked bottlenecks
 
 1. **Approval wait** (864h of merged-loop path; 30d p90 34h; 30% of loops expired unapproved).
-2. **Green PRs waiting for a person** (PR phase 926h; 93% of it idle after green rounds).
-3. **Subscription quota exhaustion** of the worker credential: rejections spanning 16h once in
-   10 days, plus three short five-hour episodes. Throughput effect not measured.
+2. **Green PRs sitting idle** (PR phase 926h; 93% of it idle after green rounds). How much of
+   this is waiting for a person and how much is unfixed review findings is **UNKNOWN**.
+3. **Subscription quota exhaustion** of the worker credential: rejections spanning at least
+   16h once in 10 days, plus at least three short five-hour episodes. Throughput effect not measured.
 4. **Reviewer consumption**: a cost and quota lever, not a latency one.
 
-Not bottlenecks in this data: queue, pod startup, model execution time, CI run time, same-head
-re-review.
+Not bottlenecks in this data: queue, pod startup, model execution time, CI run time.
+Same-head re-review is not ranked: it is small in the fetched runs, but the full rate is unknown.
 
 Unapproved proposals may be deliberate (deprioritised spikes). This data cannot tell a chosen
 "no" from an unseen card, and the recommendation below should not be read as "approve more".
