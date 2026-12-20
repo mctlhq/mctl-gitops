@@ -990,22 +990,29 @@ spec:
             value: mctl-api
           # The investigator authors the requirements/design/tasks triplet the
           # implementer then treats as its specification, so its output quality
-          # compounds through every downstream step. Pinned to Opus here rather
-          # than in mctl-agents' config/model-policy.yaml because
+          # compounds through every downstream step. Pinned here rather than in
+          # mctl-agents' config/model-policy.yaml because
           # run_issue_investigator.py reads this env var directly as its
           # highest-priority override -- so the change needs no mctl-agents
-          # release and no agent_image bump, and reverting this PR restores
-          # claude-sonnet-5-5 from the `service_agent` task's `balanced` profile.
-          # The implementer deliberately stays on Sonnet for now: its recent
-          # failures were infrastructural (a missing platform contract, a cold
-          # Go toolchain exhausting the cap), not model quality, and changing
-          # both at once would make the next run unattributable.
+          # release and no agent_image bump.
+          #
+          # Sonnet 5.5 since 2026-12-20, down from Opus 5.5: the usage ledger
+          # priced the investigator at about $1.16 a call on Opus 5.5 (535
+          # calls, about $621), the second-largest Opus 5.5 line. Proposal
+          # quality on Sonnet is NOT measured yet: compare a few proposals
+          # before treating this as settled. To go back to Opus, set this to
+          # "claude-opus-5-5" (the model is still priced in the catalog); to
+          # follow the policy default instead, remove the variable and the
+          # `service_agent` task's `balanced` profile applies. Takes effect on
+          # the next workflow run, with the mctl-agents image deployed then.
           - name: ISSUE_INVESTIGATOR_MODEL
-            value: "claude-opus-5-5"
-          # Raised 3.00 -> 8.00 alongside the model above: $3 was already tight
-          # on Sonnet (see the memory note below, same class of headroom
+            value: "claude-sonnet-5-5"
+          # Raised 3.00 -> 8.00 when the model moved to Opus: $3 was already
+          # tight on Sonnet (see the memory note below, same class of headroom
           # problem on the largest repos) and Opus spends more per equivalent
-          # investigation. Kept well under agent-platform/policy.yaml's
+          # investigation. Kept at 8.00 on Sonnet 5.5 deliberately: the cap is
+          # a ceiling, not a target, and lowering it before the quality
+          # comparison would confound that comparison. Kept well under agent-platform/policy.yaml's
           # maxBudgetUsd ceiling of 25.00.
           #
           # issue-investigator-default/profile.yaml's budgetUsd MUST be changed
