@@ -315,3 +315,33 @@ resource "cloudflare_zero_trust_access_ai_controls_mcp_server" "argocd" {
     ignore_changes = [updated_tools, updated_prompts]
   }
 }
+
+# The eighth upstream: a read-only Grafana MCP server (grafana/mcp-grafana with
+# --disable-write), for logs (Loki) and metrics (VictoriaMetrics) of the whole
+# platform. Registered by DCR exactly like argocd above: no auth_credentials and no
+# client_secret. The origin sits behind a Cloudflare Access application with Managed
+# OAuth and DCR (../account/grafana-mcp.tf), and an Envoy in the pod verifies the
+# Access assertion before the server sees a request.
+#
+# Not in mapping.json / catalogue.json yet, for the same reason as argocd: the
+# catalogue exists only after an admin completes the upstream OAuth login once
+# ("Authenticate server") and the first sync runs. The allowlist is a follow-up PR
+# (docs/runbooks/grafana-mcp.md).
+resource "cloudflare_zero_trust_access_ai_controls_mcp_server" "grafana" {
+  account_id = var.account_id
+  id         = "grafana"
+  name       = "Grafana, read-only (grafana-mcp.mctl.ai)"
+  hostname   = "https://grafana-mcp.mctl.ai/mcp"
+  auth_type  = "oauth"
+
+  description = "Read-only Grafana: Loki log queries, VictoriaMetrics queries, dashboards, datasources, alert rules. Registered by DCR; the origin is behind Access with Managed OAuth. No write tools are registered."
+
+  secure_web_gateway               = false
+  is_shared_oauth_callback_enabled = false
+
+  lifecycle {
+    # mcp-portal.tf writes the mapping; declaring updated_tools here too would give
+    # this root two writers of one mapping.
+    ignore_changes = [updated_tools, updated_prompts]
+  }
+}
