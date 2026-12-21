@@ -17,6 +17,11 @@ imagePullSecrets:
 # to pick up the new key from the Secret.
 podAnnotations:
   rollout/admin-secrets: "2026-06-30"
+# Workload stopped 2026-12-22: the project is archived. The database, the
+# ExternalSecrets and the Service stay in place so the data can be exported or
+# the service restored. To restore: set replicaCount back to 1 (and
+# ingress.enabled back to true for the public route).
+replicaCount: 0
 service:
   port: 8080
 backstage:
