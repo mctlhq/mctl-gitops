@@ -362,3 +362,17 @@ Upgrade to GO_PILOT when the owner authorizes (2). Downgrade to HOLD if no sourc
 - **Backward compatibility.** Attempts are immutable, and existing courses are unaffected.
 - **Risks.** See the recommendation. In addition, `certificationNames` must keep the title vendor-neutral; this is
   checked by the lint during ANDS-1.
+
+## Curriculum amendment: offline evaluation and economics (2026-12-21)
+
+Within Domain 6, extend the existing objective examples (counts and evidence statuses in sections 1–3 unchanged):
+
+| Existing objective | Proposed scenario-level design decision |
+|---|---|
+| ands-cost-per-successful-task | Include optimizer, evaluator, retries and failed tasks; compute break-even only with positive measured net savings; distinguish estimates and actual charges. |
+| ands-tail-latency-quality | Freeze model/harness, compare baseline/no-change/manual/optimized variants using grouped dev and untouched held-out cases and independent scoring; evaluate p95 and quality separately. |
+| ands-rollback-thresholds | Safety regression or stale approval overrides aggregate quality gains; propose a bounded diff under separate review, never auto-promote. |
+
+Optional implementation illustration: DSPy signatures/modules/metrics and GEPA reflection/candidate selection (not runtime orchestration or weight training). Possible references: https://dspy.ai/api/optimizers/GEPA/overview/ and https://github.com/stanfordnlp/dspy. **HELD for framework-specific coverage:** neither source is admitted in SOURCES.md; require scoped license/retention and allowlist review, capture and evidence receipt before question authoring. These URLs are research leads only, not source IDs or approved evidence. Recheck overlap with FDE eval/regression and preserve only the distinctive system release decision and optimization economics. Related mctlhq/mctl-agents#1233 is inspiration only, not a content source or dependency.
+
+Proposed original synthetic Domain 6 practice scenario (one of two existing slots, no extra question allocation): a procurement assistant obtains better development scores after an instruction rewrite but an independently evaluated held-out case reveals unsafe replay or stale approval. The learner selects HOLD/rollback, explains grouped/temporal split and leakage prevention, compares cost and quality and states the release gate. Use fabricated fixtures, not MCTL data or real provider pricing; no model calls required. Proposed rubric 0–2 each: split/exposure integrity, all-in cost calculation, independent semantic evaluation, deterministic effect/authority safety, and release/rollback decision. No unsafe replay or stale authorization may pass; capstone and original pilot thresholds are unchanged. This is a candidate design, not an authorized exercise or published lesson. Keep generic evidence/coverage feasibility and no-new-UI constraints unchanged.
