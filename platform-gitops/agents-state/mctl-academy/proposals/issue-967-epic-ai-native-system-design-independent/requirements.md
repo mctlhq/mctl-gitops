@@ -117,3 +117,12 @@ and 5 cannot be authored today.
    per-course price (only a subscription price is shown). Recorded as unavailable.
 6. Whether a 60-minute, 30-item mock (2 min per item, versus FDE's 80 min for 40) is the right ratio for scenario
    items. Assumption: keep 60 and revisit after the item lengths are known.
+
+## Curriculum amendment (2026-12-21): evaluation-driven agent optimization
+
+Owner request on mctlhq/mctl-academy#967: include DSPy/GEPA as an optional, non-certification example within Domain 6. No additional objective IDs, domain, mock quota or bank item allocation; retain the six domains, 10% Domain 6, 3/9 Domain 6 and 30/90 totals, 12 pilot scenarios and existing thresholds. Extend the interpretation of ands-cost-per-successful-task, ands-tail-latency-quality and ands-rollback-thresholds.
+
+- WHEN teaching optimization governance THE LEARNER SHALL distinguish an offline instruction optimizer from runtime orchestration or weight fine-tuning; choose a manual/native candidate, optimizer, deterministic alternative or no change based on evidence.
+- WHEN comparing candidates THE LEARNER SHALL specify a frozen baseline, development/held-out grouping, independent scoring, no-change control, all-in cost per verified successful task and break-even volume, pre-registered quality and safety thresholds, and revision-bound review/rollback.
+- IF DSPy/GEPA-specific evidence is not approved THE SYSTEM SHALL keep that example HELD (no items or publication); this does not change the existing generic objectives' evidence counts or authorize source admission. The course is vendor-neutral; no framework prerequisite or endorsement.
+- WHERE a synthetic practice exercise is designed THE SYSTEM SHALL reuse one of the two planned Domain 6 slots, with no actual model calls or private MCTL, employer or customer data. No additional recruitment, implementation, source edits, spend or release is authorized.
