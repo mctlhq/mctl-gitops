@@ -832,6 +832,7 @@ jobs:
           scripts/validate-agent-credential-delivery.py --selftest
           scripts/validate-agent-credential-delivery.py
           python3 tests/test_agent_credential_delivery.py
+          python3 tests/test_proposal_destination.py
 
       # Principal-mode tenant authorization (mctl-api#377) grants by
       # members[].principalId alone, so an entry without one works today and
