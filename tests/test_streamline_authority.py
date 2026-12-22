@@ -64,7 +64,7 @@ class AuthorityTest(unittest.TestCase):
         }])
         for obj in objects:
             if obj["kind"] == "PersistentVolumeClaim":
-                self.assertEqual(obj["spec"]["accessModes"], ["ReadWriteOnce"])
+                self.assertEqual(obj["spec"]["accessModes"], ["ReadWriteOncePod"])
             if obj["kind"] in ("Namespace", "PersistentVolumeClaim"):
                 self.assertEqual(obj["metadata"]["annotations"]["argocd.argoproj.io/sync-options"],
                                  "Prune=false,Delete=false")

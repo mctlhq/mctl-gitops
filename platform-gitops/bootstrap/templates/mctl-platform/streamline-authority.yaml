@@ -22,7 +22,8 @@ metadata:
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
   namespace: mctl-streamline-authority
 spec:
-  accessModes: [ReadWriteOnce]
+  # Require a CSI driver with pod-exclusive mounts, including during termination.
+  accessModes: [ReadWriteOncePod]
   resources:
     requests: {storage: 4Gi}
 ---
@@ -125,7 +126,7 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
 spec:
-  accessModes: [ReadWriteOnce]
+  accessModes: [ReadWriteOncePod]
   resources:
     requests: {storage: 1Gi}
 # {{ end }}
