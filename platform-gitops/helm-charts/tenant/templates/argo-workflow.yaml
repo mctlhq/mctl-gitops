@@ -380,7 +380,8 @@ roleRef:
 # container. Secret name kept as "minio-artifact-credentials" (legacy), but
 # points at the Cloudflare R2 bucket used since the 2026-07 migration — see
 # argo-workflows/config/vault-auth.yaml for the argo-workflows-namespace copy
-# this must stay in sync with. K8s resolves this SecretKeySelector within the
+# this must stay in sync with. The key reaches the argo-workflows-logs bucket
+# only, which all tenants share (mctlhq/mctl-gitops#1999). K8s resolves this SecretKeySelector within the
 # workflow's own namespace, so every tenant needs its own up-to-date copy.
 apiVersion: external-secrets.io/v1beta1
 kind: ExternalSecret
