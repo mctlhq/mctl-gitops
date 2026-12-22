@@ -117,7 +117,19 @@ def worker_inventory(docs, name):
         )
     for doc in docs:
         meta = doc["metadata"]
-        require(meta.get("finalizers", []) == [], "unexpected worker finalizers")
+        require(set(meta) <= {"name", "namespace", "labels", "annotations"}, "unexpected worker metadata")
+        require(
+            meta["labels"] == {
+                "helm.sh/chart": "base-service-0.1.0",
+                "app.kubernetes.io/name": "base-service",
+                "app.kubernetes.io/instance": release,
+                "app.kubernetes.io/managed-by": "Helm",
+            },
+            "unexpected chart labels",
+        )
+        if doc["kind"] in ("Deployment", "DaemonSet", "Job"):
+            pod_meta = doc["spec"]["template"]["metadata"]
+            require(set(pod_meta) <= {"labels", "annotations"}, "unexpected pod metadata")
         require(meta.get("namespace", TEAM) == TEAM, "unexpected resource namespace")
         identity = (doc["apiVersion"], doc["kind"], meta["name"])
         require(identity in expected, "unexpected or duplicate chart resource")
@@ -948,7 +960,15 @@ def main():
         for i in range(len(docs)):
             reject(lambda d, name=name: worker(d, name), docs, (i, "metadata", "namespace"), "other")
             reject(lambda d, name=name: worker(d, name), docs, (i, "metadata", "finalizers"), ["example.invalid/hold"])
+            reject(
+                lambda d, name=name: worker(d, name), docs, (i, "metadata", "labels"),
+                {**docs[i]["metadata"]["labels"], "example.invalid/pool": "bad/value"},
+            )
             if docs[i]["kind"] in ("Deployment", "DaemonSet", "Job"):
+                reject(
+                    lambda d, name=name: worker(d, name), docs,
+                    (i, "spec", "template", "metadata", "finalizers"), ["example.invalid/hold"],
+                )
                 reject(
                     lambda d, name=name: worker(d, name), docs,
                     (i, "spec", "template", "metadata", "annotations"), [],
