@@ -21,14 +21,13 @@ renders:
   subjects are identified by namespace and name (the shared subject_id helper
   in gitops_write_set.py), so a ServiceAccount of the same name in another
   namespace is a different subject;
-- the SSO account reads exactly the artifact-repository credentials Secret
-  that the controller config names, and nothing else;
+- the SSO account reads no Secret at all, not even the artifact-repository
+  credentials by name: they are shared by every tenant (mctlhq/mctl-gitops#1999);
 - mctl-api cannot get, list or watch any Secret.
 
 Run: python3 tests/test_tenant_secret_readers.py
 """
 import pathlib
-import re
 import subprocess
 import sys
 
@@ -38,7 +37,6 @@ import gitops_write_set as W
 
 CHART = pathlib.Path("platform-gitops/helm-charts/tenant")
 TENANTS = pathlib.Path("platform-gitops/tenants")
-CONTROLLER = pathlib.Path("platform-gitops/bootstrap/templates/core-infra/argo-workflows.yaml")
 READ = {"get", "list", "watch", "*"}
 # ClusterRoles a tenant RoleBinding may reference, with the Secret rules they
 # carry. argo-workflows-view comes from the upstream argo-workflows chart and
@@ -88,11 +86,6 @@ def secret_reads(rules):
             unrestricted = True
     return unrestricted, names
 
-
-m = re.search(r"artifactRepository:.*?accessKeySecret:\s*\n\s*name:\s*(\S+)",
-              CONTROLLER.read_text(), re.S)
-check(m is not None, f"could not find artifactRepository.s3.accessKeySecret.name in {CONTROLLER}")
-ARTIFACT_SECRET = m.group(1) if m else None
 
 def secret_check_binding(tenant, ns, b, rules, ref):
     """Check one binding's subjects against the Secret rules of its role."""
@@ -165,9 +158,8 @@ def check_tenant(tenant, docs):
                       f"{ref['name']}; classify its Secret access in CLUSTER_ROLES")
                 rules = cluster_roles[ref["name"]] if ref["name"] in cluster_roles else CLUSTER_ROLES.get(ref["name"])
             sso_names |= secret_check_binding(tenant, ns, b, rules, ref)
-        check(sso_names == {ARTIFACT_SECRET},
-              f"{tenant}: the SSO account must read exactly {ARTIFACT_SECRET} in {ns} "
-              f"(archived logs in the Argo UI), got {sorted(sso_names)}")
+        check(not sso_names,
+              f"{tenant}: the SSO account must read no Secret in {ns}, got {sorted(sso_names)}")
     return namespaces
 
 
@@ -197,75 +189,79 @@ def tenant_docs(rules, subject, kind="RoleBinding", ref_kind="Role"):
         {"kind": "Namespace", "metadata": {"name": "t"}},
         {"kind": "Role", "metadata": {"name": "all", "namespace": "t"}, "rules": rules},
         {"kind": "ClusterRole", "metadata": {"name": "all"}, "rules": rules},
-        {"kind": "Role", "metadata": {"name": "art", "namespace": "t"}, "rules": [
-            {"apiGroups": [""], "resources": ["secrets"], "verbs": ["get"], "resourceNames": [ARTIFACT_SECRET]}]},
-        {"kind": "RoleBinding", "metadata": {"name": "sso", "namespace": "t"},
-         "roleRef": {"kind": "Role", "name": "art"}, "subjects": [sso]},
         {"kind": kind, "metadata": meta, "roleRef": {"kind": ref_kind, "name": "all"}, "subjects": [subject]}]
 
 
 ALL = [{"apiGroups": [""], "resources": ["secrets"], "verbs": ["get"]}]
 sa = lambda ns, name="argo-workflow-sa": {"kind": "ServiceAccount", "name": name, "namespace": ns}
-if ARTIFACT_SECRET:
-    check(not failures_of(tenant_docs(ALL, sa("t"))), "self-test: the tenant's own workflow ServiceAccount may read every Secret")
-    check(not failures_of(tenant_docs(ALL, {"kind": "ServiceAccount", "name": "argo-workflow-sa"})),
-          "self-test: a ServiceAccount subject without namespace is in the binding's namespace")
-    check(failures_of(tenant_docs(ALL, sa("other"))),
-          "self-test: a ServiceAccount named like the workflow one in another namespace is not allowed")
-    check(failures_of(tenant_docs(ALL, sa("t", "someone-else"))), "self-test: another ServiceAccount reading every Secret is flagged")
-    check(failures_of(tenant_docs(ALL, sa("other", "mctl-api"))), "self-test: mctl-api named ServiceAccount elsewhere with every Secret is flagged")
-    check(failures_of(tenant_docs(ALL, sa("mctl-api", "mctl-api"))), "self-test: mctl-api reading every Secret is flagged")
-    NAMED = [{"apiGroups": [""], "resources": ["secrets"], "verbs": ["get"], "resourceNames": ["other"]}]
-    check(failures_of(tenant_docs(NAMED, sa("mctl-api", "mctl-api"))), "self-test: mctl-api reading a named Secret is flagged")
-    check(not failures_of(tenant_docs(NAMED, sa("t", "mctl-api"))),
-          "self-test: a ServiceAccount named mctl-api in the tenant namespace is not the platform mctl-api")
-    check(failures_of(tenant_docs(ALL, {"kind": "User", "name": "u"}, "ClusterRoleBinding", "ClusterRole")),
-          "self-test: a ClusterRoleBinding granting every Secret to a user is flagged")
-    check(failures_of(tenant_docs(ALL, sa("argo-workflows"), "ClusterRoleBinding", "ClusterRole")),
-          "self-test: a ClusterRoleBinding to the central workflow ServiceAccount is flagged (cluster-wide read)")
-    check(failures_of(tenant_docs(ALL, sa("t"), "ClusterRoleBinding", "ClusterRole")),
-          "self-test: a ClusterRoleBinding to the tenant's own workflow ServiceAccount is flagged")
-    check(not failures_of(tenant_docs(ALL, sa("argo-workflows"))),
-          "self-test: the namespaced Role binding of the central workflow ServiceAccount is accepted")
-    check(failures_of(tenant_docs(ALL, sa("argo-workflows"), "RoleBinding", "ClusterRole")),
-          "self-test: a RoleBinding of the central workflow ServiceAccount through a ClusterRole is flagged")
-    # fail closed: RBAC that cannot be read is an error, never "no Secret access"
-    def swap(docs, rules, *, aggregated=False):
-        out = []
-        for d in docs:
-            if d["kind"] in ("Role", "ClusterRole") and d["metadata"]["name"] == "all":
-                d = dict(d, rules=rules)
-                if aggregated and d["kind"] == "ClusterRole":
-                    d["aggregationRule"] = {"clusterRoleSelectors": [{"matchLabels": {"x": "y"}}]}
-            out.append(d)
-        return out
-    wf = sa("t")
-    for label, bad in (("rules that are not a list", "get"),
-                       ("rules as an empty mapping", {}),
-                       ("a rule that is not a mapping", ["get"]),
-                       ("verbs as a string", [{"apiGroups": [""], "resources": ["secrets"], "verbs": "get"}]),
-                       ("resources as a string", [{"apiGroups": [""], "resources": "secrets", "verbs": ["get"]}]),
-                       ("apiGroups as a string", [{"apiGroups": "", "resources": ["secrets"], "verbs": ["get"]}]),
-                       ("resourceNames as a string", [{"apiGroups": [""], "resources": ["secrets"], "verbs": ["get"], "resourceNames": "x"}]),
-                       ("a rule without verbs", [{"apiGroups": [""], "resources": ["secrets"]}])):
-        for kind, ref_kind in (("RoleBinding", "Role"), ("ClusterRoleBinding", "ClusterRole")):
-            check(failures_of(swap(tenant_docs(ALL, wf, kind, ref_kind), bad)),
-                  f"self-test: {label} in a {ref_kind} is an error, not 'no access'")
-    check(failures_of(swap(tenant_docs(ALL, wf, "ClusterRoleBinding", "ClusterRole"), [], aggregated=True)),
-          "self-test: an aggregated ClusterRole with empty rules is an error")
-    check(failures_of(swap(tenant_docs(ALL, wf, "ClusterRoleBinding", "ClusterRole"), None, aggregated=True)),
-          "self-test: an aggregated ClusterRole with no rules is an error")
-    check(failures_of(swap(tenant_docs(ALL, wf, "RoleBinding", "Role"), [], aggregated=True)),
-          "self-test: an aggregated ClusterRole is an error even when only a Role is bound")
-    check(not failures_of(swap(tenant_docs(ALL, wf), [{"apiGroups": [""], "resources": ["configmaps"], "verbs": ["get"]}])),
-          "self-test: readable rules without Secret access are no access")
-    check(secret_reads([{"nonResourceURLs": ["/healthz"], "verbs": ["get"]}]) == (False, set()),
-          "self-test: a pure URL rule reaches no Secret")
-    check(failures_of(tenant_docs(ALL, {"kind": "ServiceAccount", "name": "argo-workflow-sa"}, "ClusterRoleBinding", "ClusterRole")),
-          "self-test: a ClusterRoleBinding ServiceAccount subject without namespace is flagged")
-    check(failures_of(tenant_docs(ALL, sa("argo-workflows", "sso-team-t"), "ClusterRoleBinding", "ClusterRole")),
-          "self-test: a ClusterRoleBinding giving the SSO account every Secret is flagged")
-    check(failures_of(tenant_docs(ALL, "x")), "self-test: a subject that is not a mapping is flagged")
+check(not failures_of(tenant_docs(ALL, sa("t"))), "self-test: the tenant's own workflow ServiceAccount may read every Secret")
+check(not failures_of(tenant_docs(ALL, {"kind": "ServiceAccount", "name": "argo-workflow-sa"})),
+      "self-test: a ServiceAccount subject without namespace is in the binding's namespace")
+check(failures_of(tenant_docs(ALL, sa("other"))),
+      "self-test: a ServiceAccount named like the workflow one in another namespace is not allowed")
+check(failures_of(tenant_docs(ALL, sa("t", "someone-else"))), "self-test: another ServiceAccount reading every Secret is flagged")
+check(failures_of(tenant_docs(ALL, sa("other", "mctl-api"))), "self-test: mctl-api named ServiceAccount elsewhere with every Secret is flagged")
+check(failures_of(tenant_docs(ALL, sa("mctl-api", "mctl-api"))), "self-test: mctl-api reading every Secret is flagged")
+NAMED = [{"apiGroups": [""], "resources": ["secrets"], "verbs": ["get"], "resourceNames": ["other"]}]
+check(failures_of(tenant_docs(NAMED, sa("mctl-api", "mctl-api"))), "self-test: mctl-api reading a named Secret is flagged")
+check(not failures_of(tenant_docs(NAMED, sa("t", "mctl-api"))),
+      "self-test: a ServiceAccount named mctl-api in the tenant namespace is not the platform mctl-api")
+check(failures_of(tenant_docs(ALL, {"kind": "User", "name": "u"}, "ClusterRoleBinding", "ClusterRole")),
+      "self-test: a ClusterRoleBinding granting every Secret to a user is flagged")
+check(failures_of(tenant_docs(ALL, sa("argo-workflows"), "ClusterRoleBinding", "ClusterRole")),
+      "self-test: a ClusterRoleBinding to the central workflow ServiceAccount is flagged (cluster-wide read)")
+check(failures_of(tenant_docs(ALL, sa("t"), "ClusterRoleBinding", "ClusterRole")),
+      "self-test: a ClusterRoleBinding to the tenant's own workflow ServiceAccount is flagged")
+check(not failures_of(tenant_docs(ALL, sa("argo-workflows"))),
+      "self-test: the namespaced Role binding of the central workflow ServiceAccount is accepted")
+check(failures_of(tenant_docs(ALL, sa("argo-workflows"), "RoleBinding", "ClusterRole")),
+      "self-test: a RoleBinding of the central workflow ServiceAccount through a ClusterRole is flagged")
+# fail closed: RBAC that cannot be read is an error, never "no Secret access"
+def swap(docs, rules, *, aggregated=False):
+    out = []
+    for d in docs:
+        if d["kind"] in ("Role", "ClusterRole") and d["metadata"]["name"] == "all":
+            d = dict(d, rules=rules)
+            if aggregated and d["kind"] == "ClusterRole":
+                d["aggregationRule"] = {"clusterRoleSelectors": [{"matchLabels": {"x": "y"}}]}
+        out.append(d)
+    return out
+wf = sa("t")
+for label, bad in (("rules that are not a list", "get"),
+                   ("rules as an empty mapping", {}),
+                   ("a rule that is not a mapping", ["get"]),
+                   ("verbs as a string", [{"apiGroups": [""], "resources": ["secrets"], "verbs": "get"}]),
+                   ("resources as a string", [{"apiGroups": [""], "resources": "secrets", "verbs": ["get"]}]),
+                   ("apiGroups as a string", [{"apiGroups": "", "resources": ["secrets"], "verbs": ["get"]}]),
+                   ("resourceNames as a string", [{"apiGroups": [""], "resources": ["secrets"], "verbs": ["get"], "resourceNames": "x"}]),
+                   ("a rule without verbs", [{"apiGroups": [""], "resources": ["secrets"]}])):
+    for kind, ref_kind in (("RoleBinding", "Role"), ("ClusterRoleBinding", "ClusterRole")):
+        check(failures_of(swap(tenant_docs(ALL, wf, kind, ref_kind), bad)),
+              f"self-test: {label} in a {ref_kind} is an error, not 'no access'")
+check(failures_of(swap(tenant_docs(ALL, wf, "ClusterRoleBinding", "ClusterRole"), [], aggregated=True)),
+      "self-test: an aggregated ClusterRole with empty rules is an error")
+check(failures_of(swap(tenant_docs(ALL, wf, "ClusterRoleBinding", "ClusterRole"), None, aggregated=True)),
+      "self-test: an aggregated ClusterRole with no rules is an error")
+check(failures_of(swap(tenant_docs(ALL, wf, "RoleBinding", "Role"), [], aggregated=True)),
+      "self-test: an aggregated ClusterRole is an error even when only a Role is bound")
+check(not failures_of(swap(tenant_docs(ALL, wf), [{"apiGroups": [""], "resources": ["configmaps"], "verbs": ["get"]}])),
+      "self-test: readable rules without Secret access are no access")
+check(secret_reads([{"nonResourceURLs": ["/healthz"], "verbs": ["get"]}]) == (False, set()),
+      "self-test: a pure URL rule reaches no Secret")
+check(failures_of(tenant_docs(ALL, {"kind": "ServiceAccount", "name": "argo-workflow-sa"}, "ClusterRoleBinding", "ClusterRole")),
+      "self-test: a ClusterRoleBinding ServiceAccount subject without namespace is flagged")
+check(failures_of(tenant_docs(ALL, sa("argo-workflows", "sso-team-t"), "ClusterRoleBinding", "ClusterRole")),
+      "self-test: a ClusterRoleBinding giving the SSO account every Secret is flagged")
+check(failures_of(tenant_docs(ALL, "x")), "self-test: a subject that is not a mapping is flagged")
+# the SSO account reading any named Secret is flagged, and so is reading every Secret
+SSO = sa("argo-workflows", "sso-team-t")
+for names in (["minio-artifact-credentials"], ["other"]):
+    named = [{"apiGroups": [""], "resources": ["secrets"], "verbs": ["get"], "resourceNames": names}]
+    check(failures_of(tenant_docs(named, SSO)), f"self-test: the SSO account reading {names} is flagged")
+check(failures_of(tenant_docs(ALL, SSO)), "self-test: the SSO account reading every Secret is flagged")
+check(not failures_of(tenant_docs(
+    [{"apiGroups": [""], "resources": ["pods", "pods/log"], "verbs": ["get"]}], SSO)),
+    "self-test: the SSO account reading pod logs only is accepted")
 
 if failures:
     print("\n".join(f"FAIL: {f}" for f in failures))
