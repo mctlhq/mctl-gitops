@@ -1,0 +1,125 @@
+{{- $cfg := .Values.streamlineAuthority | default dict }}
+{{- if $cfg.enabled }}
+{{- if not (and (kindIs "bool" $cfg.enabled) (regexMatch "^sha256:[0-9a-f]{64}$" ($cfg.digest | default ""))) }}
+{{- fail "streamlineAuthority requires explicit enablement and a pinned API digest" }}
+{{- end }}
+# The ordinary API runs multiple replicas. Its listener and migration
+# remain separate from this single-writer workload.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: streamline-authority
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: owner-history
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+  namespace: streamline-authority
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests: {storage: 4Gi}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: relay-only
+  namespace: streamline-authority
+spec:
+  podSelector:
+    matchLabels: {app: authority}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: labs}
+          podSelector:
+            matchLabels: {app.kubernetes.io/instance: labs-streamline-pilot}
+      ports:
+        - {protocol: TCP, port: 9443}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: authority
+  namespace: streamline-authority
+spec:
+  type: ClusterIP
+  selector: {app: authority}
+  ports:
+    - {name: mtls, port: 9443, targetPort: 9443, protocol: TCP}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: authority
+  namespace: streamline-authority
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: authority}
+  template:
+    metadata:
+      labels: {app: authority}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: authority
+          image: "ghcr.io/mctlhq/mctl-api@{{ $cfg.digest }}"
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 512Mi}
+          readinessProbe:
+            tcpSocket: {port: 9443}
+            periodSeconds: 10
+          args: ["--streamline-authority"]
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
+          env:
+            - {name: STREAMLINE_DECISION_ENABLED, value: "1"}
+            - name: STREAMLINE_DIRECTORY_DB_URL
+              valueFrom:
+                secretKeyRef: {name: authority-reader, key: dsn}
+          volumeMounts:
+            - {name: history, mountPath: /streamline-history}
+            - {name: credentials, mountPath: /streamline-authority, readOnly: true}
+            - {name: scratch, mountPath: /tmp}
+      volumes:
+        - name: history
+          persistentVolumeClaim: {claimName: owner-history}
+        - name: credentials
+          secret:
+            secretName: authority-policy
+            defaultMode: 288
+        - name: scratch
+          emptyDir: {sizeLimit: 64Mi}
+---
+# The relay opens a private subdirectory on this volume only after a
+# separate release has provisioned its ownership and device enrollment.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: streamline-grants
+  namespace: labs
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests: {storage: 1Gi}
+{{- end }}
