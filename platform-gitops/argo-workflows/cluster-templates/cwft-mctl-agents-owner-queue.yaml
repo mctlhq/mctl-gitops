@@ -173,8 +173,9 @@ spec:
           - name: GITHUB_TOKEN_FILE
             value: /var/run/gh/github-token
           # Same chat/bot as the DevLoop decide notification (mctl-api#964).
-          # These keys do not exist yet: create them in Vault and map them in
-          # the mctl-agents-secrets ExternalSecret before un-suspending.
+          # These keys do not exist yet: add them to Vault platform/mctl-agents
+          # (the ExternalSecret extracts the whole path, so no mapping change)
+          # before un-suspending.
           # optional: true so the pod still starts; the run then exits 1
           # ("required") instead of staying silent.
           - name: DEVLOOP_NOTIFY_TELEGRAM_CHAT_ID

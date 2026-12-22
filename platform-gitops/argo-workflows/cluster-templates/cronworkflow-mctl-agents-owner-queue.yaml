@@ -9,7 +9,7 @@ metadata:
       PR #1231). Logic lives in ClusterWorkflowTemplate
       mctl-agents-owner-queue. SUSPENDED until: the image pinned in the
       template contains orchestrator/run_owner_queue.py, the Vault keys
-      devloop-notify-telegram-{chat-id,bot-token} exist and are mapped, and a
+      devloop-notify-telegram-{chat-id,bot-token} exist in Vault platform/mctl-agents, and a
       manual dry_run=true submission has been read.
 spec:
   # 07:30 UTC, clear of the :00/:03/:07/:09/:11/:15/:21 hourly family.
