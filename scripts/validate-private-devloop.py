@@ -183,6 +183,12 @@ def check_prepull(template, kind, release, base, deployment):
     """The image preload and verification pods must have no worker secrets."""
     pod = template["spec"]
     check_scheduling(pod)
+    # A required inter-pod rule can make the preload depend on a Pod
+    # that cannot start until this preload finishes (or exclude its node).
+    for rule in ("podAffinity", "podAntiAffinity"):
+        terms = pod.get("affinity", {}).get(rule, {})
+        require(not terms.get("requiredDuringSchedulingIgnoredDuringExecution"),
+                "preload cannot depend on other pods")
     verify = kind == "Job"
     specific = (
         {"restartPolicy", "serviceAccountName"}
@@ -563,7 +569,7 @@ def check_worker(docs, name):
     external = one(docs, "ExternalSecret")
     interval = re.fullmatch(r"([0-9]+)([smh])", external["refreshInterval"])
     require(
-        interval and int(interval[1]) * {"s": 1, "m": 60, "h": 3600}[interval[2]] < 2**63 // 10**9,
+        interval and 0 < int(interval[1]) * {"s": 1, "m": 60, "h": 3600}[interval[2]] < 2**63 // 10**9,
         "invalid secret refresh duration",
     )
     require(
@@ -928,7 +934,8 @@ def main():
         for grace in ("soon", True, -1, 2**63):
             reject(lambda d, name=name: worker(d, name), docs, base[:-2] + ("terminationGracePeriodSeconds",), grace)
         secret_index = next(i for i, d in enumerate(docs) if d["kind"] == "ExternalSecret")
-        reject(lambda d, name=name: worker(d, name), docs, (secret_index, "spec", "refreshInterval"), "tomorrow")
+        for invalid in ("tomorrow", "0s", "00m", "0h"):
+            reject(lambda d, name=name: worker(d, name), docs, (secret_index, "spec", "refreshInterval"), invalid)
         conflict = {"type": "Recreate", "rollingUpdate": {"maxSurge": 1}}
         reject(lambda d, name=name: worker(d, name), docs, (index, "spec", "strategy"), conflict)
         reject(lambda d, name=name: worker(d, name), docs, (index, "spec", "replicas"), declared_replicas(name) + 1)
@@ -1145,6 +1152,14 @@ def main():
                         scheduled[i]["spec"]["template"]["spec"][field] = value
                         reject(lambda d, name=name: worker(d, name), scheduled, pod + (field,), None)
                     worker(scheduled, name)
+                    for rule in ("podAffinity", "podAntiAffinity"):
+                        hard = {rule: {"requiredDuringSchedulingIgnoredDuringExecution": [{
+                            "topologyKey": "kubernetes.io/hostname",
+                            "labelSelector": {"matchLabels": {"app.kubernetes.io/name": "base-service"}},
+                        }]}}
+                        blocked = deepcopy(scheduled)
+                        blocked[index]["spec"]["template"]["spec"]["affinity"] = hard
+                        reject(lambda d, name=name: worker(d, name), blocked, pod + ("affinity",), hard)
                 for path, value in [
                     (("volumes",), [{"name": "other", "secret": {"secretName": name + "-secrets"}}]),
                     (("containers", 0, "envFrom"), [{"secretRef": {"name": name + "-secrets"}}]),

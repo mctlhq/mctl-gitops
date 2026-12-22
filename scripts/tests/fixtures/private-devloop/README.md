@@ -67,7 +67,10 @@ The offline fixture validates node label expressions and required or weighted
 Pod affinity and anti-affinity within the worker namespace (implicit, empty
 namespace list, or that namespace explicitly). Cross-namespace placement,
 namespace selectors, node field selectors and topology spread need a separate
-review before use. The fixture does not replace Kubernetes API validation.
+review before use. Preload workloads support weighted inter-pod preferences
+only. Required inter-pod rules can deadlock a rollout even if the worker and
+the preload express identical rules. Secret refresh intervals must be positive
+so updates can propagate. The fixture does not replace Kubernetes API validation.
 Resource annotations must preserve the PreSync service account and Job
 ordering. Only the control Deployment may optionally use Replace. A Skip hook on a
 required resource fails validation. The rendered verifier command must
