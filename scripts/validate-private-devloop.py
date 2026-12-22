@@ -117,6 +117,7 @@ def worker_inventory(docs, name):
         )
     for doc in docs:
         meta = doc["metadata"]
+        require(meta.get("finalizers", []) == [], "unexpected worker finalizers")
         require(meta.get("namespace", TEAM) == TEAM, "unexpected resource namespace")
         identity = (doc["apiVersion"], doc["kind"], meta["name"])
         require(identity in expected, "unexpected or duplicate chart resource")
@@ -181,7 +182,7 @@ def check_prepull(template, kind, release, base, deployment):
             require(pod.get(key) == deployment.get(key), "prepull scheduling differs from worker")
         specific |= SCHEDULING.intersection(pod)
     require(
-        not template["metadata"].get("annotations")
+        template["metadata"].get("annotations") in (None, {})
         and set(pod) == {"containers", "imagePullSecrets", "securityContext"} | specific
         and pod["imagePullSecrets"] == [{"name": "ghcr-credentials"}]
         and same_fields(pod["securityContext"], {
@@ -370,7 +371,7 @@ def check_worker(docs, name):
         and one(docs, "Service")["selector"] == labels,
         "worker selectors or labels differ",
     )
-    require(not template["metadata"].get("annotations"), "unreviewed worker pod annotations")
+    require(template["metadata"].get("annotations") in (None, {}), "unreviewed worker pod annotations")
     pod = template["spec"]
     require(pod.get("automountServiceAccountToken") is False, "worker automount")
     require(
@@ -946,6 +947,12 @@ def main():
         external = next(i for i, d in enumerate(docs) if d["kind"] == "ExternalSecret")
         for i in range(len(docs)):
             reject(lambda d, name=name: worker(d, name), docs, (i, "metadata", "namespace"), "other")
+            reject(lambda d, name=name: worker(d, name), docs, (i, "metadata", "finalizers"), ["example.invalid/hold"])
+            if docs[i]["kind"] in ("Deployment", "DaemonSet", "Job"):
+                reject(
+                    lambda d, name=name: worker(d, name), docs,
+                    (i, "spec", "template", "metadata", "annotations"), [],
+                )
             reject(
                 lambda d, name=name: worker(d, name),
                 docs,
