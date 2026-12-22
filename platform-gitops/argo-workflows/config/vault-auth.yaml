@@ -116,14 +116,14 @@ spec:
   data:
     - secretKey: accessKey
       remoteRef:
-        key: platform/r2-loki-argo
+        key: platform/r2-argo-logs
         property: access-key
         conversionStrategy: Default
         decodingStrategy: None
         metadataPolicy: None
     - secretKey: secretKey
       remoteRef:
-        key: platform/r2-loki-argo
+        key: platform/r2-argo-logs
         property: secret-key
         conversionStrategy: Default
         decodingStrategy: None
