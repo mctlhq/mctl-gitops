@@ -35,7 +35,7 @@ spec:
       # NOT 1.117.x. Pin to the release that ships mctl-agents#1231 before
       # un-suspending the CronWorkflow.
       - name: agent_image
-        value: ghcr.io/mctlhq/mctl-agents:REPLACE_WITH_RELEASE_WITH_1231
+        value: ghcr.io/mctlhq/mctl-agents:1.117.7  # PLACEHOLDER: this image has NO run_owner_queue; bump first
 
   volumes:
     - name: workdir
