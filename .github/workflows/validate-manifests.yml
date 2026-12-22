@@ -204,6 +204,8 @@ jobs:
         run: |
           set -euo pipefail
           tmpdir=$(mktemp -d)
+          # Reuse downloaded schemas only across services within this step.
+          mkdir "$tmpdir/schemas"
           fail=0
           for values in platform-gitops/services/*/*/values.yaml; do
             svc=$(dirname "$values")
@@ -212,7 +214,7 @@ jobs:
               fail=1
               continue
             fi
-            if ! kubeconform -strict -summary -schema-location default \
+            if ! kubeconform -cache "$tmpdir/schemas" -strict -summary -schema-location default \
                 -schema-location "$CRD_SCHEMA_LOCATION" \
                 "$tmpdir/render.yaml"; then
               echo "::error::manifest validation failed for $svc"
