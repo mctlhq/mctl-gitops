@@ -325,13 +325,43 @@ def check_term(term):
             require(op in ("Exists", "DoesNotExist") and not values, "invalid selector operator")
 
 
+def check_pod_affinity(term):
+    require(isinstance(term, dict) and set(term) <= {"labelSelector", "topologyKey"},
+            "only same-namespace pod affinity is supported")
+    require(isinstance(term.get("topologyKey"), str) and label_key(term["topologyKey"]), "invalid topology key")
+    selector = term.get("labelSelector", {})
+    require(isinstance(selector, dict) and set(selector) <= {"matchLabels", "matchExpressions"},
+            "invalid affinity selector")
+    labels = selector.get("matchLabels", {})
+    require(isinstance(labels, dict), "invalid affinity labels")
+    for k, v in labels.items():
+        require(isinstance(k, str) and label_key(k) and (v == "" or label_part(v)), "invalid affinity label")
+    expressions = selector.get("matchExpressions", [])
+    require(isinstance(expressions, list), "invalid affinity expressions")
+    for expr in expressions:
+        require(isinstance(expr, dict) and expr.get("operator") in ("In", "NotIn", "Exists", "DoesNotExist"),
+                "invalid pod affinity operator")
+        check_term({"matchExpressions": [expr]})
+
+
 def check_scheduling(pod):
     affinity = pod.get("affinity", {})
     required = "requiredDuringSchedulingIgnoredDuringExecution"
     preferred = "preferredDuringSchedulingIgnoredDuringExecution"
-    require(isinstance(affinity, dict) and set(affinity) <= {"nodeAffinity", "podAffinity", "podAntiAffinity"}
-            and all(affinity.get(k, {}) == {} for k in ("podAffinity", "podAntiAffinity")),
+    require(isinstance(affinity, dict) and set(affinity) <= {"nodeAffinity", "podAffinity", "podAntiAffinity"},
             "unsupported worker affinity")
+    for k in ("podAffinity", "podAntiAffinity"):
+        rules = affinity.get(k, {})
+        require(isinstance(rules, dict) and set(rules) <= {required, preferred}, "unknown pod affinity")
+        for key in (required, preferred):
+            terms = rules.get(key, [])
+            require(isinstance(terms, list), "invalid pod affinity terms")
+            for entry in terms:
+                if key == preferred:
+                    require(isinstance(entry, dict) and set(entry) == {"weight", "podAffinityTerm"}
+                            and type(entry["weight"]) is int and 1 <= entry["weight"] <= 100, "invalid weight")
+                    entry = entry["podAffinityTerm"]
+                check_pod_affinity(entry)
     node = affinity.get("nodeAffinity", {})
     require(isinstance(node, dict) and set(node) <= {required, preferred}, "unknown node affinity")
     if required in node:
@@ -665,18 +695,17 @@ def mounts(containers, rendered=False):
             runtime = [{"name": "var-run-argo", "mountPath": "/var/run/argo"}]
             if name == "wait":
                 runtime.insert(0, {"name": "tmp-dir-argo", "mountPath": "/tmp", "subPath": "0"})
-            require(volumes[-len(runtime) :] == runtime, "unexpected Argo runtime mounts")
+            require(same_fields(volumes[-len(runtime) :], runtime), "unexpected Argo runtime mounts")
             volumes = volumes[: -len(runtime)]
         if name in ("init", "wait"):
             require(
-                volumes
-                == [
+                same_fields(volumes, [
                     {
                         "name": "exec-sa-token",
                         "readOnly": True,
                         "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
                     }
-                ],
+                ]),
                 "executor mount leak",
             )
             continue
@@ -1099,6 +1128,10 @@ def main():
                             {"weight": 10, "preference": {"matchExpressions": [
                                 {"key": "pool", "operator": "In", "values": ["workers"]},
                             ]}},
+                        ]}, "podAntiAffinity": {"preferredDuringSchedulingIgnoredDuringExecution": [
+                            {"weight": 50, "podAffinityTerm": {
+                                "topologyKey": "kubernetes.io/hostname", "labelSelector": {"matchLabels": {"app": "worker"}},
+                            }},
                         ]}}),
                         ("tolerations", [{"key": "fixture", "operator": "Exists"}]),
                     ):
@@ -1212,6 +1245,10 @@ def main():
                 "unexpected init sequence",
             )
             mounts(containers, rendered=True)
+            for idx, entry in enumerate(containers):
+                if entry["name"] in ("init", "wait"):
+                    reject(lambda items: mounts(items, rendered=True), containers,
+                           (idx, "volumeMounts", 0, "readOnly"), 1)
             embedded = argo_template(spec)
             for c in containers:
                 check_pod_container(c, scope, embedded)
