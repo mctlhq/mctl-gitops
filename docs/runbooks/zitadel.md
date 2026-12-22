@@ -758,7 +758,7 @@ project removes them in ZITADEL.
 
 The separate Streamline Pilot project has no tenant grants. Its public
 web client uses authorization code with PKCE and the single callback
-`https://streamline-pilot.mctl.ai/authorize`. The IaC job writes only
+`https://streamline.mctl.ai/authorize`. The IaC job writes only
 `clientID` into `zitadel/streamline-pilot-oidc`. Verify the PostSync job
 and the client in the console after reconciliation. The job also populates
 `labs/streamline-pilot-oidc-zitadel` with the public PKCE client ID
