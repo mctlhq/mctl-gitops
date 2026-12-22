@@ -1,8 +1,8 @@
 # A and B are synthetic. H requires MCTL login and a signed device grant.
 image:
   repository: ghcr.io/mctlhq/mctl-mcp-runtime
-  tag: "streamline-43f590e53c5b"
-  digest: "sha256:2eba23f1f1cdc5e8eeccadb7bafce4869f7134a53ec77ab1675b4a80a55287b3"
+  tag: "streamline-49f8e237b65c"
+  digest: "sha256:dd97495b9cb2c3d6d27bb2abc5713c76d10526bb6e5e65ce122eeaa4f2859964"
 envValueFrom:
   MCTL_OIDC_CLIENT_ID:
     secretKeyRef:
@@ -75,10 +75,10 @@ extraObjects:
     spec:
       ingressClassName: traefik
       tls:
-        - hosts: [streamline-pilot.mctl.ai]
+        - hosts: [streamline.mctl.ai]
           secretName: streamline-pilot-tls
       rules:
-        - host: streamline-pilot.mctl.ai
+        - host: streamline.mctl.ai
           http:
             paths:
               - path: /streamline/mcp

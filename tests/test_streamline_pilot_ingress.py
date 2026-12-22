@@ -7,7 +7,7 @@ import yaml
 
 BASE = "platform-gitops/helm-charts/base-service"
 VALUES = "platform-gitops/services/labs/streamline-pilot/values.yaml"
-HOST = "streamline-pilot.mctl.ai"
+HOST = "streamline.mctl.ai"
 RELEASE = "labs-streamline-pilot"
 PATHS = {
     "/streamline/mcp",

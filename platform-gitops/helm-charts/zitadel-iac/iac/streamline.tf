@@ -19,7 +19,7 @@ resource "zitadel_application_oidc" "streamline" {
   auth_method_type  = "OIDC_AUTH_METHOD_TYPE_NONE"
   grant_types       = ["OIDC_GRANT_TYPE_AUTHORIZATION_CODE"]
   response_types    = ["OIDC_RESPONSE_TYPE_CODE"]
-  redirect_uris     = ["https://streamline-pilot.mctl.ai/authorize"]
+  redirect_uris     = ["https://streamline.mctl.ai/authorize"]
   access_token_type = "OIDC_TOKEN_TYPE_BEARER"
   dev_mode          = false
 

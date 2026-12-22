@@ -224,7 +224,7 @@ run "streamline_is_a_separate_public_code_client" {
       zitadel_application_oidc.streamline.app_type == "OIDC_APP_TYPE_WEB" &&
       zitadel_application_oidc.streamline.auth_method_type == "OIDC_AUTH_METHOD_TYPE_NONE" &&
       !zitadel_application_oidc.streamline.dev_mode &&
-      toset(zitadel_application_oidc.streamline.redirect_uris) == toset(["https://streamline-pilot.mctl.ai/authorize"]) &&
+      toset(zitadel_application_oidc.streamline.redirect_uris) == toset(["https://streamline.mctl.ai/authorize"]) &&
       toset(zitadel_application_oidc.streamline.grant_types) == toset(["OIDC_GRANT_TYPE_AUTHORIZATION_CODE"]) &&
       toset(zitadel_application_oidc.streamline.response_types) == toset(["OIDC_RESPONSE_TYPE_CODE"])
     )
