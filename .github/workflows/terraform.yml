@@ -194,13 +194,15 @@ jobs:
 
       - name: Summarize
         id: summary
+        env:
+          PLAN_SCOPE: ${{ inputs.scope }}
         run: |
           set -euo pipefail
           digest=$(jq -S -c "$PLAN_PROJECTION" plan.json | sha256sum | cut -d' ' -f1)
           {
             echo "### plan \`infrastructure/k3s-preview\`"
             echo
-            if [[ "${{ inputs.scope == 'etcd-compression' }}" == true ]]; then
+            if [[ "$PLAN_SCOPE" == etcd-compression ]]; then
               echo "Isolated etcd compression. This restarts K3s on the single control plane."
             fi
             grep -E '^Plan:|^No changes' plan.txt || true
