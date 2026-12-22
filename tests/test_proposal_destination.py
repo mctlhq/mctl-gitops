@@ -82,6 +82,16 @@ class DestinationTest(unittest.TestCase):
             base = pathlib.Path(tmp) / "platform-gitops/agents-state"
             public = base / "mctl-api/proposals/item/design.md"
             other = base / "unknown/proposals/item/file\nname"
+            boundary = base / "mctl-api/proposals"
+            boundary.parent.mkdir(parents=True)
+            boundary.write_text("fixture")
+            git("add", ".")
+            self.assertFalse(allowed())
+            boundary.unlink()
+            boundary.symlink_to("other")
+            git("add", ".")
+            self.assertFalse(allowed())
+            boundary.unlink()
             public.parent.mkdir(parents=True)
             other.parent.mkdir(parents=True)
             public.write_text("fixture")

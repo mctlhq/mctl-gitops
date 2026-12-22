@@ -662,7 +662,8 @@ spec:
           # index is at origin/main already, nothing is staged, and the reset
           # was a no-op whose comment claimed a hazard the template no longer
           # has.
-          NON_STATUS_CHANGES="$(git status --porcelain -- ':(exclude,glob)platform-gitops/agents-state/**/.status.yaml')"
+          NON_STATUS_CHANGES="$(git status --porcelain -- \
+            ':(exclude,glob)platform-gitops/agents-state/**/.status.yaml')"
           if [ -n "$NON_STATUS_CHANGES" ]; then
             echo "❌ Refusing to commit changes outside .status.yaml files under platform-gitops/agents-state/:" >&2
             printf '%s\n' "$NON_STATUS_CHANGES" >&2
@@ -687,7 +688,26 @@ spec:
           DATE=$(date -u +%Y-%m-%d)
           # Only reviewed public projects may publish proposal changes here.
           # Check the index, including both sides of renames. Errors also deny.
-          if ! git diff --cached --quiet --no-renames -- ':(glob)platform-gitops/agents-state/*/proposals/**' ':(exclude,glob)platform-gitops/agents-state/.github/proposals/**' ':(exclude,glob)platform-gitops/agents-state/bridge-step0-sandbox/proposals/**' ':(exclude,glob)platform-gitops/agents-state/mctl-academy/proposals/**' ':(exclude,glob)platform-gitops/agents-state/mctl-agent/proposals/**' ':(exclude,glob)platform-gitops/agents-state/mctl-agents/proposals/**' ':(exclude,glob)platform-gitops/agents-state/mctl-alice/proposals/**' ':(exclude,glob)platform-gitops/agents-state/mctl-api/proposals/**' ':(exclude,glob)platform-gitops/agents-state/mctl-claude-remote/proposals/**' ':(exclude,glob)platform-gitops/agents-state/mctl-coolify-mcp/proposals/**' ':(exclude,glob)platform-gitops/agents-state/mctl-design/proposals/**' ':(exclude,glob)platform-gitops/agents-state/mctl-docs/proposals/**' ':(exclude,glob)platform-gitops/agents-state/mctl-getmatch/proposals/**' ':(exclude,glob)platform-gitops/agents-state/mctl-gitops/proposals/**' ':(exclude,glob)platform-gitops/agents-state/mctl-glovo/proposals/**' ':(exclude,glob)platform-gitops/agents-state/mctl-pairdesk/proposals/**' ':(exclude,glob)platform-gitops/agents-state/mctl-portal/proposals/**' ':(exclude,glob)platform-gitops/agents-state/mctl-telegram/proposals/**' ':(exclude,glob)platform-gitops/agents-state/mctl-web/proposals/**' ':(exclude,glob)platform-gitops/agents-state/portfolio/proposals/**' ':(exclude,glob)platform-gitops/agents-state/seerrsense/proposals/**'; then
+          if ! git diff --cached --quiet --no-renames -- ':(glob)platform-gitops/agents-state/*/proposals' ':(glob)platform-gitops/agents-state/*/proposals/**' \
+            ':(exclude,glob)platform-gitops/agents-state/.github/proposals/**' \
+            ':(exclude,glob)platform-gitops/agents-state/bridge-step0-sandbox/proposals/**' \
+            ':(exclude,glob)platform-gitops/agents-state/mctl-academy/proposals/**' \
+            ':(exclude,glob)platform-gitops/agents-state/mctl-agent/proposals/**' \
+            ':(exclude,glob)platform-gitops/agents-state/mctl-agents/proposals/**' \
+            ':(exclude,glob)platform-gitops/agents-state/mctl-alice/proposals/**' \
+            ':(exclude,glob)platform-gitops/agents-state/mctl-api/proposals/**' \
+            ':(exclude,glob)platform-gitops/agents-state/mctl-claude-remote/proposals/**' \
+            ':(exclude,glob)platform-gitops/agents-state/mctl-coolify-mcp/proposals/**' \
+            ':(exclude,glob)platform-gitops/agents-state/mctl-design/proposals/**' \
+            ':(exclude,glob)platform-gitops/agents-state/mctl-docs/proposals/**' \
+            ':(exclude,glob)platform-gitops/agents-state/mctl-getmatch/proposals/**' \
+            ':(exclude,glob)platform-gitops/agents-state/mctl-gitops/proposals/**' \
+            ':(exclude,glob)platform-gitops/agents-state/mctl-pairdesk/proposals/**' \
+            ':(exclude,glob)platform-gitops/agents-state/mctl-portal/proposals/**' \
+            ':(exclude,glob)platform-gitops/agents-state/mctl-telegram/proposals/**' \
+            ':(exclude,glob)platform-gitops/agents-state/mctl-web/proposals/**' \
+            ':(exclude,glob)platform-gitops/agents-state/portfolio/proposals/**' \
+            ':(exclude,glob)platform-gitops/agents-state/seerrsense/proposals/**'; then
             echo "Proposal publication denied by destination policy" >&2
             exit 1
           fi
