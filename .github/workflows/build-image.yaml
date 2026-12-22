@@ -713,6 +713,7 @@ jobs:
             APP_VERSION=${{ inputs.git_ref }}
           labels: |
             org.opencontainers.image.revision=${{ steps.source_rev.outputs.revision }}
+            ai.mctl.release.dockerfile=${{ steps.caller.outputs.direct != 'true' && inputs.dockerfile_path || '' }}
 
       # The publication boundary. Policy and gate are read again from main, since
       # both can have changed during the run. A build then takes minutes, so this
@@ -734,7 +735,11 @@ jobs:
           path: .release-policy
           persist-credentials: false
 
+      # Sets reuse_digest when the tag already holds this very release: another
+      # service of the same image was released first, from the same commit and
+      # Dockerfile. Then nothing is built, and that digest is handed on.
       - name: Check the release before publishing
+        id: release_check
         env:
           DIRECT: ${{ steps.caller.outputs.direct }}
           REPO: ${{ inputs.repo }}
@@ -745,6 +750,8 @@ jobs:
           SERVICE: ${{ inputs.component_name }}
           VALUES_PATH: ${{ inputs.values_path }}
           VALUES_GLOB: ${{ inputs.values_glob }}
+          SOURCE_REVISION: ${{ steps.source_rev.outputs.revision }}
+          DOCKERFILE_PATH: ${{ inputs.dockerfile_path }}
         # Runs from inside the policy checkout: the directory above it is the
         # source being built, and nothing there may be imported or read.
         run: |
@@ -758,7 +765,7 @@ jobs:
 
       - name: Build and push
         id: push
-        if: steps.trust.outputs.login_before_build == 'true'
+        if: steps.trust.outputs.login_before_build == 'true' && steps.release_check.outputs.reuse_digest == ''
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -786,8 +793,10 @@ jobs:
           secrets: |
             github_token=${{ contains(fromJSON('["mctlhq/mctl-web","mctlhq/mctl-docs","mctlhq/mctl-academy"]'), inputs.repo) && steps.trust.outputs.trusted == 'true' && secrets.GITHUB_TOKEN || '' }}
           # Overrides any LABEL of the same name in the source Dockerfile.
+          # release-preflight.py reads both back to decide on a reuse.
           labels: |
             org.opencontainers.image.revision=${{ steps.source_rev.outputs.revision }}
+            ai.mctl.release.dockerfile=${{ steps.caller.outputs.direct != 'true' && inputs.dockerfile_path || '' }}
           # :latest only for release builds. Nothing in this repository or the
           # cluster pulls ghcr.io/mctlhq/*:latest, and a direct dispatch moving
           # it would repoint the tag at whatever was built last.
@@ -827,12 +836,12 @@ jobs:
       - name: Record image digest
         id: digest
         env:
-          DIGEST: ${{ steps.push.outputs.digest || steps.build_oci.outputs.digest }}
+          DIGEST: ${{ steps.release_check.outputs.reuse_digest || steps.push.outputs.digest || steps.build_oci.outputs.digest }}
           IMAGE_NAME: ${{ inputs.image_name }}
         run: |
           set -euo pipefail
           if ! [[ "${DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-            echo "::error::build-push-action returned no usable digest (got '${DIGEST}')"
+            echo "::error::no usable digest from the build or the reused image (got '${DIGEST}')"
             exit 1
           fi
           if ! docker buildx imagetools inspect "${IMAGE_NAME}@${DIGEST}" >/dev/null; then
@@ -840,7 +849,7 @@ jobs:
             exit 1
           fi
           echo "digest=${DIGEST}" >> "$GITHUB_OUTPUT"
-          echo "pushed ${IMAGE_NAME}@${DIGEST}"
+          echo "image: ${IMAGE_NAME}@${DIGEST}"
           mkdir -p "$RUNNER_TEMP/image-digest"
           printf '%s@%s\n' "${IMAGE_NAME}" "${DIGEST}" > "$RUNNER_TEMP/image-digest/image-ref.txt"
 
