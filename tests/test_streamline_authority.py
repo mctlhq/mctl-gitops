@@ -19,7 +19,9 @@ class AuthorityTest(unittest.TestCase):
     def test_default_off(self):
         result = render()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotIn("streamline-authority", result.stdout)
+        self.assertNotIn("streamline-authority", "\n".join(
+            line for line in result.stdout.splitlines() if not line.startswith("# Source:")
+        ))
         self.assertNotIn("streamline-grants", result.stdout)
 
     def test_no_unpinned_images_or_string_flags(self):

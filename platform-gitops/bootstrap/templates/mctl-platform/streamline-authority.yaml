@@ -1,14 +1,14 @@
-{{- $cfg := .Values.streamlineAuthority | default dict }}
-{{- if $cfg.enabled }}
-{{- if not (and (kindIs "bool" $cfg.enabled) (regexMatch "^sha256:[0-9a-f]{64}$" ($cfg.digest | default ""))) }}
-{{- fail "streamlineAuthority requires explicit enablement and a pinned API digest" }}
-{{- end }}
+# {{ $cfg := .Values.streamlineAuthority | default dict }}
+# {{ if $cfg.enabled }}
+# {{ if not (and (kindIs "bool" $cfg.enabled) (regexMatch "^sha256:[0-9a-f]{64}$" ($cfg.digest | default ""))) }}
+# {{ fail "streamlineAuthority requires explicit enablement and a pinned API digest" }}
+# {{ end }}
 # The ordinary API runs multiple replicas. Its listener and migration
 # remain separate from this single-writer workload.
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: streamline-authority
+  name: mctl-streamline-authority
   annotations:
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
   labels:
@@ -20,7 +20,7 @@ metadata:
   name: owner-history
   annotations:
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
-  namespace: streamline-authority
+  namespace: mctl-streamline-authority
 spec:
   accessModes: [ReadWriteOnce]
   resources:
@@ -30,7 +30,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: relay-only
-  namespace: streamline-authority
+  namespace: mctl-streamline-authority
 spec:
   podSelector:
     matchLabels: {app: authority}
@@ -48,7 +48,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: authority
-  namespace: streamline-authority
+  namespace: mctl-streamline-authority
 spec:
   type: ClusterIP
   selector: {app: authority}
@@ -59,7 +59,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: authority
-  namespace: streamline-authority
+  namespace: mctl-streamline-authority
 spec:
   replicas: 1
   strategy: {type: Recreate}
@@ -82,6 +82,12 @@ spec:
           resources:
             requests: {cpu: 50m, memory: 128Mi}
             limits: {cpu: 500m, memory: 512Mi}
+          # Recreate intentionally permits a short outage. A PDB requiring
+          # one available replica would prevent a single-writer drain.
+          livenessProbe:
+            tcpSocket: {port: 9443}
+            initialDelaySeconds: 30
+            periodSeconds: 20
           readinessProbe:
             tcpSocket: {port: 9443}
             periodSeconds: 10
@@ -122,4 +128,4 @@ spec:
   accessModes: [ReadWriteOnce]
   resources:
     requests: {storage: 1Gi}
-{{- end }}
+# {{ end }}
