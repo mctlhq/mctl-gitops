@@ -1,0 +1,260 @@
+# Service: grafana-mcp
+# Team: labs
+# Chart: base-service
+#
+# Read-only Grafana MCP server for the owner's private portal (mcp.mctl.ai): Loki
+# log queries, VictoriaMetrics queries, dashboards and alert rules of the whole
+# platform, without a browser session. Runbook: docs/runbooks/grafana-mcp.md.
+#
+# Two containers, because upstream grafana/mcp-grafana cannot verify the assertion
+# Cloudflare Access forwards (argocd-mcp's fork can, this server cannot):
+#   - envoy (the chart's main container, port `http` 8080) is the only listener
+#     reachable from outside the pod. Its jwt_authn filter verifies
+#     Cf-Access-Jwt-Assertion against the Access team's keys, issuer and this
+#     application's AUD, and refuses everything else with 401. /healthz is the one
+#     route without an assertion, so the kubelet can probe the pod;
+#   - mcp-grafana (extraContainers) binds 127.0.0.1:8000 only, so nothing but the
+#     envoy in this pod can reach it. --disable-write: no create/update tools are
+#     registered. Its Grafana identity is a Viewer service account
+#     (platform-gitops/helm-charts/grafana-iac/iac/service_accounts.tf).
+#
+# Cloudflare Access is the OAuth authorization server in front
+# (infrastructure/cloudflare/account/grafana-mcp.tf). Grafana is reached in-cluster:
+# the public grafana.mctl.ai Ingress strips Authorization, so a token could not
+# pass it (docs/runbooks/grafana-iac.md).
+image:
+  repository: envoyproxy/envoy
+  # The same pinned image zitadel's internal proxy runs
+  # (infra-components/identity/zitadel/internal-proxy.yaml).
+  tag: "distroless-v1.40.2"
+  digest: sha256:09ca6f2140a61ad8df11779a4a30d52b48433d444466328494f9188c9c35eded
+args:
+  - -c
+  - /etc/envoy/envoy.yaml
+  - --log-level
+  - warn
+service:
+  port: 8080
+backstage:
+  kubernetesId: grafana-mcp
+replicaCount: 1
+resources:
+  requests:
+    cpu: 10m
+    memory: 48Mi
+  limits:
+    cpu: 200m
+    memory: 128Mi
+# The distroless envoy image runs as nonroot (65532); runAsNonRoot needs the
+# number. mcp-grafana sets its own uid below.
+containerSecurityContext:
+  runAsNonRoot: true
+  readOnlyRootFilesystem: true
+  runAsUser: 65532
+  runAsGroup: 65532
+extraVolumeMounts:
+  - name: envoy-config
+    mountPath: /etc/envoy/envoy.yaml
+    subPath: envoy.yaml
+    readOnly: true
+extraVolumes:
+  - name: envoy-config
+    configMap:
+      name: grafana-mcp-envoy
+  - name: mcp-tmp
+    emptyDir: {}
+extraContainers:
+  - name: mcp-grafana
+    image: grafana/mcp-grafana:2.10.0@sha256:9386f8f1779b6bdbe25e50b54754348bbea39f1e37894f4e1601c18e2cef983d
+    # The image's ENTRYPOINT carries `--transport sse --address 0.0.0.0:8000`;
+    # command replaces it so neither default can come back.
+    command:
+      - /app/mcp-grafana
+    args:
+      - --transport
+      - streamable-http
+      # Loopback only: the envoy beside it is the sole caller.
+      - --address
+      - 127.0.0.1:8000
+      - --disable-write
+      # The read categories only. Not enabled: incident, oncall, asserts,
+      # pyroscope, sift, rendering and the like, which need Grafana Cloud or
+      # plugins this Grafana does not run.
+      - --enabled-tools
+      - search,datasource,prometheus,loki,dashboard,folder,alerting,navigation,annotations
+      # Envoy forwards the public Host unchanged. Setting the list replaces the
+      # loopback defaults, which no caller uses here.
+      - --allowed-hosts
+      - grafana-mcp.mctl.ai
+    env:
+      # In-cluster, around the public ingress and its Authorization strip.
+      # Grafana's NetworkPolicy admits this pod
+      # (infra-components/observability/grafana-access/networkpolicy.yaml).
+      - name: GRAFANA_URL
+        value: http://monitoring-grafana.monitoring.svc.cluster.local
+    envFrom:
+      - secretRef:
+          name: grafana-mcp-secrets
+    securityContext:
+      runAsNonRoot: true
+      runAsUser: 1000
+      runAsGroup: 1000
+      readOnlyRootFilesystem: true
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        cpu: 500m
+        memory: 256Mi
+    volumeMounts:
+      - name: mcp-tmp
+        mountPath: /tmp
+# GRAFANA_SERVICE_ACCOUNT_TOKEN, from Vault secret/data/teams/labs/grafana-mcp. The
+# token belongs to the Viewer service account `grafana-mcp` and is created by an
+# admin in the Grafana UI (docs/runbooks/grafana-mcp.md); it is never in git or in
+# Terraform state.
+externalSecret:
+  targetSecret: grafana-mcp-secrets
+  data:
+    - secretKey: GRAFANA_SERVICE_ACCOUNT_TOKEN
+      remoteKey: teams/labs/grafana-mcp
+      property: GRAFANA_SERVICE_ACCOUNT_TOKEN
+# Envoy answers /healthz by forwarding it to mcp-grafana, so a probe that passes
+# means both containers serve.
+probes:
+  startup:
+    path: /healthz
+    port: http
+    initialDelaySeconds: 3
+    periodSeconds: 5
+    failureThreshold: 24
+  readiness:
+    path: /healthz
+    port: http
+    initialDelaySeconds: 3
+    periodSeconds: 5
+  liveness:
+    path: /healthz
+    port: http
+    initialDelaySeconds: 30
+    periodSeconds: 15
+ingress:
+  enabled: true
+  # grafana-mcp.mctl.ai is what the Access application secures. The generated labs-
+  # name is deliberately NOT here: it resolves to the same origin and is not
+  # covered by the Access application. The envoy would still refuse it (no
+  # assertion), but there is no reason to offer it.
+  hosts:
+    - grafana-mcp.mctl.ai
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+  tls:
+    - secretName: grafana-mcp-tls
+      hosts:
+        - grafana-mcp.mctl.ai
+configMaps:
+  grafana-mcp-envoy:
+    envoy.yaml: |
+      # No admin listener: nothing in this pod needs it, and it would be a second
+      # unauthenticated port.
+      static_resources:
+        listeners:
+          - name: public
+            address:
+              socket_address: { address: 0.0.0.0, port_value: 8080 }
+            filter_chains:
+              - filters:
+                  - name: envoy.filters.network.http_connection_manager
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                      stat_prefix: public
+                      # Streamable HTTP holds a response open for server events.
+                      stream_idle_timeout: 3600s
+                      request_timeout: 0s
+                      route_config:
+                        name: local
+                        virtual_hosts:
+                          - name: mcp
+                            domains: ["*"]
+                            routes:
+                              # The kubelet probes by pod IP; mcp-grafana checks
+                              # Host, so the probe is sent with the public one.
+                              - match: { path: /healthz }
+                                route:
+                                  cluster: mcp_grafana
+                                  host_rewrite_literal: grafana-mcp.mctl.ai
+                              - match: { path: /mcp }
+                                route:
+                                  cluster: mcp_grafana
+                                  timeout: 0s
+                              - match: { prefix: / }
+                                direct_response: { status: 404 }
+                      http_filters:
+                        - name: envoy.filters.http.jwt_authn
+                          typed_config:
+                            "@type": type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.JwtAuthentication
+                            providers:
+                              cloudflare_access:
+                                issuer: https://mbank.cloudflareaccess.com
+                                # The AUD tag of the Access application grafana_mcp
+                                # (terraform output grafana_mcp_aud). Until it is set
+                                # this placeholder matches no token, so every request
+                                # but /healthz is refused: the pod fails closed.
+                                # If the Access application is ever recreated the AUD
+                                # changes and this answers 401 until it is updated.
+                                audiences:
+                                  - "SET-AFTER-APPLY-terraform-output-grafana_mcp_aud"
+                                from_headers:
+                                  - name: cf-access-jwt-assertion
+                                forward: false
+                                remote_jwks:
+                                  http_uri:
+                                    uri: https://mbank.cloudflareaccess.com/cdn-cgi/access/certs
+                                    cluster: cloudflare_access_jwks
+                                    timeout: 5s
+                                  cache_duration: 600s
+                                  async_fetch:
+                                    fast_listener: false
+                                  retry_policy:
+                                    num_retries: 3
+                            rules:
+                              - match: { path: /healthz }
+                              - match: { prefix: / }
+                                requires: { provider_name: cloudflare_access }
+                        - name: envoy.filters.http.router
+                          typed_config:
+                            "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+        clusters:
+          - name: mcp_grafana
+            type: STATIC
+            connect_timeout: 2s
+            load_assignment:
+              cluster_name: mcp_grafana
+              endpoints:
+                - lb_endpoints:
+                    - endpoint:
+                        address:
+                          socket_address: { address: 127.0.0.1, port_value: 8000 }
+          - name: cloudflare_access_jwks
+            type: LOGICAL_DNS
+            dns_lookup_family: V4_ONLY
+            connect_timeout: 5s
+            load_assignment:
+              cluster_name: cloudflare_access_jwks
+              endpoints:
+                - lb_endpoints:
+                    - endpoint:
+                        address:
+                          socket_address: { address: mbank.cloudflareaccess.com, port_value: 443 }
+            transport_socket:
+              name: envoy.transport_sockets.tls
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+                sni: mbank.cloudflareaccess.com
+                common_tls_context:
+                  validation_context:
+                    trusted_ca: { filename: /etc/ssl/certs/ca-certificates.crt }
+                    match_typed_subject_alt_names:
+                      - san_type: DNS
+                        matcher: { exact: mbank.cloudflareaccess.com }

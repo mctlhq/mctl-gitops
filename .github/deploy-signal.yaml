@@ -71,6 +71,11 @@ services:
   # the deployed tags; the tag is moved by hand.
   - path: platform-gitops/services/labs/argocd-mcp/values.yaml
     pinned_to: "0.9.1-portal.2"
+  # The chart image is envoy (the JWT gate); mcp-grafana is an extraContainer
+  # pinned by digest in the same file. Both move by hand, after reading the
+  # mcp-grafana release notes for new tools.
+  - path: platform-gitops/services/labs/grafana-mcp/values.yaml
+    pinned_to: "distroless-v1.40.2"
   # Private source repo mctlhq/mctl-mcp-runtime publishes no GitHub releases
   # (verified 2026-12-15); images are built per commit and the tag is moved by
   # hand.

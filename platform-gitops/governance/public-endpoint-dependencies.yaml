@@ -798,6 +798,14 @@ entries:
     owner: labs/argocd-mcp
     tracked_by: mctlhq/mctl-gitops#3279
     reason: 'Baseline: containers.base-service.args[7] points at public argocd.mctl.ai; owner to move it to an internal <DEP>_INTERNAL_URL under #3279, or reclassify with evidence (link generation, audience, issuer never fetched).'
+  - source: platform-gitops/services/labs/grafana-mcp/values.yaml
+    workload: Deployment/labs-grafana-mcp-base-service
+    variable: containers.mcp-grafana.args[8]
+    destination: grafana-mcp.mctl.ai
+    class: link-generation
+    owner: labs/grafana-mcp
+    evidence: 'grafana/mcp-grafana cmd/mcp-grafana/main.go:740@v2.10.0 defines --allowed-hosts as the Host header allowlist; main.go:944-956 hands it only to DNSRebindingProtectionMiddleware. The server never dials it: its one upstream is GRAFANA_URL (in-cluster).'
+    reason: Inbound Host allowlist, not a destination. Envoy in the same pod forwards the public Host of requests that came through Cloudflare Access, and mcp-grafana refuses any other Host. Nothing is fetched from this host.
   - source: platform-gitops/services/labs/claude-remote/values.yaml
     workload: Deployment/labs-claude-remote-base-service
     variable: containers.base-service.env.MCTL_EVENTS_TELEGRAM_MCP_URL
