@@ -1,0 +1,26 @@
+apiVersion: argoproj.io/v1alpha1
+kind: CronWorkflow
+metadata:
+  name: mctl-agents-owner-queue
+  namespace: argo-workflows
+  annotations:
+    workflows.argoproj.io/description: |
+      Daily trigger for the owner-queue digest (mctlhq/mctl-agents#907,
+      PR #1231). Logic lives in ClusterWorkflowTemplate
+      mctl-agents-owner-queue. SUSPENDED until: the image pinned in the
+      template contains orchestrator/run_owner_queue.py, the Vault keys
+      devloop-notify-telegram-{chat-id,bot-token} exist and are mapped, and a
+      manual dry_run=true submission has been read.
+spec:
+  # 07:30 UTC, clear of the :00/:03/:07/:09/:11/:15/:21 hourly family.
+  schedule: "30 7 * * *"
+  timezone: "UTC"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 14
+  failedJobsHistoryLimit: 7
+  suspend: true
+  workflowSpec:
+    workflowTemplateRef:
+      name: mctl-agents-owner-queue
+      clusterScope: true
