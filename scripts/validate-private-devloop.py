@@ -326,7 +326,8 @@ def check_term(term):
 
 
 def check_pod_affinity(term):
-    require(isinstance(term, dict) and set(term) <= {"labelSelector", "topologyKey"},
+    require(isinstance(term, dict) and set(term) <= {"labelSelector", "topologyKey", "namespaces"}
+            and term.get("namespaces", []) in ([], [TEAM]),
             "only same-namespace pod affinity is supported")
     require(isinstance(term.get("topologyKey"), str) and label_key(term["topologyKey"]), "invalid topology key")
     selector = term.get("labelSelector", {})
@@ -867,6 +868,10 @@ def main():
     parser.add_argument("--export", type=Path)
     parser.add_argument("--pods", type=Path)
     opts = parser.parse_args()
+    for namespaces in ([], [TEAM]):
+        term = {"topologyKey": "zone", "namespaces": namespaces}
+        check_pod_affinity(term)
+        reject(check_pod_affinity, term, ("namespaces",), [TEAM, "other"])
     workers = sorted((ROOT / "platform-gitops/services/admins").glob("mctl-agents-worker*"))
     require(
         [p.name for p in workers] == sorted(WORKER_ROLES),
@@ -1130,7 +1135,8 @@ def main():
                             ]}},
                         ]}, "podAntiAffinity": {"preferredDuringSchedulingIgnoredDuringExecution": [
                             {"weight": 50, "podAffinityTerm": {
-                                "topologyKey": "kubernetes.io/hostname", "labelSelector": {"matchLabels": {"app": "worker"}},
+                                "topologyKey": "kubernetes.io/hostname", "namespaces": [TEAM],
+                                "labelSelector": {"matchLabels": {"app": "worker"}},
                             }},
                         ]}}),
                         ("tolerations", [{"key": "fixture", "operator": "Exists"}]),

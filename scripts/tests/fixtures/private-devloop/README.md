@@ -63,6 +63,11 @@ resource fails validation. Both auxiliary workloads must be free of
 worker credential mounts. Staging a new image before moving the Deployment
 is supported. The verifier must still refer to the Deployment's image.
 The DaemonSet mirrors worker node selectors, affinity and tolerations.
+The offline fixture validates node label expressions and required or weighted
+Pod affinity and anti-affinity within the worker namespace (implicit, empty
+namespace list, or that namespace explicitly). Cross-namespace placement,
+namespace selectors, node field selectors and topology spread need a separate
+review before use. The fixture does not replace Kubernetes API validation.
 Resource annotations must preserve the PreSync service account and Job
 ordering. Only the control Deployment may optionally use Replace. A Skip hook on a
 required resource fails validation. The rendered verifier command must
