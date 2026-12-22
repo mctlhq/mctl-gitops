@@ -198,13 +198,12 @@ configMaps:
                               cloudflare_access:
                                 issuer: https://mbank.cloudflareaccess.com
                                 # The AUD tag of the Access application grafana_mcp
-                                # (terraform output grafana_mcp_aud). Until it is set
-                                # this placeholder matches no token, so every request
-                                # but /healthz is refused: the pod fails closed.
+                                # (terraform output grafana_mcp_aud). An identifier, not a
+                                # secret. A token for any other application is refused.
                                 # If the Access application is ever recreated the AUD
                                 # changes and this answers 401 until it is updated.
                                 audiences:
-                                  - "SET-AFTER-APPLY-terraform-output-grafana_mcp_aud"
+                                  - "ea8eb854d24d0643ddfb28e434e726c999f7b83da3c8669e158ccecb09f121f7"
                                 from_headers:
                                   - name: cf-access-jwt-assertion
                                 forward: false
