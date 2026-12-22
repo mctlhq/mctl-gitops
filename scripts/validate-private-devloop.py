@@ -79,7 +79,7 @@ def same_fields(actual, expected):
 
 
 def render(chart, *args, release="test"):
-    raw = subprocess.check_output(["helm", "template", release, chart, *args], cwd=ROOT)
+    raw = subprocess.check_output(["helm", "template", release, chart, "--include-crds", *args], cwd=ROOT)
     return list(yaml.safe_load_all(raw))
 
 
@@ -258,7 +258,7 @@ def check_prepull(template, kind, release, base, deployment):
         "name": "NAMESPACE",
         "valueFrom": {"fieldRef": {"fieldPath": "metadata.namespace"}},
     }
-    require(env == expected, "unexpected verifier environment source")
+    require(same_fields(env, expected), "unexpected verifier environment source")
 
 
 def check_resources(resources):
@@ -305,15 +305,47 @@ def label_key(key):
     )
 
 
+def check_term(term):
+    # Only label selectors are supported, never direct node names.
+    require(isinstance(term, dict) and set(term) == {"matchExpressions"}, "unexpected node selector term")
+    expressions = term["matchExpressions"]
+    require(isinstance(expressions, list) and expressions, "empty node selector")
+    for expr in expressions:
+        require(isinstance(expr, dict) and set(expr) <= {"key", "operator", "values"}, "unexpected selector")
+        require(isinstance(expr.get("key"), str) and label_key(expr["key"]), "invalid affinity key")
+        values = expr.get("values", [])
+        require(isinstance(values, list) and all(v == "" or label_part(v) for v in values), "invalid values")
+        op = expr.get("operator")
+        if op in ("Gt", "Lt"):
+            require(len(values) == 1 and re.fullmatch("[0-9]+", values[0])
+                    and int(values[0]) < 2**63, "invalid numeric selector")
+        elif op in ("In", "NotIn"):
+            require(values, "empty affinity values")
+        else:
+            require(op in ("Exists", "DoesNotExist") and not values, "invalid selector operator")
+
+
 def check_scheduling(pod):
-    # Private workers currently use only node selectors and tolerations.
     affinity = pod.get("affinity", {})
-    require(
-        isinstance(affinity, dict)
-        and set(affinity) <= {"nodeAffinity", "podAffinity", "podAntiAffinity"}
-        and all(rule == {} for rule in affinity.values()),
-        "unsupported worker affinity",
-    )
+    required = "requiredDuringSchedulingIgnoredDuringExecution"
+    preferred = "preferredDuringSchedulingIgnoredDuringExecution"
+    require(isinstance(affinity, dict) and set(affinity) <= {"nodeAffinity", "podAffinity", "podAntiAffinity"}
+            and all(affinity.get(k, {}) == {} for k in ("podAffinity", "podAntiAffinity")),
+            "unsupported worker affinity")
+    node = affinity.get("nodeAffinity", {})
+    require(isinstance(node, dict) and set(node) <= {required, preferred}, "unknown node affinity")
+    if required in node:
+        rule = node[required]
+        require(isinstance(rule, dict) and set(rule) == {"nodeSelectorTerms"}, "invalid required selector")
+        terms = rule["nodeSelectorTerms"]
+        require(isinstance(terms, list) and terms, "missing node selector terms")
+        for term in terms:
+            check_term(term)
+    require(isinstance(node.get(preferred, []), list), "invalid preferences")
+    for pref in node.get(preferred, []):
+        require(isinstance(pref, dict) and set(pref) == {"weight", "preference"}
+                and type(pref["weight"]) is int and 1 <= pref["weight"] <= 100, "invalid preference")
+        check_term(pref["preference"])
     require("topologySpreadConstraints" not in pod and "priorityClassName" not in pod,
             "unsupported worker placement or priority")
     grace = pod.get("terminationGracePeriodSeconds", 30)
@@ -615,10 +647,10 @@ def pod_environment(c, scope, embedded):
             }
     if name in ("init", "layout"):
         raw = env.get("ARGO_TEMPLATE", {}).get("value", "null")
-        require(json.loads(raw) == embedded, "unexpected embedded template")
+        require(same_fields(json.loads(raw), embedded), "unexpected embedded template")
         literals["ARGO_TEMPLATE"] = raw
     expected.update({k: {"name": k, "value": v} for k, v in literals.items()})
-    require(env == expected, "unexpected pod environment")
+    require(same_fields(env, expected), "unexpected pod environment")
 
 
 def mounts(containers, rendered=False):
@@ -1063,7 +1095,11 @@ def main():
                     scheduled = deepcopy(docs)
                     for field, value in (
                         ("nodeSelector", {"zone": "fixture"}),
-                        ("affinity", {"nodeAffinity": {}}),
+                        ("affinity", {"nodeAffinity": {"preferredDuringSchedulingIgnoredDuringExecution": [
+                            {"weight": 10, "preference": {"matchExpressions": [
+                                {"key": "pool", "operator": "In", "values": ["workers"]},
+                            ]}},
+                        ]}}),
                         ("tolerations", [{"key": "fixture", "operator": "Exists"}]),
                     ):
                         scheduled[index]["spec"]["template"]["spec"][field] = value
@@ -1179,6 +1215,14 @@ def main():
             embedded = argo_template(spec)
             for c in containers:
                 check_pod_container(c, scope, embedded)
+                for idx, entry in enumerate(c["env"]):
+                    if entry["name"] == "ARGO_TEMPLATE":
+                        invalid = deepcopy(embedded)
+                        mount = invalid["containerSet"]["containers"][1]["volumeMounts"][1]
+                        require(mount.get("readOnly") is True, "missing source mount")
+                        mount["readOnly"] = 1
+                        reject(lambda v: check_pod_container(v, scope, embedded), c,
+                               ("env", idx, "value"), json.dumps(invalid))
                 for path, value in [
                     (("envFrom",), [{"secretRef": {"name": "other"}}]),
                     (
