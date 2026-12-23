@@ -1,8 +1,16 @@
 # A and B are synthetic. H requires MCTL login and a signed device grant.
+# The image must contain the authority poller (mctl-mcp-runtime
+# pilot/streamline/feed.go); the guard below refuses the last build without it.
 image:
   repository: ghcr.io/mctlhq/mctl-mcp-runtime
-  tag: "streamline-49f8e237b65c"
-  digest: "sha256:dd97495b9cb2c3d6d27bb2abc5713c76d10526bb6e5e65ce122eeaa4f2859964"
+  tag: "streamline-547656619ec5"
+  digest: "sha256:865adc49e84abc866c6361fc8c328bbd71b9e05eec8dd9cf0caff5ca4b4cfd75"
+# Renewable mode: consent survives restarts and the relay polls the private
+# membership authority over mutual TLS. It rejects a Mac helper started with
+# --client, so this ships only together with the Mac switch to --renewable.
+env:
+  STREAMLINE_RENEWABLE: "1"
+  STREAMLINE_AUTHORITY_HOST: authority.mctl-streamline-authority.svc
 envValueFrom:
   MCTL_OIDC_CLIENT_ID:
     secretKeyRef:
@@ -29,6 +37,49 @@ writablePaths: []
 containerSecurityContext:
   runAsUser: 65532
   runAsGroup: 65532
+# fsGroup lets uid 65532 use the new grants volume and read the client key.
+# It also makes the volume group-writable and setgid, which the relay refuses
+# for /state; the init container prepares a private subdirectory instead.
+podSecurityContext:
+  fsGroup: 65532
+  fsGroupChangePolicy: OnRootMismatch
+# The relay requires /state to be exactly 0700 without setgid, owned by its
+# uid, and streamline.db to be 0600. Runs on every pod start, so a recursive
+# fsGroup pass by the kubelet is undone before the relay opens the database.
+initContainers:
+  - name: state-permissions
+    image: busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+    command: ["sh", "-c"]
+    args:
+      - |
+        set -eu
+        dir=/volume/state
+        db=$dir/streamline.db
+        if [ -L "$dir" ] || [ -L "$db" ]; then
+          echo "refusing a symlink on the grants volume" >&2
+          exit 1
+        fi
+        mkdir -p "$dir"
+        chmod g-s "$dir"
+        chmod 0700 "$dir"
+        if [ -e "$db" ]; then
+          chmod 0600 "$db"
+        fi
+    securityContext:
+      runAsNonRoot: true
+      runAsUser: 65532
+      runAsGroup: 65532
+      readOnlyRootFilesystem: true
+    resources:
+      requests:
+        cpu: 5m
+        memory: 16Mi
+      limits:
+        cpu: 50m
+        memory: 32Mi
+    volumeMounts:
+      - name: grants
+        mountPath: /volume
 resources:
   requests:
     cpu: 25m
@@ -43,10 +94,31 @@ extraVolumes:
     configMap:
       name: streamline-pilot-public
       defaultMode: 292
+  # Client certificate for the authority. Read once at startup: restart the
+  # pod after a rotation.
+  - name: authority
+    secret:
+      secretName: streamline-relay-client
+      defaultMode: 288
+      items:
+        - {key: ca.crt, path: ca.crt}
+        - {key: tls.crt, path: tls.crt}
+        - {key: tls.key, path: tls.key}
+  # Created by root-app (streamlineAuthority.relayGrants). Refresh grants live
+  # here: never restore an older copy.
+  - name: grants
+    persistentVolumeClaim:
+      claimName: streamline-grants
 extraVolumeMounts:
   - name: trust
     mountPath: /config
     readOnly: true
+  - name: authority
+    mountPath: /authority
+    readOnly: true
+  - name: grants
+    mountPath: /state
+    subPath: state
 # The client certificate is read through a dedicated store and Vault role, not
 # the cluster-wide store: that one is usable from every namespace.
 extraExternalSecrets:
@@ -69,6 +141,10 @@ extraObjects:
     kind: ServiceAccount
     metadata:
       name: streamline-secrets
+      annotations:
+        # Fails the render, so Argo CD applies nothing, while renewable mode
+        # is paired with the image that has no authority poller.
+        mctl.me/relay-image-guard: '{{ if and (eq ((.Values.env).STREAMLINE_RENEWABLE | default "") "1") (eq .Values.image.digest "sha256:dd97495b9cb2c3d6d27bb2abc5713c76d10526bb6e5e65ce122eeaa4f2859964") }}{{ fail "STREAMLINE_RENEWABLE-needs-an-image-with-the-authority-poller:update-image.tag-and-image.digest" }}{{ end }}checked'
     automountServiceAccountToken: false
   - apiVersion: external-secrets.io/v1beta1
     kind: SecretStore
