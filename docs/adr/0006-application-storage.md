@@ -1,0 +1,90 @@
+# ADR 0006 — Storage for new applications
+
+**Proposed · 2026-12-23.** This proposal covers new services and new storage
+requests in existing services. It changes no live workload, permissions,
+retention, billing or admission policy.
+
+## Context
+
+A small file can require a whole block volume. In the current environment a
+1 GiB request can bind a 10 GiB claim. Each replica of a StatefulSet may own
+another claim. Deleting a claim through GitOps pruning can also destroy the
+underlying disk. Conversely, a small file can be essential to authorization,
+delivery or recovery. Byte count alone tells us little about its value.
+
+## Decision proposed
+
+Classify each kind of state independently before adding storage. Start with
+the recovery requirement and the trust boundary.
+
+| State | Default | What to verify |
+| --- | --- | --- |
+| Settings, layouts, subscriptions, deduplication and transactional records | A service database on shared-pg | Dedicated login, restricted database access, connection budget, migrations and restore |
+| Credentials and encryption keys | Vault, delivered through the workload's scoped identity | Rotation, revocation and independent recovery of required key versions |
+| Rebuildable cache, scratch space and disposable checkouts | Size-limited emptyDir with ephemeral-storage requests and limits | Rebuild from a trusted source within the startup budget on a different node |
+| Event delivery | Existing Valkey Streams where isolation and delivery semantics fit | Outbox, replay, acknowledgements, duplicate handling and bounded retention |
+| Large objects and independent backup copies | Private object storage with scoped credentials | API compatibility, access boundaries, versioning, lifecycle and restore cost |
+| Filesystem-dependent workloads, specialized databases and independent failure domains | Justified persistent volume or dedicated service | Access mode, topology, durability, recovery time and lifecycle |
+
+Use the internal Service endpoint under [ADR 0005](0005-edge-independence.md).
+Scope shared-pg access to the service's database through role privileges and
+connection rules. Keep administration and schema changes out of the runtime
+role where possible. Test denial against another database. Set a connection
+limit across replicas and jobs. Include the extra WAL and backup load in
+capacity planning. A shared physical PITR restores a cluster. To recover one
+service, restore separately and extract its data without rewinding neighbors.
+
+Keep secrets out of Git, logs and plaintext application exports. For mutable
+credentials that must commit with application data, document the exception,
+use authenticated encryption with keys held separately and test recovery
+after rotation. A credential or a key that can decrypt a backup needs its
+own access review.
+
+A checkout that also records a trusted revision or an authorization generation
+is only disposable once those records survive independently. On missing or
+unverifiable continuity, deny access until recovery. Never infer an empty
+database, an unused volume or safe replay from a failed observation.
+
+## Evidence for a new persistent claim
+
+Include this short record in the service PR or link its runbook.
+
+- Owner, data class, source of truth and why the defaults above cannot meet
+  the workload's requirements.
+- Requested and minimum provisioned size, expected growth, replica count,
+  location, access mode and behavior on rescheduling or loss of a node.
+- Monthly estimate with currency and tariff date. Use the larger of the
+  requested size and provider floor, rounded to billable units, multiplied by
+  claim count and price. Include backups, operations, transfer and temporary
+  overlap separately. Label unknown costs and obtain approval before spending.
+- Acceptable data loss and downtime, backup access and retention, restore
+  validation, capacity alerts, and an owner for incident response.
+- Reclaim policy, prune behavior, provider protection, rollback and explicit
+  retirement approval. Check actual bound PVs, since changing a StorageClass
+  does not retroactively change them.
+
+For example, three replicas each requesting 1 GiB on a 10-unit minimum
+consume at least 30 billable units. Replication does not protect against a
+bad write replicated to every copy.
+
+## Migration and rollout
+
+Existing claims stay in place. Before switching an existing workload, verify
+a separate restore, protect the source from pruning, fence writers, import
+with integrity checks and test restart and rollback. Once the destination
+accepts writes, rollback must include those writes. Keep the source through
+an agreed observation window. Retire it in a separate reviewed change.
+
+Start with human review. A later PR may update service templates, onboarding
+and CI to report new claims and estimated costs. Cover raw PVCs and claim
+templates, compare rendered base and head, and report unavailable inputs as
+unknown. Test an unchanged service and a deliberate new claim. Do not block
+unrelated changes to existing storage or silently provision a database.
+
+## Consequences
+
+Shared infrastructure reduces minimum allocations and increases coupling
+during outages and restores. File-based applications may need real engineering
+to move state. Keep a dedicated volume when that risk exceeds the expected
+benefit. Revisit the decision when access boundaries, load or recovery goals
+change.
