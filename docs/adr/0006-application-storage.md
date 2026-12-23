@@ -96,8 +96,13 @@ On success, keep the destination as sole writer and retain the fenced
 source through an agreed observation window. If rollback is needed after
 cutover, fence the destination and verify reverse transfer of all new
 writes before resuming on the source. On uncertain recovery, keep both
-sides fenced and escalate to the service owner. Retire the old source
-only after a successful observation window in a separate reviewed change.
+sides fenced and escalate to the service owner. During observation,
+restore a post-cutover destination backup in isolation. Verify migrated
+records and subsequent writes against a checkpoint at the recovery point,
+including key recovery and application reads within the agreed recovery
+objectives. Block retirement on missing or failed evidence. Require a
+successful observation window and separate reviewed approval to retire
+the old source.
 
 Start with human review. A later PR may update service templates, onboarding
 and CI to report new claims and estimated costs. Cover raw PVCs and claim
