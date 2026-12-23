@@ -54,7 +54,12 @@ is only disposable once those records survive independently. On missing or
 unverifiable continuity, deny access until recovery. Never infer an empty
 database, an unused volume or safe replay from a failed observation.
 
-## Evidence for a new persistent claim
+## Evidence for new claims and capacity changes
+
+Apply the same review before increasing existing claims, replica counts
+or storage tiers. Record current, proposed and incremental costs. Check
+provider and driver expansion support, downtime and rollback constraints.
+Do not assume that a size increase can be undone in place.
 
 Include this short record in the service PR or link its runbook.
 
@@ -115,9 +120,9 @@ successful observation window and separate reviewed approval to retire
 the old source.
 
 Start with human review. A later PR may update service templates, onboarding
-and CI to report new claims and estimated costs. Cover raw PVCs and claim
+and CI to report new claims, capacity changes and estimated costs. Cover raw PVCs and claim
 templates, compare rendered base and head, and report unavailable inputs as
-unknown. Test an unchanged service and a deliberate new claim. Do not block
+unknown. Test an unchanged service and a deliberate new claim and an expansion. Do not block
 unrelated changes to existing storage or silently provision a database.
 
 ## Consequences
