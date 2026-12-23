@@ -8,3 +8,5 @@ data:
   image-digest: {{ required "image.digest is required" .Values.image.digest | quote }}
   grants.sql: |
 {{ .Files.Get "grants.sql" | indent 4 }}
+  wait-db.sh: |
+    {{- .Files.Get "wait-db.sh" | nindent 4 }}
