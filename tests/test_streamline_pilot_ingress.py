@@ -77,12 +77,19 @@ class PilotTest(unittest.TestCase):
     def test_mctl_owner_login_requires_both_secret_keys(self):
         container, = self.one("Deployment")["spec"]["template"]["spec"]["containers"]
         self.assertFalse(container.get("envFrom"))
-        self.assertEqual(sorted(container["env"], key=lambda entry: entry["name"]), [
-            {"name": key, "valueFrom": {"secretKeyRef": {
-                "name": "streamline-pilot-oidc-zitadel", "key": key,
-            }}}
-            for key in ("MCTL_OIDC_CLIENT_ID", "MCTL_OWNER_BINDING")
+        env = {entry["name"]: entry for entry in container["env"]}
+        self.assertEqual(len(env), len(container["env"]))
+        self.assertEqual(sorted(env), [
+            "MCTL_OIDC_CLIENT_ID", "MCTL_OWNER_BINDING",
+            "STREAMLINE_AUTHORITY_HOST", "STREAMLINE_RENEWABLE",
         ])
+        for key in ("MCTL_OIDC_CLIENT_ID", "MCTL_OWNER_BINDING"):
+            self.assertEqual(env[key]["valueFrom"], {"secretKeyRef": {
+                "name": "streamline-pilot-oidc-zitadel", "key": key,
+            }})
+        self.assertEqual(env["STREAMLINE_RENEWABLE"]["value"], "1")
+        self.assertEqual(env["STREAMLINE_AUTHORITY_HOST"]["value"],
+                         "authority.mctl-streamline-authority.svc")
 
     def test_authority_client_certificate_comes_from_its_own_store(self):
         store = self.one("SecretStore")
@@ -99,11 +106,50 @@ class PilotTest(unittest.TestCase):
                    for d in external["data"]),
             [(k, "streamline/relay-client", k) for k in ("ca.crt", "tls.crt", "tls.key")],
         )
-        # Secret objects only: the pod does not consume them yet.
         pod = self.one("Deployment")["spec"]["template"]["spec"]
         self.assertNotIn("serviceAccountName", pod)
-        self.assertNotIn("streamline-relay-client",
-                         [v.get("secret", {}).get("secretName") for v in pod["volumes"]])
+        volume, = [v for v in pod["volumes"] if v["name"] == "authority"]
+        self.assertEqual(volume["secret"]["secretName"], "streamline-relay-client")
+        self.assertEqual(volume["secret"]["defaultMode"], 0o440)
+        mount, = [m for m in pod["containers"][0]["volumeMounts"] if m["name"] == "authority"]
+        self.assertEqual(mount, {"name": "authority", "mountPath": "/authority", "readOnly": True})
+
+    def test_grants_volume_is_private_and_restricted(self):
+        pod = self.one("Deployment")["spec"]["template"]["spec"]
+        self.assertEqual(pod["securityContext"], {
+            "fsGroup": 65532, "fsGroupChangePolicy": "OnRootMismatch",
+            "seccompProfile": {"type": "RuntimeDefault"},
+        })
+        volume, = [v for v in pod["volumes"] if v["name"] == "grants"]
+        self.assertEqual(volume["persistentVolumeClaim"], {"claimName": "streamline-grants"})
+        mount, = [m for m in pod["containers"][0]["volumeMounts"] if m["name"] == "grants"]
+        self.assertEqual(mount, {"name": "grants", "mountPath": "/state", "subPath": "state"})
+        init, = pod["initContainers"]
+        self.assertEqual(init["securityContext"], {
+            "allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]},
+            "readOnlyRootFilesystem": True, "runAsNonRoot": True,
+            "runAsUser": 65532, "runAsGroup": 65532,
+        })
+        self.assertRegex(init["image"], r"@sha256:[0-9a-f]{64}$")
+        for line in ('chmod g-s "$dir"', 'chmod 0700 "$dir"', 'chmod 0600 "$db"'):
+            self.assertIn(line, init["args"][0])
+
+    def test_renewable_mode_refuses_the_image_without_a_poller(self):
+        result = subprocess.run([
+            "helm", "template", RELEASE, BASE, "--namespace", "labs", "-f", VALUES,
+            "--set", "image.digest=sha256:dd97495b9cb2c3d6d27bb2abc5713c76d10526bb6e5e65ce122eeaa4f2859964",
+        ], text=True, capture_output=True, check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("authority-poller", result.stderr)
+
+    def test_authority_is_enabled_before_the_relay_depends_on_it(self):
+        # The pod mounts the streamline-grants claim, which only root-app makes,
+        # and Recreate takes the old pod down first: both switches must be set
+        # no later than this change.
+        with open("platform-gitops/bootstrap/values.yaml", encoding="utf-8") as f:
+            cfg = yaml.safe_load(f).get("streamlineAuthority") or {}
+        self.assertIs(cfg.get("enabled"), True)
+        self.assertIs(cfg.get("relayGrants"), True)
 
     def test_single_session_owner_and_internal_probes(self):
         deployment = self.one("Deployment")["spec"]
