@@ -56,9 +56,10 @@ class AuthorityTest(unittest.TestCase):
     def test_default_off(self):
         result = render()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotIn("streamline-authority", "\n".join(
-            line for line in result.stdout.splitlines() if not line.startswith("# Source:")
-        ))
+        # The only trace of the feature is the AppProject destination.
+        self.assertEqual([line.strip() for line in result.stdout.splitlines()
+                          if "streamline-authority" in line and not line.startswith("# Source:")],
+                         ['namespace: "mctl-streamline-authority"'])
         self.assertNotIn("streamline-grants", result.stdout)
 
     def test_no_unpinned_images_or_string_flags(self):
@@ -156,7 +157,8 @@ class AuthorityTest(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             return {d["namespace"] for d in yaml.safe_load(result.stdout)["spec"]["destinations"]}
 
-        self.assertNotIn("mctl-streamline-authority", destinations())
+        # Permitted with every switch off, so no single commit can outrun it.
+        self.assertIn("mctl-streamline-authority", destinations())
         self.assertIn("mctl-streamline-authority", destinations("--set", SECRETS))
         # The secrets step puts nothing into the namespace through root-app.
         result = render("--set", SECRETS)
@@ -168,8 +170,7 @@ class AuthorityTest(unittest.TestCase):
         self.assertEqual(app["kind"], "Application")
         self.assertEqual(app["spec"]["destination"]["namespace"], "mctl-streamline-authority")
         self.assertEqual(app["spec"]["source"]["path"], str(SECRETS_DIR))
-        # Rollback drops the project destination in the sync that prunes this
-        # Application, so it must not wait on a cascading delete.
+        # Switching off leaves the Secrets in place.
         self.assertNotIn("finalizers", app["metadata"])
         bad = render("--set", "streamlineAuthority.enabled=true,streamlineAuthority.digest=" + DIGEST)
         self.assertNotEqual(bad.returncode, 0)
@@ -181,7 +182,7 @@ class AuthorityTest(unittest.TestCase):
     def test_secrets_come_from_the_dedicated_vault_prefix(self):
         objects = [o for f in sorted(SECRETS_DIR.glob("*.yaml")) for o in yaml.safe_load_all(f.read_text()) if o]
         self.assertCountEqual([o["kind"] for o in objects],
-                              ["ServiceAccount", "SecretStore", "ExternalSecret", "ExternalSecret"])
+                              ["ServiceAccount", "SecretStore", "ExternalSecret", "ExternalSecret", "ExternalSecret"])
         for obj in objects:
             self.assertEqual(obj["metadata"]["namespace"], "mctl-streamline-authority")
         store = next(o for o in objects if o["kind"] == "SecretStore")
@@ -189,17 +190,18 @@ class AuthorityTest(unittest.TestCase):
         auth = store["spec"]["provider"]["vault"]["auth"]["kubernetes"]
         self.assertEqual((auth["role"], auth["serviceAccountRef"]["name"]),
                          ("streamline-authority", "streamline-secrets"))
-        got = {}
+        got, deletion = {}, {}
         for es in (o for o in objects if o["kind"] == "ExternalSecret"):
             self.assertEqual(es["spec"]["secretStoreRef"], {"kind": "SecretStore", "name": "streamline-vault"})
+            deletion[es["spec"]["target"]["name"]] = es["spec"]["target"].get("deletionPolicy")
             got[es["spec"]["target"]["name"]] = {
                 d["secretKey"]: (d["remoteRef"]["key"], d["remoteRef"]["property"])
                 for d in es["spec"]["data"]}
         tls = "streamline/authority-tls"
         self.assertEqual(got, {
             "authority-policy": {
-                "tls.crt": (tls, "tls.crt"), "tls.key": (tls, "tls.key"), "ca.crt": (tls, "ca.crt"),
-                "enrollment.json": ("streamline/enrollment", "enrollment.json")},
+                "tls.crt": (tls, "tls.crt"), "tls.key": (tls, "tls.key"), "ca.crt": (tls, "ca.crt")},
+            "authority-enrollment": {"enrollment.json": ("streamline/enrollment", "enrollment.json")},
             "authority-reader": {"dsn": ("streamline/reader", "dsn")},
         })
         # Every Secret the pod consumes is one of these.
@@ -207,7 +209,12 @@ class AuthorityTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         deploy = next(o for o in yaml.safe_load_all(result.stdout)
                       if o["kind"] == "Deployment")["spec"]["template"]["spec"]
-        used = {v["secret"]["secretName"] for v in deploy["volumes"] if "secret" in v}
+        sources = [s["secret"] for v in deploy["volumes"] if "projected" in v
+                   for s in v["projected"]["sources"]]
+        used = {s["name"] for s in sources}
+        # Only the enrollment may vanish: deleting it has to revoke.
+        self.assertEqual({s["name"] for s in sources if s.get("optional")}, {"authority-enrollment"})
+        self.assertEqual(deletion["authority-enrollment"], "Delete")
         used |= {e["valueFrom"]["secretKeyRef"]["name"]
                  for e in deploy["containers"][0]["env"] if "valueFrom" in e}
         self.assertEqual(used, set(got))

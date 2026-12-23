@@ -29,6 +29,9 @@ BEGIN
     IF has_table_privilege(r, t, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE') THEN
       RAISE EXCEPTION 'reader holds a table-wide privilege on %', t;
     END IF;
+    IF has_any_column_privilege(r, t, 'INSERT,UPDATE,REFERENCES') THEN
+      RAISE EXCEPTION 'reader can write columns of %', t;
+    END IF;
   END LOOP;
 END
 $$;
