@@ -54,6 +54,12 @@ resource "cloudflare_zero_trust_access_application" "grafana_mcp" {
       allowed_uris = [
         "https://mcp.mctl.ai/servers-callback",
         "https://dash.cloudflare.com/${var.account_id}/one/access-controls/ai-controls/mcp-server/oauth-callback/grafana",
+        # The callback Cloudflare uses for an admin's "Authenticate server" on
+        # servers registered since 2026-12-15, shared by all accounts; the
+        # dashboard URI above is its fallback. Without it the login ends at Access with "Redirect URI not
+        # allowed by application configuration" (seen on 2026-12-23).
+        # https://developers.cloudflare.com/cloudflare-one/access-controls/ai-controls/mcp-portals/
+        "https://oauth-callbacks.cloudflareaccess.com/cdn-cgi/access/outbound-oauth-callback",
       ]
       allow_any_on_loopback  = false
       allow_any_on_localhost = false

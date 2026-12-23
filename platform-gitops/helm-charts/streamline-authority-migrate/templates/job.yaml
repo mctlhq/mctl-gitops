@@ -32,14 +32,16 @@ spec:
           args: ["--streamline-authority-migrate"]
           env:
             - {name: STREAMLINE_DECISION_ENABLED, value: "1"}
-            - name: DB_USER
+            # pgx reads the credentials from PG*: inside the URL a password
+            # with a reserved character would have to be percent-encoded.
+            - name: PGUSER
               valueFrom:
                 secretKeyRef: {name: mctl-api-secrets, key: DB_USER}
-            - name: DB_PASSWORD
+            - name: PGPASSWORD
               valueFrom:
                 secretKeyRef: {name: mctl-api-secrets, key: DB_PASSWORD}
             - name: STREAMLINE_DIRECTORY_DB_URL
-              value: "postgresql://$(DB_USER):$(DB_PASSWORD)@shared-pg-rw.platform-db.svc:5432/mctl-api?sslmode=require&pool_max_conns=1"
+              value: "postgresql://shared-pg-rw.platform-db.svc:5432/mctl-api?sslmode=require&pool_max_conns=1"
           resources:
             requests: {cpu: 20m, memory: 64Mi}
             limits: {cpu: 500m, memory: 256Mi}
