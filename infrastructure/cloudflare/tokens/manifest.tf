@@ -292,6 +292,13 @@ locals {
       policies = [{ permission_groups = [local.pg.r2_bucket_item_write], resources = { "${local.r2_bucket}victoria-metrics-backup" = "*" } }]
     },
 
+    # Dedicated shared-pg writer. Keep the original vault-backup grants
+    # during the PITR overlap and rollback window.
+    {
+      name     = "postgres-backup (shared-pg, bucket-scoped)"
+      policies = [{ permission_groups = [local.pg.r2_bucket_item_write], resources = { "${local.r2_bucket}postgres-backup" = "*" } }]
+    },
+
     # --- Created from the dashboard's R2 page, all named "R2 Account Token" ---
     # Inventoried as found on 2026-10-16. Three of them can write every bucket
     # on the account; which consumer holds each is not recorded anywhere yet.
