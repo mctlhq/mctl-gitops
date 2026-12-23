@@ -40,8 +40,8 @@ class AuthorityTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         objects = list(yaml.safe_load_all(result.stdout))
         self.assertCountEqual([o["kind"] for o in objects], [
-            "Namespace", "NetworkPolicy", "Service", "Deployment",
-            "PersistentVolumeClaim", "PersistentVolumeClaim",
+            "Namespace", "NetworkPolicy", "NetworkPolicy", "Service", "Deployment",
+            "PersistentVolumeClaim",
         ])
         specs = {obj["kind"]: obj.get("spec") for obj in objects}
         deploy = specs["Deployment"]
@@ -55,16 +55,64 @@ class AuthorityTest(unittest.TestCase):
         self.assertEqual(c["image"], "ghcr.io/mctlhq/mctl-api@" + DIGEST)
         self.assertTrue(c["securityContext"]["readOnlyRootFilesystem"])
         self.assertEqual(specs["Service"]["type"], "ClusterIP")
-        policy = specs["NetworkPolicy"]
+        policies = {o["metadata"]["name"]: o["spec"] for o in objects if o["kind"] == "NetworkPolicy"}
+        policy = policies["relay-only"]
+        egress = policies["authority-egress"]
         self.assertEqual(policy["podSelector"]["matchLabels"], deploy["template"]["metadata"]["labels"])
         self.assertEqual(policy["ingress"], [{
             "from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "labs"}},
                       "podSelector": {"matchLabels": {"app.kubernetes.io/instance": "labs-streamline-pilot"}}}],
             "ports": [{"protocol": "TCP", "port": 9443}],
         }])
+        self.assertEqual(egress["podSelector"], policy["podSelector"])
+        self.assertEqual(egress["policyTypes"], ["Egress"])
+
+        def namespace(name):
+            return {"matchLabels": {"kubernetes.io/metadata.name": name}}
+
+        self.assertEqual(egress["egress"], [
+            {"to": [{"namespaceSelector": namespace("kube-system")}],
+             "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}]},
+            {"to": [{"namespaceSelector": namespace("platform-db"),
+                     "podSelector": {"matchLabels": {"cnpg.io/cluster": "shared-pg"}}}],
+             "ports": [{"protocol": "TCP", "port": 5432}]},
+            {"to": [{"ipBlock": {"cidr": "0.0.0.0/0", "except": [
+                "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
+                "100.64.0.0/10", "169.254.0.0/16"]}}],
+             "ports": [{"protocol": "TCP", "port": 443}]},
+        ])
+        # The database has its own ingress allowlist.
+        with open("platform-gitops/infra-components/data/cnpg/shared/networkpolicy.yaml") as f:
+            database = yaml.safe_load(f)
+        self.assertIn(
+            {"namespaceSelector": namespace("mctl-streamline-authority"),
+             "podSelector": {"matchLabels": deploy["template"]["metadata"]["labels"]}},
+            [peer for rule in database["spec"]["ingress"]
+             if {"protocol": "TCP", "port": 5432} in rule.get("ports", []) for peer in rule["from"]])
         for obj in objects:
             if obj["kind"] == "PersistentVolumeClaim":
                 self.assertEqual(obj["spec"]["accessModes"], ["ReadWriteOncePod"])
             if obj["kind"] in ("Namespace", "PersistentVolumeClaim"):
                 self.assertEqual(obj["metadata"]["annotations"]["argocd.argoproj.io/sync-options"],
                                  "Prune=false,Delete=false")
+
+    def test_relay_grants_claim_has_its_own_switch(self):
+        base = "streamlineAuthority.enabled=true,streamlineAuthority.digest=" + DIGEST
+        only = ("--show-only", "templates/mctl-platform/streamline-authority.yaml")
+
+        def claims(flags):
+            result = render("--set", flags, *only)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return sorted(o["metadata"]["name"] for o in yaml.safe_load_all(result.stdout)
+                          if o["kind"] == "PersistentVolumeClaim")
+
+        self.assertEqual(claims(base), ["owner-history"])
+        self.assertEqual(claims(base + ",streamlineAuthority.relayGrants=true"),
+                         ["owner-history", "streamline-grants"])
+        result = render("--set", base, "--set-string", "streamlineAuthority.relayGrants=false", *only)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("relayGrants must be a boolean", result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

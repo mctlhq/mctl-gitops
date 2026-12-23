@@ -242,7 +242,6 @@
       "pin_message",
       "prepare_broadcast",
       "prepare_get_media",
-      "prepare_pin_message",
       "provision_local_account",
       "revoke_local_bridge_device",
       "revoke_telegram_session",
