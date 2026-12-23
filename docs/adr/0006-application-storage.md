@@ -88,8 +88,11 @@ removal could garbage-collect source claims, or if protection is unknown.
 Require independently reviewed safeguards before proceeding.
 Fence all writers, including scheduled jobs. Test that each fence survives
 a workload restart and Argo CD reconciliation. Verify a final consistent
-source inventory, import with integrity checks and test restart and rollback
-before enabling writes. Monitor the fence and check for unexpected writes
+source inventory and import with integrity checks. Before enabling writes,
+restart the application against the destination and verify representative
+reads against that inventory under the actual runtime role. Include
+authorization boundaries and required key access. Rehearse writes and
+rollback in isolation. Block cutover on missing or failed checks. Monitor the fence and check for unexpected writes
 throughout migration, observation and any rollback. If exclusivity is lost
 or uncertain, stop both sides and reconcile divergent data before resuming.
 On success, keep the destination as sole writer and retain the fenced
