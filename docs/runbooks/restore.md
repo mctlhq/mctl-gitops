@@ -12,7 +12,7 @@
 | Postgres (9 tenant DB + backstage, argo, temporal, mctl-api audit) | CNPG `shared-pg` | barman + daily ScheduledBackup 02:00 | R2 `s3://vault-backup/postgres-backups/shared-pg` | 14d | да |
 | Vault (все секреты платформы) | vault ns, raft | CronJob 03:00 | R2 `s3://<bucket>/vault-backups/` | 30 копий | да |
 | Кластерное состояние k8s (etcd) | single CP node | k3s snapshot 12h local + S3 upload (включено 2026-08-15) | R2 `s3://mctl-etcd-snapshots/k3s-preview` | 28 копий (14d) | да |
-| Метрики | VMSingle (28d retention) | vmbackup daily (сайдкар) | R2 `s3://vault-backup/victoria-metrics` | инкрементальная копия последнего снапшота | да |
+| Метрики | VMSingle (28d retention) | vmbackup daily (сайдкар) | R2 `s3://victoria-metrics-backup/victoria-metrics` | инкрементальная копия последнего снапшота | да |
 | Логи | Loki | хранение сразу в R2 | R2 | 7d | да |
 | Terraform state | R2 `mctl-terraform-state` | версионирование R2 | — | — | да |
 | Forgejo (git.mctl.ai): репозитории, app.ini с SECRET_KEY | PVC `forgejo-data` | CronJob `forgejo-backup` 03:30; **ежедневный автоматический restore drill 05:00** (`forgejo-restore-drill`) | R2 `s3://forgejo-backup/forgejo-backups/` | 14 копий | да (БД — как Postgres) |
@@ -208,16 +208,28 @@ restore Vault (§2) и Postgres (§1) — в этом порядке, т.к. ESO
 (`vm-rules/mctl-telegram-slo.yaml`, `docs/slo.md` в том репозитории): потеря
 истории метрик — это потеря учёта бюджета, а не просто графиков.
 
-Restore: `vmrestore -src=s3://vault-backup/victoria-metrics
--storageDataPath=/victoria-metrics-data` при ОСТАНОВЛЕННОМ vmsingle. `-src` —
-это сам путь назначения бэкапа, без имени снапшота: vmbackup держит там
-инкрементальную копию последнего снапшота, а не набор датированных.
+Use the bucket-scoped credentials and S3 endpoint from Vault
+`secret/platform/victoria-metrics-backup` via a protected environment.
+Check the timestamp of the last successful vmbackup and the completion
+marker before restoring. Each destination holds one updated snapshot.
+Use an empty isolated directory for a drill. For production recovery stop
+VMSingle first and preserve the existing volume. vmrestore can remove files
+from the destination.
 
-**Дрилл ни разу не проводился** — в журнале внизу этого файла есть CNPG, Vault и
-etcd, и нет VictoriaMetrics. До 2026-09-10 проводить было и нечего: сайдкар
-vmbackup не отработал ни разу с момента появления в 2026-03 и не записал в R2 ни
-одного объекта (#1071). Первый дрилл после того, как в
-`s3://vault-backup/victoria-metrics/` появятся объекты со свежей датой.
+```sh
+EMPTY_RESTORE_DIR=$(mktemp -d "${RESTORE_PARENT:?}/vmrestore.XXXXXXXX") || exit 1
+vmrestore -src=s3://victoria-metrics-backup/victoria-metrics \
+  -customS3Endpoint="${S3_ENDPOINT:?}" -s3ForcePathStyle=true \
+  -storageDataPath="${EMPTY_RESTORE_DIR:?}"
+```
+
+Verify readiness and historical queries including data older than 14 days.
+During the cutover keep `s3://vault-backup/victoria-metrics` and its original
+credential at `secret/platform/victoria-backup` as a fallback. Until the first
+new production backup succeeds, the copied marker reflects transfer time.
+Check the actual data horizon. Follow the
+[rollback and retirement gates](../plans/r2-backup-isolation.md) before
+resuming writes to the old prefix or retiring it.
 
 ## Порядок полного DR (кластер потерян целиком)
 
@@ -242,3 +254,4 @@ Forgejo-том сюда не пишется: его drill идёт каждый 
 | 2026-08-16 | etcd snapshot → R2 | OK | Off-cluster etcd backup подтверждён живым. `kubectl get etcdsnapshotfile`: 17 снапшотов, из них 6 с `spec.s3`, все `readyToUse: true`, по расписанию каждые 6 часов (18:00 / 00:00 / 06:00 / 12:00), последний 2026-08-16T12:00:02Z. Закрывает PARTIAL от 2026-08-14, где `--etcd-s3` отдавал `s3 configuration was not set` (включено 2026-08-15, gitops#841). **Проверено наличие снапшотов в S3, не восстановление из них** — полноценный etcd restore drill остаётся непройденным. |
 | 2026-10-19 | CNPG restore (R2) | OK | First drill of the R2 lineage (backups moved off MinIO in 2026-10). Restored `shared-pg` into `pg-restore-drill` from `s3://vault-backup/postgres-backups/shared-pg` on operator 1.27.1, image 17.11, in 5 min (21:11:29Z to 21:16:32Z), with WAL replayed to about 21:15Z. All 25 prod databases are present with the same size and table count; the extra empty `app` is created by the recovery bootstrap. Namespace and volume deleted after the drill. |
 | 2026-10-23 | CNPG restore (Barman Cloud Plugin) | OK | First drill after the switch to the Barman Cloud Plugin (#2014) on operator 1.30.1, plugin 0.15.1. Restored `shared-pg` into `pg-restore-drill` through a plugin-backed externalCluster in 2.5 min (08:28:56Z to 08:31:25Z). The base used was the first plugin-written backup `20261023T071832` (`backup_label.old`), with WAL replayed up to the drill start. All 25 prod databases are present with sizes within 0.6% of prod; `catalog.final_entities` 68 = prod. The drill promoted to timeline 18 and the R2 archive has no `00000012` history or segments, so it wrote nothing back. Namespace and volume deleted after the drill. |
+| 2026-12-23 | VictoriaMetrics before cutover | OK | Isolated restores of the original and staged snapshots matched across 740 data files and three historical query dates. The staged copy is from the previous backup cycle. |
