@@ -36,6 +36,7 @@ other_repo_templates:
   - global-workflow-completion-hook
   - mctl-agents-scout
   - mctl-agents-usage-collector
+  - mctl-agents-owner-queue
   - rotate-github-app-tokens
   - zitadel-login-consolidation
   - tpl-git-commit
