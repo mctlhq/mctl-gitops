@@ -81,9 +81,15 @@ bad write replicated to every copy.
 ## Migration and rollout
 
 Existing claims stay in place. Before switching an existing workload, verify
-a separate restore, protect the source from pruning, fence writers, import
-with integrity checks and test restart and rollback. Once the destination
-accepts writes, rollback must include those writes. Keep the source through
+a separate restore and protect the source from pruning. Before fencing
+writers, verify both live StatefulSet retention settings, claim owner
+references and PV reclaim policies. Stop if scale-down or controller
+removal could garbage-collect source claims, or if protection is unknown.
+Require independently reviewed safeguards before proceeding.
+Fence all writers, verify a final consistent source inventory, import
+with integrity checks and test restart and rollback before enabling writes.
+Once the destination accepts writes, fence it and verify reverse transfer
+before resuming on the source. Keep the source through
 an agreed observation window. Retire it in a separate reviewed change.
 
 Start with human review. A later PR may update service templates, onboarding
