@@ -268,6 +268,12 @@ locals {
       name     = "argo-workflows-logs (Argo artifact repository and mctl-api)"
       policies = [{ permission_groups = [local.pg.r2_bucket_item_write], resources = { "${local.r2_bucket}argo-workflows-logs" = "*" } }]
     },
+    # Loki chunks and index; keys in Vault platform/r2-loki-argo
+    # (mctlhq/mctl-gitops#1999).
+    {
+      name     = "loki (Loki chunks and index)"
+      policies = [{ permission_groups = [local.pg.r2_bucket_item_write], resources = { "${local.r2_bucket}loki" = "*" } }]
+    },
     {
       name     = "tempo-traces (observability-eval Tempo, bucket-scoped)"
       policies = [{ permission_groups = [local.pg.r2_bucket_item_write], resources = { "${local.r2_bucket}tempo-traces" = "*" } }]
