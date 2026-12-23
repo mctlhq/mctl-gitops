@@ -75,8 +75,8 @@ Include this short record in the service PR or link its runbook.
   retained physical capacity (including known current allocation for an
   in-place resize). Convert units before comparison and round up per volume
   to the applicable billing increment. Use each scenario's own rates.
-  For example, expanding 10 to 20 billable units at unchanged unit price
-  adds 10 units of cost per month at that price. Mark estimates missing
+  For example, expanding from 10 to 20 billable units at an unchanged
+  monthly rate of P per unit increases the monthly charge by (20 − 10) × P. Mark estimates missing
   both billed capacity and observed PV size as lower bounds. Record any
   missing evidence explicitly and verify billing before claiming savings.
   Sum units times the applicable price across all claims.
