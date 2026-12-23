@@ -106,11 +106,10 @@ spec:
             # start, so when a rollout depends on generated configuration
             # (for example zitadel-iac output), bump only after it is applied.
             # The line below records why the current value was set.
-            # This rollout loads the orchestrator subject_audiences entry
-            # (mctlhq/mctl-api#963, #973) that zitadel-iac writes into
-            # MCTL_OIDC_PROVIDERS (mctl-gitops#2517); envFrom is read only at
-            # container start.
-            ROLLOUT_MARKER: "2026-12-22-usage-pricing-5-6"
+            # This rollout loads the dedicated workflow log archive key:
+            # mctl-api-secrets now reads platform/r2-argo-logs
+            # (mctl-gitops#1999), and env is read only at container start.
+            ROLLOUT_MARKER: "2026-12-23-argo-logs-key"
             ARGOCD_URL: https://ops.mctl.ai
             # Repositories the orchestrator DevLoop principal may start or
             # read a DevLoop for (mctlhq/mctl-api#963), exact and
