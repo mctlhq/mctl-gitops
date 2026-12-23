@@ -88,9 +88,12 @@ removal could garbage-collect source claims, or if protection is unknown.
 Require independently reviewed safeguards before proceeding.
 Fence all writers, verify a final consistent source inventory, import
 with integrity checks and test restart and rollback before enabling writes.
-Once the destination accepts writes, fence it and verify reverse transfer
-before resuming on the source. Keep the source through
-an agreed observation window. Retire it in a separate reviewed change.
+On success, keep the destination as sole writer and retain the fenced
+source through an agreed observation window. If rollback is needed after
+cutover, fence the destination and verify reverse transfer of all new
+writes before resuming on the source. On uncertain recovery, keep both
+sides fenced and escalate to the service owner. Retire the old source only after a
+successful observation window in a separate reviewed change.
 
 Start with human review. A later PR may update service templates, onboarding
 and CI to report new claims and estimated costs. Cover raw PVCs and claim
