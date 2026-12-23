@@ -1,8 +1,11 @@
 """Render the opt-in authority without applying resources or creating credentials."""
+import atexit
 import json
 import pathlib
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 
 import yaml
@@ -20,9 +23,31 @@ MIGRATE_CHART = "platform-gitops/helm-charts/streamline-authority-migrate"
 ROLE = "streamline_authority_reader"
 
 
+def switches_off():
+    """A copy of the chart without the live switches, so that turning one on in
+    values.yaml does not change what these cases start from."""
+    target = pathlib.Path(tempfile.mkdtemp()) / "bootstrap"
+    shutil.copytree(CHART, target)
+    values = target / "values.yaml"
+    kept, skipping = [], False
+    for line in values.read_text().splitlines(keepends=True):
+        if line.startswith("streamlineAuthority:"):
+            skipping = True
+        elif skipping and line[:1] not in (" ", "#", "\n"):
+            skipping = False
+        if not skipping:
+            kept.append(line)
+    values.write_text("".join(kept))
+    return str(target)
+
+
+BASE = switches_off()
+atexit.register(shutil.rmtree, str(pathlib.Path(BASE).parent), ignore_errors=True)
+
+
 def render(*args):
     return subprocess.run(
-        ["helm", "template", "root", CHART, "--namespace", "argocd", *args],
+        ["helm", "template", "root", BASE, "--namespace", "argocd", *args],
         text=True, capture_output=True, check=False,
     )
 
