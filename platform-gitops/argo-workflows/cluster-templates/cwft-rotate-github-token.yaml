@@ -236,11 +236,14 @@ spec:
               # assurance, which is worse than no guard, because it is the
               # exact failure it was written to catch.
               #
-              # What GitHub DOES apply, same measurement: `repositories`
-              # (1 repo, a private repo outside it 404s) and a downgrade of a
-              # named permission (contents:write -> read, writes 403). What
-              # it does not is REMOVE an unnamed permission. So the narrowing
-              # is real but partial, and only behaviour proves which half.
+              # What GitHub DOES apply: `repositories` (1 repo, a private repo
+              # outside it 404s), a downgrade of a named permission
+              # (contents:write -> read, writes 403) and, measured 2026-12-24 on a
+              # private repository, the removal of unnamed ones (workflows and
+              # issues both 403). The issue that the 2026-09-13 token could still
+              # create was on a public repository, so it did not prove that an
+              # unnamed permission survives. Behaviour, not the reply, stays the
+              # proof.
               #
               # verify_token below probes the issued token instead of
               # believing the reply. See mctlhq/mctl-api#307.
@@ -331,6 +334,27 @@ spec:
               )
               urllib.request.urlopen(req, context=k8s_ctx, timeout=HTTP_TIMEOUT)
 
+          # What the agent tokens are minted with. It is the App's grant without
+          # `workflows`: an agent run never needs to change CI definitions on its
+          # own, so those changes go through a person. A permission not listed here
+          # is not granted (measured 2026-12-24 on a private repository). Keep a
+          # write check in "verify", so a mint that lost contents:write is caught
+          # before the token is stored.
+          AGENT_PERMISSIONS = {
+              "actions": "write",
+              "checks": "read",
+              "contents": "write",
+              "issues": "write",
+              "pull_requests": "write",
+          }
+          # A permitted write answers 422 here (the object does not exist), so
+          # nothing is created; 403 means the token cannot write.
+          AGENT_VERIFY = [
+              ({422}, "POST", "/repos/mctlhq/mctl-gitops/git/refs",
+               {"ref": "refs/heads/zz-permission-probe",
+                "sha": "0000000000000000000000000000000000000000"}),
+          ]
+
           # ── One entry per App. Adding a new consumer of the same App
           # pattern later only needs a new entry here, no template changes.
           TARGETS = [
@@ -349,6 +373,8 @@ spec:
                   # here and fell back to its ExternalSecret's own refresh
                   # interval, which used to be 1h — the same as the token's
                   # TTL, i.e. no margin at all.
+                  "scope": {"permissions": AGENT_PERMISSIONS},
+                  "verify": AGENT_VERIFY,
                   "external_secrets": [
                       ("admins", "admins-mctl-agent-base-service"),
                       ("admins", "admins-mctl-agents-worker-base-service"),
@@ -359,6 +385,8 @@ spec:
                   "creds_path": "platform/github-app-agents",
                   "dest_path": "platform/mctl-agents",
                   "dest_key": "github-token",
+                  "scope": {"permissions": AGENT_PERMISSIONS},
+                  "verify": AGENT_VERIFY,
                   "external_secrets": [
                       ("argo-workflows", "mctl-agents-secrets"),
                   ],

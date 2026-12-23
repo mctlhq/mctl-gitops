@@ -88,6 +88,12 @@ document covers), see `docs/runbooks/agents-app-secret-exposure.md`.
 
 ### mctl-agents — everything internal
 
+The tokens that `cwft-rotate-github-token.yaml` mints for `mctl-agent` and
+`mctl-agents` are narrowed to the permissions above **without `workflows`**
+(mctlhq/mctl-agents#869). Agents can therefore neither push a change under
+`.github/workflows/` nor merge a pull request that has one: a person does
+that. The App itself keeps the permission.
+
 | Consumer | Needs |
 |---|---|
 | `release-deploy.yaml` / `gitops-bump.yaml` bump jobs | none since mctlhq/mctl-agents#470: they push with the `gitops-bump` environment deploy key |
