@@ -105,6 +105,9 @@ Every sign-in needs a WebAuthn authenticator (a passkey or a security key):
   user with none enrolled is sent to enrol one, with no skip.
 - Self-registration is off and the password-reset link is hidden. Accounts
   are declared here (S3), not signed up for.
+- Organizations are created by this repository only
+  (`instance_restrictions.tf`); `allow_register` covers user accounts, not
+  organizations.
 
 Login V2 has no "passkeys only" switch: `user_login = false` also disables
 passkeys, leaving only external IdPs, and no API removes an existing password.
