@@ -66,13 +66,14 @@ paths:
     tracked_by: "https://github.com/mctlhq/mctl-gitops/issues/2222"
   - id: etcd-restore-untested
     class: etcd
-    failure: Restore procedure has never been drilled and may not work.
+    failure: A new snapshot or a replacement node may fail recovery between drills.
     blast_radius: Extended outage after CP loss.
     detection: []
-    status: unmonitored
-    evidence: [docs/runbooks/control-plane.md]
+    # Manual evidence only. No continuous restore check or routed alert.
+    status: partial
+    evidence: [docs/runbooks/restore.md]
     recovery: docs/runbooks/restore.md
-    tracked_by: "https://github.com/mctlhq/mctl-gitops/issues/2224"
+    tracked_by: "follow-up-needed: repeat the isolated restore after K3s or token changes"
   - id: apiserver-overload-5xx
     class: apiserver
     failure: Apiserver overloaded, erroring or terminating requests.

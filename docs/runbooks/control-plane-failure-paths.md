@@ -15,7 +15,7 @@ verified live when written.
 | etcd-disk-full-quota | etcd | etcd database grows to its quota or the node disk fills. | NodeDiskSpaceHigh, NodeDiskSpaceCritical | partial | [#2221](https://github.com/mctlhq/mctl-gitops/issues/2221) |
 | etcd-slow-fsync-leader-loss | etcd | etcd fsync latency or leader churn degrades the apiserver. | none | unmonitored | [#2221](https://github.com/mctlhq/mctl-gitops/issues/2221) |
 | etcd-snapshot-stale | etcd | Scheduled etcd snapshot upload to R2 stops. | none | unmonitored | [#2222](https://github.com/mctlhq/mctl-gitops/issues/2222) |
-| etcd-restore-untested | etcd | Restore procedure has never been drilled and may not work. | none | unmonitored | [#2224](https://github.com/mctlhq/mctl-gitops/issues/2224) |
+| etcd-restore-untested | etcd | A new snapshot or a replacement node may fail recovery between drills. | none | partial | follow-up-needed: repeat the isolated restore after K3s or token changes |
 | apiserver-overload-5xx | apiserver | Apiserver overloaded, erroring or terminating requests. | KubeAPIErrorBudgetBurn, KubeAPITerminatedRequests | unverified | [#2225](https://github.com/mctlhq/mctl-gitops/issues/2225) |
 | apiserver-cert-expiry | apiserver | Client or serving certificates expire. | KubeClientCertificateExpiration | partial | [#2225](https://github.com/mctlhq/mctl-gitops/issues/2225) |
 | apiserver-args-drift | apiserver | A config.yaml.d drop-in silently replaces kube-apiserver args (audit, OIDC). | none | unmonitored | [#2225](https://github.com/mctlhq/mctl-gitops/issues/2225) |
@@ -44,11 +44,14 @@ replace it with the issue URL when it is.
 - alerting-path: Watchdog is routed to `null` in `monitoring.yaml`; there is no
   off-cluster heartbeat, and blackbox probes run in-cluster.
 
-## Snapshot cadence drift
+## Snapshot cadence and restore coverage
 
-`infrastructure/k3s-preview/kube.tf` is authoritative: `etcd-snapshot-schedule-cron`
-`0 */12 * * *`, `etcd-snapshot-retention` 28. `docs/runbooks/restore.md` section 3
-says every 6h, retention 56. That is drift, to be corrected in a follow-up.
+`infrastructure/k3s-preview/kube.tf` schedules two snapshots per day and
+keeps 28 scheduled copies per store. The [restore log](restore.md) records
+the 2026-12-22 offline restore of an R2 snapshot and a subsequent compressed
+snapshot for [#2224](https://github.com/mctlhq/mctl-gitops/issues/2224).
+The inventory retains the original failure ID for continuity. The manual
+drill provides partial coverage. No recurring restore alert exists.
 
 ## Open questions
 

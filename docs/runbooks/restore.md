@@ -153,52 +153,103 @@ docker rm -f vault-drill
    понадобится.
 4. Проверить: ESO ClusterSecretStore `vault-backend` снова Ready, ExternalSecrets синкаются.
 
-## 3. etcd / k3s (single control-plane)
+## 3. etcd / K3s (single control plane)
 
-Снапшоты пишутся локально (`/var/lib/rancher/k3s/server/db/snapshots`) и
-выгружаются в R2 `mctl-etcd-snapshots/k3s-preview` каждые 6h, retention 56
-(`infrastructure/k3s-preview/kube.tf`, `etcd_s3_backup`; креды — R2-токен
-`mctl-etcd-snapshots-k3s`, копия в macOS Keychain оператора, сервис
-`mctl-r2-etcd-snapshots`). **Включено 2026-08-15** terraform apply'ем: k3s
-перезапущен с `etcd-s3` конфигом, on-demand `k3s etcd-snapshot save` подтверждён
-и в `etcd-snapshot ls` (`s3://...`), и независимым листингом бакета. До этой даты
-S3 не был настроен (drill 2026-08-14: `s3 configuration was not set`) и etcd не
-переживал потерю CP-диска.
+[OpenTofu](../../infrastructure/k3s-preview/kube.tf) sets `0 */12 * * *` and
+`etcd-snapshot-retention: 28`. Expect 28 scheduled snapshots locally and 28
+in R2 (`mctl-etcd-snapshots/k3s-preview`), roughly two weeks at steady state.
+This is a count. Check timestamps and gaps separately. Exclude on-demand and
+pre-upgrade snapshots from the count. Compare the latest scheduled name and
+size across stores after the upload finishes.
 
-### Проверка локальных снапшотов (drill)
+### Read-only inventory
 
-```bash
-# on the control-plane node, as root
-ls -lh /var/lib/rancher/k3s/server/db/snapshots
-sudo k3s etcd-snapshot ls
+Use an explicitly selected, trusted kubeconfig. Inspect both locations, readiness
+and creation times. An incomplete listing or a missing status is inconclusive.
+
+```sh
+kubectl get etcdsnapshotfiles.k3s.cattle.io -o custom-columns='NAME:.spec.snapshotName,CREATED:.status.creationTime,BYTES:.status.size,READY:.status.readyToUse'
 ```
 
-### Проверка S3 (после того как etcd_s3_backup реально попадёт в k3s config)
+Check the chosen remote object's metadata directly in R2. A successful upload
+alone does not establish recoverability.
+
+### Isolated restore drill
+
+1. Prepare a disposable Linux VM with the matching K3s release and compatible
+   etcdctl and etcdutl. Boot with no NIC, host shares, host sockets, durable
+   disk or forwarded ports. Use RAM for all guest files. Check that only
+   loopback exists and that no host storage is mounted. Test a synthetic
+   round trip first. Never run a reset on an existing node during a drill.
+2. On a trusted host, read a completed scheduled object and obtain the
+   **original K3s server token** from an independent protected source.
+   It decrypts bootstrap data. A kubeconfig or R2 credential cannot replace it.
+   For the unrotated module-generated token the protected OpenTofu state is
+   one possible source. Verify provenance for the snapshot date. Never print
+   state, tokens or database values. Keep R2 credentials outside the VM.
+3. Transfer the snapshot and token over a private, non-echoing channel.
+   Verify length and SHA-256 across the transfer. For a raw etcd snapshot,
+   verify its appended SHA-256 and run `etcdutl snapshot status`. For a K3s
+   ZIP, test the archive and check the extracted snapshot separately.
+   Retain the original ZIP as input to K3s. Stop on any failed check.
+4. In the offline guest only, use a fresh data directory per pass. Supply
+   the matching token in a mode-0600 file in guest RAM. Disable shell tracing.
+   The example assumes the documentation address is assigned to loopback,
+   with a local route and no external gateway. Run in a shell with arrays.
 
 ```bash
-ssh <cp-node> sudo k3s etcd-snapshot ls --etcd-s3 \
-  --etcd-s3-endpoint=<r2-endpoint> --etcd-s3-bucket=mctl-etcd-snapshots \
-  --etcd-s3-folder=k3s-preview --etcd-s3-access-key=... --etcd-s3-secret-key=...
+set -eu
+set +x
+umask 077
+test "$(ls /sys/class/net)" = lo
+test -s /token
+: "${DRILL_DIR:?fresh absolute guest data path}" "${SNAPSHOT:?absolute guest snapshot path}"
+test -s "$SNAPSHOT"
+test ! -e "$DRILL_DIR"
+mkdir -p "$DRILL_DIR/server"
+cp /token "$DRILL_DIR/server/token"
+K3S_TOKEN="$(cat /token)"
+export K3S_TOKEN
+test -n "$K3S_TOKEN"
+args=(--data-dir="$DRILL_DIR" --cluster-init --etcd-s3=false --etcd-disable-snapshots
+      --node-ip=192.0.2.10 --advertise-address=192.0.2.10 --bind-address=127.0.0.1
+      --disable-agent --disable-controller-manager --disable-scheduler
+      --disable-cloud-controller --disable-helm-controller --disable-kube-proxy
+      --disable-network-policy --flannel-backend=none
+      --disable=traefik,servicelb,local-storage,metrics-server,coredns)
+k3s server "${args[@]}" --cluster-reset --cluster-reset-restore-path="$SNAPSHOT" >"$DRILL_DIR/reset.log" 2>&1
+grep -q 'membership has been reset' "$DRILL_DIR/reset.log"
+k3s server "${args[@]}" --write-kubeconfig="$DRILL_DIR/kube.yaml" >"$DRILL_DIR/server.log" 2>&1 &
+server_pid=$!
 ```
 
-### Реальное восстановление (CP-нода погибла)
+5. Wait for the guest API `/readyz` using only the generated guest kubeconfig.
+   Use etcdctl against loopback port 2379 with the guest's etcd client
+   certificate, key and server CA under `$DRILL_DIR/server/tls/etcd`.
+   Require endpoint health, one member, and a nonempty namespace inventory
+   including `kube-system`. Inside the guest, compare counts and digests of
+   full prefix reads for `/registry/{namespaces,deployments,statefulsets}/`
+   across passes. Require successful reads before comparing. Publish only
+   aggregate results. A mismatch needs investigation.
+6. On the first restored instance only, run
+   `k3s etcd-snapshot save --data-dir="$DRILL_DIR" --name=compressed --etcd-s3=false --etcd-snapshot-compress=true`.
+   Verify the ZIP under `$DRILL_DIR/server/db/snapshots`. Stop the guest
+   server and wait for it to exit. Repeat steps 4–5 with the ZIP and a
+   different empty directory. Stop the second server and power off the VM.
+   Keep logs, keys and snapshots out of Git and CI.
 
-По k3s docs (datastore/backup-restore): на новой/пересозданной CP-ноде:
+### Actual control-plane loss
 
-```bash
-sudo k3s server --cluster-reset \
-  --cluster-reset-restore-path=<snapshot-name> \
-  --etcd-s3 --etcd-s3-endpoint=<r2-endpoint> \
-  --etcd-s3-bucket=mctl-etcd-snapshots --etcd-s3-folder=k3s-preview \
-  --etcd-s3-access-key=... --etcd-s3-secret-key=...
-# после завершения — перезапустить k3s без флагов reset
-sudo systemctl start k3s
-```
-
-Затем: воркеры переподключатся; PVC (hcloud-volumes) переподцепятся, если
-ноды живы. При полной потере всех нод — сначала `terraform apply` заново
-(см. `infrastructure/k3s-preview/README.md`, "Disaster recovery"), затем
-restore Vault (§2) и Postgres (§1) — в этом порядке, т.к. ESO зависит от Vault.
+Follow the [K3s restore procedure](https://docs.k3s.io/cli/etcd-snapshot)
+on a fenced replacement with the original server token and matching production
+configuration. Use a stopped service for the one-time cluster reset. For a
+prefetched local file explicitly disable S3 during reset. Restart normally
+without reset flags and with production backup settings. Verify API health,
+worker reconnection, volume attachment and the next off-node backup.
+The drill's disabled components are specific to the offline guest. For a
+total cluster loss see the infrastructure recovery instructions and sections
+2 and 1 for Vault and PostgreSQL recovery. The etcd snapshot contains
+Kubernetes state and does not recover application volumes.
 
 ## 4. VictoriaMetrics
 
@@ -242,3 +293,4 @@ Forgejo-том сюда не пишется: его drill идёт каждый 
 | 2026-08-16 | etcd snapshot → R2 | OK | Off-cluster etcd backup подтверждён живым. `kubectl get etcdsnapshotfile`: 17 снапшотов, из них 6 с `spec.s3`, все `readyToUse: true`, по расписанию каждые 6 часов (18:00 / 00:00 / 06:00 / 12:00), последний 2026-08-16T12:00:02Z. Закрывает PARTIAL от 2026-08-14, где `--etcd-s3` отдавал `s3 configuration was not set` (включено 2026-08-15, gitops#841). **Проверено наличие снапшотов в S3, не восстановление из них** — полноценный etcd restore drill остаётся непройденным. |
 | 2026-10-19 | CNPG restore (R2) | OK | First drill of the R2 lineage (backups moved off MinIO in 2026-10). Restored `shared-pg` into `pg-restore-drill` from `s3://vault-backup/postgres-backups/shared-pg` on operator 1.27.1, image 17.11, in 5 min (21:11:29Z to 21:16:32Z), with WAL replayed to about 21:15Z. All 25 prod databases are present with the same size and table count; the extra empty `app` is created by the recovery bootstrap. Namespace and volume deleted after the drill. |
 | 2026-10-23 | CNPG restore (Barman Cloud Plugin) | OK | First drill after the switch to the Barman Cloud Plugin (#2014) on operator 1.30.1, plugin 0.15.1. Restored `shared-pg` into `pg-restore-drill` through a plugin-backed externalCluster in 2.5 min (08:28:56Z to 08:31:25Z). The base used was the first plugin-written backup `20261023T071832` (`backup_label.old`), with WAL replayed up to the drill start. All 25 prod databases are present with sizes within 0.6% of prod; `catalog.final_entities` 68 = prod. The drill promoted to timeline 18 and the R2 archive has no `00000012` history or segments, so it wrote nothing back. Namespace and volume deleted after the drill. |
+| 2026-12-22 | Isolated etcd restore (#2224) | OK | K3s v1.34.12+k3s1, offline ARM64 Linux guest, etcd tools 3.6.14. Restored a scheduled R2 snapshot (00:00:02 UTC, 297,512,992 bytes), then restored a native K3s ZIP (18,962,590 bytes) created from the recovered instance into a second fresh data directory. Both passed API readiness, single-member etcd health and matching prefix digests (44 namespaces, 91 deployments, 6 statefulsets). The ZIP represents a new snapshot. Production compression, AMD64 node replacement, worker rejoin and application recovery were outside this drill. |
