@@ -58,6 +58,12 @@ class AuthorityTest(unittest.TestCase):
         policies = {o["metadata"]["name"]: o["spec"] for o in objects if o["kind"] == "NetworkPolicy"}
         policy = policies["relay-only"]
         egress = policies["authority-egress"]
+        self.assertEqual(policy["podSelector"]["matchLabels"], deploy["template"]["metadata"]["labels"])
+        self.assertEqual(policy["ingress"], [{
+            "from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "labs"}},
+                      "podSelector": {"matchLabels": {"app.kubernetes.io/instance": "labs-streamline-pilot"}}}],
+            "ports": [{"protocol": "TCP", "port": 9443}],
+        }])
         self.assertEqual(egress["podSelector"], policy["podSelector"])
         self.assertEqual(egress["policyTypes"], ["Egress"])
 
