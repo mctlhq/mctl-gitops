@@ -116,7 +116,10 @@ or uncertain, stop both sides and reconcile divergent data before resuming.
 On success, keep the destination as sole writer and retain the fenced
 source through an agreed observation window. If rollback is needed after
 cutover, fence the destination and verify reverse transfer of all new
-writes before resuming on the source. On uncertain recovery, keep both
+writes. Apply the same application read, authorization and key checks
+under the source runtime role against the recovered checkpoint before
+reopening source writes. Keep the destination fenced after rollback and
+monitor for divergent writes. On uncertain recovery, keep both
 sides fenced and escalate to the service owner. During observation,
 restore a post-cutover destination backup in isolation. Verify migrated
 records and subsequent writes against a checkpoint at the recovery point,
