@@ -1,0 +1,51 @@
+{{- /*
+The one-off schema migration and grants of the Streamline authority, as its
+own Application: root-app only creates this object, so a failing or slow
+migration cannot block or degrade root-app's sync. Off by default, with a
+switch separate from streamlineAuthority.enabled because it must have
+succeeded before the listener starts. It needs the shared-pg role
+streamline_authority_reader to exist. Turning it off again removes the
+Application; the schema and grants stay.
+*/ -}}
+# {{ $cfg := .Values.streamlineAuthority | default dict }}
+# {{ if hasKey $cfg "migrate" }}
+# {{ if not (kindIs "bool" $cfg.migrate) }}
+# {{ fail "streamlineAuthority.migrate must be a boolean" }}
+# {{ end }}
+# {{ end }}
+# {{ if $cfg.migrate }}
+# {{ if not (regexMatch "^sha256:[0-9a-f]{64}$" ($cfg.digest | default "")) }}
+# {{ fail "streamlineAuthority.migrate requires a pinned API digest" }}
+# {{ end }}
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: streamline-authority-migrate
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: {{ .Values.spec.source.repoURL }}
+    targetRevision: main
+    path: platform-gitops/helm-charts/streamline-authority-migrate
+    helm:
+      releaseName: streamline-authority-migrate
+      parameters:
+        - name: image.digest
+          value: {{ $cfg.digest | quote }}
+  destination:
+    server: {{ .Values.spec.destination.server }}
+    # The table owner's credentials (mctl-api-secrets) live here.
+    namespace: mctl-api
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    # One attempt per sync: each one can hold the `principals` table for up to
+    # the lock timeout, and sign-in queries queue behind it. Without this block
+    # Argo CD retries an automated sync five times. Sync by hand to run again.
+    retry:
+      limit: 0
+# {{ end }}
