@@ -415,6 +415,31 @@ vault policy read libertex-mcp
 vault read auth/kubernetes/role/libertex-mcp
 ```
 
+### Streamline authority and relay
+
+The KV prefix `secret/streamline/` holds the material of the Streamline
+access-decision process. It is deliberately outside `platform/` (read by the
+cluster-wide `vault-backend` store) and `teams/` (read and written by the
+Backstage and Argo Workflows roles), so no other policy grants it
+(`tests/test_streamline_authority.py`).
+
+| Entry | Properties | Read by |
+|---|---|---|
+| `streamline/authority-tls` | `tls.crt`, `tls.key`, `ca.crt` (client CA) | `streamline-authority` |
+| `streamline/enrollment` | `enrollment.json`, one string of canonical JSON | `streamline-authority` |
+| `streamline/reader` | `username`, `password`, `dsn` | `streamline-authority`, `streamline-db-creds` |
+| `streamline/relay-client` | `ca.crt` (server CA), `tls.crt`, `tls.key` | `streamline-relay` |
+
+`username` is `streamline_authority_reader`. `dsn` is a URL for database
+`mctl-api` on `shared-pg-rw.platform-db.svc:5432` with `sslmode=require` and
+`pool_max_conns=2`; percent-encode the password in it, or generate one from
+letters and digits only.
+
+The policy and role commands are in the header of each
+`vault-policy-streamline-*.hcl`; the owner's bootstrap script, kept outside
+this repository, writes the same rules and roles. Write the entries, policies
+and roles before merging the change that reads them.
+
 ### vault-human-auth-iac (human sign-in through ZITADEL)
 
 Humans sign in to Vault through ZITADEL (`auth.mctl.ai`) on the `auth/mctl`
