@@ -58,8 +58,11 @@ Include this short record in the service PR or link its runbook.
 - Monthly estimate with currency and tariff date. For each claim use the provider's
   billed size if available. Otherwise use the largest of requested size,
   known bound PV capacity and provider minimum, rounded up to billing units
-  after converting units. Label unbound estimates as lower bounds. Sum
-  units times the applicable price across all claims. Include backups, operations, transfer and temporary
+  after converting units. Label estimates without a known billed size or
+  observed PV capacity as lower bounds, even for bound claims. Record any
+  missing evidence explicitly and verify billing before claiming savings.
+  Sum units times the applicable price across all claims.
+  Include backups, operations, transfer and temporary
   overlap separately. Label unknown costs and obtain approval before spending.
 - Acceptable data loss and downtime, backup access and retention, restore
   validation, capacity alerts, and an owner for incident response.
