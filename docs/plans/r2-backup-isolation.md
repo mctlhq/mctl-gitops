@@ -1,6 +1,7 @@
 # R2 backup isolation
 
-Status: proposed. Stage 1 declares two empty buckets only. The
+Status: both buckets provisioned. VictoriaMetrics writes to its new bucket
+(#3491). PostgreSQL and Vault still share the original bucket. The
 [restore runbook](../runbooks/restore.md) remains authoritative for current
 recovery paths. No stage grants approval for the next one.
 
@@ -8,7 +9,7 @@ recovery paths. No stage grants approval for the next one.
 | --- | --- | --- | --- |
 | Vault | `vault-backup/vault-backups/` | unchanged | 30 daily Raft snapshots |
 | Barman Cloud for shared-pg | `vault-backup/postgres-backups/shared-pg/` | `postgres-backup/postgres-backups/shared-pg/` | 14-day PITR window with continuous WAL |
-| vmbackup | `vault-backup/victoria-metrics/` | `victoria-metrics-backup/victoria-metrics/` | One daily refreshed backup of 28 days of metrics |
+| vmbackup | `victoria-metrics-backup/victoria-metrics/` | `victoria-metrics-backup/victoria-metrics/` | One daily refreshed backup of 28 days of metrics |
 
 Preserve all relative paths, including Barman's server-name directory.
 VictoriaMetrics retention feeds three 28-day Telegram compliance rules and
@@ -68,28 +69,60 @@ storage with production writes and outbound integrations disabled.
 
 ## 4. PostgreSQL after a successful rehearsal
 
-1. Record the Barman catalog, system identifier, timeline history, first
-   recoverability point, base backups and WAL boundaries. Confirm a healthy
-   archive and a successful source restore. Keep the current archiver active.
-2. Rehearse the installed plugin's archive checks against a seeded destination
-   in isolation. Stop if it refuses the archive. Never bypass the safety
-   check. Budget for a rolling restart and monitor replication and WAL disk
-   headroom. Use a separate ObjectStore and credential with the same 14d policy.
-3. Copy a consistent catalog with all required base data, metadata, timeline
-   history and WAL. Repeat the delta while archiving continues. Coordinate
-   around scheduled backup and retention jobs. Check for changes and verify
-   integrity before switching. Restore to an isolated, newly bootstrapped
-   cluster from the destination before approving the switch.
-4. Switch the single WAL archiver through a separate reviewed PR. Record
-   the last old and first new archived segments. Reconcile the tail without
-   overwriting conflicts. Require continuous coverage across the boundary,
-   a new successful base backup and a healthy ObjectStore recovery window.
-   Test PITR before and after cutover, including replay from a pre-cutover
-   base through the boundary. Verify application data and update the runbook.
-5. On failure preserve both archives and monitor pending WAL. Before reverting
-   the writer, reconcile all new WAL and history back to the original archive,
-   verify continuity and recheck archive safety. Escalate any gap or conflict.
-   A Git revert alone cannot restore missing segments.
+### Source rehearsal on 2026-12-23
+
+The ObjectStore reported a recovery window starting at 2026-12-09
+02:03:45 UTC. Use its serverRecoveryWindow for plugin backups. The Cluster
+backup timestamps still referred to October. The R2 catalog had 15 DONE
+backups matching the running system identifier and one old FAILED metadata
+record. The 1,654 segment names on timeline 17 covered all successful
+backup boundaries without gaps. This listing does not verify every payload.
+
+In a network-disabled container using the production PostgreSQL 17.11
+image, the Dec 23 base reached consistency and replayed into the following
+segment. Recovery paused at the 02:10 UTC target. The last replayed commit
+was at 02:09:59.764834 UTC. The catalog was readable and the Backstage
+check returned rows. Include timeline history in every recovery bundle.
+Omitting it failed recovery on timeline 17. No production writer changed.
+
+### Archive safety gate
+
+The v0.15.1 sidecar's Barman 3.20.1 archive check against an isolated S3
+fixture accepted an empty prefix and rejected a single synthetic WAL with
+`Expected empty archive`. The [plugin decision](https://github.com/cloudnative-pg/plugin-barman-cloud/blob/v0.15.1/internal/cnpgi/common/wal.go#L231-L254)
+depends on the operator request or marker. This test did not exercise a
+live operator transition. Do not pre-seed the active destination or disable
+the check. Barman appends the server name to the configured destination,
+so the actual keys start with `postgres-backups/shared-pg/shared-pg/`.
+
+### Proposed empty destination transition
+
+1. Rehearse the complete transition on a disposable cluster with synthetic
+   writes, matching operator and plugin versions. Verify successful archive
+   checks, a rolling restart, replication, WAL disk headroom and rollback.
+   Test recovery across both prefixes before requesting production approval.
+2. Before any switch, verify the old catalog and all required WAL, including
+   history. Ensure no retention worker or lifecycle rule can prune the old
+   archive during overlap. Verify private access, an empty destination,
+   independent recovery credentials and budget approval for the full overlap.
+3. In a separate reviewed PR use a dedicated ExternalSecret and ObjectStore
+   with 14d retention and destination `s3://postgres-backup/postgres-backups/shared-pg`.
+   Keep a single WAL writer. Record the final old and first new segments,
+   system identifier and timeline. Check continuity, archive health and
+   replication. Take and restore a new base backup promptly.
+4. Keep the original archive intact. Until the new window is complete,
+   recovery may require a base from the old bucket and WAL from both.
+   Rehearse a verified union in isolated storage only. Validate system
+   identifier, timeline ancestry and decompressed checksums for overlaps.
+   Stop on any gap, conflicting file or unreadable listing. Test PITR on
+   both sides of the switch from an old base and verify application data.
+   Record the boundary and tested recovery instructions in the runbook.
+5. Before rollback reconcile the new WAL and history into the original
+   archive under explicit approval. Verify continuity and archive safety
+   before resuming the original writer. A Git revert alone loses coverage.
+6. Require a full independently restorable 14-day window in the new bucket,
+   including a restore near the oldest required point, before considering
+   retirement. Elapsed time alone is insufficient.
 
 ## 5. Vault and retirement
 
