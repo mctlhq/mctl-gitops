@@ -24,7 +24,7 @@ the recovery requirement and the trust boundary.
 | Settings, layouts, subscriptions, deduplication and transactional records | A service database on shared-pg | Dedicated login, restricted database access, connection budget, migrations and restore |
 | Credentials and encryption keys | Vault, delivered through the workload's scoped identity | Rotation, revocation and independent recovery of required key versions |
 | Rebuildable cache, scratch space and disposable checkouts | Size-limited emptyDir with ephemeral-storage requests and limits | Rebuild from a trusted source within the startup budget on a different node |
-| Event delivery | Existing Valkey Streams where isolation and delivery semantics fit | Outbox, replay, acknowledgements, duplicate handling and bounded retention |
+| Event delivery | Existing Valkey Streams where isolation and delivery semantics fit | Persistence, bounded retention, acknowledgements and duplicate handling. Test outbox replay after restart and failover, including lost stream entries |
 | Large objects and independent backup copies | Private object storage with scoped credentials | API compatibility, access boundaries, versioning, lifecycle and restore cost |
 | Filesystem-dependent workloads, specialized databases and independent failure domains | Justified persistent volume or dedicated service | Access mode, topology, durability, recovery time and lifecycle |
 
