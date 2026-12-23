@@ -86,14 +86,18 @@ writers, verify both live StatefulSet retention settings, claim owner
 references and PV reclaim policies. Stop if scale-down or controller
 removal could garbage-collect source claims, or if protection is unknown.
 Require independently reviewed safeguards before proceeding.
-Fence all writers, verify a final consistent source inventory, import
-with integrity checks and test restart and rollback before enabling writes.
+Fence all writers, including scheduled jobs. Test that each fence survives
+a workload restart and Argo CD reconciliation. Verify a final consistent
+source inventory, import with integrity checks and test restart and rollback
+before enabling writes. Monitor the fence and check for unexpected writes
+throughout migration, observation and any rollback. If exclusivity is lost
+or uncertain, stop both sides and reconcile divergent data before resuming.
 On success, keep the destination as sole writer and retain the fenced
 source through an agreed observation window. If rollback is needed after
 cutover, fence the destination and verify reverse transfer of all new
 writes before resuming on the source. On uncertain recovery, keep both
-sides fenced and escalate to the service owner. Retire the old source only after a
-successful observation window in a separate reviewed change.
+sides fenced and escalate to the service owner. Retire the old source
+only after a successful observation window in a separate reviewed change.
 
 Start with human review. A later PR may update service templates, onboarding
 and CI to report new claims and estimated costs. Cover raw PVCs and claim
