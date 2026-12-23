@@ -5,8 +5,8 @@
 
 image:
   repository: ghcr.io/mctlhq/mctl-alice
-  tag: "2.33.0"
-  digest: "sha256:01fdee3184fdac2cf3263374f66c7a27416d0a537f144c61710a1679de005c63"
+  tag: "2.34.0"
+  digest: "sha256:ab8310f850f9de0c94f2a82f6d6620a70fcc0e7076b7e8f0c3825b7243e6bab8"
 imagePullSecrets:
   - name: ghcr-credentials
 service:
