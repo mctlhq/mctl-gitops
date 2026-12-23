@@ -7,10 +7,12 @@ retention, billing or admission policy.
 ## Context
 
 A small file can require a whole block volume. In the current environment a
-1 GiB request can bind a 10 GiB claim. Each replica of a StatefulSet may own
-another claim. Deleting a claim through GitOps pruning can also destroy the
-underlying disk. Conversely, a small file can be essential to authorization,
-delivery or recovery. Byte count alone tells us little about its value.
+PVC requesting 1 GiB can bind to a 10 GiB persistent volume. The PVC still
+requests 1 GiB. Use the bound capacity and provider billing units when
+estimating cost. Each replica of a StatefulSet may own another claim.
+GitOps pruning can destroy the underlying disk when it removes a claim. A
+small file can be essential to authorization, delivery or recovery. Byte
+count alone tells us little about its value.
 
 ## Decision proposed
 
