@@ -55,9 +55,11 @@ Include this short record in the service PR or link its runbook.
   the workload's requirements.
 - Requested and minimum provisioned size, expected growth, replica count,
   location, access mode and behavior on rescheduling or loss of a node.
-- Monthly estimate with currency and tariff date. Use the larger of the
-  requested size and provider floor, rounded to billable units, multiplied by
-  claim count and price. Include backups, operations, transfer and temporary
+- Monthly estimate with currency and tariff date. For each claim use the provider's
+  billed size if available. Otherwise use the largest of requested size,
+  known bound PV capacity and provider minimum, rounded up to billing units
+  after converting units. Label unbound estimates as lower bounds. Sum
+  units times the applicable price across all claims. Include backups, operations, transfer and temporary
   overlap separately. Label unknown costs and obtain approval before spending.
 - Acceptable data loss and downtime, backup access and retention, restore
   validation, capacity alerts, and an owner for incident response.
