@@ -238,7 +238,7 @@ spec:
               #
               # What GitHub DOES apply: `repositories` (1 repo, a private repo
               # outside it 404s), a downgrade of a named permission
-              # (contents:write -> read, writes 403) and, measured 2026-12-24 on a
+              # (contents:write -> read, writes 403) and, measured 2026-12-23 on a
               # private repository, the removal of unnamed ones (workflows and
               # issues both 403). The issue that the 2026-09-13 token could still
               # create was on a public repository, so it did not prove that an
@@ -337,7 +337,7 @@ spec:
           # What the agent tokens are minted with. It is the App's grant without
           # `workflows`: an agent run never needs to change CI definitions on its
           # own, so those changes go through a person. A permission not listed here
-          # is not granted (measured 2026-12-24 on a private repository). Keep a
+          # is not granted (measured 2026-12-23 on a private repository). Keep a
           # write check in "verify", so a mint that lost contents:write is caught
           # before the token is stored.
           AGENT_PERMISSIONS = {
