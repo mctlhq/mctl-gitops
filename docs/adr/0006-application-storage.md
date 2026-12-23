@@ -36,6 +36,13 @@ limit across replicas and jobs. Include the extra WAL and backup load in
 capacity planning. A shared physical PITR restores a cluster. To recover one
 service, restore separately and extract its data without rewinding neighbors.
 
+For shared services use a dedicated runtime identity. In an isolated
+rehearsal, test allowed operations on owned data and explicit denials on
+another service's synthetic data. For Valkey, cover stream reads, appends,
+trimming, deletion and consumer group management. Include object listing,
+reads, writes and deletion across storage boundaries for object stores.
+Connection failures and missing fixtures cannot establish denial.
+
 Keep secrets out of Git, logs and plaintext application exports. For mutable
 credentials that must commit with application data, document the exception,
 use authenticated encryption with keys held separately and test recovery
