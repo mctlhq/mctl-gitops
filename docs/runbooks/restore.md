@@ -30,6 +30,15 @@ writer may still be using the previous ObjectStore.
 | `shared-pg-postgres-r2` | `s3://postgres-backup/postgres-backups/shared-pg` | `cnpg-postgres-backup` | `secret/backups/postgres-backup` |
 | `shared-pg-r2` | `s3://vault-backup/postgres-backups/shared-pg` | `cnpg-backup-r2` | `secret/platform/vault/r2-backup` |
 
+On 2026-12-23, #3495 switched WAL to `shared-pg-postgres-r2`. The
+first primary backup (#3496) reached consistency at 17:38:56 UTC.
+For earlier targets, start from `shared-pg-r2` and include the dedicated
+WAL tail whenever the original archive alone cannot reach the target.
+For later targets, select a completed dedicated base that precedes the
+target and verify the WAL tail. During the overlap preserve both
+locations and credentials for the rollback procedure below. The 14-day
+window must be verified before any separately approved retirement.
+
 Barman appends `shared-pg/` to each destination. Before merging the
 writer change, verify the dedicated ExternalSecret is Ready, private
 bucket access is scoped, the target is empty, and the source is healthy.
@@ -303,3 +312,5 @@ Forgejo-том сюда не пишется: его drill идёт каждый 
 | 2026-10-19 | CNPG restore (R2) | OK | First drill of the R2 lineage (backups moved off MinIO in 2026-10). Restored `shared-pg` into `pg-restore-drill` from `s3://vault-backup/postgres-backups/shared-pg` on operator 1.27.1, image 17.11, in 5 min (21:11:29Z to 21:16:32Z), with WAL replayed to about 21:15Z. All 25 prod databases are present with the same size and table count; the extra empty `app` is created by the recovery bootstrap. Namespace and volume deleted after the drill. |
 | 2026-10-23 | CNPG restore (Barman Cloud Plugin) | OK | First drill after the switch to the Barman Cloud Plugin (#2014) on operator 1.30.1, plugin 0.15.1. Restored `shared-pg` into `pg-restore-drill` through a plugin-backed externalCluster in 2.5 min (08:28:56Z to 08:31:25Z). The base used was the first plugin-written backup `20261023T071832` (`backup_label.old`), with WAL replayed up to the drill start. All 25 prod databases are present with sizes within 0.6% of prod; `catalog.final_entities` 68 = prod. The drill promoted to timeline 18 and the R2 archive has no `00000012` history or segments, so it wrote nothing back. Namespace and volume deleted after the drill. |
 | 2026-12-23 | VictoriaMetrics before cutover | OK | Isolated restores of the original and staged snapshots matched across 740 data files and three historical query dates. The staged copy is from the previous backup cycle. |
+| 2026-12-23 | PostgreSQL before and across #3495 | OK | PITR at 16:54 UTC used the original archive. PITR at 17:18 UTC used the same base and consecutive WAL from both archives. Verified matching system ID, timeline and segment positions. |
+| 2026-12-23 | PostgreSQL dedicated archive (#3496) | OK | PITR at 17:38:58 and 17:45 UTC used only the dedicated credential, primary base and subsequent WAL. Each isolated PostgreSQL restore paused without promotion, found 27 connectable non-template databases and verified a nonempty Backstage catalog. |
