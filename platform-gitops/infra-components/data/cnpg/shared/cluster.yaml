@@ -31,7 +31,7 @@ spec:
   imageName: ghcr.io/cloudnative-pg/postgresql:17.11@sha256:70664ebcfa1100361b5bdc28bbf06fdbe08db2dc4ad7bd14de33c5e05fe8ea8e
 
   # WAL archiving and base backups go through the Barman Cloud Plugin
-  # (#2014), to the R2 object store defined in object-store.yaml (path,
+  # (#2014), to the R2 object store defined in postgres-backup.yaml (path,
   # credentials, compression and the 14d retention live there now). The
   # in-tree spec.backup.barmanObjectStore that used to be here is deprecated
   # since CNPG 1.26 and due for removal. isWALArchiver makes the plugin the
@@ -40,7 +40,7 @@ spec:
     - name: barman-cloud.cloudnative-pg.io
       isWALArchiver: true
       parameters:
-        barmanObjectName: shared-pg-r2
+        barmanObjectName: shared-pg-postgres-r2
   backup:
     # Base backups run on the standby when there is one, so the nightly
     # immediate checkpoint and data-directory read stay off the primary.
