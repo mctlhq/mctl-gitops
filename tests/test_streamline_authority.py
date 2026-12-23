@@ -307,7 +307,11 @@ class AuthorityTest(unittest.TestCase):
         self.assertEqual(job["spec"]["backoffLimit"], 0)
         pod = job["spec"]["template"]["spec"]
         self.assertFalse(pod["automountServiceAccountToken"])
-        migrate, = pod["initContainers"]
+        wait, migrate = pod["initContainers"]
+        # The wait step must connect exactly as the grants step does.
+        self.assertEqual(wait["command"], ["bash", "/sql/wait-db.sh"])
+        self.assertIn("psql ", objects["ConfigMap"]["data"]["wait-db.sh"])
+        self.assertEqual(wait["env"][:-1], pod["containers"][0]["env"])
         self.assertEqual(migrate["image"], "ghcr.io/mctlhq/mctl-api@" + DIGEST)
         self.assertEqual(migrate["args"], ["--streamline-authority-migrate"])
         env = {e["name"]: e for e in migrate["env"]}
