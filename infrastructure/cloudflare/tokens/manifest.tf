@@ -262,6 +262,12 @@ locals {
       name     = "claude-remote-state (labs claude-remote)"
       policies = [{ permission_groups = [local.pg.r2_bucket_item_write], resources = { "${local.r2_bucket}claude-remote-state" = "*" } }]
     },
+    # Argo artifact repository and mctl-api step logs; keys in Vault
+    # platform/r2-argo-logs (mctlhq/mctl-gitops#1999).
+    {
+      name     = "argo-workflows-logs (Argo artifact repository and mctl-api)"
+      policies = [{ permission_groups = [local.pg.r2_bucket_item_write], resources = { "${local.r2_bucket}argo-workflows-logs" = "*" } }]
+    },
     {
       name     = "tempo-traces (observability-eval Tempo, bucket-scoped)"
       policies = [{ permission_groups = [local.pg.r2_bucket_item_write], resources = { "${local.r2_bucket}tempo-traces" = "*" } }]
