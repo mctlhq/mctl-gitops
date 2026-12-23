@@ -66,9 +66,13 @@ Include this short record in the service PR or link its runbook.
   overlap separately. Label unknown costs and obtain approval before spending.
 - Acceptable data loss and downtime, backup access and retention, restore
   validation, capacity alerts, and an owner for incident response.
-- Reclaim policy, prune behavior, provider protection, rollback and explicit
-  retirement approval. Check actual bound PVs, since changing a StorageClass
-  does not retroactively change them.
+- For StatefulSets, record effective PVC retention on scale-down and
+  deletion (both `whenScaled` and `whenDeleted`). Include retained claims
+  from previous replicas in ongoing costs. Check GitOps prune behavior
+  separately. If a claim is removed, the bound PV's reclaim policy governs
+  the next step. Inspect each PV since changes to the StorageClass are
+  not retroactive. Document provider protection, rollback and explicit
+  retirement approval.
 
 For example, three replicas each requesting 1 GiB on a 10-unit minimum
 consume at least 30 billable units. Replication does not protect against a
