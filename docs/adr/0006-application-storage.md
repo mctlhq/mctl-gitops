@@ -67,11 +67,17 @@ Include this short record in the service PR or link its runbook.
   the workload's requirements.
 - Requested and minimum provisioned size, expected growth, replica count,
   location, access mode and behavior on rescheduling or loss of a node.
-- Monthly estimate with currency and tariff date. For each claim use the provider's
-  billed size if available. Otherwise use the largest of requested size,
-  known bound PV capacity and provider minimum, rounded up to billing units
-  after converting units. Label estimates without a known billed size or
-  observed PV capacity as lower bounds, even for bound claims. Record any
+- Monthly estimate with currency and tariff date. Calculate two inventories.
+  For the current baseline use billed capacity where available. Otherwise
+  estimate from the maximum of request, observed PV size and provider floor.
+  For each proposed volume use a provider quote for the target configuration
+  or estimate from the maximum of proposed request, target minimum and any
+  retained physical capacity (including known current allocation for an
+  in-place resize). Convert units before comparison and round up per volume
+  to the applicable billing increment. Use each scenario's own rates.
+  For example, expanding 10 to 20 billable units at unchanged unit price
+  adds 10 units of cost per month at that price. Mark estimates missing
+  both billed capacity and observed PV size as lower bounds. Record any
   missing evidence explicitly and verify billing before claiming savings.
   Sum units times the applicable price across all claims.
   Include backups, operations, transfer and temporary
