@@ -1,6 +1,7 @@
 {{- $digest := required "image.digest is required" .Values.image.digest -}}
 {{- if not (regexMatch "^sha256:[0-9a-f]{64}$" $digest) }}{{ fail "image.digest must be a sha256 digest" }}{{ end -}}
-# Init container: the released binary's migration, as the table owner
+# Init containers: wait until the database answers, then the released binary's
+# migration, as the table owner
 # (DB_USER of mctl-api). Main container: the column grants. A PostSync hook, so
 # a failed run never changes the health of any Application; read the Job's
 # status to know the result. To run it again, sync this Application.
@@ -27,19 +28,47 @@ spec:
         runAsNonRoot: true
         seccompProfile: {type: RuntimeDefault}
       initContainers:
+        - name: wait-db
+          image: {{ .Values.psqlImage | quote }}
+          command: ["bash", "/sql/wait-db.sh"]
+          env:
+            - {name: PGHOST, value: shared-pg-rw.platform-db.svc}
+            - {name: PGPORT, value: "5432"}
+            - {name: PGDATABASE, value: mctl-api}
+            - {name: PGSSLMODE, value: require}
+            - name: PGUSER
+              valueFrom:
+                secretKeyRef: {name: mctl-api-secrets, key: DB_USER}
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef: {name: mctl-api-secrets, key: DB_PASSWORD}
+            - {name: PGCONNECT_TIMEOUT, value: "5"}
+          volumeMounts:
+            - {name: sql, mountPath: /sql, readOnly: true}
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {cpu: 500m, memory: 128Mi}
+          securityContext:
+            runAsUser: 26
+            runAsGroup: 26
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
         - name: migrate
           image: "{{ .Values.image.repository }}@{{ $digest }}"
           args: ["--streamline-authority-migrate"]
           env:
             - {name: STREAMLINE_DECISION_ENABLED, value: "1"}
-            - name: DB_USER
+            # pgx reads the credentials from PG*: inside the URL a password
+            # with a reserved character would have to be percent-encoded.
+            - name: PGUSER
               valueFrom:
                 secretKeyRef: {name: mctl-api-secrets, key: DB_USER}
-            - name: DB_PASSWORD
+            - name: PGPASSWORD
               valueFrom:
                 secretKeyRef: {name: mctl-api-secrets, key: DB_PASSWORD}
             - name: STREAMLINE_DIRECTORY_DB_URL
-              value: "postgresql://$(DB_USER):$(DB_PASSWORD)@shared-pg-rw.platform-db.svc:5432/mctl-api?sslmode=require&pool_max_conns=1"
+              value: "postgresql://shared-pg-rw.platform-db.svc:5432/mctl-api?sslmode=require&pool_max_conns=1"
           resources:
             requests: {cpu: 20m, memory: 64Mi}
             limits: {cpu: 500m, memory: 256Mi}

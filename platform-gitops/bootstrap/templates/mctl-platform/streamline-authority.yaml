@@ -150,9 +150,15 @@ spec:
         - name: history
           persistentVolumeClaim: {claimName: owner-history}
         - name: credentials
-          secret:
-            secretName: authority-policy
+          projected:
             defaultMode: 288
+            sources:
+              - secret: {name: authority-policy}
+              - secret:
+                  name: authority-enrollment
+                  optional: true
+                  items:
+                    - {key: enrollment.json, path: enrollment.json}
         - name: scratch
           emptyDir: {sizeLimit: 64Mi}
 # {{ if hasKey $cfg "relayGrants" }}

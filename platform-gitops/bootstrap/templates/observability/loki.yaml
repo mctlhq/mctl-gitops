@@ -37,6 +37,10 @@ spec:
               # Trimmed 500m→200m on 2026-05-10 (CPU-limits cluster headroom).
               cpu: 200m
               memory: 2048Mi
+          # envFrom is read when the container starts. Change this value to
+          # restart Loki after its storage key is replaced in Vault.
+          podAnnotations:
+            mctl.ai/r2-credentials-rotation: "2026-12-23"
           extraEnvFrom:
             - secretRef:
                 name: loki-minio-credentials

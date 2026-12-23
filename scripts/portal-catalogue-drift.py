@@ -133,7 +133,8 @@ PRIVATE_OWNERS = {"projects"}
 # same reason PRIVATE_OWNERS is: a server should have to be added to this file
 # to change how it is checked, and a vendored server must never silently fall
 # back to the weaker, in-repo statement.
-MAPPING_OWNED = {"argocd"}
+# `grafana` is the second: the upstream grafana/mcp-grafana image, unmodified.
+MAPPING_OWNED = {"argocd", "grafana"}
 
 # Every upstream this check expects to find on the portal.
 KNOWN_SERVERS = set(OWNERS) | MAPPING_OWNED
@@ -573,6 +574,28 @@ KNOWN_STALE = {
                   "get_appproject_sync_windows", "get_resource_actions",
                   "get_resource_events", "get_resources",
                   "list_applications", "list_clusters"],
+        "why": "closed upstream in a third-party server; a re-snapshot "
+               "captures them closed again",
+    },
+    ("grafana", "closed-input-schemas"): {
+        "until": "2027-03-31",
+        # Same as argocd: grafana/mcp-grafana publishes every input schema
+        # closed (all 28 tools, measured on the first sync, 2026-12-23). The
+        # image is pinned by digest, so its schemas change only with a bump
+        # here, and a bump needs a re-sync anyway.
+        "tools": ["alerting_manage_routing", "alerting_rules_read",
+                  "alerting_silences_read", "analyze_loki_labels",
+                  "check_datasources_health", "generate_deeplink",
+                  "get_annotation_tags", "get_annotations", "get_dashboard_by_uid",
+                  "get_dashboard_panel_queries", "get_dashboard_property",
+                  "get_dashboard_summary", "get_datasource",
+                  "list_dashboard_versions", "list_datasources",
+                  "list_loki_label_names", "list_loki_label_values",
+                  "list_prometheus_label_names", "list_prometheus_label_values",
+                  "list_prometheus_metric_metadata", "list_prometheus_metric_names",
+                  "query_loki_logs", "query_loki_patterns", "query_loki_stats",
+                  "query_prometheus", "query_prometheus_histogram",
+                  "search_dashboards", "search_folders"],
         "why": "closed upstream in a third-party server; a re-snapshot "
                "captures them closed again",
     },

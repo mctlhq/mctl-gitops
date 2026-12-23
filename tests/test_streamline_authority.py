@@ -181,7 +181,7 @@ class AuthorityTest(unittest.TestCase):
     def test_secrets_come_from_the_dedicated_vault_prefix(self):
         objects = [o for f in sorted(SECRETS_DIR.glob("*.yaml")) for o in yaml.safe_load_all(f.read_text()) if o]
         self.assertCountEqual([o["kind"] for o in objects],
-                              ["ServiceAccount", "SecretStore", "ExternalSecret", "ExternalSecret"])
+                              ["ServiceAccount", "SecretStore", "ExternalSecret", "ExternalSecret", "ExternalSecret"])
         for obj in objects:
             self.assertEqual(obj["metadata"]["namespace"], "mctl-streamline-authority")
         store = next(o for o in objects if o["kind"] == "SecretStore")
@@ -189,17 +189,21 @@ class AuthorityTest(unittest.TestCase):
         auth = store["spec"]["provider"]["vault"]["auth"]["kubernetes"]
         self.assertEqual((auth["role"], auth["serviceAccountRef"]["name"]),
                          ("streamline-authority", "streamline-secrets"))
-        got = {}
+        got, deletion = {}, {}
         for es in (o for o in objects if o["kind"] == "ExternalSecret"):
             self.assertEqual(es["spec"]["secretStoreRef"], {"kind": "SecretStore", "name": "streamline-vault"})
-            got[es["spec"]["target"]["name"]] = {
+            target = es["spec"]["target"]
+            deletion[target["name"]] = target.get("deletionPolicy")
+            got[target["name"]] = {
                 d["secretKey"]: (d["remoteRef"]["key"], d["remoteRef"]["property"])
-                for d in es["spec"]["data"]}
+                for d in es["spec"].get("data", [])}
+            got[target["name"]].update(
+                {"*": d["extract"]["key"] for d in es["spec"].get("dataFrom", [])})
         tls = "streamline/authority-tls"
         self.assertEqual(got, {
             "authority-policy": {
-                "tls.crt": (tls, "tls.crt"), "tls.key": (tls, "tls.key"), "ca.crt": (tls, "ca.crt"),
-                "enrollment.json": ("streamline/enrollment", "enrollment.json")},
+                "tls.crt": (tls, "tls.crt"), "tls.key": (tls, "tls.key"), "ca.crt": (tls, "ca.crt")},
+            "authority-enrollment": {"*": "streamline/enrollment"},
             "authority-reader": {"dsn": ("streamline/reader", "dsn")},
         })
         # Every Secret the pod consumes is one of these.
@@ -207,7 +211,14 @@ class AuthorityTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         deploy = next(o for o in yaml.safe_load_all(result.stdout)
                       if o["kind"] == "Deployment")["spec"]["template"]["spec"]
-        used = {v["secret"]["secretName"] for v in deploy["volumes"] if "secret" in v}
+        sources = [s["secret"] for v in deploy["volumes"] if "projected" in v
+                   for s in v["projected"]["sources"]]
+        used = {s["name"] for s in sources}
+        # Only the enrollment may vanish: deleting it has to revoke.
+        self.assertEqual({s["name"] for s in sources if s.get("optional")}, {"authority-enrollment"})
+        self.assertEqual(deletion["authority-enrollment"], "Delete")
+        self.assertEqual(next(s["items"] for s in sources if s["name"] == "authority-enrollment"),
+                         [{"key": "enrollment.json", "path": "enrollment.json"}])
         used |= {e["valueFrom"]["secretKeyRef"]["name"]
                  for e in deploy["containers"][0]["env"] if "valueFrom" in e}
         self.assertEqual(used, set(got))
@@ -259,8 +270,9 @@ class AuthorityTest(unittest.TestCase):
 
     def test_migration_is_a_separate_default_off_application(self):
         only = ("--show-only", "templates/mctl-platform/streamline-authority-migrate.yaml")
-        self.assertNotIn("name: streamline-authority-migrate", render().stdout)
-        self.assertNotIn("name: streamline-authority-migrate", render("--set", ON).stdout)
+        for off in (render(), render("--set", ON)):
+            self.assertEqual(off.returncode, 0, off.stderr)
+            self.assertNotIn("name: streamline-authority-migrate", off.stdout)
         result = render("--set", "streamlineAuthority.migrate=true,streamlineAuthority.digest=" + DIGEST, *only)
         self.assertEqual(result.returncode, 0, result.stderr)
         objects = [o for o in yaml.safe_load_all(result.stdout) if o]
@@ -295,9 +307,17 @@ class AuthorityTest(unittest.TestCase):
         self.assertEqual(job["spec"]["backoffLimit"], 0)
         pod = job["spec"]["template"]["spec"]
         self.assertFalse(pod["automountServiceAccountToken"])
-        migrate, = pod["initContainers"]
+        wait, migrate = pod["initContainers"]
+        # The wait step must connect exactly as the grants step does.
+        self.assertEqual(wait["command"], ["bash", "/sql/wait-db.sh"])
+        self.assertIn("psql ", objects["ConfigMap"]["data"]["wait-db.sh"])
+        self.assertEqual(wait["env"][:-1], pod["containers"][0]["env"])
         self.assertEqual(migrate["image"], "ghcr.io/mctlhq/mctl-api@" + DIGEST)
         self.assertEqual(migrate["args"], ["--streamline-authority-migrate"])
+        env = {e["name"]: e for e in migrate["env"]}
+        self.assertNotIn("@", env["STREAMLINE_DIRECTORY_DB_URL"]["value"])
+        for name, key in (("PGUSER", "DB_USER"), ("PGPASSWORD", "DB_PASSWORD")):
+            self.assertEqual(env[name]["valueFrom"]["secretKeyRef"], {"name": "mctl-api-secrets", "key": key})
         grants, = pod["containers"]
         self.assertIn("@sha256:", grants["image"])
         sql = objects["ConfigMap"]["data"]["grants.sql"]
