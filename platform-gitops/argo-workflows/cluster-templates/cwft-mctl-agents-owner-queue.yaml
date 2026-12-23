@@ -264,6 +264,8 @@ spec:
                 name: mctl-agents-secrets
                 key: telegram-chat-id
                 optional: true
+          - name: WORKFLOW_DRY_RUN
+            value: "{{workflow.parameters.dry_run}}"
           - name: WORKFLOW_STATUS
             value: "{{workflow.status}}"
           - name: WORKFLOW_NAME
@@ -272,6 +274,10 @@ spec:
             value: "{{workflow.duration}}"
         source: |
           set +e
+          if [ "$WORKFLOW_DRY_RUN" = "true" ]; then
+            echo "dry_run: no Telegram failure notice."
+            exit 0
+          fi
           if [ "$WORKFLOW_STATUS" = "Succeeded" ]; then
             echo "owner-queue succeeded; the digest itself was the notification."
             exit 0
@@ -284,10 +290,14 @@ spec:
           esac
           TEXT="${ICON} mctl-agents: owner-queue — ${WORKFLOW_STATUS} (${WORKFLOW_DURATION}s)\n${WORKFLOW_NAME}"
           if [ -n "$TG_BOT_TOKEN" ] && [ -n "$TG_CHAT_ID" ]; then
-            curl -s -o /dev/null -w 'telegram http=%{http_code}\n' \
+            # --fail: a 401/429 from Telegram is a failed notice, not a silent one.
+            if ! curl -sS --fail -o /dev/null -w 'telegram http=%{http_code}\n' \
               -X POST "https://api.telegram.org/bot${TG_BOT_TOKEN}/sendMessage" \
               -H "Content-Type: application/json" \
-              -d "{\"chat_id\":\"${TG_CHAT_ID}\",\"text\":\"${TEXT}\",\"disable_web_page_preview\":true}"
+              -d "{\"chat_id\":\"${TG_CHAT_ID}\",\"text\":\"${TEXT}\",\"disable_web_page_preview\":true}"; then
+              echo "telegram notice NOT delivered" >&2
+              exit 1
+            fi
           else
             echo "ℹ️  TG_BOT_TOKEN or TG_CHAT_ID not set; skipping Telegram leg."
           fi
