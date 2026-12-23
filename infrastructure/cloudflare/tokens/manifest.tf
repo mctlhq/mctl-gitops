@@ -268,6 +268,12 @@ locals {
       name     = "argo-workflows-logs (Argo artifact repository and mctl-api)"
       policies = [{ permission_groups = [local.pg.r2_bucket_item_write], resources = { "${local.r2_bucket}argo-workflows-logs" = "*" } }]
     },
+    # Dedicated vmbackup destination. Production still uses the original
+    # ExternalSecret until the isolated restore is verified.
+    {
+      name     = "victoria-metrics-backup (vmbackup, bucket-scoped)"
+      policies = [{ permission_groups = [local.pg.r2_bucket_item_write], resources = { "${local.r2_bucket}victoria-metrics-backup" = "*" } }]
+    },
     {
       name     = "tempo-traces (observability-eval Tempo, bucket-scoped)"
       policies = [{ permission_groups = [local.pg.r2_bucket_item_write], resources = { "${local.r2_bucket}tempo-traces" = "*" } }]
