@@ -3,6 +3,8 @@
 # {{ if not (and (kindIs "bool" $cfg.enabled) (regexMatch "^sha256:[0-9a-f]{64}$" ($cfg.digest | default ""))) }}
 # {{ fail "streamlineAuthority requires explicit enablement and a pinned API digest" }}
 # {{ end }}
+# The digest must name an mctl-api release that has --streamline-authority
+# (4.190.0 or later). Older images ignore the flag and start the ordinary API.
 # The ordinary API runs multiple replicas. Its listener and migration
 # remain separate from this single-writer workload.
 apiVersion: v1
@@ -44,6 +46,37 @@ spec:
             matchLabels: {app.kubernetes.io/instance: labs-streamline-pilot}
       ports:
         - {protocol: TCP, port: 9443}
+---
+# DNS, the shared database and the public gitops repository; nothing else.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: authority-egress
+  namespace: mctl-streamline-authority
+spec:
+  podSelector:
+    matchLabels: {app: authority}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: platform-db}
+          podSelector:
+            matchLabels: {cnpg.io/cluster: shared-pg}
+      ports:
+        - {protocol: TCP, port: 5432}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16]
+      ports:
+        - {protocol: TCP, port: 443}
 ---
 apiVersion: v1
 kind: Service
@@ -115,9 +148,16 @@ spec:
             defaultMode: 288
         - name: scratch
           emptyDir: {sizeLimit: 64Mi}
+# {{ if hasKey $cfg "relayGrants" }}
+# {{ if not (kindIs "bool" $cfg.relayGrants) }}
+# {{ fail "streamlineAuthority.relayGrants must be a boolean" }}
+# {{ end }}
+# {{ end }}
+# {{ if $cfg.relayGrants }}
 ---
 # The relay opens a private subdirectory on this volume only after a
-# separate release has provisioned its ownership and device enrollment.
+# separate release has provisioned its ownership and device enrollment. It has
+# its own switch: an unused claim takes a tenant quota slot and stays Pending.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -129,4 +169,5 @@ spec:
   accessModes: [ReadWriteOncePod]
   resources:
     requests: {storage: 1Gi}
+# {{ end }}
 # {{ end }}

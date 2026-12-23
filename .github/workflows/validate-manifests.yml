@@ -1528,6 +1528,7 @@ jobs:
         run: |
           python3 -m pip install --quiet pyyaml
           python3 tests/test_streamline_pilot_ingress.py
+          python3 tests/test_streamline_authority.py
 
       - name: Unit-test base-service's containerPort on both workload kinds
         # service.containerPort moves only the container; the Service and

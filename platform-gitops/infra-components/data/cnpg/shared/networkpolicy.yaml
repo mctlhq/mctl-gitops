@@ -62,6 +62,14 @@ spec:
           podSelector:
             matchLabels:
               app.kubernetes.io/name: mctl-glovo
+        # Private Streamline access-decision process (read-only role). The
+        # namespace exists only once streamlineAuthority is enabled.
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: mctl-streamline-authority
+          podSelector:
+            matchLabels:
+              app: authority
         # Grafana queries Postgres directly: its own database (role grafana)
         # and the academy usage dashboard's datasource pointed at
         # shared-pg-rw:5432 (observability/academy-postgres-datasource.yaml),
