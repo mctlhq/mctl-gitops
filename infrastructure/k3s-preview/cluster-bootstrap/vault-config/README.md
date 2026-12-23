@@ -526,6 +526,7 @@ naming another tenant's `remoteRef.key` is enough to read it.
 | `vault-backend` | ClusterSecretStore | `external-secrets` | `secret/data/platform/*` only |
 | `tenant-store` (per tenant ns) | SecretStore | `eso-tenant-{name}` | `secret/data/teams/{name}/*` |
 | `cnpg-db-creds` (platform-db) | SecretStore | `cnpg-db-creds` | `secret/data/teams/+/+/database` |
+| `cnpg-postgres-backup` (platform-db) | SecretStore | `cnpg-postgres-backup` | `secret/data/backups/postgres-backup` |
 | `glovo-db-creds` (platform-db) | SecretStore | `glovo-db-creds` | `secret/data/platform/mctl-glovo/database-*` |
 
 **Never add `teams/*` back to `external-secrets-read`** — that single line is
