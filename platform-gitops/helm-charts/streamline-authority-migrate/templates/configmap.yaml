@@ -1,0 +1,10 @@
+# The only tracked resource of this Application. The image digest is part of it
+# so that a new digest makes the Application OutOfSync and runs the hook again.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: streamline-authority-migrate
+data:
+  image-digest: {{ required "image.digest is required" .Values.image.digest | quote }}
+  grants.sql: |
+{{ .Files.Get "grants.sql" | indent 4 }}

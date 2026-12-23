@@ -1,0 +1,83 @@
+{{- $digest := required "image.digest is required" .Values.image.digest -}}
+{{- if not (regexMatch "^sha256:[0-9a-f]{64}$" $digest) }}{{ fail "image.digest must be a sha256 digest" }}{{ end -}}
+# Init container: the released binary's migration, as the table owner
+# (DB_USER of mctl-api). Main container: the column grants. A PostSync hook, so
+# a failed run never changes the health of any Application; read the Job's
+# status to know the result. To run it again, sync this Application.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: streamline-authority-migrate
+  labels:
+    app.kubernetes.io/name: streamline-authority-migrate
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 300
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: streamline-authority-migrate
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      initContainers:
+        - name: migrate
+          image: "{{ .Values.image.repository }}@{{ $digest }}"
+          args: ["--streamline-authority-migrate"]
+          env:
+            - {name: STREAMLINE_DECISION_ENABLED, value: "1"}
+            # pgx reads the credentials from PG*: inside the URL a password
+            # with a reserved character would have to be percent-encoded.
+            - name: PGUSER
+              valueFrom:
+                secretKeyRef: {name: mctl-api-secrets, key: DB_USER}
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef: {name: mctl-api-secrets, key: DB_PASSWORD}
+            - name: STREAMLINE_DIRECTORY_DB_URL
+              value: "postgresql://shared-pg-rw.platform-db.svc:5432/mctl-api?sslmode=require&pool_max_conns=1"
+          resources:
+            requests: {cpu: 20m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          securityContext:
+            runAsUser: 1000
+            runAsGroup: 1000
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
+      containers:
+        - name: grants
+          image: {{ .Values.psqlImage | quote }}
+          command: ["psql", "--no-psqlrc", "--file=/sql/grants.sql"]
+          env:
+            - {name: PGHOST, value: shared-pg-rw.platform-db.svc}
+            - {name: PGPORT, value: "5432"}
+            - {name: PGDATABASE, value: mctl-api}
+            - {name: PGSSLMODE, value: require}
+            - name: PGUSER
+              valueFrom:
+                secretKeyRef: {name: mctl-api-secrets, key: DB_USER}
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef: {name: mctl-api-secrets, key: DB_PASSWORD}
+          volumeMounts:
+            - {name: sql, mountPath: /sql, readOnly: true}
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {cpu: 500m, memory: 128Mi}
+          securityContext:
+            runAsUser: 26
+            runAsGroup: 26
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
+      volumes:
+        - name: sql
+          configMap:
+            name: streamline-authority-migrate
