@@ -184,8 +184,8 @@
       "recorded": "2026-09-25"
     },
     "tg": {
-      "tools_total": 63,
-      "tools_enabled": 53,
+      "tools_total": 62,
+      "tools_enabled": 52,
       "enabled_tools": [
         "cancel_broadcast",
         "delete_fork",
@@ -220,7 +220,6 @@
         "pin_message",
         "prepare_broadcast",
         "prepare_get_media",
-        "prepare_pin_message",
         "provision_local_account",
         "revoke_local_bridge_device",
         "revoke_telegram_session",
@@ -243,7 +242,7 @@
       ],
       "prompts_total": 0,
       "prompts_enabled": 0,
-      "recorded": "2026-12-10"
+      "recorded": "2026-12-23"
     },
     "argocd": {
       "tools_total": 13,
