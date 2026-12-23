@@ -323,9 +323,8 @@ resource "cloudflare_zero_trust_access_ai_controls_mcp_server" "argocd" {
 # OAuth and DCR (../account/grafana-mcp.tf), and an Envoy in the pod verifies the
 # Access assertion before the server sees a request.
 #
-# Not in mapping.json / catalogue.json yet, for the same reason as argocd: the
-# catalogue exists only after an admin completes the upstream OAuth login once
-# ("Authenticate server") and the first sync runs. The allowlist is a follow-up PR
+# Its allowlist is the literal list in mapping.json, as for argocd: there is no
+# owning repository to vendor one from. First synced on 2026-12-23
 # (docs/runbooks/grafana-mcp.md).
 resource "cloudflare_zero_trust_access_ai_controls_mcp_server" "grafana" {
   account_id = var.account_id
