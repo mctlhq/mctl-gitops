@@ -268,6 +268,12 @@ locals {
       name     = "argo-workflows-logs (Argo artifact repository and mctl-api)"
       policies = [{ permission_groups = [local.pg.r2_bucket_item_write], resources = { "${local.r2_bucket}argo-workflows-logs" = "*" } }]
     },
+    # Loki chunks and index; keys in Vault platform/r2-loki-argo
+    # (mctlhq/mctl-gitops#1999).
+    {
+      name     = "loki (Loki chunks and index)"
+      policies = [{ permission_groups = [local.pg.r2_bucket_item_write], resources = { "${local.r2_bucket}loki" = "*" } }]
+    },
     {
       name     = "tempo-traces (observability-eval Tempo, bucket-scoped)"
       policies = [{ permission_groups = [local.pg.r2_bucket_item_write], resources = { "${local.r2_bucket}tempo-traces" = "*" } }]
@@ -277,6 +283,13 @@ locals {
       # live in Vault teams/labs/mctl-rules.
       name     = "mctl-rules-artifacts (labs mctl-rules app)"
       policies = [{ permission_groups = [local.pg.r2_bucket_item_write], resources = { "${local.r2_bucket}mctl-rules-artifacts" = "*" } }]
+    },
+
+    # Dedicated vmbackup destination. Production still uses the original
+    # ExternalSecret until the isolated restore is verified.
+    {
+      name     = "victoria-metrics-backup (vmbackup, bucket-scoped)"
+      policies = [{ permission_groups = [local.pg.r2_bucket_item_write], resources = { "${local.r2_bucket}victoria-metrics-backup" = "*" } }]
     },
 
     # --- Created from the dashboard's R2 page, all named "R2 Account Token" ---
