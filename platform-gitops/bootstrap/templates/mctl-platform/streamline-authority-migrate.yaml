@@ -1,4 +1,4 @@
-{{- /*
+# {{- /*
 The one-off schema migration and grants of the Streamline authority, as its
 own Application: root-app only creates this object, so a failing or slow
 migration cannot block or degrade root-app's sync. Off by default, with a
