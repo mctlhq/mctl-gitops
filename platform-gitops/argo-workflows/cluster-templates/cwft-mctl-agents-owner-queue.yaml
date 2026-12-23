@@ -172,23 +172,22 @@ spec:
           # later gh/git call. The mounted file is model-readable (mctl-agents#869).
           - name: GITHUB_TOKEN_FILE
             value: /var/run/gh/github-token
-          # Same chat/bot as the DevLoop decide notification (mctl-api#964).
-          # These keys do not exist yet: add them to Vault platform/mctl-agents
-          # (the ExternalSecret extracts the whole path, so no mapping change)
-          # before un-suspending.
+          # Reuses the existing mctl-agents-secrets keys that the other
+          # templates' notify-telegram steps read, so no new Vault key is
+          # needed. The env NAMES are what run_owner_queue.py expects.
           # optional: true so the pod still starts; the run then exits 1
           # ("required") instead of staying silent.
           - name: DEVLOOP_NOTIFY_TELEGRAM_CHAT_ID
             valueFrom:
               secretKeyRef:
                 name: mctl-agents-secrets
-                key: devloop-notify-telegram-chat-id
+                key: telegram-chat-id
                 optional: true
           - name: DEVLOOP_NOTIFY_TELEGRAM_BOT_TOKEN
             valueFrom:
               secretKeyRef:
                 name: mctl-agents-secrets
-                key: devloop-notify-telegram-bot-token
+                key: telegram-bot-token
                 optional: true
         resources:
           requests: { cpu: 100m, memory: 128Mi, ephemeral-storage: 256Mi }
