@@ -224,10 +224,15 @@ vmrestore -src=s3://victoria-metrics-backup/victoria-metrics \
 ```
 
 Verify readiness and historical queries including data older than 14 days.
-During the cutover keep `s3://vault-backup/victoria-metrics` and its original
-credential at `secret/platform/victoria-backup` as a fallback. Until the first
-new production backup succeeds, the copied marker reflects transfer time.
-Check the actual data horizon. Follow the
+On 2026-12-23 at 15:57:58 UTC the production writer started its first
+incremental backup to `s3://victoria-metrics-backup/victoria-metrics`
+([#3491](https://github.com/mctlhq/mctl-gitops/pull/3491)). It completed at
+15:58:14 UTC. Check the current marker for subsequent updates.
+
+The fallback at `s3://vault-backup/victoria-metrics` stopped advancing
+after the 2026-12-22 23:42:49 UTC backup. Keep its original credential at
+`secret/platform/victoria-backup`. Recovering from that snapshot alone
+loses later samples. Follow the
 [rollback and retirement gates](../plans/r2-backup-isolation.md) before
 resuming writes to the old prefix or retiring it.
 
@@ -255,3 +260,4 @@ Forgejo-том сюда не пишется: его drill идёт каждый 
 | 2026-10-19 | CNPG restore (R2) | OK | First drill of the R2 lineage (backups moved off MinIO in 2026-10). Restored `shared-pg` into `pg-restore-drill` from `s3://vault-backup/postgres-backups/shared-pg` on operator 1.27.1, image 17.11, in 5 min (21:11:29Z to 21:16:32Z), with WAL replayed to about 21:15Z. All 25 prod databases are present with the same size and table count; the extra empty `app` is created by the recovery bootstrap. Namespace and volume deleted after the drill. |
 | 2026-10-23 | CNPG restore (Barman Cloud Plugin) | OK | First drill after the switch to the Barman Cloud Plugin (#2014) on operator 1.30.1, plugin 0.15.1. Restored `shared-pg` into `pg-restore-drill` through a plugin-backed externalCluster in 2.5 min (08:28:56Z to 08:31:25Z). The base used was the first plugin-written backup `20261023T071832` (`backup_label.old`), with WAL replayed up to the drill start. All 25 prod databases are present with sizes within 0.6% of prod; `catalog.final_entities` 68 = prod. The drill promoted to timeline 18 and the R2 archive has no `00000012` history or segments, so it wrote nothing back. Namespace and volume deleted after the drill. |
 | 2026-12-23 | VictoriaMetrics before cutover | OK | Isolated restores of the original and staged snapshots matched across 740 data files and three historical query dates. The staged copy is from the previous backup cycle. |
+| 2026-12-23 | VictoriaMetrics after cutover | OK | The R2 completion marker and Pushgateway agreed within one second. Isolated vmrestore took 204 s. All 870 file lengths matched. At 12:00 UTC on Nov 26, Dec 6 and Dec 21, queries for up counts, up sums and node counts matched the original restore. Dec 23 returned 93, 93 and 4 respectively, beyond the fallback snapshot. |
