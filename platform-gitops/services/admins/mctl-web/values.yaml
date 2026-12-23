@@ -5,8 +5,8 @@
 
 image:
   repository: ghcr.io/mctlhq/mctl-web
-  tag: "7.39.1"
-  digest: "sha256:8e1a5af74355520793fd0665feb8d8fcf4e7641572513456cecc629f7b1102b8"
+  tag: "7.40.0"
+  digest: "sha256:d931a6bba30a225de5d47f2b12bda1bbf9f58de46ee0b3879b028d21cb78002c"
 imagePullSecrets:
   - name: ghcr-credentials
 service:
