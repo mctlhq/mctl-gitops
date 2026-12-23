@@ -38,7 +38,8 @@ class PilotTest(unittest.TestCase):
     def test_exact_routes(self):
         self.assertCountEqual(
             [obj["kind"] for obj in self.objects],
-            ["ConfigMap", "Service", "Deployment", "Ingress", "Middleware"],
+            ["ConfigMap", "Service", "Deployment", "Ingress", "Middleware",
+             "ServiceAccount", "SecretStore", "ExternalSecret"],
         )
         ingress = self.one("Ingress")
         spec = ingress["spec"]
@@ -82,6 +83,27 @@ class PilotTest(unittest.TestCase):
             }}}
             for key in ("MCTL_OIDC_CLIENT_ID", "MCTL_OWNER_BINDING")
         ])
+
+    def test_authority_client_certificate_comes_from_its_own_store(self):
+        store = self.one("SecretStore")
+        auth = store["spec"]["provider"]["vault"]["auth"]["kubernetes"]
+        self.assertEqual(store["metadata"]["name"], "streamline-vault")
+        self.assertEqual(auth["role"], "streamline-relay")
+        self.assertEqual(auth["serviceAccountRef"], {"name": "streamline-secrets"})
+        self.assertFalse(self.one("ServiceAccount")["automountServiceAccountToken"])
+        external = self.one("ExternalSecret")["spec"]
+        self.assertEqual(external["secretStoreRef"], {"kind": "SecretStore", "name": "streamline-vault"})
+        self.assertEqual(external["target"]["name"], "streamline-relay-client")
+        self.assertEqual(
+            sorted((d["secretKey"], d["remoteRef"]["key"], d["remoteRef"]["property"])
+                   for d in external["data"]),
+            [(k, "streamline/relay-client", k) for k in ("ca.crt", "tls.crt", "tls.key")],
+        )
+        # Secret objects only: the pod does not consume them yet.
+        pod = self.one("Deployment")["spec"]["template"]["spec"]
+        self.assertNotIn("serviceAccountName", pod)
+        self.assertNotIn("streamline-relay-client",
+                         [v.get("secret", {}).get("secretName") for v in pod["volumes"]])
 
     def test_single_session_owner_and_internal_probes(self):
         deployment = self.one("Deployment")["spec"]
