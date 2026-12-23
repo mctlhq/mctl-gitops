@@ -856,6 +856,9 @@ are tracked follow-ups, not blockers:
 - `/debug/*` (health, readiness, metrics) is denied at the edge by
   `identity/zitadel/debug-edge-deny.yaml`; probes and the metrics scrape
   reach it in-cluster.
+- The public host headers are fixed at the edge by
+  `identity/zitadel/public-host-headers.yaml`, on both ingresses. A second
+  public domain needs its own route and middleware, not an edit of that one.
 - Egress is DNS + shared-pg only. Adding GitHub/Google as identity providers,
   SMTP, or Actions targets needs an explicit internet egress rule in
   `identity/zitadel/networkpolicy.yaml`.
