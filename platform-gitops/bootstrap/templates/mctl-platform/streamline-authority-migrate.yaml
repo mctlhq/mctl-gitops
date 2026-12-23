@@ -1,12 +1,10 @@
-# {{- /*
-The one-off schema migration and grants of the Streamline authority, as its
-own Application: root-app only creates this object, so a failing or slow
-migration cannot block or degrade root-app's sync. Off by default, with a
-switch separate from streamlineAuthority.enabled because it must have
-succeeded before the listener starts. It needs the shared-pg role
-streamline_authority_reader to exist. Turning it off again removes the
-Application; the schema and grants stay.
-*/ -}}
+# The one-off schema migration and grants of the Streamline authority, as its
+# own Application: root-app only creates this object, so a failing or slow
+# migration cannot block or degrade root-app's sync. Off by default, with a
+# switch separate from streamlineAuthority.enabled because it must have
+# succeeded before the listener starts. It needs the shared-pg role
+# streamline_authority_reader to exist. Turning it off again removes the
+# Application; the schema and grants stay.
 # {{ $cfg := .Values.streamlineAuthority | default dict }}
 # {{ if hasKey $cfg "migrate" }}
 # {{ if not (kindIs "bool" $cfg.migrate) }}
