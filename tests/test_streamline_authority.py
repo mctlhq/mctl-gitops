@@ -259,8 +259,9 @@ class AuthorityTest(unittest.TestCase):
 
     def test_migration_is_a_separate_default_off_application(self):
         only = ("--show-only", "templates/mctl-platform/streamline-authority-migrate.yaml")
-        self.assertNotIn("name: streamline-authority-migrate", render().stdout)
-        self.assertNotIn("name: streamline-authority-migrate", render("--set", ON).stdout)
+        for off in (render(), render("--set", ON)):
+            self.assertEqual(off.returncode, 0, off.stderr)
+            self.assertNotIn("name: streamline-authority-migrate", off.stdout)
         result = render("--set", "streamlineAuthority.migrate=true,streamlineAuthority.digest=" + DIGEST, *only)
         self.assertEqual(result.returncode, 0, result.stderr)
         objects = [o for o in yaml.safe_load_all(result.stdout) if o]
@@ -298,6 +299,10 @@ class AuthorityTest(unittest.TestCase):
         migrate, = pod["initContainers"]
         self.assertEqual(migrate["image"], "ghcr.io/mctlhq/mctl-api@" + DIGEST)
         self.assertEqual(migrate["args"], ["--streamline-authority-migrate"])
+        env = {e["name"]: e for e in migrate["env"]}
+        self.assertNotIn("@", env["STREAMLINE_DIRECTORY_DB_URL"]["value"])
+        for name, key in (("PGUSER", "DB_USER"), ("PGPASSWORD", "DB_PASSWORD")):
+            self.assertEqual(env[name]["valueFrom"]["secretKeyRef"], {"name": "mctl-api-secrets", "key": key})
         grants, = pod["containers"]
         self.assertIn("@sha256:", grants["image"])
         sql = objects["ConfigMap"]["data"]["grants.sql"]
