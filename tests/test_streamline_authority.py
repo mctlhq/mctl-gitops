@@ -82,7 +82,7 @@ class AuthorityTest(unittest.TestCase):
             {"namespaceSelector": namespace("mctl-streamline-authority"),
              "podSelector": {"matchLabels": deploy["template"]["metadata"]["labels"]}},
             [peer for rule in database["spec"]["ingress"]
-             if {"protocol": "TCP", "port": 5432} in rule["ports"] for peer in rule["from"]])
+             if {"protocol": "TCP", "port": 5432} in rule.get("ports", []) for peer in rule["from"]])
         for obj in objects:
             if obj["kind"] == "PersistentVolumeClaim":
                 self.assertEqual(obj["spec"]["accessModes"], ["ReadWriteOncePod"])
