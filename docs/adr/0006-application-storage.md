@@ -69,7 +69,10 @@ Include this short record in the service PR or link its runbook.
   location, access mode and behavior on rescheduling or loss of a node.
 - Monthly estimate with currency and tariff date. Calculate two inventories.
   For the current baseline use billed capacity where available. Otherwise
-  estimate from the maximum of request, observed PV size and provider floor.
+  use verified provider allocation or estimate from the observed PV capacity
+  and applicable minimum. Keep pending requests in the proposed inventory.
+  If neither billing nor allocation can be established, report an unknown
+  baseline and unknown delta. Never infer savings from a pending resize.
   For each proposed volume use a provider quote for the target configuration
   or estimate from the maximum of proposed request, target minimum and any
   retained physical capacity (including known current allocation for an
@@ -121,7 +124,8 @@ under the source runtime role against the recovered checkpoint before
 reopening source writes. Keep the destination fenced after rollback and
 monitor for divergent writes. On uncertain recovery, keep both
 sides fenced and escalate to the service owner. During observation,
-restore a post-cutover destination backup in isolation. Verify migrated
+restore a post-cutover destination backup in isolation without the source,
+its credentials or any dependency scheduled for retirement. Verify migrated
 records and subsequent writes against a checkpoint at the recovery point,
 including key recovery and application reads within the agreed recovery
 objectives. Block retirement on missing or failed evidence. Require a
