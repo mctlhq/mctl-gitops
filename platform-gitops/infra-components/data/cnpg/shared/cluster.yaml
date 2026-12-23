@@ -177,6 +177,10 @@ spec:
       # store never initialises.
       - host mctl_collab mctl_collab all scram-sha-256
       - host admins-libertex-mcp admins-libertex-mcp all scram-sha-256
+      # Read-only role of the Streamline access-decision process, on the
+      # mctl-api database only. Column grants come from the one-off
+      # streamline-authority-migrate Application.
+      - host mctl-api streamline_authority_reader all scram-sha-256
       - host all all 0.0.0.0/0 reject
 
   managed:
@@ -324,6 +328,23 @@ spec:
         ensure: present
         passwordSecret:
           name: mctl-collab-db-creds
+      # Streamline access-decision process: SELECT on a few columns of
+      # principals and external_identities in the mctl-api database, granted
+      # after the schema migration (helm-charts/streamline-authority-migrate).
+      # Password from Vault streamline/reader (secrets.yaml). One replica with
+      # one small pool.
+      - name: streamline_authority_reader
+        login: true
+        inherit: false
+        superuser: false
+        createdb: false
+        createrole: false
+        replication: false
+        bypassrls: false
+        connectionLimit: 8
+        ensure: present
+        passwordSecret:
+          name: streamline-authority-reader-db-creds
       # Team app roles
       - name: admins-libertex-mcp
         login: true
