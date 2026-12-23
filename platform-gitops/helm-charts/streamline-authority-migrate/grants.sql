@@ -19,11 +19,16 @@ BEGIN
      OR NOT has_schema_privilege(r, 'public', 'USAGE') THEN
     RAISE EXCEPTION 'reader cannot reach the database';
   END IF;
-  IF (SELECT count(*) FROM pg_attribute a
+  IF (SELECT string_agg(c.relname || '.' || a.attname, ',' ORDER BY c.relname || '.' || a.attname COLLATE "C")
+      FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
       WHERE a.attrelid IN ('public.principals'::regclass, 'public.external_identities'::regclass)
         AND a.attnum > 0 AND NOT a.attisdropped
-        AND has_column_privilege(r, a.attrelid, a.attnum, 'SELECT')) <> 12 THEN
-    RAISE EXCEPTION 'reader does not hold exactly the 12 expected columns';
+        AND has_column_privilege(r, a.attrelid, a.attnum, 'SELECT')) IS DISTINCT FROM
+     'external_identities.authority_generation,external_identities.id,external_identities.issuer,'
+     'external_identities.principal_id,external_identities.provider,external_identities.revoked_at,'
+     'external_identities.subject,external_identities.verified_at,principals.authority_generation,'
+     'principals.id,principals.kind,principals.status' THEN
+    RAISE EXCEPTION 'reader does not read exactly the 12 expected columns';
   END IF;
   FOREACH t IN ARRAY ARRAY['public.principals', 'public.external_identities'] LOOP
     IF has_table_privilege(r, t, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE') THEN

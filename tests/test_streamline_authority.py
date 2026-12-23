@@ -56,10 +56,9 @@ class AuthorityTest(unittest.TestCase):
     def test_default_off(self):
         result = render()
         self.assertEqual(result.returncode, 0, result.stderr)
-        # The only trace of the feature is the AppProject destination.
-        self.assertEqual([line.strip() for line in result.stdout.splitlines()
-                          if "streamline-authority" in line and not line.startswith("# Source:")],
-                         ['namespace: "mctl-streamline-authority"'])
+        self.assertNotIn("streamline-authority", "\n".join(
+            line for line in result.stdout.splitlines() if not line.startswith("# Source:")
+        ))
         self.assertNotIn("streamline-grants", result.stdout)
 
     def test_no_unpinned_images_or_string_flags(self):
@@ -157,8 +156,7 @@ class AuthorityTest(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             return {d["namespace"] for d in yaml.safe_load(result.stdout)["spec"]["destinations"]}
 
-        # Permitted with every switch off, so no single commit can outrun it.
-        self.assertIn("mctl-streamline-authority", destinations())
+        self.assertNotIn("mctl-streamline-authority", destinations())
         self.assertIn("mctl-streamline-authority", destinations("--set", SECRETS))
         # The secrets step puts nothing into the namespace through root-app.
         result = render("--set", SECRETS)
@@ -170,7 +168,8 @@ class AuthorityTest(unittest.TestCase):
         self.assertEqual(app["kind"], "Application")
         self.assertEqual(app["spec"]["destination"]["namespace"], "mctl-streamline-authority")
         self.assertEqual(app["spec"]["source"]["path"], str(SECRETS_DIR))
-        # Switching off leaves the Secrets in place.
+        # Rollback drops the project destination in the sync that prunes this
+        # Application, so it must not wait on a cascading delete.
         self.assertNotIn("finalizers", app["metadata"])
         bad = render("--set", "streamlineAuthority.enabled=true,streamlineAuthority.digest=" + DIGEST)
         self.assertNotEqual(bad.returncode, 0)
@@ -193,15 +192,18 @@ class AuthorityTest(unittest.TestCase):
         got, deletion = {}, {}
         for es in (o for o in objects if o["kind"] == "ExternalSecret"):
             self.assertEqual(es["spec"]["secretStoreRef"], {"kind": "SecretStore", "name": "streamline-vault"})
-            deletion[es["spec"]["target"]["name"]] = es["spec"]["target"].get("deletionPolicy")
-            got[es["spec"]["target"]["name"]] = {
+            target = es["spec"]["target"]
+            deletion[target["name"]] = target.get("deletionPolicy")
+            got[target["name"]] = {
                 d["secretKey"]: (d["remoteRef"]["key"], d["remoteRef"]["property"])
-                for d in es["spec"]["data"]}
+                for d in es["spec"].get("data", [])}
+            got[target["name"]].update(
+                {"*": d["extract"]["key"] for d in es["spec"].get("dataFrom", [])})
         tls = "streamline/authority-tls"
         self.assertEqual(got, {
             "authority-policy": {
                 "tls.crt": (tls, "tls.crt"), "tls.key": (tls, "tls.key"), "ca.crt": (tls, "ca.crt")},
-            "authority-enrollment": {"enrollment.json": ("streamline/enrollment", "enrollment.json")},
+            "authority-enrollment": {"*": "streamline/enrollment"},
             "authority-reader": {"dsn": ("streamline/reader", "dsn")},
         })
         # Every Secret the pod consumes is one of these.
@@ -215,6 +217,8 @@ class AuthorityTest(unittest.TestCase):
         # Only the enrollment may vanish: deleting it has to revoke.
         self.assertEqual({s["name"] for s in sources if s.get("optional")}, {"authority-enrollment"})
         self.assertEqual(deletion["authority-enrollment"], "Delete")
+        self.assertEqual(next(s["items"] for s in sources if s["name"] == "authority-enrollment"),
+                         [{"key": "enrollment.json", "path": "enrollment.json"}])
         used |= {e["valueFrom"]["secretKeyRef"]["name"]
                  for e in deploy["containers"][0]["env"] if "valueFrom" in e}
         self.assertEqual(used, set(got))

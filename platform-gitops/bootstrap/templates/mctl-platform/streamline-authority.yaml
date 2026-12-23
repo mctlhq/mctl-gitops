@@ -6,7 +6,10 @@
 # {{ if not $cfg.secrets }}
 # {{ fail "streamlineAuthority.enabled requires streamlineAuthority.secrets, merged and synced earlier" }}
 # {{ end }}
-# Turn `secrets` on in an earlier merge, so the Secrets exist before the pod.
+# The `secrets` switch must reach the cluster in an EARLIER merge. It adds this
+# namespace to the `default` AppProject; root-app checks that permission against
+# the project as it was when the sync started, so turning both on at once fails
+# the whole root-app sync.
 # The digest must name an mctl-api release that has --streamline-authority
 # (4.190.0 or later). Older images ignore the flag and start the ordinary API.
 # The ordinary API runs multiple replicas. Its listener and migration
@@ -151,7 +154,11 @@ spec:
             defaultMode: 288
             sources:
               - secret: {name: authority-policy}
-              - secret: {name: authority-enrollment, optional: true}
+              - secret:
+                  name: authority-enrollment
+                  optional: true
+                  items:
+                    - {key: enrollment.json, path: enrollment.json}
         - name: scratch
           emptyDir: {sizeLimit: 64Mi}
 # {{ if hasKey $cfg "relayGrants" }}

@@ -89,9 +89,9 @@
       "vault-human-auth-iac"
       "zitadel"
 }}
-{{- /* Permitted ahead of the switches: root-app checks a destination against
-     the project as it was when the sync started. */}}
+{{- if (default dict .Values.streamlineAuthority).secrets }}
 {{- $namespaces = append $namespaces "mctl-streamline-authority" }}
+{{- end }}
 {{- if .Values.tracing.enabled }}
 {{- $namespaces = append $namespaces "tracing" }}
 {{- $sourceRepos = append $sourceRepos .Values.tracing.tempo.repoURL }}
