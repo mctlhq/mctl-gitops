@@ -145,6 +145,8 @@ def load_dir(path: Path) -> dict[tuple, dict]:
         for doc in docs:
             if doc is None:
                 continue
+            if not isinstance(doc, dict):
+                raise Unreadable(f"{file}: a document is not an object")
             meta = doc.get("metadata") or {}
             key = (doc.get("kind"), meta.get("namespace"), meta.get("name"))
             if None in key:

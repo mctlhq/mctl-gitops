@@ -456,7 +456,9 @@ The Workflow pod:
   testing cannot tell a broken proxy from a broken probe. The CWFT steps
   that do call `apk add` run as uid 0 for that reason; the probe does not
   copy them.
-- No secret is mounted and no token is used.
+- No secret is mounted and no token is used. Set
+  `automountServiceAccountToken: false` on both the Workflow pod and the bare
+  pod: Kubernetes mounts the default ServiceAccount token otherwise.
 
 The startup sampler, in `probe-startup` and in the bare pod. For 60 seconds it
 tries a direct connect about once a second. It uses an address, not a name,
