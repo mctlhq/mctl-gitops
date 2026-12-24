@@ -308,3 +308,119 @@ spec:
             description: >-
               No instance reports a non-zero barman_cloud_cloudnative_pg_io_last_available_backup_timestamp: the series is missing, or the plugin sees no backup in the R2 catalog. The other backup alerts are blind while this lasts.
               Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/shared-pg.md#sharedpgbackupmetricabsent
+        # K3s etcd snapshots (#2222). kube-state-metrics turns every
+        # ETCDSnapshotFile record into k3s_etcdsnapshot_* series (config in
+        # bootstrap/templates/observability/monitoring.yaml). One scheduled
+        # snapshot is two records, told apart by the location label: file://
+        # on the control-plane disk and s3:// in R2. The R2 copy is the only
+        # one that survives the loss of the single control-plane node, so the
+        # two stores are judged separately and a fresh local file never
+        # stands in for a missing upload.
+        #
+        # A failed snapshot or upload also gets a record, with a creation time
+        # and ready 0. Every rule therefore reads the same selection, records
+        # with ready == 1, so a failure newer than the last good snapshot does
+        # not make the store look fresh.
+        #
+        # Stale and MetricAbsent are complements over that selection: Stale
+        # has a value exactly when at least one good snapshot is visible, and
+        # MetricAbsent fires exactly when none is. There is no state in which
+        # both stay quiet because nothing could be read.
+        #
+        # Threshold: the schedule is 0 */12 * * * (infrastructure/k3s-preview/
+        # kube.tf), so 13h tolerates one late or slow run and never a missed
+        # slot. An on-demand snapshot counts: the question is how old the
+        # newest recovery point is, not whether the schedule ran.
+        - alert: EtcdSnapshotStale
+          expr: |
+            time() - max(
+              k3s_etcdsnapshot_created_timestamp_seconds{location=~"s3://.+"}
+              and on (etcdsnapshotfile)
+              (k3s_etcdsnapshot_ready{location=~"s3://.+"} == 1)
+            ) > 46800
+          for: 10m
+          labels:
+            severity: critical
+            service: etcd
+            storage: s3
+          annotations:
+            summary: "No usable etcd snapshot in R2 for over 13 hours"
+            description: >-
+              The newest usable K3s etcd snapshot in R2 was taken
+              {{ $value | humanizeDuration }} ago; the schedule is every 12
+              hours. A restore after losing the control-plane node would go
+              back at least that far. A snapshot whose upload failed is not
+              counted. List the records with `kubectl get
+              etcdsnapshotfiles.k3s.cattle.io`, then read `journalctl -u k3s`
+              on the control-plane node for the snapshot or upload error.
+              Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/control-plane.md#etcd-snapshot-alerts
+        - alert: EtcdSnapshotStale
+          # Warning, not critical: the local copy is lost together with the
+          # node, so it only matters for an in-place restore.
+          expr: |
+            time() - max(
+              k3s_etcdsnapshot_created_timestamp_seconds{location=~"file://.+"}
+              and on (etcdsnapshotfile)
+              (k3s_etcdsnapshot_ready{location=~"file://.+"} == 1)
+            ) > 46800
+          for: 10m
+          labels:
+            severity: warning
+            service: etcd
+            storage: local
+          annotations:
+            summary: "No usable local etcd snapshot for over 13 hours"
+            description: >-
+              The newest usable K3s etcd snapshot on the control-plane disk was
+              taken {{ $value | humanizeDuration }} ago; the schedule is every
+              12 hours. A failed snapshot is not counted. List the records
+              with `kubectl get etcdsnapshotfiles.k3s.cattle.io`, then read
+              `journalctl -u k3s` on the control-plane node.
+              Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/control-plane.md#etcd-snapshot-alerts
+        # absent() over a filtered expression carries no labels, so the store
+        # is set statically. 30m is longer than a kube-state-metrics restart
+        # and shorter than anything worth waiting for.
+        - alert: EtcdSnapshotMetricAbsent
+          expr: |
+            absent(
+              k3s_etcdsnapshot_created_timestamp_seconds{location=~"s3://.+"}
+              and on (etcdsnapshotfile)
+              (k3s_etcdsnapshot_ready{location=~"s3://.+"} == 1)
+            )
+          for: 30m
+          labels:
+            severity: warning
+            service: etcd
+            storage: s3
+          annotations:
+            summary: "No usable etcd snapshot in R2 is visible to monitoring"
+            description: >-
+              No k3s_etcdsnapshot_* series describes a usable snapshot in R2.
+              Either kube-state-metrics is down, not scraped or cannot list
+              etcdsnapshotfiles.k3s.cattle.io, or K3s has no S3 snapshot
+              record at all, or every record is a failed one. This is not a
+              statement that snapshots are missing: their state is unknown,
+              and EtcdSnapshotStale cannot fire for R2 while this lasts.
+              Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/control-plane.md#etcd-snapshot-alerts
+        - alert: EtcdSnapshotMetricAbsent
+          expr: |
+            absent(
+              k3s_etcdsnapshot_created_timestamp_seconds{location=~"file://.+"}
+              and on (etcdsnapshotfile)
+              (k3s_etcdsnapshot_ready{location=~"file://.+"} == 1)
+            )
+          for: 30m
+          labels:
+            severity: warning
+            service: etcd
+            storage: local
+          annotations:
+            summary: "No usable local etcd snapshot is visible to monitoring"
+            description: >-
+              No k3s_etcdsnapshot_* series describes a usable snapshot on the
+              control-plane disk. Either kube-state-metrics is down, not
+              scraped or cannot list etcdsnapshotfiles.k3s.cattle.io, or K3s
+              has no local snapshot record at all, or every record is a failed
+              one. Their state is unknown, and EtcdSnapshotStale cannot fire
+              for the local store while this lasts.
+              Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/control-plane.md#etcd-snapshot-alerts

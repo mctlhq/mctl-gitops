@@ -1384,6 +1384,12 @@ jobs:
           # public-failure alert. Checks effective routing with amtool.
           python3 scripts/check-no-steering-inhibition.py --selftest
           python3 scripts/check-no-steering-inhibition.py
+          # #2222: the EtcdSnapshot* rules read series that exist only through
+          # the kube-state-metrics custom resource config in monitoring.yaml.
+          # promtool feeds the rules hand-written series, so a renamed metric
+          # or label there would leave the unit tests green and the live alert
+          # blind. This compares the two sides and runs its own negatives.
+          python3 tests/test_etcd_snapshot_metrics_contract.py
 
       - name: Unit-test the investigate CWFT's optional work-context argv
         # The omit-both argv is a cross-repo compatibility contract, not a
