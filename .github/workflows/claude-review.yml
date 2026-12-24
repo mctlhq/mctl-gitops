@@ -10,7 +10,7 @@ permissions: {}
 
 jobs:
   claude-review:
-    uses: mctlhq/.github/.github/workflows/claude-review.yml@84f51e2d83868aa1205e41c5ad6684d8666b5797
+    uses: mctlhq/.github/.github/workflows/claude-review.yml@148a51d69d51ce50221adaf1ed1c664c71a26c4e
     permissions:
       contents: read
       pull-requests: write
@@ -26,6 +26,10 @@ jobs:
       # approving review, dependabot PRs then sit unmergeable until a
       # maintainer triggers a review by hand.
       allowed-bots: "mctl-claude-remote,github-actions,dependabot,mctl-agents,mctl-codex,mctl-gitops-pr,mctl-lab-bot"
+      # Explicit opt-in to the stronger model for the top tier. The reusable
+      # reviewer's default moved to claude-sonnet-5-5 on 2026-12-20 (cost); this
+      # repository keeps Opus 5.5 where a miss is expensive.
+      model-high: claude-opus-5-5
       conventions: |
         Focus on:
         - Correctness: invalid Helm values, broken ArgoCD Application specs,

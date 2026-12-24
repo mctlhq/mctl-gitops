@@ -5,7 +5,7 @@
 
 image:
   repository: ghcr.io/mctlhq/mctl-getmatch
-  tag: "0.23.0"
+  tag: "0.32.0"
 imagePullSecrets:
   - name: ghcr-credentials
 service:
@@ -21,7 +21,13 @@ resources:
     memory: 512Mi
 env:
   APP_ENV: production
-  PUBLIC_URL: https://gm.mctl.ai
+  # jf.mctl.ai is the primary host: links, OAuth redirect URI and the MCP
+  # resource URL are built from it.
+  PUBLIC_URL: https://jf.mctl.ai
+  # gm.mctl.ai stays SERVED (not redirected) as a fallback: existing MCP
+  # clients point at https://gm.mctl.ai/mcp. Needs a mctl-getmatch release with
+  # alias-host support; older images ignore it.
+  ALIAS_HOSTS: gm.mctl.ai
   # The old host answers 308 to PUBLIC_URL (mctl-getmatch >= 0.9.0). Drop it,
   # with its ingress and reservedPlatformHosts entries, after the transition.
   REDIRECT_HOSTS: getmatch.mctl.ai
@@ -48,14 +54,16 @@ persistence:
 extraVolumeMounts:
   - name: pvc-state
     mountPath: /data
-# gm.mctl.ai is the public host (concept demo); DNS is the *.mctl.ai wildcard
-# and the host is reserved for this namespace in bootstrap/values.yaml
+# jf.mctl.ai is the primary public host (Job Feed); gm.mctl.ai is kept served
+# as a fallback for existing MCP clients. DNS is the *.mctl.ai wildcard and the
+# hosts are reserved for this namespace in bootstrap/values.yaml
 # (reservedPlatformHosts). getmatch.mctl.ai is kept only to redirect: the demo
 # no longer carries a third-party brand in its host name.
 # labs-mctl-getmatch.mctl.ai stays as the canonical host.
 ingress:
   enabled: true
   hosts:
+    - jf.mctl.ai
     - gm.mctl.ai
     - getmatch.mctl.ai
     - labs-mctl-getmatch.mctl.ai
@@ -64,6 +72,7 @@ ingress:
   tls:
     - secretName: mctl-getmatch-tls
       hosts:
+        - jf.mctl.ai
         - gm.mctl.ai
         - getmatch.mctl.ai
         - labs-mctl-getmatch.mctl.ai

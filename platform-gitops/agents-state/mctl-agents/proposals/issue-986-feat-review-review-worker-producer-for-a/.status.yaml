@@ -1,5 +1,5 @@
 status: implemented
-updated_at: '2026-12-01T23:35:59Z'
+updated_at: '2026-12-13T01:25:24Z'
 updated_by: mctl-agents[bot]
 execution:
   context_id: ex-0a803b81b89e74c1
@@ -53,3 +53,6 @@ github:
   observed_at: '2026-12-01T23:35:59Z'
 ci_infra_retries: 1
 ci_infra_head: 8106c63730768e326c9b1f9fa27d7c04eff885fb
+ci_blockers_head: 47f54a583bc0fddeefe735a0f94ae461d19eabbc
+ci_blockers:
+- Codex PR review / codex-review / review

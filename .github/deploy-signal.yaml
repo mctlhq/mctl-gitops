@@ -71,6 +71,16 @@ services:
   # the deployed tags; the tag is moved by hand.
   - path: platform-gitops/services/labs/argocd-mcp/values.yaml
     pinned_to: "0.9.1-portal.2"
+  # The chart image is envoy (the JWT gate); mcp-grafana is an extraContainer
+  # pinned by digest in the same file. Both move by hand, after reading the
+  # mcp-grafana release notes for new tools.
+  - path: platform-gitops/services/labs/grafana-mcp/values.yaml
+    pinned_to: "distroless-v1.40.2"
+  # Private source repo mctlhq/mctl-mcp-runtime publishes no GitHub releases
+  # (verified 2026-12-15); images are built per commit and the tag is moved by
+  # hand.
+  - path: platform-gitops/services/admins/mctl-mcp-runtime/values.yaml
+    pinned_to: "sha-f16de59f3dc4"
 
   # --- not watched ---
   # These repositories publish no GitHub releases, so there is no release tag
@@ -122,6 +132,15 @@ services:
     unmapped: "tenant repository NaMax66/sales-with.ai publishes no accessible GitHub releases"
   - path: platform-gitops/services/redloop/redloop-synthetic-staging/values.yaml
     unmapped: "synthetic staging target with pinned upstream nginx-unprivileged image"
+  # Added 2026-12-22: verified empty releases via gh api repos/mctlhq/<repo>/releases
+  - path: platform-gitops/services/admins/libertex-mcp/values.yaml
+    unmapped: "mctlhq/mctl-libertex-mcp publishes git tags but no GitHub releases"
+  # Same source repository as admins/mctl-mcp-runtime above, but not pinned like
+  # it: the pilot is redeployed by hand, often several times a day, so a pin
+  # would fire on every routine bump. tracks_main accepts only main-<sha> tags
+  # (or a bare sha), not streamline-<sha>.
+  - path: platform-gitops/services/labs/streamline-pilot/values.yaml
+    unmapped: "mctlhq/mctl-mcp-runtime publishes no GitHub releases; deployed by hand from streamline-<sha> builds"
 
 # First-party images deployed from platform-gitops/bootstrap/templates/mctl-platform/
 # with the tag inline in the Argo CD Application (#1292, option 3). The checker

@@ -1,144 +1,168 @@
-# Agentic PAM and Non-Human Identity spike: zero standing privileges for governed agent runs (Teleport vs native MCTL)
+# Agentic PAM and Non-Human Identity spike, revision 2: evidence method, comparison and frozen test plan for zero standing privileges (Teleport vs native MCTL)
 
 ## Context
 
-mctlhq/.github#475 is a P1 research-only spike under the security coordination
-parent #417. The owner's GO_RESEARCH (2026-12-09) authorizes one investigator
-run and a source-pinned proposal. It does not authorize implementation, live
-probes, credential or permission changes, procurement, Teleport trial
-registration or deployment. The question: can MCTL remove or materially reduce
-standing privileges for governed AI agent executions by composing its existing
-identity, decision and credential primitives? The alternative is a bounded
-Teleport integration (Machine & Workload Identity / Agentic Identity
-Framework), SPIFFE/SPIRE, or a hybrid. DevLoop workloads (Investigator,
-Implementer, Reviewer) come first. MCP Platform and Agent Connect
-interoperability is optional and second.
+mctlhq/.github#475 asks whether MCTL can remove or materially reduce standing
+privileges for governed AI agent executions by composing its existing identity,
+decision and credential primitives (ZITADEL and mctl-api canonical principals,
+Kubernetes projected ServiceAccount tokens, the mctl-api run-token exchange,
+Vault, GitHub App installation tokens, `aar_` approval grants), or whether a
+bounded Teleport integration (Machine & Workload Identity, Agentic Identity
+Framework), SPIFFE/SPIRE or a hybrid is justified. DevLoop workloads
+(Investigator, Implementer, Reviewer) come first; MCP Platform and Agent Connect
+interoperability is optional and is assessed separately as enterprise product
+discovery. Enterprise demand is not inferred from vendor positioning.
 
-This matters because the deployed configuration already shows two postures
-side by side. The investigate run gets its mctl-api access through a projected
-ServiceAccount token, which mctl-api exchanges for a run token scoped to the
-execution (`MCTL_RUN_TOKEN_MODE: enforce`). Implement, run and shepherd pods
-and the long-lived Temporal workers still hold a static admin `MCTL_TOKEN`,
-static writer bearers and a long-lived model OAuth token. Every "file"
-credential sits in a container the model can read
-(`platform-gitops/governance/agent-credential-delivery.yaml`). The spike must
-measure that gap against upstream options without inventing demand, prices or
-entitlements. It must also avoid duplicating the existing owners: #91, #181,
-#375, #151, #373, #209, mctl-agents#869/#807 and mctl-gitops#2296/#2288.
+This is revision 2. The owner's GO_RESEARCH revision 2 (2026-12-13) replaces
+the 2026-12-09 authorization and corrects the first proposal: the evidence
+matrix must keep one workload and one credential per row; Argo sync/health and
+image tags do not prove effective environment, custody or runtime behaviour;
+sensitive values (privilege levels, credential custody or reachability,
+unremediated weaknesses) must not be published, so this proposal defines the
+matrix and method and withholds the values; all six verdicts stay open; the
+pilot must not use the tenant-creation workflow without listing its side
+effects; every pilot arm must say where attempt binding, approval intent digest
+and audit are checked; the test plan needs separate revocation limits and a
+definition of "one operation". The verdict is the owner's. This proposal stops
+at `proposed`, and approving it through DevLoop is not a way to accept the
+research.
 
 ## User stories
 
-- AS the platform owner I WANT an evidence-linked comparison of native
-  Vault + Kubernetes workload identity + mctl-api run tokens against Teleport
-  MWI/AIF, SPIFFE/SPIRE and hybrids SO THAT I can choose a verdict without
-  adopting a vendor on positioning alone.
-- AS a security reviewer I WANT a current-state matrix covering each agent
-  credential: mint, custody, TTL, scope, revocation, enforcement and audit,
-  with deployed evidence kept apart from code intent, SO THAT I can see which
-  standing privileges actually remain.
-- AS an independent reviewer (Claude and Antigravity) I WANT a frozen threat
-  model, smallest-pilot design and numerical test plan pinned to one artifact
-  revision SO THAT I can challenge duplication, enforcement, revocation,
-  licensing, cost, scope and rollback before the owner decides.
-- AS an existing owner (mctl-agents#869, mctl-gitops#2296, #375, #181) I WANT
-  proven gaps mapped to my existing scope as narrow follow-up candidates SO
-  THAT no parallel PAM plane, policy authority or ledger is created.
+- AS the platform owner I WANT a method-level evidence matrix and a pinned,
+  edition-aware comparison of native MCTL primitives against Teleport,
+  Vault dynamic leases, SPIFFE/SPIRE and hybrids SO THAT I can choose one of
+  six verdicts on evidence, not on vendor positioning.
+- AS a security reviewer I WANT each workload and credential on its own row,
+  with each cell sourced and tagged by evidence class, SO THAT config intent
+  is never mistaken for deployed behaviour and unobserved facts stay
+  `unknown (not observed)`.
+- AS an independent reviewer (Claude and Codex) I WANT a frozen threat model,
+  pilot design and numerical test plan pinned to an exact commit SHA and
+  content digest SO THAT I can challenge duplication, enforcement,
+  revocation, licensing, cost, scope and rollback before the owner verdict.
+- AS an existing owner (#181, #375, #151, #417, #418, mctl-agents#869/#807,
+  mctl-gitops#2296/#2288, mctl-claude-remote#106, #451/#393/#236, #453) I
+  WANT proven gaps mapped to my scope as narrow follow-up candidates SO THAT
+  no parallel PAM plane, policy authority, broker or ledger appears.
 
 ## Acceptance criteria (EARS)
 
-- WHEN the research artifact is produced THE SYSTEM SHALL include a
-  `docs/spikes/agentic-pam-non-human-identity.md` report pinned to the
-  `.github` and mctl-gitops commit SHAs it read. It SHALL tag every claim as
-  `[CONFIG]` (gitops intent), `[DEPLOYED]` (read-only mctl tool observation),
-  `[CODE]` (source read at a pinned SHA), `[UPSTREAM]` (vendor doc, with URL
-  and capture date) or `unknown (not observed)`.
-- WHEN the current-state matrix lists a credential THE SYSTEM SHALL record its
-  principal, tenant, run or attempt binding, target resource, mint and
-  custody, TTL and renewal, approval and action scope, revocation, session
-  lifetime, enforcement point and audit record. This covers Investigator,
-  Implementer, Reviewer, MCP tools, connectors and the claude-remote host
-  bridge.
-- IF a fact could not be read (mctl-api source, Vault server config, live
-  mctl-api settings, reviewer App config) THEN THE SYSTEM SHALL mark it
-  `unknown (not observed)` and SHALL NOT treat it as absent or as safe.
-- WHEN Teleport is described THE SYSTEM SHALL mark each Agentic Identity
-  Framework component as shipped, preview, in progress or not started, as the
-  pinned upstream page states it. Each feature SHALL be mapped to its edition,
-  Community or Enterprise. Unknown prices and quote-required licensing SHALL be
-  recorded as `quote-required`, never as free.
-- WHEN a candidate is compared THE SYSTEM SHALL state the incremental coverage
-  over the native baseline, failure modes, HA and upgrade burden, CPU, RAM and
-  latency estimates labelled as estimates, licensing and TCO, and vendor
+### Evidence matrix
+- WHEN the evidence matrix is defined THE SYSTEM SHALL use exactly one
+  workload and one credential per row and SHALL NOT merge workloads whose
+  secret declarations differ (for example `run-implementer`, `run-shepherd`
+  and `run-incident-responder` are separate rows even when they declare a
+  credential of the same name).
+- WHEN a matrix row is filled THE SYSTEM SHALL record, per column, its source
+  (repository, commit SHA, path and line, or the read-only tool call) and one
+  evidence tag: `[CONFIG]` (gitops or code intent), `[CODE]` (source at a
+  pinned SHA), `[DEPLOYED]` (directly observed runtime fact), `[UPSTREAM]`
+  (vendor document, URL, release and capture date) or `unknown (not
+  observed)`.
+- IF the only deployed evidence for a row is Argo CD sync/health or an image
+  tag THEN THE SYSTEM SHALL record effective environment, credential custody
+  and runtime behaviour as `unknown (not observed)`.
+- IF a source cannot be read THEN THE SYSTEM SHALL record `unknown (not
+  observed)` and SHALL NOT treat it as absent or safe.
+- WHILE an artifact is public THE SYSTEM SHALL NOT publish secret values,
+  private logs, host or network details, per-workload privilege levels,
+  credential custody or reachability, or unremediated weaknesses, alone or in
+  combination; it SHALL state "withheld under the public-content rule" where
+  detail is withheld.
+
+### Comparison
+- WHEN an upstream product is compared THE SYSTEM SHALL pin the release and
+  edition with exact links and capture date for: Teleport Agentic Identity
+  Framework (each component marked shipped, preview, in progress or not
+  started as the page states), Machine & Workload ID, bot join/attestation
+  methods, MCP access per-tool enforcement, SSH, Kubernetes and database
+  session recording and termination, JIT access requests, OIDC/SAML SSO with
+  ZITADEL, licence terms; Vault leases, dynamic secrets and revocation;
+  SPIRE server/agent release, node and workload attestation and SVID
+  rotation.
+- IF a price, entitlement or licence eligibility is not published THEN THE
+  SYSTEM SHALL record `quote-required` or `unknown`, never free.
+- WHEN a candidate is evaluated THE SYSTEM SHALL state its incremental
+  coverage over the native baseline, failure modes, HA and upgrade burden,
+  CPU/RAM/latency (labelled estimate unless measured), licence and TCO, and
   lock-in.
-- WHEN the smallest pilot is designed THE SYSTEM SHALL limit it to one
-  disposable non-production namespace, one synthetic read-only resource and
-  one workload identity. It SHALL require task- or attempt-bound
-  authorization, an explicit maximum TTL, credential bytes out of reach of the
-  model shell, a narrow audience/resource/action, and no standing privileged
+
+### Pilot design (design only)
+- WHEN the pilot is designed THE SYSTEM SHALL limit it to one disposable
+  non-production namespace created without `wft-create-tenant`, one synthetic
+  read-only resource and one workload identity, with no standing privileged
   fallback.
-- WHILE the proposal is in research state THE SYSTEM SHALL NOT execute any
-  fixture, live probe, credential mint, permission change, trial registration
+- IF a pilot setup step uses any workflow that creates Vault policies, Vault
+  auth roles, tenant files or RBAC commits THEN THE SYSTEM SHALL list every
+  such effect and its cleanup step.
+- WHEN a pilot arm is described THE SYSTEM SHALL state where attempt binding,
+  the approval intent digest and audit are checked, SHALL treat `aar_` as the
+  grant identifier and the intent digest as a separate field, and SHALL mark
+  every unproven property `UNKNOWN`.
+- WHILE no separate owner GO exists THE SYSTEM SHALL NOT execute any fixture,
+  probe, credential mint, permission change, trial registration, procurement
   or deployment.
-- WHEN revocation is specified THE SYSTEM SHALL distinguish revoking a lease
-  or credential (new requests denied) from terminating an existing session.
-  It SHALL NOT promise immediate revocation without measured proof.
-- WHEN the test plan is frozen THE SYSTEM SHALL include every case named in
-  the issue: allowed control; expired, revoked, wrong-tenant and
-  wrong-workload credentials; approval digest mismatch; revoke between
-  approval, dispatch and effect; retry and replay; direct endpoint bypass; a
-  compromised shell that tries to read the credential or mint a broader one;
-  broker, IdP and downstream outages; active session after revocation;
-  missing audit and false attribution; rollback and cleanup. Each case SHALL
-  have a numerical proposed limit labelled "proposed, not an agreed SLO" and a
-  measurable pass criterion.
-- WHEN the recommendation is written THE SYSTEM SHALL choose exactly one
-  proposed verdict from REUSE_EXISTING_STACK | EXTEND_NATIVE_PAM |
-  ADOPT_TELEPORT_BOUNDED | HYBRID_VAULT_TELEPORT | CREATE_AGENTIC_PAM_EPIC |
-  DEFER. Each supporting claim SHALL link to matrix rows. Internal hardening
-  SHALL be kept apart from optional enterprise product discovery.
-- WHEN a gap is found THE SYSTEM SHALL map it to an existing owner issue as a
-  narrow follow-up candidate. It SHALL NOT open new issues or modify existing
-  active proposals without an owner decision.
-- WHEN the spike is registered THE SYSTEM SHALL add
-  `roadmap/spikes/agentic-pam-non-human-identity.yaml` with
-  `lifecycle: proposed` and no `decision` block, so that
-  `roadmap/scripts/validate.py` passes.
-- IF the public artifact would contain secret bytes, raw private logs, token
-  values or sensitive host details THEN THE SYSTEM SHALL redact them and keep
-  only names, paths and classifications.
+
+### Test plan
+- WHEN the test plan is frozen THE SYSTEM SHALL cover every case in the
+  issue's fourth deliverable and SHALL give each case a numeric limit
+  labelled "proposed, not an agreed SLO" and a measurable pass criterion.
+- WHEN revocation is tested THE SYSTEM SHALL set separate limits for (a) a new
+  operation started after revoke, (b) an operation already in flight at
+  revoke, and (c) an already open session, and SHALL name the session bound.
+- WHEN retry and replay are tested THE SYSTEM SHALL define one operation as
+  one (intent digest, attempt id, idempotency key) tuple, so that repeated
+  allowed calls with distinct keys are separate operations and a replay of the
+  same tuple yields at most one effect.
+- IF a result is `UNKNOWN` THEN THE SYSTEM SHALL report it as `UNKNOWN`, never
+  as PASS and never as a substitute for the limit.
+
+### Recommendation and governance
+- WHEN the recommendation is drafted THE SYSTEM SHALL keep all six verdicts
+  (REUSE_EXISTING_STACK, EXTEND_NATIVE_PAM, ADOPT_TELEPORT_BOUNDED,
+  HYBRID_VAULT_TELEPORT, CREATE_AGENTIC_PAM_EPIC, DEFER) open until the matrix
+  and comparison support one, and SHALL assess enterprise product discovery
+  separately from internal hardening.
+- WHEN a gap is found THE SYSTEM SHALL map it to an existing owner as a narrow
+  follow-up candidate and SHALL NOT open issues, edit issues or edit other
+  active proposals.
+- WHEN a spike definition is drafted THE SYSTEM SHALL express `github.issue`
+  as `{repository: mctlhq/.github, number: 475}`, use `lifecycle: proposed`
+  and carry no `decision` block.
+- WHEN a report is produced THE SYSTEM SHALL keep it as a local, unpushed
+  commit until Claude and Codex have reviewed the whole diff and commit
+  messages at its exact SHA and the owner has given a separate GO to push.
 
 ## Out of scope
 
 - IdP replacement, reopening #91, SCIM (#374 stays parked).
-- A second policy or approval plane, changes to #181 approval semantics,
-  revocation/fencing scope held by #375, negative regression owned by #151.
-- A universal credential broker, secret migration out of Vault, Vault
-  dynamic-secret enablement.
-- Production access, privilege expansion, automated approvals, implementer
-  runs, merge, release, procurement, Teleport trial or deployment.
-- Executing any fixture or pilot. That needs a separate explicit owner GO.
-- New epics, services, policy authorities, audit stores or ledgers.
-- Changing the in-flight scope of #418, mctl-agents#869/#807 or
-  mctl-gitops#2296/#2288. Their current dispositions are only verified.
+- A second policy or approval plane, changes to #181 semantics, #375's
+  revocation/fencing scope, #151 negative regression, #418 in-flight scope.
+- A universal credential broker by default, secret migration, any new
+  standalone epic, service, policy authority, audit store or ledger.
+- Approving this or the previous proposal; implementer runs, merge, release.
+- A report or spike PR, issue changes, new issues, the intake label.
+- Live probes, executable fixtures, pilots, credential or permission changes,
+  procurement, trial registration, deployment, production access.
+- Publishing per-workload privilege levels, custody, reachability or
+  unremediated weaknesses.
 
 ## Open questions
 
-- The live dispositions of mctl-agents#869, #807, mctl-gitops#2296, #2288,
-  mctl-claude-remote#106, api#901 and agents#752 were not read: this run has
-  no GitHub issue access. The report must re-check them before review.
-- The mctl-api run-token exchange (TTL of the issued run token, revocation
-  route, audit row shape) is known only from gitops comments
-  (`AGENT_RUN_EXCHANGE_AUDIENCE`, "revokes the result at once" in observe
-  mode). The mctl-api source was not read here, so the run-token TTL and
-  revocation semantics are `unknown (not observed)`.
-- Whether the Reviewer (Agy/Claude formal review App, `docs/plans/agy-formal-reviews.md`)
-  uses a GitHub App private key in-pod or a broker is not established here.
-- The Vault server's auth methods and secret engines are known only from the
-  documentation-only `argo-workflows/config/vault-auth.yaml`. No dynamic
-  secrets engine use was found in gitops, but that is not proof of absence on
-  the server.
-- The proposed numerical limits (TTL 900s, revocation bound 60s and so on)
-  are placeholders for the owner to accept or change. They are not agreed
-  SLOs.
-- Enterprise demand for Agentic PAM is not evidenced. The proposal treats it
-  as unknown and does not infer it from vendor positioning.
+- DevLoop approval starts the implementer on `tasks.md`, which pushes a branch
+  and opens a PR, while the owner requires a local unpushed commit and a
+  separate GO to push. This proposal therefore must not be approved through
+  DevLoop; how the owner records acceptance of research is the owner's call.
+- Live dispositions of mctl-agents#869, #807, #737, mctl-gitops#2296, #2288,
+  mctl-claude-remote#106, mctl-api#901, mctl-agents#752, #181, #375, #417 and
+  #418 were not read (no GitHub issue access in this run): `unknown (not
+  observed)`.
+- mctl-api, mctl-agents and mctl-claude-remote source were not read. Run-token
+  TTL, revocation route and audit row shape are `unknown (not observed)`.
+- Vault server auth mounts and engines are known only from documentation-style
+  gitops files; server state is `unknown (not observed)`.
+- Teleport release/edition and licence eligibility were not re-captured in
+  this run; the comparison task pins them.
+- Proposed numeric limits are placeholders for the owner, not agreed SLOs.
+- Enterprise demand is not evidenced and is treated as unknown.

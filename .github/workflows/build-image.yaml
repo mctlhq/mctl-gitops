@@ -78,19 +78,17 @@ on:
     # of `secrets: inherit`. This job checks out whichever repository
     # `inputs.repo` names and builds its Dockerfile, so every secret in the
     # caller's environment is a secret handed to a build of third-party
-    # source. These two are the complete set this file references
+    # source. This one is the complete set this file references
     # (mctlhq/mctl-gitops#1010).
     #
-    # All optional: each has a documented fallback tier below, and making any
-    # of them required would turn a missing secret into a hard failure of the
-    # release path rather than the degradation it is today.
+    # Optional: it has a documented fallback tier below, and making it
+    # required would turn a missing secret into a hard failure of the release
+    # path rather than the degradation it is today.
     #
     # GITHUB_TOKEN is deliberately absent - it is provided automatically, and
     # GitHub rejects a `secrets:` entry whose name starts with GITHUB_.
     secrets:
       APP_PRIVATE_KEY:
-        required: false
-      GH_PACKAGES_TOKEN:
         required: false
     # What was pushed, for a caller that must deploy or promote exactly this
     # image rather than whatever the tag points at later (mctl-gitops#2652).
@@ -136,7 +134,7 @@ jobs:
     permissions:
       contents: read
       packages: write
-      # OIDC JWTs: Vault JWT auth (ROADMAP 3.3, no long-lived VAULT_TOKEN)
+      # OIDC JWTs: Vault JWT auth (no long-lived VAULT_TOKEN)
       # and the mctl-api repository-binding check in "Check source repository".
       id-token: write
     steps:
@@ -151,7 +149,7 @@ jobs:
       #
       # It also classifies the ref. A pull-request ref (refs/pull/N/head,
       # pull/N/merge) names code its author wrote, usually from a fork, so a
-      # build of one must not receive the GH_PACKAGES_TOKEN BuildKit secret
+      # build of one must not receive the github_token BuildKit secret
       # nor a freshly minted App token: the Dockerfile that runs is the
       # attacker's (#1029 item 1, #764). The build itself still runs, without
       # either credential; a repo that needs one to build will fail on that
@@ -531,7 +529,7 @@ jobs:
         id: app_token
         # Not minted for a pull-request ref: see "Validate inputs".
         if: steps.vault_pat.outputs.has_pat != 'true' && steps.validate.outputs.untrusted_ref != 'true'
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         continue-on-error: true
         with:
           client-id: ${{ vars.APP_CLIENT_ID }}
@@ -609,7 +607,47 @@ jobs:
           fi
 
       # --- Build & Push ---
+      # Whose Dockerfile is about to run. A registry login made before the build
+      # is used by BuildKit for FROM and COPY --from, so it lets the Dockerfile
+      # read every private package the credential can read, and the
+      # github_token secret below hands it the credential itself. Both are for
+      # trusted source only. A tenant's direct dispatch is not: its source can
+      # be any public repository at any commit, including a fork's commit in an
+      # mctlhq repository, which the ref check above cannot recognise. A tenant
+      # with its own bound PAT still logs in first, with that PAT.
+      #
+      # release-deploy.yaml calls (direct != true) are trusted: their image and
+      # repository are bound by release-bindings.yaml. team_name on a direct
+      # dispatch is bound to a tenant by Argo's validation (tpl-validate-tenant).
+      - name: Decide source trust
+        id: trust
+        env:
+          DIRECT: ${{ steps.caller.outputs.direct }}
+          UNTRUSTED_REF: ${{ steps.validate.outputs.untrusted_ref }}
+          TEAM: ${{ inputs.team_name }}
+          HAS_PAT: ${{ steps.vault_pat.outputs.has_pat }}
+        run: |
+          set -euo pipefail
+          trusted=false
+          if [ "$UNTRUSTED_REF" = "false" ]; then
+            if [ "$DIRECT" = "false" ]; then
+              trusted=true
+            else
+              case "$TEAM" in
+                platform|admins|labs) trusted=true ;;
+              esac
+            fi
+          fi
+          login_before_build=false
+          if [ "$trusted" = "true" ] || [ "$HAS_PAT" = "true" ]; then
+            login_before_build=true
+          fi
+          echo "trusted=${trusted}" >> "$GITHUB_OUTPUT"
+          echo "login_before_build=${login_before_build}" >> "$GITHUB_OUTPUT"
+          echo "trusted source: ${trusted}; registry login before build: ${login_before_build}"
+
       - name: Log in to GHCR
+        if: steps.trust.outputs.login_before_build == 'true'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
@@ -658,6 +696,25 @@ jobs:
             [registry."docker.io"]
               mirrors = ["mirror.gcr.io"]
 
+      # Untrusted source is built with no registry credential on the runner and
+      # exported to a file. The login comes afterwards, and the file is pushed
+      # as it is: a second build would resolve base images again, this time
+      # with the credential. No secrets here, ever.
+      - name: Build without registry credentials
+        id: build_oci
+        if: steps.trust.outputs.login_before_build != 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ inputs.dockerfile_path }}
+          push: false
+          outputs: type=oci,dest=${{ runner.temp }}/image.oci.tar
+          build-args: |
+            APP_VERSION=${{ inputs.git_ref }}
+          labels: |
+            org.opencontainers.image.revision=${{ steps.source_rev.outputs.revision }}
+            ai.mctl.release.dockerfile=${{ steps.caller.outputs.direct != 'true' && inputs.dockerfile_path || '' }}
+
       # The publication boundary. Policy and gate are read again from main, since
       # both can have changed during the run. A build then takes minutes, so this
       # narrows the race with another run for the same tag rather than closing it.
@@ -678,7 +735,11 @@ jobs:
           path: .release-policy
           persist-credentials: false
 
+      # Sets reuse_digest when the tag already holds this very release: another
+      # service of the same image was released first, from the same commit and
+      # Dockerfile. Then nothing is built, and that digest is handed on.
       - name: Check the release before publishing
+        id: release_check
         env:
           DIRECT: ${{ steps.caller.outputs.direct }}
           REPO: ${{ inputs.repo }}
@@ -689,6 +750,8 @@ jobs:
           SERVICE: ${{ inputs.component_name }}
           VALUES_PATH: ${{ inputs.values_path }}
           VALUES_GLOB: ${{ inputs.values_glob }}
+          SOURCE_REVISION: ${{ steps.source_rev.outputs.revision }}
+          DOCKERFILE_PATH: ${{ inputs.dockerfile_path }}
         # Runs from inside the policy checkout: the directory above it is the
         # source being built, and nothing there may be imported or read.
         run: |
@@ -702,6 +765,7 @@ jobs:
 
       - name: Build and push
         id: push
+        if: steps.trust.outputs.login_before_build == 'true' && steps.release_check.outputs.reuse_digest == ''
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -709,28 +773,60 @@ jobs:
           push: true
           build-args: |
             APP_VERSION=${{ inputs.git_ref }}
-          # BuildKit secret: a read:packages PAT for source Dockerfiles that
-          # install private GitHub Packages dependencies (mctl-web and
+          # BuildKit secret: the job's own GITHUB_TOKEN, for source
+          # Dockerfiles that install GitHub Packages dependencies (mctl-web and
           # mctl-docs pull @mctlhq/css; mctl-academy pulls @mctlhq/ui for its
-          # Track C Vue migration). It is injected ONLY when building an
-          # allow-listed repo. This gate is keyed on `inputs.repo` — not a
-          # caller-set flag — because the workflow checks out and builds that
-          # repo's own Dockerfile: a caller cannot both name a trusted repo
-          # here AND run an attacker-controlled Dockerfile. Other repos get an
-          # empty value, so a malicious Dockerfile elsewhere never receives
-          # the PAT. A pull-request ref gets an empty value too, whatever the
-          # repo: its Dockerfile is the PR author's (#1029).
+          # Track C Vue migration). Both packages are public, but the npm
+          # registry on GitHub still wants a token; this one lives for the run
+          # and cannot expire or be revoked out from under a release the way
+          # the classic GH_PACKAGES_TOKEN PAT was on 2026-12-12 (401 on
+          # @mctlhq/ui). The trade-off: it carries this job's packages: write,
+          # where the PAT was read-only, so the gate below matters more, not
+          # less. It is injected ONLY when building an allow-listed repo. This
+          # gate is keyed on `inputs.repo` — not a caller-set flag — because
+          # the workflow checks out and builds that repo's own Dockerfile: a
+          # caller cannot both name a trusted repo here AND run an
+          # attacker-controlled Dockerfile. Other repos get an empty value, so
+          # a malicious Dockerfile elsewhere never receives the token. The repo
+          # name alone is not enough, since a fork's commit is reachable under
+          # it, so the source must also be trusted ("Decide source trust").
           secrets: |
-            github_token=${{ contains(fromJSON('["mctlhq/mctl-web","mctlhq/mctl-docs","mctlhq/mctl-academy"]'), inputs.repo) && steps.validate.outputs.untrusted_ref != 'true' && secrets.GH_PACKAGES_TOKEN || '' }}
+            github_token=${{ contains(fromJSON('["mctlhq/mctl-web","mctlhq/mctl-docs","mctlhq/mctl-academy"]'), inputs.repo) && steps.trust.outputs.trusted == 'true' && secrets.GITHUB_TOKEN || '' }}
           # Overrides any LABEL of the same name in the source Dockerfile.
+          # release-preflight.py reads both back to decide on a reuse.
           labels: |
             org.opencontainers.image.revision=${{ steps.source_rev.outputs.revision }}
+            ai.mctl.release.dockerfile=${{ steps.caller.outputs.direct != 'true' && inputs.dockerfile_path || '' }}
           # :latest only for release builds. Nothing in this repository or the
           # cluster pulls ghcr.io/mctlhq/*:latest, and a direct dispatch moving
           # it would repoint the tag at whatever was built last.
           tags: |
             ${{ inputs.image_name }}:${{ inputs.image_tag }}
             ${{ steps.caller.outputs.direct != 'true' && format('{0}:latest', inputs.image_name) || '' }}
+
+      - name: Log in to GHCR after the build
+        if: steps.trust.outputs.login_before_build != 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ steps.ghcr_token.outputs.username }}
+          password: ${{ steps.ghcr_token.outputs.token }}
+
+      - name: Push the built image
+        if: steps.trust.outputs.login_before_build != 'true'
+        env:
+          DIRECT: ${{ steps.caller.outputs.direct }}
+          IMAGE_NAME: ${{ inputs.image_name }}
+          IMAGE_TAG: ${{ inputs.image_tag }}
+        run: |
+          set -euo pipefail
+          tags=("$IMAGE_TAG")
+          if [ "$DIRECT" != "true" ]; then tags+=(latest); fi
+          for tag in "${tags[@]}"; do
+            skopeo copy --all --preserve-digests --retry-times 3 \
+              --dest-authfile "${DOCKER_CONFIG:-$HOME/.docker}/config.json" \
+              "oci-archive:${RUNNER_TEMP}/image.oci.tar" "docker://${IMAGE_NAME}:${tag}"
+          done
 
       # The digest is the identity a later deploy or promote pins
       # (mctl-gitops#2652). An empty or malformed value is a failed read, not
@@ -740,12 +836,12 @@ jobs:
       - name: Record image digest
         id: digest
         env:
-          DIGEST: ${{ steps.push.outputs.digest }}
+          DIGEST: ${{ steps.release_check.outputs.reuse_digest || steps.push.outputs.digest || steps.build_oci.outputs.digest }}
           IMAGE_NAME: ${{ inputs.image_name }}
         run: |
           set -euo pipefail
           if ! [[ "${DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-            echo "::error::build-push-action returned no usable digest (got '${DIGEST}')"
+            echo "::error::no usable digest from the build or the reused image (got '${DIGEST}')"
             exit 1
           fi
           if ! docker buildx imagetools inspect "${IMAGE_NAME}@${DIGEST}" >/dev/null; then
@@ -753,7 +849,7 @@ jobs:
             exit 1
           fi
           echo "digest=${DIGEST}" >> "$GITHUB_OUTPUT"
-          echo "pushed ${IMAGE_NAME}@${DIGEST}"
+          echo "image: ${IMAGE_NAME}@${DIGEST}"
           mkdir -p "$RUNNER_TEMP/image-digest"
           printf '%s@%s\n' "${IMAGE_NAME}" "${DIGEST}" > "$RUNNER_TEMP/image-digest/image-ref.txt"
 

@@ -2,219 +2,142 @@
 
 ## Current state
 
-Approve path (`internal/api/handlers_dev_loop.go`):
+**Approve path.** `internal/api/handlers_dev_loop.go`:
+- `ApproveDevLoopWorkflow` calls `h.decideDevLoopApproval(...)`. For a `pending` `mctl-agents-approve` grant on the decide page, that function commits the decision through `h.opts.WorkItems.DecideActionApproval` and audits `action_approval.decision`. It then returns the grant id as `ref`.
+- The handler then calls `h.opts.TemporalClient.SignalApprove(r.Context(), workflowID, payload)` with `payload["approval_ref"] = ref`, at about line 637. On error it audits `dev-loop-approve` `failed` with `"signal failed: ..."` and answers 502 (or 503 for `temporalclient.ErrUnavailable`, 404 for NotFound). Nothing undoes the decision and nothing retries.
+- `decideDevLoopApproval` already handles a re-send. In its `case workitems.ApprovalApproved:` branch it returns the existing grant id without deciding anything (checking the binding against `newest.DecidedContextDigest`), "so a retry after a lost signal re-sends it". This is the path the manual recovery with `mctl_approve_dev_loop` used. It needs no decide-page privilege, because `mayDecideDevLoop` is consulted only for pending or legacy grants.
 
-- `ApproveDevLoopWorkflow` (POST `/api/v1/agents/dev-loop/{workflow_id}/approve`) calls
-  `decideDevLoopApproval(w, r, user, workflowID, reason, auditParams, bind)`. That resolves the
-  workflow to its one open `we_` execution (`WorkItems.OpenExecutionsOfEngineRun(ctx, workitems.EngineTemporal, workflowID)`),
-  reads the newest `mctl-agents-approve` grant (`devLoopApprovalKind`, `handlers_action_approvals.go:92`) and:
-  - `pending`: when `mayDecideDevLoop(r)` (decide page or break-glass) it runs `guardDecision` and
-    `WorkItems.DecideActionApproval(...)`, i.e. the decision is committed to Postgres here;
-  - `approved`: returns the grant id as is (after `bindingMatches(bind, &newest, newest.DecidedContextDigest)`),
-    so an API retry re-sends the signal without deciding again; this is the path used for the 2026-11-22 manual recovery;
-  - other states: typed 409 refusals (`closedApprovalCodes`).
-- It then runs `h.opts.TemporalClient.SignalApprove(r.Context(), workflowID, payload)` (line ~639) with
-  payload `{"approval_ref": ref, "reason": ...}`. The signal is bound only by the request context. On error it
-  audits `dev-loop-approve` `failed` and answers 404/503/502; the decision is not rolled back.
-- `temporalclient.(*Client).SignalApprove` (`internal/temporalclient/client.go:277`) calls
-  `SignalWorkflow(ctx, workflowID, "", ApproveSignalName, arg)`: the empty run id targets the latest run.
-  `SignalAbandon` (line 295) already takes a run id.
+**Abandon path.** `AbandonDevLoopWorkflow` describes the execution on `context.WithTimeout(r.Context(), devLoopDescribeTimeout)`. It then calls `SignalAbandon(r.Context(), workflowID, exec.RunID, payload)`, with a comment stating the signal is "bounded only by the request context, as SignalApprove is ... Change both together".
 
-Abandon path: `AbandonDevLoopWorkflow` describes the execution with a bounded context
-(`devLoopDescribeTimeout` = 10s) and then calls `SignalAbandon(r.Context(), workflowID, exec.RunID, payload)`;
-the comment above it says it is intentionally bound to the request context "as SignalApprove is", to be changed together.
+**Temporal client.** `internal/temporalclient/client.go`: `SignalApprove` sends `ApproveSignalName` with an empty run id (latest run). `SignalAbandon` pins the run. No query exposes "parked on approve". The `DevLoopClient` interface (`internal/api/interfaces.go`) offers `DescribeDevLoopRun(ctx, wf, runID)`.
 
-Decide page (`internal/api/handlers_devloop_decide.go`):
+**Decide page.** `internal/api/handlers_devloop_decide.go`:
+- `handleDevLoopDecideCallback` reads the grant via `callAs(... h.GetDevLoopApproval)`. It checks the binding, then refuses any state other than `pending` with `d.failed(..., "This approval is already <state>; there is nothing left to decide.")`. The page title is "Could not decide".
+- `handleDevLoopDecideConfirm` marks the challenge `decideUsed` and drops it before acting. Re-posting it therefore answers "unknown, expired, already used ...". That is the dead end in the incident.
+- Approve runs `h.ApproveDevLoopWorkflow` in-process through `callAs(r.WithContext(withDecidePage(r.Context())), ...)`, so the request context of the browser POST is the one that reaches `SignalApprove`.
 
-- `handleDevLoopDecideCallback` reads the grant via the in-process GET approval handler, checks the link binding
-  against `got.Context.Digest` (the live decision context) and then refuses any non-pending grant:
-  `d.failed(w, 409, "This approval is already "+state+"; there is nothing left to decide.")` (line ~619). `failed`
-  renders the title "Could not decide".
-- `handleDevLoopDecideConfirm` consumes the one-time challenge (`c.phase = decideUsed`) and for `approve` calls
-  `ApproveDevLoopWorkflow` in-process via `callAs(r.WithContext(withDecidePage(r.Context())), ...)`. `callAs`
-  builds the inner request from `r.Context()`, so the browser's cancellation reaches `SignalApprove`. That is the
-  observed failure: decision at 22:44:26.514, signal `context canceled` 35 ms later.
+**Precedent for detaching.** `internal/api/handlers_release_window_execute.go` `settleContext` uses `context.WithTimeout(context.WithoutCancel(parent), d)` (#1156). The same pattern appears in `handlers_deploy_apply.go:671` and `handlers_submit_execution.go:168`.
 
-Grant model (`internal/workitems/action_approvals.go`): states `pending -> approved | denied`, `approved -> consumed`
-(CAS in `ConsumeActionApproval`, called by the worker through POST `/api/v1/action-approvals/{id}/consume`).
-`expired` is lazy: an approved grant past `expires_at` reads as expired and cannot be consumed; `fresh_until` bounds a
-decision's freshness. Schema changes are applied in code with `ALTER TABLE action_approval_requests ADD COLUMN IF NOT EXISTS ...`
-(e.g. `fresh_until`, line ~190). `ActionApprovalFilter` has `State`, `ExecutionID`, `ActionKind`, `RequestedBy`, `Limit`.
+**Precedent for a reconciler.** `internal/api/execution_orphan_reconciler.go` defines `ReconcileOrphanedExecutions(ctx, store, tc, now)`. It is started from `cmd/api/main.go` (about line 1245) on a `time.NewTicker(mctlapi.OrphanReconcileInterval)` under `rootCtx`, with a per-pass `context.WithTimeout(rootCtx, time.Minute)`. It pages candidates with a keyset cursor, describes the run, fails closed on an unreadable run, and uses `parseTemporalRef` to split `engine_ref` (`<wf>`, `<wf>#run_<id>`, `<wf>#xr_...`).
 
-Existing background patterns:
+**Store.** `internal/workitems/action_approvals.go`: `ActionApprovalRequest` has `ExecutionID`, `State`, `DecidedAt`, `ConsumedAt`, `ExpiresAt` and `DecidedContextDigest`. `ActionApprovals(ctx, ActionApprovalFilter{State, ExecutionID, ActionKind, RequestedBy, Limit})` lists newest first on the effective state, where `expired` overrides an approved row past `expires_at`. There is no decided-before filter and no cursor. `Store.ExecutionByID` loads an execution (`internal/workitems/store.go`). The grant kind constant is `devLoopApprovalKind = "mctl-agents-approve"` (`handlers_action_approvals.go`).
 
-- `ReconcileOrphanedExecutions` (`internal/api/execution_orphan_reconciler.go`) is a ticker-driven sweeper wired in
-  `cmd/api/main.go` (~line 1245) under `rootCtx`, with a per-pass `context.WithTimeout(rootCtx, time.Minute)`, a
-  keyset-paged candidate query (`workitems.OpenExecutionsWithQueuedRequests`, `internal/workitems/orphans.go`), and
-  fail-closed Temporal reads. `parseTemporalRef` splits `<wf>#run_<id>` into a pinned run; mctl-agents writes that
-  per-run engine ref (comment in `handlers_dev_loop.go` near `restartIfAbandoned`).
-- Detached contexts already used: `ReleaseWindowOptions.settleContext` (`handlers_release_window_execute.go`, #1156),
-  `handlers_deploy_apply.go:671`, `handlers_submit_execution.go:168`, `audit/postgres.go:175`.
-- Prometheus metrics are registered in package `api` (`ready.go`: `prometheus.NewGaugeVec` + `MustRegister`), with a
-  cardinality test (`metrics_cardinality_test.go`).
-- `DevLoopClient` interface: `internal/api/interfaces.go:130`.
+**Metrics.** The repo uses `prometheus.NewCounterVec` package vars (for example `approvalBindingAbsentTotal` in `approval_binding.go`). `helm/` has no `PrometheusRule`.
 
-Deployed state checked:
+**Deployed state checked:**
+- `mctl_get_service_status(team=admins, service=mctl-api)`: "ArgoCD application not found: admins-mctl-api". mctl-api is not a tenant service under that name, so its deployed replica count and env were not observable through this tool.
+- `$MCTL_GITOPS_ROOT/services/*/`: has no `mctl-api` directory (searched `services/admins/`). The deployed values were not observed. The only replica evidence is the chart default `helm/values.yaml` `replicaCount: 1`, plus the issue naming a single pod `mctl-api-6c5df5d5bf-xkwnk` (4.173.0). The replica count is recorded under Open questions in requirements.md. The design does not depend on it.
 
-- `mctl_get_service_config(team=admins, service=mctl-api)`: error "service not found: admins/mctl-api". mctl-api is not a catalogue service under that name, so its deployed config (replicas, env) was not observed.
-- `$MCTL_GITOPS_ROOT/services/*/`: no `mctl-api/values.yaml` under `admins`, `karabu`, `labs`, `namax66`, `redloop`; mctl-api's deployment values were not found there.
-- `helm/values.yaml` in the clone: `replicaCount: 1`. This is a chart default, not evidence of the deployed count; the issue names one pod (`mctl-api-6c5df5d5bf-xkwnk`), which does not prove a single replica either.
-- `platform-gitops/infra-components/observability/vm-rules/mctl-api-alerts.yaml` exists in the mctl-gitops checkout; the alert belongs there (separate gitops PR).
-- A previous proposal for this issue exists in `agents-state/mctl-api/proposals/issue-1162-.../` (status `proposed`, 2026-11-23). This proposal is a fresh revision grounded in the current clone; it keeps that revision's run pinning and fail-closed rules but replaces its separate lease table with a CAS on the grant row.
+## Proposed solution — revision 2 (supersedes revision 1)
 
-## Proposed solution
+### 1. Contain the HTTP cancellation gap first
 
-### 1. Detach the signals (approve and abandon)
-
-Add to `handlers_dev_loop.go`:
+Keep the narrowly scoped, independently testable helper in `internal/api/handlers_dev_loop.go`:
 
 ```go
 const devLoopSignalTimeout = 15 * time.Second
 
-// devLoopSignalContext bounds a DevLoop signal on its own deadline, detached
-// from the request: once a decision is recorded, a client that goes away must
-// not cancel its delivery (mctl-api#1162, same class as #1156).
 func devLoopSignalContext(parent context.Context) (context.Context, context.CancelFunc) {
     return context.WithTimeout(context.WithoutCancel(parent), devLoopSignalTimeout)
 }
 ```
 
-Use it for `SignalApprove` in `ApproveDevLoopWorkflow` and for `SignalAbandon` in `AbandonDevLoopWorkflow` (and update
-the comment that ties the two). Values (trace, user) carry over; cancellation does not. The handler stays synchronous:
-no goroutine outlives the request beyond the 15s bound. The 502/503 error bodies for the grant path add
-"the approval is recorded; delivery will be retried" so the page and the API do not suggest the decision failed. Since the
-decide page goes through `callAs`, this one change also fixes the page.
+Use this around the approve/abandon Temporal signal operations after the durable approve decision and on every authorized abandon signal. Always call cancel; never spawn an unbounded goroutine. Preserve existing error mappings and audit, and report `decision persisted / delivery not confirmed` rather than implying the decision failed. Abandon retains its run-bound signal semantics. This containment by itself does **not** authorize enabling the recovery sweeper.
 
-### 2. One delivery function, run-pinned when possible
+### 2. P1-1: prove and pin the *specific* Temporal run
 
-Add `SignalApproveToRun(ctx, workflowID, runID string, payload map[string]string) error` to `temporalclient.Client`
-and the `DevLoopClient` interface; it rejects an empty `runID` and calls `SignalWorkflow(ctx, workflowID, runID, ApproveSignalName, payload)`.
-A run-pinned signal to a closed run answers NotFound instead of reaching a successor run (same fence `SignalAbandon` relies on).
-
-New file `internal/api/devloop_approval_delivery.go`:
+Today `internal/temporalclient/client.go:264-269` calls `SignalWorkflow(ctx, workflowID, "", ApproveSignalName,...)` — empty run ID targets the latest run. `SignalAbandon` already demonstrates run-pinned signalling. The new recovery interface SHALL use a separate method such as:
 
 ```go
-// deliverDevLoopApproval sends the approve signal for an approved grant of exec.
-func (h *Handlers) deliverDevLoopApproval(ctx context.Context, exec workitems.Execution, grant workitems.ActionApprovalRequest) deliveryOutcome
+SignalApproveToRun(ctx context.Context, workflowID, runID string, payload map[string]string) error
 ```
 
-- `wf, runID, pinned := parseTemporalRef(exec.EngineRef)`;
-- pinned: `SignalApproveToRun(ctx, wf, runID, {"approval_ref": grant.ID, "reason": grant.Reason})`; NotFound -> `run_closed`;
-- not pinned: outcome `unpinned`, no signal (the sweeper and page never guess the run).
+This implementation MUST call `temporal.SignalWorkflow(ctx, workflowID, runID, ApproveSignalName, payload)` with a non-empty runID. Reject empty run IDs in the adapter and at the API caller; no implicit fallback to the old unpinned `SignalApprove`.
 
-`ApproveDevLoopWorkflow` uses the pinned call when the execution it resolved has a pinned ref (it already holds `exec`
-inside `decideDevLoopApproval`; return it alongside `ref`), and keeps today's unpinned `SignalApprove` for unpinned
-refs and the legacy no-grant payload, so existing API behaviour is unchanged for those.
+Establish ownership from the canonical execution row and its **immutable** `EngineRef`: the canonical DevLoop at mctl-agents@eec4fdd (orchestrator/temporal/workflows/dev_loop.py:3608) passes workflow.info().workflow_id and workflow.info().run_id to issue_ref.run_engine_ref; activities/canonical_execution.py:149 persists the result through client.attach_execution. This recovery supports only executions that persist `<workflow_id>#run_<run_id>` to their own `we_`. Use the existing `parseTemporalRef` and allow only `pinned == true`, `engine == temporal`, `execution_id == grant.ExecutionID`, and a currently open execution. Verify the exact run id by `DescribeDevLoopRun(workflowID, runID)`. For a bare workflow id or `#xr_` engine ref, *do not infer* the run from latest: skip with `run_identity_unproven`, log/metric and require a separately reviewed source-of-truth fix. Observe mode must count pinned versus unsupported candidates before enablement. Operators investigate unsupported executions individually. No silent backfill from latest-run observations.
 
-### 3. Redelivery sweeper (cross-replica, idempotent)
+Race safety: Describe is a liveness read, **not** a fence. The run ID on the subsequent **signal itself** is the fence: after old run closes, Temporal returns NotFound or fails rather than routing to a new run with the same workflow ID. ContinueAsNew gets a different run id and is also fenced. Treat a confirmed closed/continued run as terminal for delivery of this grant, surface run_closed with both identifiers to the operator and stop scheduling its sends. If work should proceed, the operator verifies the successor execution and uses the normal workflow to request a fresh grant and human MFA for its own run and content. If the successor cannot request one, escalate on #1162 and keep it parked. A transient Describe error is retryable and cannot classify a run as closed. Record and test actual `RunID` returned by Describe equal to the persisted run id. The authenticated manual retry path must use this same exact-run dispatcher. Do not change historical direct-approve behaviour silently; route decided-grant retries through the new pinned path, and separately review any direct approve API migration.
 
-Store (`internal/workitems`, new file `approval_delivery.go`):
+### 3. P1-2: grant-level authorization, content and temporal execution gate
 
-- Schema, added to the in-code DDL beside `fresh_until`:
-  `ALTER TABLE action_approval_requests ADD COLUMN IF NOT EXISTS delivery_attempted_at TIMESTAMPTZ;`
-  `ALTER TABLE action_approval_requests ADD COLUMN IF NOT EXISTS delivery_attempts INT NOT NULL DEFAULT 0;`
-  plus a partial index `ON action_approval_requests (decided_at, id) WHERE state = 'approved'` if the existing indexes do not cover it.
-- `UndeliveredDevLoopApprovals(ctx, kind string, decidedBefore time.Time, limit int, after *Cursor) ([]UndeliveredApproval, error)`:
-  joins `action_approval_requests` (stored state `approved`, `expires_at > now()`, `fresh_until IS NULL OR fresh_until > now()`,
-  `decided_at <= decidedBefore`, `action_kind = kind`) with its `work_item_executions` row (engine `temporal`, open phase),
-  keyset-ordered by `(decided_at, id)`. Returns the grant and the execution.
-- `CountUndeliveredDevLoopApprovals(ctx, kind, decidedBefore)` with the same predicate, for the gauge.
-- `ClaimApprovalDelivery(ctx, id string, backoff time.Duration, maxAttempts int) (claimed bool, attempt int, err error)`:
-  one `UPDATE ... SET delivery_attempted_at = now(), delivery_attempts = delivery_attempts + 1
-  WHERE id = $1 AND state = 'approved' AND delivery_attempts < $3
-  AND (delivery_attempted_at IS NULL OR delivery_attempted_at < now() - $2::interval) RETURNING delivery_attempts`.
-  Database time and a single CAS give one sender per grant per backoff window across replicas, with no lease table.
-  `claimed=false` means another replica sent recently, the grant moved on, or attempts are exhausted.
+An `approved, unconsumed` row is an **intent to deliver**, not final permission by itself. Required delivery tuple:
 
-Sweeper (`internal/api/devloop_approval_redeliver.go`), modelled on `ReconcileOrphanedExecutions`:
+`(grant.ID, grant.ExecutionID, grant.ActionKind, grant.Target, grant.IntentHash, grant.DecidedContextDigest, grant.ArtifactHash, workflowID, runID, current proposal content digest, current approval attempt)`.
 
-```go
-func RedeliverDevLoopApprovals(ctx context.Context, h *Handlers, now time.Time) redeliverResult
-```
+Candidates must be `mctl-agents-approve`, decided by a human, `approved`, without `consumed_at`, `expires_at > now`, and (`fresh_until IS NULL OR fresh_until > now`). The default `FreshFor` is governed by `h.maxDecisionAge()` (24h default, configurable): no assumption that `expires_at` alone is spendability.
 
-Per pass: refresh the gauge from the count query; page candidates (`decidedBefore = now - 2m`, batch 20); for each,
-`ClaimApprovalDelivery(backoff 5m, max 10)`; if claimed, describe the pinned run with `DescribeDevLoopRun` under a 5s
-bound (fail closed: an error skips, `Running` proceeds, closed -> `run_closed`), then `deliverDevLoopApproval` under
-`devLoopSignalTimeout`. Each attempt writes an audit entry `dev-loop-approve-redeliver` (service actor
-`auth.NewServiceUser()`, parameters `approval_ref`, `execution_id`, `run_id`, `attempt`) and a structured log with
-`workflow_id`. The claim is taken before the signal, so a crash after claim just delays the next try by one backoff.
+At **claim time**, use an authoritative store read (row lock in transaction), compare the exact grant with the **newest** grant for the execution and current attempt. Revalidate digest binding using the same decision context and actual proposal content that the owner saw; read the proposal content digest from the approved source (GitOps commit/content-digest function). An unavailable current digest or malformed target, missing attempt, foreign execution, superseded grant or no pinned run must result in a typed fail-closed refusal.
 
-Exactly-once semantics: the worker refuses an `approval_ref` it has already exercised and `ConsumeActionApproval` is a
-CAS, so a duplicate signal (sweeper plus a manual retry, or an ambiguous timeout) is harmless; once consumed the grant
-leaves the candidate set, and within the backoff window the CAS refuses a second send. That is what the acceptance test
-"delivers once, second pass is a no-op" checks.
+The reference reader is mctl-agents@eec4fdd, orchestrator/temporal/activities/proposals.py, read_proposal_content_digest. delegated_approval.request_devloop_approval binds its result as artifact_hash. Add a read-only Go equivalent to mctl-api, injected into both delivery paths. Parse service/slug only from the validated grant target, targeting mctlhq/mctl-gitops with contents-read access. At each check resolve main anew to one commit SHA, verify the expected proposal directory and read requirements.md, design.md, tasks.md, proposed-content.md at that SHA. Match scripts/proposal-content-digest.py byte for byte: in that order hash UTF-8 filename, newline, decimal byte length, newline, raw bytes; for an absent file hash filename, newline, minus sign, newline. Compare sha256-prefixed hex with the grant artifact_hash. Only a confirmed missing path at a readable commit counts as absent. Reject permission failures, malformed/truncated data, nonregular files and timeouts. Log the observed SHA. On outage expose digest_unavailable and re-evaluate with bounded backoff; after restoration retry only after fresh eligibility checks. Expiry requires a new human decision through the normal workflow.
 
-Wiring in `cmd/api/main.go`: when `workItemsStore != nil && devLoopClient != nil` and
-`DEVLOOP_APPROVAL_REDELIVER` is not `off`, start a ticker (interval 1m) under `rootCtx`, each pass bounded by
-`context.WithTimeout(rootCtx, time.Minute)`. Switch values: `off`, `observe` (count, log candidates, update the gauge,
-claim nothing, signal nothing), `on`. Default `observe` for the first release; `on` after reviewing what observe reports
-(in particular the `unpinned` count). Restart recovery follows from the design: candidates come from Postgres only.
+At **dispatch time**, verify that the bounded durable claim still belongs to this grant and that the authoritative newest grant and proposal digest did not change. Use a fresh DB transaction/check plus a fresh source read when required; never assume the earlier snapshot is still current. Do not hold a database transaction open across the Temporal RPC. The external Temporal call and Postgres commit cannot be a single atomic transaction: narrow the race using a store fencing token and run-bound signal, and rely on the worker's current-requested-ref / CAS consume gate for final defence. Show this layered, at-least-once safety proof in tests. This does NOT imply a global exactly-once or instantaneous cross-system atomicity guarantee.
 
-### 4. Decide page: no dead end
+Any grant content change or new approval attempt supersedes old delivery eligibility. The reconciler may not create grants, decide MFA, flip the proposal, start implementer, or repurpose an approval for a different run.
 
-`handleDevLoopDecideCallback`: when `got.Approval.State == approved`, compare the link binding with
-`approval.decided_context_digest` (not the live digest) and the content digest, then render title
-"Approved, delivery not confirmed" with lines naming the DevLoop and approval and a "Retry delivery" form; the challenge
-stores `action = redeliver`. `consumed`, `in_flight`, `executed` render "Already delivered" (informational, no action);
-`denied` / `expired` keep the refusal text.
+### 4. Durable, cross-replica reconciler: ledger + fenced delivery attempts
 
-`handleDevLoopDecideConfirm`: accept `decision=redeliver` only for a challenge whose stored action is `redeliver`.
-After the existing one-time, browser and CSRF checks and `signedInAdmin`, re-read the newest grant and execution; if it is
-still the bound grant in state `approved`, call `deliverDevLoopApproval` with `devLoopSignalContext` (no decision code is
-reached; `DecideActionApproval` is never called). Success renders "Delivery sent. The DevLoop consumes the approval
-shortly." (signal accepted, not "implemented"). An `unpinned` execution renders that the delivery must be done with
-`mctl_approve_dev_loop`. Audited as `dev-loop-decide-page` with message `redeliver`.
+The existing approved approval row is the durable intent source; a separate **delivery attempt/lease table** supplies cross-pod coordination. This is preferable to one in-process `lastSent` map (which permits independent pod sends). Proposed migration, with exact names/types and indexes to be reviewed against the actual store schema before implementation:
 
-### 5. Visibility
+- `devloop_approval_deliveries` keyed by `approval_ref` (unique FK where feasible); stores `execution_id`, `workflow_id`, `run_id`, `attempt_number`, `lease_token`, `lease_owner`, `lease_until`, `next_attempt_at`, `last_signalled_at`, `last_result_code`, and timestamps. Never store a raw MFA challenge or secret.
+- Timing defaults: minimum decision age 60s for automatic retries; bounded per-claim work 40s (5s Describe, 10s total dispatch digest read, 15s signal, 10s for DB/settlement). A 60s DB lease leaves 20s margin. Refuse dispatch unless the remaining lease covers the signal and settlement budget. Back off 60s, doubling to 15 minutes, while the grant is fresh. Bound pre-claim reads separately.
+- `ClaimDelivery`: in a single Postgres transaction lock eligible grant/current attempt, ensure no competing unexpired lease, and insert/update the record with a monotonic attempt/fencing token and a bounded lease; reject `next_attempt_at > now`. Use real DB time for lease expiry.
+- `SettleDelivery`: update the record only with the matching token; record `signalled` as **transport accepted**, not `consumed`. Keep last result and backoff, including ambiguous timeouts. A crash leaves the lease to expire; the next replica may retry on the **same pinned run** only.
+- `Pass`: keyset page eligible grants (ordered by decided_at/id), claim each, verify exact owner/run/newest grant/content, describe the specific run, signal with `SignalApproveToRun`, settle. Fail closed on DB/Temporal/GitOps uncertainty. Do not mutate a grant decision.
+- Retention and cleanup: keep per-grant delivery records long enough for audit and until grant terminal/expiry; retention is separate from lease expiry. Persistent backoff is per-grant across pods, not a global lock.
+- One active delivery claim per grant is enforced in Postgres. An ambiguous RPC can still cause **at least once** signalling upon lease expiry, but no new run can receive the original signal and `ConsumeActionApproval` remains atomic CAS.
 
-In package `api`, register:
+If a distinct table or index is not acceptable, the proposal must return for a new review with an equivalent durable fenced-coordination proof. Do not silently degrade to memory-only deduplication.
 
-- `mctl_devloop_approval_undelivered` (Gauge): from `CountUndeliveredDevLoopApprovals(decidedBefore = now - 5m)`; not
-  reset on a failed count; failures increment `mctl_devloop_approval_undelivered_scan_errors_total`.
-- `mctl_devloop_approval_redeliveries_total{outcome}` (CounterVec) with the fixed set
-  `signalled|run_closed|unpinned|signal_failed|claim_lost|exhausted`; added to `metrics_cardinality_test.go`.
+### 5. Freshness, pagination and accurate visibility
 
-Alert (separate mctl-gitops PR): `MctlApiDevLoopApprovalUndelivered` in
-`platform-gitops/infra-components/observability/vm-rules/mctl-api-alerts.yaml`,
-`mctl_devloop_approval_undelivered > 0 for 10m`, with its rule test.
+The candidate SQL MUST additionally filter `fresh_until IS NULL OR fresh_until > now()` and validate non-empty `decided_context_digest`, `decided_at`. An explicitly typed `stale_grant` refusal/metric is distinct from `expired`.
 
-## Alternatives
+A keyset cursor `(decided_at,id)` bounded by `devLoopRedeliverBatch` may limit each pass, but the gauge `mctl_devloop_approval_undelivered` MUST come from a separate accurate count query (matching the eligibility predicate, not merely len(current page)). Count queries that fail must not reset the gauge to zero; expose a scrape/scan error indicator. A run that processes 20 of 200 undelivered grants should still report 200.
 
-- Detach only: fixes the observed client-cancel case, but a pod crash or Temporal outage between decision and signal
-  still strands the grant with no recovery. Kept as step 1, not as the whole fix.
-- Separate delivery lease table (previous revision of this proposal): gives fencing tokens and per-attempt history, but
-  adds a table, settle logic and lease expiry handling for a problem the CAS on the grant row already serialises, since
-  duplicates are harmless downstream. Dropped for the smaller column CAS; the audit log holds attempt history.
-- Worker-side polling in mctl-agents (the worker reads its grant state while parked): equally valid and independent of
-  mctl-api replicas, but needs a cross-repo release and does not fix the decide page dead end. Left as a possible follow-up.
-- Signal before recording the decision, or roll back the decision on failure: the signal may have been delivered even
-  when the call reports an error (ambiguous timeout), so rollback would contradict reality; signalling first would let a
-  workflow act on an approval that was never recorded. Rejected.
-- Signal the latest run for unpinned refs: could deliver a grant to a successor run nobody approved for. Rejected; such
-  executions are counted and left to the manual path.
+Counter `mctl_devloop_approval_redeliveries_total{outcome}` uses a bounded static outcome enum; no grant ids or workflow ids as Prometheus labels. Structured audit includes `approval_ref, execution_id, workflow_id, run_id, attempt_no, age, result_code` and authenticated/service actor; redact secrets and challenge data.
 
-## Platform impact
+The alert `mctl_devloop_approval_undelivered > 0 for 10m` belongs to GitOps observability maintainers in platform-gitops/infra-components/observability/vm-rules/mctl-api-alerts.yaml, with its companion tests/mctl-api-alerts_test.yaml. Use an MctlApi-prefixed rule and verify routing in platform-gitops/bootstrap/templates/observability/monitoring.yaml before enablement; API metrics alone do not count as a deployed alert. Document distinct `decision recorded`, `signal accepted`, `grant consumed`, and `proposal accepted` statuses.
 
-- Migration: two nullable/defaulted columns on `action_approval_requests` (and possibly one partial index), applied by
-  the existing in-code `ADD COLUMN IF NOT EXISTS` DDL; backward compatible, older binaries ignore them.
-- API: no route change. Error messages of the approve route on signal failure gain a sentence; status codes unchanged.
-  `DevLoopClient` gains `SignalApproveToRun`; all fakes in tests must implement it.
-- Load: one count query and at most one page of 20 candidates per minute per replica; Temporal calls only for
-  undelivered grants (normally zero).
-- Risks and mitigations:
-  - Duplicate signals across replicas or with a manual retry: harmless (worker refuses an exercised grant; consume is a
-    CAS); the claim CAS bounds them to one per 5 minutes per grant.
-  - Delivering to the wrong run: only run-pinned refs are signalled automatically; NotFound on a closed run is terminal.
-  - Detached signal outliving the request: bounded to 15s; graceful shutdown waits for in-flight handlers.
-  - Rollout surprise: sweeper starts in `observe`; `off` disables it without a redeploy of other behaviour.
-- Mctl-agents: no change required; it already treats the signal as idempotent per grant.
+### 6. MFA recovery page and delivery-only retry
 
-## Open questions
+In `handleDevLoopDecideCallback`, verify the newest grant's binding, OIDC client audience, fresh sign-in and AMR as before; on `approved` plus not-consumed show **Approved — delivery not confirmed** and a CSRF-bound `redeliver` action. The challenge records the exact action it offered and the grant, original deciding principal, context digest and content digest. A consumed/in_flight/executed grant gets factual informational text; expired/denied gets no retry.
 
-- Whether every live DevLoop execution has a run-pinned engine ref; executions from execution requests
-  (`<wf>#<xr_id>`) may not. Observe mode reports the `unpinned` count before `on` is enabled.
-- Whether "Retry delivery" should be limited to the original decider (`DecidedByPrincipalID`) instead of any freshly
-  signed-in admin. The proposal allows any admin, matching what `mctl_approve_dev_loop` allows for an approved grant.
-- mctl-api's deployed replica count and env were not observable (service config lookup returned not found, no values
-  file under `services/`). The design is safe for any replica count.
-- Alert threshold and route (`> 0 for 10m`) to be confirmed by the observability owners.
+In `handleDevLoopDecideConfirm`, after validating one-time challenge, browser cookie/CSRF and currently authorized principal, **re-read** the exact bound newest grant and run/content before any Temporal operation. Use a dedicated `redeliverApprovedDevLoopGrant` delivery-only code path; never call a general decision method that might decide a pending grant. Policy for this slice: require a nonempty stored DecidedByPrincipalID matching the authenticated original deciding principal. Deny other administrators and legacy rows without that binding. Audit recovery actor independently of original decider. Refuse changed/consumed/expired/denied/superseded grants, a different browser, or stale CSRF. A lost retry response never permits a spent challenge to be replayed.
+
+The delivery-only path uses the SAME lease/pin/revalidation contract as the background reconciler. On a successful Temporal RPC show **Signal sent; consumption not yet confirmed**, never **Workflow implemented**. Render `Consumed` only if the ledger reports it.
+
+### 7. Startup, dark release and rollback
+
+`DEVLOOP_APPROVAL_REDELIVER_ENABLED` defaults **false**, rather than revision-1's true. Run a read-only observe/dry-run mode first with a real DB but a read-only DB transaction and no Temporal mutations. Enumerate and report would-be candidates without calling ClaimDelivery or SettleDelivery or updating lease, attempt, backoff or grant rows. A separate owner GO plus immutable deployment digest authorizes enabling sending. Existing detached approve/abandon context changes can be validated and released separately, but shall not flip on real background redelivery.
+
+Wiring remains a bounded ticker under `rootCtx` in `cmd/api/main.go`; each pass and each Temporal signal has its own deadline; shutting down a replica releases leases by expiry (not by assuming a SIGTERM handler always succeeds). Safe rollback is the default-off switch; maintain durable records and let expired leases recover after restart. Migration rollout/rollback and monitoring must be reviewed with operational owners.
+
+### 8. Failure tests and evidence gates
+
+Use deterministically controlled fakes for `SignalApproveToRun` and a Postgres-backed lease harness; no sleep-only concurrency tests. Tests:
+
+- Request-context cancellation after decision: block fake signal; cancel HTTP context; release fake from independent test barrier; verify detached signal completed and correct audit. Separately prove timeout returns a bounded error.
+- Old run closes after Describe, new run starts: no old grant arrives in new run. Unpinned refs, missing run, ContinueAsNew, NotFound, terminated run, wrong workflow id, wrong execution id all fail closed.
+- Newer grant replaces old grant; content digest changes before claim/after claim/before send; old run resume/abandon/restart; no stale grant delivery or grant-creation side effects.
+- Freshness shorter than backoff and fresh_until expired; no redelivery; the stale metric is accurate.
+- Two replicas compete for same grant: only one live lease, deterministic lease expiry/restart, delayed worker completion, stale-token settle refusal; ambiguous transport retry remains same-run.
+- More than one page of undelivered grants; accurate count, error indicators and bounded metric cardinality.
+- MFA retry from different principal, stale challenge, changed digest, consumed-between-render-and-confirm, no second decision, and explicit consumed vs signalled UI semantics.
+- Feature off / dry-run: zero Temporal mutations; scoped GO on feature enable only.
+- CI must contain real Go vet/lint, unit and Postgres lease tests; independent reviewer must inspect the final SHA. No approval before the digest of the accepted GitOps revision is re-computed.
+
+## Alternatives and rationale
+
+- **Only detach the signal:** useful immediate containment, insufficient for process crash/Temporal outage.
+- **In-process retry map:** rejected; it is not a multi-replica coordination or replay/restart record.
+- **Full transactional outbox:** acceptable alternative if grant-state source plus durable delivery lease is insufficient; requires equally strict run-binding and grant-current checks, and a separate migration review.
+- **Worker polling only:** would require a separate mctl-agents release and would not fix MFA page UX; out of this slice.
+- **Rolling back the human decision on RPC failure:** rejected; the signal may already have been delivered.
+
+## Platform impact, assumptions and open gates
+
+- **Migrations:** revision 2 *requires a reviewed durable delivery-lease schema/migration* plus any justified query index. Old revision-1 sentence claiming unconditional no migration is superseded. Validate indexes, ownership and rollback via Postgres-backed CI.
+- **Scope:** mctl-api and its Postgres schema, Temporal client interface, admin decide page, metrics and startup flag; no generic MCP tools or changing money/commercial approval kinds.
+- **Replica count:** unknown in deployed cluster; chart default of one is not evidence. Design is safe for N replicas and makes no one-pod assumption.
+- **Human decision freshness:** configurable (default max decision age 24h), so re-check both expires_at and fresh_until.
+- **Operator gates:** verify the VMRule and notification route in staging and obtain deploy/release GO after independent review, not as part of docs merge.

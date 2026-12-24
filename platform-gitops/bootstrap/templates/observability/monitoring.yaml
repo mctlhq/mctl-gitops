@@ -187,24 +187,24 @@ spec:
                     - name: AWS_ACCESS_KEY_ID
                       valueFrom:
                         secretKeyRef:
-                          name: victoria-backup-r2
+                          name: victoria-metrics-backup-r2
                           key: AWS_ACCESS_KEY_ID
                     - name: AWS_SECRET_ACCESS_KEY
                       valueFrom:
                         secretKeyRef:
-                          name: victoria-backup-r2
+                          name: victoria-metrics-backup-r2
                           key: AWS_SECRET_ACCESS_KEY
                     - name: S3_ENDPOINT
                       valueFrom:
                         secretKeyRef:
-                          name: victoria-backup-r2
+                          name: victoria-metrics-backup-r2
                           key: S3_ENDPOINT
                     # The bucket was hardcoded above while this key was synced
-                    # and never read. One source now: Vault platform/victoria-backup.
+                    # and never read. One source now: Vault platform/victoria-metrics-backup.
                     - name: BUCKET
                       valueFrom:
                         secretKeyRef:
-                          name: victoria-backup-r2
+                          name: victoria-metrics-backup-r2
                           key: BUCKET
                   volumeMounts:
                     - name: data

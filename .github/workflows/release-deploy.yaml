@@ -157,6 +157,22 @@ jobs:
 
   build:
     needs: preflight
+    # One build at a time per release image and tag. Two services can run one
+    # image (labs/agent-worker-managed and labs/agent-worker-pa), and a release
+    # dispatches a run for each. Side by side, both saw the tag free and both
+    # pushed it: 0.173.1 was published twice with different digests. In turn,
+    # the second run finds the tag and reuses the published digest
+    # (scripts/release-preflight.py, reusable_digest).
+    # queue: max, because the default keeps one waiting run and cancels the
+    # rest, which would drop the deploy of a third service. A `main-<sha>` tag
+    # may be rebuilt from the same source, so previews keep a per-run group.
+    concurrency:
+      group: >-
+        ${{ startsWith(inputs.image_tag, 'main-')
+            && format('release-image-run-{0}', github.run_id)
+            || format('release-image-{0}:{1}', inputs.image_name, inputs.image_tag) }}
+      cancel-in-progress: false
+      queue: max
     # A called workflow can never hold more than the job that calls it, and
     # the default GITHUB_TOKEN permission for this org is read. build-image
     # asks for packages: write (push to GHCR) and id-token: write (the OIDC
@@ -189,15 +205,15 @@ jobs:
     #
     # To be precise about the threat, since it decides which names belong
     # here: the docker build receives only what is handed to it - the
-    # APP_VERSION build-arg and, for three allow-listed repos, the
-    # GH_PACKAGES_TOKEN BuildKit secret. A Dockerfile cannot read the runner
+    # APP_VERSION build-arg and, for three allow-listed repos, the job's own
+    # GITHUB_TOKEN as a BuildKit secret. A Dockerfile cannot read the runner
     # environment, so the job env is not itself "exposed to the build". What
     # this narrowing reduces is the blast radius of a compromise of the
     # workflow or the runner, and the standing cost of holding credentials a
     # build has no use for.
     #
-    # These two are every inheritable secret build-image references, and it
-    # declares them under `on: workflow_call:`. GITHUB_TOKEN is its third and
+    # This is the only inheritable secret build-image references, and it
+    # declares it under `on: workflow_call:`. GITHUB_TOKEN is its second and
     # is provided automatically - it is neither inheritable nor declarable.
     #
     # A name missing from this list does not fail loudly: build-image falls
@@ -206,7 +222,6 @@ jobs:
     # green run - see the PR that introduced this block.
     secrets:
       APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
-      GH_PACKAGES_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN }}
 
   # Release ledger gate (mctlhq/mctl-api#1022 S3 shadow, S4 enforce). Reads
   # the MFA-backed release decisions mctl-api keeps for exactly the image just
@@ -785,7 +800,7 @@ jobs:
     steps:
       - name: Generate a write token for the bump pull request
         id: token
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ vars.GITOPS_PR_APP_CLIENT_ID }}
           private-key: ${{ secrets.GITOPS_PR_APP_PRIVATE_KEY }}
@@ -953,7 +968,7 @@ jobs:
       - name: Generate the App token for the enqueue
         id: token
         if: steps.ready.outputs.ready == 'true'
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ vars.GITOPS_PR_APP_CLIENT_ID }}
           private-key: ${{ secrets.GITOPS_PR_APP_PRIVATE_KEY }}

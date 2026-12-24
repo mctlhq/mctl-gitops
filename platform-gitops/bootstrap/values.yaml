@@ -466,6 +466,26 @@ registryPublisher:
 supportIncidentProducer:
   enabled: true
 
+# The dialogs-status principal's bearer token (mctlhq/mctl-api#1326,
+# mctl-api >= 4.189.0): the Yandex Dialogs skill of mctl-alice reads service
+# status for tenant labs with it and nothing else. Vault:
+# secret/platform/mctl-api/dialogs-status, property token (>= 32 visible
+# ASCII chars, different from every other principal's token, or mctl-api
+# refuses to boot). Its own path, read by mctl-api here and by mctl-alice
+# (services/labs/mctl-alice).
+# Owner steps, in this order:
+#   1. printf '%s' "$(openssl rand -hex 32)" \
+#        | vault kv put secret/platform/mctl-api/dialogs-status token=-
+#      (a new path, so put is safe; use kv patch -method=rw once it exists).
+#   2. Setting enabled: true (mctl-gitops#3406) created the
+#      mctl-api-dialogs-status Secret; nothing restarted.
+#   3. A separate change (mctl-gitops#3410) passes it to mctl-api
+#      (dialogsStatusTokenSecret, dialogsStatusTeams in mctl-api.yaml); the
+#      pod reads it at its next start.
+#   Done 2026-12-14: steps 1-2; step 3 is #3410.
+dialogsStatus:
+  enabled: true
+
 # The surface:portal principal's bearer token (mctlhq/mctl-portal#126):
 # mctl-api reads it as MCTL_SURFACE_PORTAL_TOKEN (surfaceTokenEnv maps portal
 # to it, minSurfaceTokenLen = 32) and backstage's work-items-backend sends it.
@@ -568,8 +588,10 @@ reservedPlatformHosts:
   stats.mctl.ai: [admins]
   # mctl-rules public host (services/labs/mctl-rules).
   rules.mctl.ai: [labs]
-  # Job feed pitch demo (services/labs/mctl-getmatch); getmatch.mctl.ai only
-  # redirects to gm.mctl.ai until it is removed.
+  # Job Feed (services/labs/mctl-getmatch): jf.mctl.ai is primary, gm.mctl.ai
+  # stays served as a fallback, getmatch.mctl.ai only redirects to jf.mctl.ai
+  # until it is removed.
+  jf.mctl.ai: [labs]
   gm.mctl.ai: [labs]
   getmatch.mctl.ai: [labs]
   # mctl-support public host (services/admins/mctl-support).
@@ -800,3 +822,13 @@ mctlGlovo:
   # leaves it off; a whole number of hours 1h..24h. Single replica only. Reached
   # by the pod through its environment, so changing it rolls the pod.
   keepaliveInterval: "12h"
+
+# Private Streamline access-decision process. Switched on one step at a time:
+# secrets, then migrate, then enabled.
+streamlineAuthority:
+  secrets: true
+  migrate: false
+  enabled: true
+  # Claim for the relay's refresh grants, mounted by streamline-pilot in labs.
+  relayGrants: true
+  digest: sha256:08a8f4c18e34755221d9bf113d77a342b928072d223e41a8241ce00fd0eac0e4  # mctl-api 4.190.0

@@ -231,3 +231,30 @@ resource "cloudflare_zero_trust_access_application" "portal_member_argocd" {
     },
   ]
 }
+
+# The portal's eighth member, grafana. Same reasoning as portal_member_argocd above:
+# the server resource (infrastructure/cloudflare/portal/mcp-servers.tf) and its
+# membership in the portal's servers[] do not create this third object, and without
+# it the server is invisible in the portal for everyone. ZITADEL access role only,
+# no pilot door: the upstream (grafana-mcp.tf) admits ZITADEL only.
+resource "cloudflare_zero_trust_access_application" "portal_member_grafana" {
+  account_id = var.account_id
+  name       = "MCP server: grafana (via portal mcp.mctl.ai)"
+  type       = "mcp"
+
+  destinations = [
+    {
+      type          = "via_mcp_server_portal"
+      mcp_server_id = "grafana"
+    },
+  ]
+
+  session_duration = "8760h"
+
+  policies = [
+    {
+      id         = cloudflare_zero_trust_access_policy.zitadel_access_role.id
+      precedence = 1
+    },
+  ]
+}

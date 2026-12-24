@@ -184,8 +184,8 @@
       "recorded": "2026-09-25"
     },
     "tg": {
-      "tools_total": 59,
-      "tools_enabled": 51,
+      "tools_total": 62,
+      "tools_enabled": 52,
       "enabled_tools": [
         "cancel_broadcast",
         "delete_fork",
@@ -199,6 +199,7 @@
         "get_broadcast",
         "get_connect_audience_report",
         "get_media",
+        "get_message_context",
         "get_messages",
         "get_my_audit_log",
         "get_my_identity",
@@ -219,7 +220,6 @@
         "pin_message",
         "prepare_broadcast",
         "prepare_get_media",
-        "prepare_pin_message",
         "provision_local_account",
         "revoke_local_bridge_device",
         "revoke_telegram_session",
@@ -230,6 +230,7 @@
         "send_message",
         "set_account_mode",
         "set_account_send",
+        "set_dialog_state",
         "set_my_notification_preferences",
         "set_pa_principal_disabled",
         "set_reaction",
@@ -241,7 +242,7 @@
       ],
       "prompts_total": 0,
       "prompts_enabled": 0,
-      "recorded": "2026-11-29"
+      "recorded": "2026-12-23"
     },
     "argocd": {
       "tools_total": 13,
@@ -264,6 +265,43 @@
       "prompts_total": 0,
       "prompts_enabled": 0,
       "recorded": "2026-11-23"
+    },
+    "grafana": {
+      "tools_total": 28,
+      "tools_enabled": 28,
+      "enabled_tools": [
+        "alerting_manage_routing",
+        "alerting_rules_read",
+        "alerting_silences_read",
+        "analyze_loki_labels",
+        "check_datasources_health",
+        "generate_deeplink",
+        "get_annotation_tags",
+        "get_annotations",
+        "get_dashboard_by_uid",
+        "get_dashboard_panel_queries",
+        "get_dashboard_property",
+        "get_dashboard_summary",
+        "get_datasource",
+        "list_dashboard_versions",
+        "list_datasources",
+        "list_loki_label_names",
+        "list_loki_label_values",
+        "list_prometheus_label_names",
+        "list_prometheus_label_values",
+        "list_prometheus_metric_metadata",
+        "list_prometheus_metric_names",
+        "query_loki_logs",
+        "query_loki_patterns",
+        "query_loki_stats",
+        "query_prometheus",
+        "query_prometheus_histogram",
+        "search_dashboards",
+        "search_folders"
+      ],
+      "prompts_total": 0,
+      "prompts_enabled": 0,
+      "recorded": "2026-12-23"
     }
   }
 }

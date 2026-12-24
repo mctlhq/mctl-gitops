@@ -410,6 +410,7 @@ module "kube-hetzner" {
     etcd-s3-folder              = "k3s-preview"
     etcd-snapshot-schedule-cron = "0 */12 * * *"
     etcd-snapshot-retention     = "28"
+    etcd-snapshot-compress      = "true"
   }
 
   # --- Cert Manager ---

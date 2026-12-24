@@ -20,8 +20,15 @@ on:
     paths:
       - 'infrastructure/k3s-preview/**'
       - '.github/workflows/terraform.yml'
+      - '.github/scripts/k3s-plan.py'
   workflow_dispatch:
     inputs:
+      scope:
+        description: "Full plan or isolated etcd compression (requires allow_reprovision)"
+        type: choice
+        options: [full, etcd-compression]
+        default: full
+        required: true
       apply:
         description: "Run tofu apply after approval on k3s-apply (default: plan only)"
         type: boolean
@@ -179,19 +186,25 @@ jobs:
 
       # -lock=false: this job only reads. The apply job takes the lock.
       - name: Tofu Plan
-        run: |
-          set -euo pipefail
-          tofu plan -no-color -input=false -lock=false -out=tfplan | tee plan.txt
-          tofu show -no-color -json tfplan > plan.json
+        env:
+          PLAN_SCOPE: ${{ github.event_name == 'push' && 'full' || inputs.scope }}
+          ALLOW_DESTROY: ${{ inputs.allow_destroy }}
+          ALLOW_REPROVISION: ${{ inputs.allow_reprovision }}
+        run: python3 ../../.github/scripts/k3s-plan.py plan
 
       - name: Summarize
         id: summary
+        env:
+          PLAN_SCOPE: ${{ inputs.scope }}
         run: |
           set -euo pipefail
           digest=$(jq -S -c "$PLAN_PROJECTION" plan.json | sha256sum | cut -d' ' -f1)
           {
             echo "### plan \`infrastructure/k3s-preview\`"
             echo
+            if [[ "$PLAN_SCOPE" == etcd-compression ]]; then
+              echo "Isolated etcd compression. This restarts K3s on the single control plane."
+            fi
             grep -E '^Plan:|^No changes' plan.txt || true
             echo
             echo "Plan digest \`${digest:0:16}\` — the apply job refuses if its own plan differs."
@@ -322,10 +335,11 @@ jobs:
       # -out, so the apply executes exactly this plan, and the digest proves
       # it is the plan the unapproved job published.
       - name: Tofu Plan
-        run: |
-          set -euo pipefail
-          tofu plan -no-color -input=false -out=tfplan | tee plan.txt
-          tofu show -no-color -json tfplan > plan.json
+        env:
+          PLAN_SCOPE: ${{ github.event_name == 'push' && 'full' || inputs.scope }}
+          ALLOW_DESTROY: ${{ inputs.allow_destroy }}
+          ALLOW_REPROVISION: ${{ inputs.allow_reprovision }}
+        run: python3 ../../.github/scripts/k3s-plan.py apply
 
       - name: Compare with the published plan
         run: |

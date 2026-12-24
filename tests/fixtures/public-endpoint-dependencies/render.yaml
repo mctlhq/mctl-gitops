@@ -1,0 +1,60 @@
+# Synthetic render for scripts/validate-public-endpoint-dependencies.py --selftest.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fx
+spec:
+  template:
+    spec:
+      containers:
+        - name: app
+          image: example/fx:1
+          env:
+            - name: MCTL_API_URL
+              value: https://api.mctl.ai
+            - name: INTERNAL_URL
+              value: http://mctl-api.admins.svc.cluster.local:8080
+            - name: EXTERNAL_URL
+              value: https://claude.ai/api
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: fx-cm
+data:
+  base: https://api.mctl.ai/v1
+---
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMProbe
+metadata:
+  name: fx-probe
+spec:
+  targets:
+    staticConfig:
+      targets:
+        - https://tg.mctl.ai/health
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: fx-app
+spec:
+  source:
+    helm:
+      values: |
+        env:
+          SELF_URL: https://api.mctl.ai
+---
+apiVersion: argoproj.io/v1alpha1
+kind: ClusterWorkflowTemplate
+metadata:
+  name: fx-cwft
+spec:
+  templates:
+    - name: t
+      script:
+        image: example/sh:1
+        command: [sh]
+        source: |
+          # https://alice.mctl.ai is only a comment
+          curl -fsS https://api.mctl.ai/api/v1/x

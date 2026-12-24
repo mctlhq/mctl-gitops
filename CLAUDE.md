@@ -102,10 +102,19 @@ Argo snapshots templates at submit time.
 
 ## Secrets Management
 
-All secrets follow this pattern:
+Tenant services (`platform-gitops/services/<team>/<service>/`) follow this pattern:
 1. Secret lives in Vault at `secret/data/teams/<team>/<service>/<key>`
 2. An `ExternalSecret` in `platform-gitops/services/<team>/<service>/` references the Vault path
 3. The ESO operator syncs it to a Kubernetes Secret in the tenant namespace
+
+Platform components (Applications rendered by root-app from
+`platform-gitops/bootstrap/`, with manifests under
+`platform-gitops/infra-components/`) keep their secrets at
+`secret/data/platform/<component>` and read them through the `vault-backend`
+ClusterSecretStore, as `infra-components/data/forgejo/externalsecret.yaml`
+does. That store cannot read a `teams/` key: its Vault policy,
+`infrastructure/k3s-preview/cluster-bootstrap/vault-config/vault-policy-external-secrets-read.hcl`,
+grants `secret/data/platform/*` only.
 
 Never put secret values in YAML. GitHub Actions authenticates to Vault with
 OIDC JWT (`id-token: write` + `auth/jwt` role `github-actions`), not a
@@ -147,6 +156,9 @@ rollback, see `docs/runbooks/glovo-m1.md`.
 
 For the C2 cutover plan of the Glovo hosted service (flip order, ingress and
 edge, capacity, the owner's Vault steps), see `docs/runbooks/glovo-c2-cutover.md`.
+
+For the CI check that rejects new in-cluster dependencies on public MCTL
+hostnames and its allowlist, see `docs/runbooks/public-endpoint-dependencies.md`.
 
 For how an in-cluster caller reaches another platform service by its Service
 URL instead of a public `*.mctl.ai` host (convention, plaintext threat model,

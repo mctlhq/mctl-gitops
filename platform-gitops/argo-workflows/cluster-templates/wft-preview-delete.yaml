@@ -6,7 +6,7 @@ metadata:
     workflows.argoproj.io/description: |
       Delete a preview environment by running helm uninstall on the preview
       release in {team}-preview. Also checks the legacy production namespace
-      for leftovers from before ROADMAP 3.1.
+      for leftovers from before previews got their own namespace.
 spec:
   entrypoint: delete-pipeline
   serviceAccountName: argo-workflow-sa
@@ -124,7 +124,7 @@ spec:
             echo "Preview release ${RELEASE} uninstalled from namespace ${NS_PREVIEW}"
             uninstalled=1
           fi
-          # Leftovers from before ROADMAP 3.1 lived in the production namespace.
+          # Leftovers from before previews got their own namespace lived in the production namespace.
           if release_exists "${TEAM}"; then
             helm uninstall "${RELEASE}" -n "${TEAM}" --wait
             echo "Preview release ${RELEASE} uninstalled from legacy namespace ${TEAM}"

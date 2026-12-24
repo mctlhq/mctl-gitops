@@ -1,0 +1,45 @@
+# Selftest fixture: covers every finding in render.yaml.
+schema: mctl-public-endpoint-dependencies/v1
+domains: [mctl.ai, mctl.me, mctl.ru]
+externalHosts: []
+entries:
+  - source: fixture
+    workload: Application/fx-app
+    variable: values.env.SELF_URL
+    destination: https://api.mctl.ai
+    class: pending-migration
+    owner: fixture
+    tracked_by: mctlhq/mctl-gitops#3279
+    reason: fixture entry
+  - source: fixture
+    workload: ClusterWorkflowTemplate/fx-cwft
+    variable: templates.t.script.source
+    destination: https://api.mctl.ai/api/v1/x
+    class: pending-migration
+    owner: fixture
+    tracked_by: mctlhq/mctl-gitops#3279
+    reason: fixture entry
+  - source: fixture
+    workload: ConfigMap/fx-cm
+    variable: configmap.base
+    destination: https://api.mctl.ai/v1
+    class: pending-migration
+    owner: fixture
+    tracked_by: mctlhq/mctl-gitops#3279
+    reason: fixture entry
+  - source: fixture
+    workload: Deployment/fx
+    variable: containers.app.env.MCTL_API_URL
+    destination: https://api.mctl.ai
+    class: pending-migration
+    owner: fixture
+    tracked_by: mctlhq/mctl-gitops#3279
+    reason: fixture entry
+  - source: fixture
+    workload: VMProbe/fx-probe
+    variable: probe.targets[0]
+    destination: https://tg.mctl.ai/health
+    class: pending-migration
+    owner: fixture
+    tracked_by: mctlhq/mctl-gitops#3279
+    reason: fixture entry

@@ -85,6 +85,70 @@ source excerpts (`policy.mjs:1291`), so an MCP projection drops them and withhol
 explanations before the answer. `content` is one fixed template per tool, filled only with
 numbers, the session status and an error code (PR3 defines them, T13 pins them).
 
+**Amendment of 2026-12-12 (no open session; view 1.1.0).** ChatGPT renders no view for a tool
+result with `isError` (observed on chatgpt.com on 2026-12-12: a progress error and the session
+`not_found` came back as bare JSON, while a progress result rendered its view). The first session
+starts from the card, and the start tool is app only, so a `not_found` get left the learner with
+no way to start. Superseding text: a get by course that finds no open practice session of that
+course answers a result, not an error, with `structuredContent` `{ snapshot: null }`, the fixed
+get template, the course key and, when the write phase is effective for the caller, the
+answerable flag (no receipt: there is no item). A get by session id that finds nothing, and every
+other refusal, stays a typed error. The served view becomes `ui://academy/session/1.1.0`: 1.0.0
+plus one reading, a null snapshot is "no practice session is open", delivered or read by course.
+1.0.0 stays pinned under `tests/`; the 1.1.0 bytes are pinned in the repository like 1.0.0 was.
+Hosts cache a view by URI, so a connection made before the change needs its tools refreshed once.
+Other in-card refusals are still error results and stay invisible in ChatGPT; that is a known
+gap, not covered by this amendment.
+
+**Amendment of 2026-12-12 (view 1.4.0: results Back, source links).** The answer feedback named
+its sources by title only, with no address and nothing to click, so a learner could not read
+them; and the results list of a finished session had no way back to its summary. Superseding text
+for the link rule of issue-708 (`design.md:149`, "a link appears only with `openLinks` and the
+fixed Academy origin"), for the practice view only: besides the Academy link, each feedback
+source whose address parses with the `https:` scheme is a link that the view asks the host to
+open (`ui/open-link`), only when the host declares `openLinks`; without it, or when the host
+refuses, the address is shown as text. No other scheme is used, and the view still holds no
+literal URL but the Academy origin (T10). The addresses come only from the question bank's
+sources, which the content lint holds to the SOURCES.md allowlist. The projection sends each
+title and link pair once (several excerpts of one page were one entry repeated). Back hides the
+results list and returns to the summary without a tool call. The served view becomes
+`ui://academy/session/1.4.0`; 1.3.0 stays pinned. Implementation: mctlhq/mctl-academy#905 and
+mctlhq/mctl-academy#906.
+
+**Amendment of 2026-12-13 (typed refusals as results; view 1.6.0).** The amendment of 2026-12-12
+(no open session) left every other in-card refusal an error result, invisible in ChatGPT: the
+host hands the view no `structuredContent` for a result with `isError`, so the card reads a
+refused write as an unknown outcome ("could not confirm", observed on chatgpt.com on 2026-12-12,
+recorded on mctlhq/mctl-academy#747) and a refused read as unreadable. View 1.5.0 works around
+the write case by reading the session again; it cannot name the refusal, and a refused read has
+no workaround. Superseding text for "every other refusal stays a typed error": a session tool
+whose request passed authorization and was then refused by the service or the content gate
+answers a result without `isError`, with the same `structuredContent` the error carried
+(`{ error: { code } }`, plus `snapshot` where the code carries one) and the same `_meta` (course
+key, answerable flag, receipt) under the same rules. Its `content` stays the fixed refusal line
+naming the code (R11), so a model that reads the result still reads a refusal. No session tool declares an
+`outputSchema` (an SDK validates a result without `isError` against it); one added later must
+admit this refusal shape, with and without `snapshot`. This covers the
+service codes (`not_found` by session id, `mode_not_available`, `version_conflict`,
+`stale_item`, `question_unavailable`, `session_finished`, `item_already_answered`,
+`daily_limit_reached`, `session_busy`, `temporarily_unavailable`), `content_not_permitted`, and
+the phase and runtime refusals `not_available` and `unavailable`. Unchanged and still error
+results: the authorization refusals (`unauthorized`, `insufficient_scope`, `invalid_token`), so a
+host still sees a failed call it may answer by reconnecting; the per-learner limit (fixed `429`
+line); an unmapped failure (fixed line, unknown outcome, R11); schema errors and unknown tools
+(R9, R10). Nothing about what is written changes: a refusal still writes nothing, and the timing
+line still logs the refusal code as its outcome, never `ok`. The served view becomes
+`ui://academy/session/1.6.0`: 1.5.0 plus one reading, a result without `isError` whose
+`structuredContent` carries `error.code` is the typed refusal it already handles; it keeps
+reading the error shape too, and looks for `error.code` before it reads a success. 1.5.0 stays
+pinned. A host that cached 1.5.0 keeps it until its tools are refreshed once (ChatGPT: "Refresh
+tools"), the step every earlier view change needed. Until then 1.5.0 reads the new shape no worse
+than ChatGPT's error today and never as a recorded answer: its success readers need `feedback`,
+`resumed` or `summary`, which no refusal carries, so a refused write is unknown (then its
+recheck) and a refused read is unreadable; the one refusal it takes as success is a finish
+refused `session_finished` with a finished snapshot, which it shows as ended, and the session
+has ended.
+
 ## Scopes and consent
 
 Under `ACADEMY_PRACTICE_SCOPES=on` a separate `practiceScopes` list joins the provider's
@@ -100,6 +164,21 @@ PR2 confirms each point against the provider source.
 Step-up: an eligible request without a required scope gets the HTTP 403 `insufficient_scope`
 challenge with the union of baseline, consented and required scopes. Whether a host steps up is
 unverified (acceptance R-stepup); if not, the operator sets the consent fallback (O4, R16).
+
+**Amendment of 2026-12-12 (one consent for read and write).** Under R16 as written, a host that
+connected in the write phase saw a consent page with the read scope only, and got
+`academy:practice.write` only by connecting and allowing a second time, because write was added
+only once the stored consent already held read. Claude showed this on 2026-12-12. The owner judged
+two Allow clicks for one connection unacceptable. Superseding text for R16:
+
+- R16. WHILE `ACADEMY_MCP_PRACTICE_CONSENT_FALLBACK` is exactly `on` THE SYSTEM SHALL, for the
+  pilot pair only, add `academy:practice.read` to the consent request inside the window, and
+  `academy:practice.write` to the same request WHEN the write phase is effective.
+
+R15 is unchanged and still holds: the consent page names each scope with its own label and copy,
+and no practice scope is granted without it. Nothing changes outside the pilot pair, its window
+and its phases, for `prompt=none`, or for the re-run after the consent page. The fallback no
+longer reads the stored consent. Implementation: mctlhq/mctl-academy#904.
 
 The consent page hides Allow on an unknown scope (`OAuthConsentView.vue:47,245`) until PR2 adds
 labels to `SCOPE_LABELS` (`oauthConsent.ts:9-11`).
@@ -193,6 +272,27 @@ Date parsing: match `^\d{4}-\d{2}-\d{2}$`, compute `Date.UTC(y, m - 1, d)`, and 
 
 Example: D = 2027-01-04 gives 2027-01-04T00:00:00.000Z inclusive to 2027-02-03T00:00:00.000Z
 exclusive (last instant inside: 2027-02-02T23:59:59.999Z).
+
+**Amendment of 2026-12-12 (Claude added alongside ChatGPT, not swapped in).** The owner decided
+that C adds Claude to the pilot instead of replacing ChatGPT with it: switching hosts at C would
+cut the working ChatGPT pilot off for the rest of the window. Superseding text, for the allowed
+host rule above and for "after it to Claude" in D2-P and D3-P:
+
+- allowed hosts: `chatgpt.com` for the whole window; `claude.ai` as well while
+  `now >= start(C)`, and never if C is unset;
+- a new optional Vault value, `ACADEMY_MCP_PILOT_CLAUDE_CLIENT`, holds one exact `claude.ai`
+  client id by the `ACADEMY_MCP_PILOT_CLIENT` rule. If it is missing, there is no second client.
+  If it is malformed, not on `claude.ai`, or set without C, it is invalid and the pilot is off;
+- the pilot pair: the token's user id equals `ACADEMY_MCP_PILOT_USER`, and its client id exactly
+  equals one of the configured client ids whose origin is an allowed host at that instant,
+  inside the window;
+- unchanged: one user, one window, no wildcard. A `claude.ai` id in `ACADEMY_MCP_PILOT_CLIENT`
+  is still the pilot's only from C.
+
+Activation of C still needs its own owner yes on #746. It also needs the Claude client id in
+Vault, the `secretKey`/`property` mapping for `ACADEMY_MCP_PILOT_CLAUDE_CLIENT` in
+`services/labs/mctl-academy/values.yaml`, and `ACADEMY_MCP_PILOT_CLAUDE_FROM`. Implementation:
+mctlhq/mctl-academy#901.
 
 ## Trust boundary and accepted risks
 

@@ -10,12 +10,13 @@ spec:
     - repoURL: https://github.com/mctlhq/mctl-api.git
       # Pinned to a commit, not `main` (mctlhq/mctl-gitops#2528, hold P7): a
       # chart change merged to mctl-api main must not reach production without
-      # a GitOps change. ddb6f57e is the 4.180.0 release commit (image live).
-      # The chart differs from the previous pin a91f7fb4 (4.171.0) only by the
-      # optional secret slot of the self-service access page (mctl-api#1201),
-      # empty by default. Move this pin in a reviewed PR, at a release commit
-      # whose image is deployed.
-      targetRevision: ddb6f57e6755b3a6977f265606c76e73120e789c
+      # a GitOps change. 087b04cb is the 4.189.0 release commit (image live).
+      # The chart differs from the previous pin ddb6f57e (4.180.0) by the
+      # optional dialogs-status token slot (mctl-api#1326, set below) and by
+      # GITHUB_BEARER_MODE="", which mctl-api treats as unset (the image
+      # default). Move this pin in a reviewed PR, at a release commit whose
+      # image is deployed.
+      targetRevision: 087b04cbc3af90126ed040e4ceaac843d0a48515
       path: helm
       helm:
         releaseName: mctl-api
@@ -49,7 +50,7 @@ spec:
 
           image:
             repository: ghcr.io/mctlhq/mctl-api
-            tag: "4.186.3"
+            tag: "4.190.0"
 
           ingress:
             enabled: true
@@ -105,11 +106,10 @@ spec:
             # start, so when a rollout depends on generated configuration
             # (for example zitadel-iac output), bump only after it is applied.
             # The line below records why the current value was set.
-            # This rollout loads the orchestrator subject_audiences entry
-            # (mctlhq/mctl-api#963, #973) that zitadel-iac writes into
-            # MCTL_OIDC_PROVIDERS (mctl-gitops#2517); envFrom is read only at
-            # container start.
-            ROLLOUT_MARKER: "2026-12-05-collab-stage9"
+            # This rollout loads the dedicated workflow log archive key:
+            # mctl-api-secrets now reads platform/r2-argo-logs
+            # (mctl-gitops#1999), and env is read only at container start.
+            ROLLOUT_MARKER: "2026-12-23-argo-logs-key"
             ARGOCD_URL: https://ops.mctl.ai
             # Repositories the orchestrator DevLoop principal may start or
             # read a DevLoop for (mctlhq/mctl-api#963), exact and
@@ -138,7 +138,6 @@ spec:
               mctlhq/mctl-support,
               mctlhq/mctl-telegram,
               mctlhq/mctl-web,
-              mctlhq/newton-mcp-gateway,
               mctlhq/pfeifenpatenschaft-backend,
               mctlhq/portfolio,
               mctlhq/projects-mcp,
@@ -343,6 +342,8 @@ spec:
             # more than one token TTL, so the grace ends here.
             # Rollback: delete this line.
             OAUTH_JWT_REQUIRE_AUD: "true"
+            # The admins connector verifies this exact audience using our JWKS.
+            OAUTH_MCP_RESOURCES: '[{"resource":"https://libertex.mctl.ai/mcp","admin_only":true}]'
             # Access-token signing algorithm, step C of mctlhq/mctl-api#805.
             # New tokens are signed EdDSA with the active key of
             # OAUTH_JWT_SIGNING_KEYS (mapped in mctl-api-secrets, kid
@@ -396,6 +397,12 @@ spec:
             GIT_CONFIG_KEY_0: "safe.directory"
             GIT_CONFIG_VALUE_0: "*"
             LOKI_URL: "http://loki-stack.monitoring.svc.cluster.local:3100"
+            # Span export to the platform Collector over OTLP/HTTP (the only
+            # protocol mctl-api speaks). Needs an image that does not forward
+            # caller baggage or export caller addresses and raw paths: do not
+            # sync this ahead of that release. Rollback: delete this line;
+            # export goes off, trace ids are still issued.
+            OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector.monitoring.svc.cluster.local:4318"
             # Agent run token exchange (mctlhq/mctl-agents#737): the audience
             # an agent pod's projected ServiceAccount token must carry for
             # POST /api/v1/agent-run-tokens/exchange. Unset disables the route
@@ -409,7 +416,7 @@ spec:
             # serve an Argo step pod. Argo's wait sidecar uploads each step's log
             # here as part of the step, making it the complete (and longer-lived)
             # source for workflow post-mortems.
-            # Credentials come from mctl-api-secrets (Vault: platform/r2-loki-argo).
+            # Credentials come from mctl-api-secrets (Vault: platform/r2-argo-logs).
             ARGO_LOGS_R2_ENDPOINT: "6a09f637d20e1f66a8e9d45ebe778058.r2.cloudflarestorage.com"
             ARGO_LOGS_R2_BUCKET: "argo-workflows-logs"
             # CNPG shared-pg has TLS on (server cert SANs include
@@ -849,6 +856,20 @@ spec:
           # synced yet leaves the principal disabled instead of failing the
           # pod.
           supportIncidentProducerTokenSecret: mctl-api-support-incident-producer
+          {{- end }}
+          {{- if (default dict .Values.dialogsStatus).enabled }}
+
+          # The dialogs-status token (mctlhq/mctl-api#1326), from the
+          # mctl-api-dialogs-status ExternalSecret, bound to tenant labs (the
+          # Yandex Dialogs skill of mctl-alice). Gated with it on
+          # dialogsStatus.enabled in bootstrap/values.yaml; the chart's
+          # reference is optional, so a Secret that has not synced yet leaves
+          # the principal disabled instead of failing the pod. Read at start:
+          # if the Secret syncs after the pod started (a fresh bootstrap),
+          # the principal stays off until the next mctl-api restart; mctl-api
+          # itself keeps working, so the API is not held for it.
+          dialogsStatusTokenSecret: mctl-api-dialogs-status
+          dialogsStatusTeams: "labs"
           {{- end }}
           {{- if (default dict .Values.surfaceTelegramToken).enabled }}
 

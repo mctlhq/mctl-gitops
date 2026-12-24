@@ -13,7 +13,7 @@ community fork of Gitea, running in the `forgejo` namespace.
 | Vault | `secret/platform/forgejo`, `secret/platform/forgejo/database`, `secret/platform/forgejo/r2-backup` |
 | R2 | bucket `forgejo-backup`, account API token `forgejo-backup (mctl-gitops forgejo-backup CronJob)` — Object Read & Write on that bucket only |
 
-Phase 1 is web + git over HTTPS only: no SSH, no Forgejo Actions, no mirrors,
+Web and git use HTTPS. SSH and mirrors remain disabled,
 registration closed, nothing visible without signing in.
 
 ## First deploy
@@ -140,6 +140,17 @@ Restore:
     is live;
   - make the in-between state work on its own.
 
+## Actions pilot
+
+The server accepts Actions. Repository defaults omit the Actions unit for new, forked and mirrored repositories. Every repository in the normal manifest list keeps Actions disabled permanently, including after its seed is removed. An optional top-level private manifest field `"actions_pilot": {"owner":"<dedicated-org>", "enabled":false}` creates a separate private `actions-smoke` repository in a dedicated managed organisation with restricted owners and an empty `repos` array. The pilot never enters the branch synchronization plan. Do not import existing repositories into the pilot resource or transfer its state. These defaults do not prevent an administrator from manually changing settings.
+
+1. After sync, check health, private sign-in, repository settings and the runner inventory. Do not register a shared runner. Verify that existing repositories and all branch sync destinations still have Actions disabled. Do not opt in until the server change is live.
+2. Provision the dedicated organisation and disabled pilot through the existing private manifest process. Verify the repository is new and empty. Set enabled to true and confirm the next reconcile enables only the pilot. Confirm there are no unreviewed branches, triggers, secrets or inherited runners.
+3. Use [repository-scoped registration](https://forgejo.org/docs/latest/admin/actions/registration/) with an ephemeral runner in a disposable isolated environment. Use one-job mode. Keep registration material out of git, commands recorded by CI, logs and artifacts. Do not mount a host container socket, cluster token, shared working directory or deployment credential. Permit access only to the Forgejo endpoint. Never run untrusted code in the runner process.
+4. Push a reviewed synthetic workflow with one shell step and no checkout or external actions. Check that the job reports success on its commit, the runner is retired, and a control repository cannot submit work. Logs expire after seven days and artifacts default to one day. Monitor the data volume. This pilot supplies no standing runner or production build permission.
+
+Rollback by setting the pilot enabled flag to false with the same owner, confirming reconciliation, cancelling queued jobs and removing any remaining registrations. Revert the server change through a reviewed GitOps PR to disable Actions globally. Recheck sign-in, HTTPS git, backup and reconciliation. Do not undo repository commits or delete the data volume. Removing the owner or changing it blocks the plan via prevent_destroy. Restore the original owner and set enabled to false. Retiring the resource requires a separate reviewed change after confirming that no job or registration remains.
+
 ## Declarative organisations
 
 Users, organisations, teams, repositories and the branches seeded into them
@@ -249,9 +260,9 @@ A pod stuck in `CreateContainerConfigError` means the Vault secret is missing.
 
 Forgejo's built-in registry serves `git.mctl.ai/<org>/<image>:<tag>`. It is
 used for images that must not be in `ghcr.io/mctlhq` (one org-wide pull
-credential). The ERPact copy was the only user: its build workflow
-(`erpact-images.yaml`) was removed in 2026-11 with the copy, and the images
-already pushed stay in `git.mctl.ai/erpact/`.
+credential). The tenant ERP copy was the only user: its build workflow
+(`<tenant>-images.yaml`) was removed in 2026-11 with the copy, and the images
+already pushed stay in `git.mctl.ai/<tenant>/`.
 
 Who can pull and push. Forgejo decides package access for an org by the
 **highest team permission** the account holds in that org, regardless of the
@@ -284,12 +295,12 @@ over the cap is refused, and the fix is deleting old versions, not raising
 the cap past what the volume holds. Forgejo's own cleanup rules exist only in
 the web UI, with no API, so they cannot be declared; a deleted version is
 unlinked at once and its blobs are removed by the `cleanup_packages` cron at
-midnight, once they are over 24 hours old. (`erpact-images.yaml` used to keep
+midnight, once they are over 24 hours old. (`<tenant>-images.yaml` used to keep
 the newest 10 semver tags per image; with it gone, nothing prunes.)
 
 Known behaviour: org members with write (Owners, Developers, write teams)
 can push and delete every package of the org, not only the CI account. For
-erpact that includes the developer accounts. Accepted as is (2026-10-04).
+that tenant this includes the developer accounts. Accepted as is (2026-10-04).
 
 ## Upgrades
 
@@ -301,7 +312,7 @@ after that needs the DB backup.
 ## Later phases (not deployed)
 
 - Pull mirrors of mctlhq repositories (read-only GitHub token from Vault).
-- Forgejo Actions with a separate `forgejo-runner` Deployment.
+- Persistent runner capacity after the disposable pilot.
 - SSH: a Traefik TCP entrypoint plus a DNS-only host, since the Cloudflare
   proxy does not carry SSH.
 - Native OIDC login (Zitadel) instead of local accounts; the reconciler's

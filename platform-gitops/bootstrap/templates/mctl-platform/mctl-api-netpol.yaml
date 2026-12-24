@@ -68,3 +68,22 @@ spec:
       ports:
         - protocol: TCP
           port: 8080
+    # mctl-telegram and its preview (labs) poll human input and fetch the
+    # assistant catalog over the Service (#3279 PR F, M7/M8). Both pods
+    # only, port 8080 only; a separate element so the port limit does not
+    # apply to the first rule. pa-server has no mctl-api client and is not
+    # admitted. This also exposes mctl-api /metrics to these two pods.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: labs
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: base-service
+            matchExpressions:
+              - key: app.kubernetes.io/instance
+                operator: In
+                values: [labs-mctl-telegram, labs-mctl-telegram-preview]
+      ports:
+        - protocol: TCP
+          port: 8080

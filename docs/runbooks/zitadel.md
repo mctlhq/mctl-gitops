@@ -105,6 +105,9 @@ Every sign-in needs a WebAuthn authenticator (a passkey or a security key):
   user with none enrolled is sent to enrol one, with no skip.
 - Self-registration is off and the password-reset link is hidden. Accounts
   are declared here (S3), not signed up for.
+- Organizations are created by this repository only
+  (`instance_restrictions.tf`); `allow_register` covers user accounts, not
+  organizations.
 
 Login V2 has no "passkeys only" switch: `user_login = false` also disables
 passkeys, leaving only external IdPs, and no API removes an existing password.
@@ -194,7 +197,7 @@ roles yet.
   "vault", "workflows", "frappe", "github_login"}` (`preferred_language` is
   optional, default `en`; `argocd`, `vault` and `workflows` are optional,
   default `false`, see "Argo CD sign-in" and "Vault sign-in" below, and
-  `iac/workflows.tf`; `frappe` is for tenant `erpact` only, see "ERPact copy
+  `iac/workflows.tf`; `frappe` is for tenant `<tenant>` only, see "Tenant ERP copy
   sign-in"; `github_login` is optional, see "GitHub login claim"). This repository is public,
   so the list is never in git. ExternalSecret `zitadel-iac-users` finds every
   secret under the path and folds them into `users.json` for the pod.
@@ -212,9 +215,9 @@ roles yet.
   **Adding a tenant** is a new secret. The hourly CronJob `zitadel-iac` (or
   the next sync) creates them. No PR is needed, because only data changes.
 - **Removing a user or a tenant** plans a `delete`, which the guard refuses
-  unless that address (e.g. `zitadel_human_user.tenant["erpact/alice"]`) is in
+  unless that address (e.g. `zitadel_human_user.tenant["<tenant>/alice"]`) is in
   `allowedDeletes`. The user's Argo CD grant goes with it
-  (`zitadel_user_grant.argocd_tenant["erpact/alice"]`, see below), and a tenant
+  (`zitadel_user_grant.argocd_tenant["<tenant>/alice"]`, see below), and a tenant
   also takes its `argocd_tenant` role, project grant, `argocd_groups` action
   and trigger. List every one of those addresses. Add them in a PR for that
   one change, and empty the list again afterwards.
@@ -455,7 +458,7 @@ ZITADEL preset, so the connection is WorkOS "Custom OIDC":
   2026-10-14: `user.human.email.changed` and `user.human.email.verified` in
   the same instant). Whoever can write the Vault entry therefore decides,
   unchecked, which address Anthropic and Frappe (which matches users by
-  `email` alone, see ERPact above) see for that person. Check the address
+  `email` alone, see the tenant ERP copy above) see for that person. Check the address
   belongs to them before writing it.
 
 ### GitHub login claim (#1500 phase 1)
@@ -742,17 +745,36 @@ All state is in the `zitadel` database on shared-pg, backed up by CNPG to R2
 database to a point in time, keep the masterkey from Vault unchanged, and
 restart both Deployments.
 
-### ERPact copy sign-in (#1501) - removed
+### Tenant ERP copy sign-in (#1501) - removed
 
-The Frappe sign-in of the ERPact copy (project `ERPact`, the `erpact-frappe`
-OIDC application, the `erpactVerifiedEmail` actions, the grants, and the
-Secrets `erpact-oidc-zitadel` and `erpact-frappe-users`) was removed when the
-copy left this cluster; ERPact runs on its own CLO cluster. The history of
-`iac/erpact.tf` has the design. The tenant organization `erpact` and its users
+The Frappe sign-in of the tenant ERP copy (project `<tenant>`, the `<tenant>-frappe`
+OIDC application, the `<tenant>VerifiedEmail` actions, the grants, and the
+Secrets `<tenant>-oidc-zitadel` and `<tenant>-frappe-users`) was removed when the
+copy left this cluster; that tenant runs on its own cluster. The history of
+`iac/<tenant>.tf` has the design. The tenant organization `<tenant>` and its users
 stay: Forgejo signs in through ZITADEL and its accounts are linked to them.
 The Frappe user grants were forgotten from state (`removed` blocks) rather than
 destroyed, so no user name had to be listed in `allowedDeletes`; destroying the
 project removes them in ZITADEL.
+
+### Streamline pilot sign-in
+
+The separate Streamline Pilot project has no tenant grants. Its public
+web client uses authorization code with PKCE and the single callback
+`https://streamline.mctl.ai/authorize`. The IaC job writes only
+`clientID` into `zitadel/streamline-pilot-oidc`. Verify the PostSync job
+and the client in the console after reconciliation. The job also populates
+`labs/streamline-pilot-oidc-zitadel` with the public PKCE client ID
+and a base64url SHA-256 digest of the issuer, client and existing
+owner subject separated by newlines. The target Secret must be
+reconciled by labs-oidc-zitadel before this job runs. Neither step
+changes the workload. On an owner or client change, stop the old
+home process, verify the new identity and restart the workload.
+A previously enrolled Mac must reject an unexpected binding change.
+
+Activation requires a separately reviewed release and an independently
+verified owner subject. Keep user identifiers and bindings out of Git.
+Never substitute a display name or a login for the subject.
 
 ### Labs apps sign-in ("Log in with MCTL account")
 
@@ -837,6 +859,11 @@ are tracked follow-ups, not blockers:
 - `/debug/*` (health, readiness, metrics) is denied at the edge by
   `identity/zitadel/debug-edge-deny.yaml`; probes and the metrics scrape
   reach it in-cluster.
+- The Next.js image handler of the Login UI (`/ui/v2/login/_next/image`) is
+  denied by the same file: the login pages do not use it.
+- The public host headers are fixed at the edge by
+  `identity/zitadel/public-host-headers.yaml`, on both ingresses. A second
+  public domain needs its own route and middleware, not an edit of that one.
 - Egress is DNS + shared-pg only. Adding GitHub/Google as identity providers,
   SMTP, or Actions targets needs an explicit internet egress rule in
   `identity/zitadel/networkpolicy.yaml`.
@@ -849,9 +876,36 @@ are tracked follow-ups, not blockers:
 
 ## Upgrades
 
-Bump `targetRevision` in `bootstrap/templates/core-infra/zitadel.yaml`. Read
-the ZITADEL and chart release notes first: setup migrates the schema on the
-next sync, and a downgrade after that needs the database backup.
+Bump `targetRevision` in `bootstrap/templates/core-infra/zitadel.yaml`, or both
+image tags (`image.tag` and `login.image.tag`, always together) while they
+override the chart's version. While the overrides are in place, a
+`targetRevision` bump alone changes only the chart: the server and the Login UI
+stay on the pinned release until both tags are changed or removed. Read the
+ZITADEL and chart release notes first: setup migrates the schema on the next
+sync, and a merge is the rollout.
+
+Rehearse the upgrade and the rollback locally on a database that came through
+the same versions. Merge only when a shared-pg backup completed shortly before
+(the ObjectStore status shows it; the cluster's `lastSuccessfulBackup` field
+is frozen since the move to the backup plugin), no dump or other long
+transaction runs on the `zitadel` database, and the hourly zitadel-iac run
+(minute 17) is over. Whether the previous release still runs on the migrated schema differs
+per release. Unless a rehearsal showed that it does, a downgrade needs the
+database backup.
+
+| Upgrade | Rollback, as rehearsed |
+| --- | --- |
+| v4.20.5 to v4.23.2 (2026-12-24) | Set both tags back. v4.20.5 init, setup and server ran on the migrated database, and data written by v4.23.2 stayed usable. No restore needed. |
+
+A rollback starts with ending the running Argo CD operation (Terminate in the
+UI): a sync keeps the sources it started with through all its retries, so a
+revert on `main` is not picked up before that operation is over. Never go below
+v4.20.5: older Login UI releases answer 403 `QUERY-dsfr3` to browsers that hold
+the cookie of an expired session.
+
+"Synced" does not prove an upgrade. Check the image of both Deployments, the
+setup log (`setup completed` with the new version), a zitadel-iac run without
+changes, and one real sign-in of each kind (passkey, GitHub, Google).
 
 After the bump, re-run the in-cluster probe in
 `zitadel-internal-endpoint.md`: server-side OIDC callers rely on the
@@ -860,10 +914,26 @@ ones.
 
 ### Consolidating a tenant login into an existing platform-admin login
 
-Preserve the destination user's ID and existing roles. Add `frappe_access: true` to its Vault entry for grant-only ERPact SSO
-access before retiring an ERPact tenant user. An opted-in Kubernetes admin
+Preserve the destination user's ID and existing roles. Add `frappe_access: true` to its Vault entry for grant-only tenant ERP SSO
+access before retiring a tenant user. An opted-in Kubernetes admin
 can carry additional existing tenant roles via `kubectl_tenants` in its Vault
 entry; those roles are added to `kubernetes-admins`, never substituted for it.
 Verify destination grants live before removing the source entry from Vault.
 List only the source user and its exact managed grant addresses in
 `allowedDeletes`, and clear that exception after the deletion applies.
+
+The initial enrollment records the pre-existing account ID in
+`terraform_data.streamline_pin`. A missing, ambiguous or different
+identity writes an invalid binding (`disabled`) so new pilot processes
+fail closed. A running pod retains its environment. Revoke access and stop
+the Mac before removing or replacing the owner. To change the pin, verify
+the new identity independently and use a reviewed IaC migration. Do not
+delete the state or silently refresh the pin.
+
+This deployment only proposes an enrollment candidate. First reconciliation
+cannot prove historical ownership. Before any home access, the owner Mac
+must derive its own digest from the original independently verified subject
+and the dedicated client ID. Never enroll by trusting the server's digest,
+the current username alone, or the first person to sign in. If the candidate
+does not match, keep the bridge stopped. A username change can temporarily
+disable enrollment until lookup and the managed account agree again.

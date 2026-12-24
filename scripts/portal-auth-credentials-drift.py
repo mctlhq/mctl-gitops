@@ -65,8 +65,9 @@ API = "https://api.cloudflare.com/client/v4"
 # and is reported as one rather than as "no resources". `argocd` is the seventh,
 # registered by DCR from the start (mcp-servers.tf, no auth_credentials, no
 # client_secret); in state before it was named here, it would abort the scan
-# the same way `alice` once did.
-DCR_SERVERS = {"projects", "alice", "coolify", "seerrsense", "api", "tg", "argocd"}
+# the same way `alice` once did. `grafana` is the eighth, registered the same way.
+DCR_SERVERS = {"projects", "alice", "coolify", "seerrsense", "api", "tg", "argocd",
+               "grafana"}
 
 
 class Undetermined(Exception):

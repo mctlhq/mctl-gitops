@@ -204,6 +204,8 @@ jobs:
         run: |
           set -euo pipefail
           tmpdir=$(mktemp -d)
+          # Reuse downloaded schemas only across services within this step.
+          mkdir "$tmpdir/schemas"
           fail=0
           for values in platform-gitops/services/*/*/values.yaml; do
             svc=$(dirname "$values")
@@ -212,7 +214,7 @@ jobs:
               fail=1
               continue
             fi
-            if ! kubeconform -strict -summary -schema-location default \
+            if ! kubeconform -cache "$tmpdir/schemas" -strict -summary -schema-location default \
                 -schema-location "$CRD_SCHEMA_LOCATION" \
                 "$tmpdir/render.yaml"; then
               echo "::error::manifest validation failed for $svc"
@@ -220,6 +222,37 @@ jobs:
             fi
           done
           exit $fail
+
+      - name: Public MCTL hostnames are not in-cluster dependencies (#3284)
+        # A pod calling a public MCTL hostname hairpins through Cloudflare and
+        # Traefik (mctl-gitops#3144). Renders every chart and compares URLs on
+        # mctl.ai/.me/.ru with the reviewed allowlist
+        # platform-gitops/governance/public-endpoint-dependencies.yaml.
+        # Runbook: docs/runbooks/public-endpoint-dependencies.md
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet pyyaml
+          python3 scripts/validate-public-endpoint-dependencies.py --selftest
+          tmpdir=$(mktemp -d)
+          args=()
+          for values in platform-gitops/services/*/*/values.yaml; do
+            svc=$(basename "$(dirname "$values")")
+            tenant=$(basename "$(dirname "$(dirname "$values")")")
+            out="$tmpdir/svc-$tenant-$svc.yaml"
+            helm template "$tenant-$svc" platform-gitops/helm-charts/base-service -f "$values" > "$out"
+            args+=(--render "$values=$out")
+          done
+          helm template test platform-gitops/bootstrap -f platform-gitops/bootstrap/values.yaml > "$tmpdir/bootstrap.yaml"
+          args+=(--render "platform-gitops/bootstrap/values.yaml=$tmpdir/bootstrap.yaml")
+          helm template test platform-gitops/argocd --namespace argocd > "$tmpdir/argocd.yaml"
+          args+=(--render "platform-gitops/argocd/values.yaml=$tmpdir/argocd.yaml")
+          for values in platform-gitops/tenants/*/values.yaml; do
+            tenant=$(basename "$(dirname "$values")")
+            helm template "$tenant" platform-gitops/helm-charts/tenant -f "$values" > "$tmpdir/tenant-$tenant.yaml"
+            args+=(--render "$values=$tmpdir/tenant-$tenant.yaml")
+          done
+          python3 scripts/validate-public-endpoint-dependencies.py "${args[@]}" \
+            --raw platform-gitops/infra-components --raw platform-gitops/argo-workflows
 
       # issue-2286: obiSpike.enabled is false by default, so this overlay is
       # the only place obi-spike.yaml renders in CI. teardownAfter is
@@ -276,6 +309,9 @@ jobs:
           # a reference no longer failing closed) fails CI even though the
           # real platform-gitops/agent-platform/ catalog itself is fine.
           scripts/validate-agent-platform.py --selftest
+
+      - name: Check private job isolation against rendered DevLoop workers
+        run: python3 scripts/validate-private-devloop.py
 
       - name: Check every changed ExecutionProfile bumped its version
         run: |
@@ -425,6 +461,13 @@ jobs:
         # measurements. The test also mutates the script and wants each mutant red.
         run: python3 tests/test_ci_queue_latency.py
 
+      - name: Offline tests of the manual Reflector live check
+        # mctl-agents#1007 B4: scripts/check-live-reflector-drift.py is run by
+        # hand and never here. The test uses synthetic listings and a stub
+        # kubectl, and reads nothing else in the repository, so only a change
+        # to the tool or its tests can turn this step red.
+        run: timeout 120 python3 tests/test_live_reflector_drift.py
+
       - name: Release window PR-opener (wiring, input binding, insert script)
         # Proposal issue-2828, 8.2: release-window-pr.yml opens a release-window/*
         # pull request with the App token (open-pr) and queues it for merge
@@ -463,7 +506,7 @@ jobs:
 
       - name: Unit-test build-image's input validation
         # git_ref, image_name and image_tag refuse control characters, and a
-        # pull-request ref gets neither the GH_PACKAGES_TOKEN BuildKit secret
+        # pull-request ref gets neither the github_token BuildKit secret
         # nor a minted App token (gitops#1029). Runs the step's own script.
         run: python3 tests/test_build_image_validate_inputs.py
 
@@ -794,6 +837,7 @@ jobs:
           scripts/validate-agent-credential-delivery.py --selftest
           scripts/validate-agent-credential-delivery.py
           python3 tests/test_agent_credential_delivery.py
+          python3 tests/test_proposal_destination.py
 
       # Principal-mode tenant authorization (mctl-api#377) grants by
       # members[].principalId alone, so an entry without one works today and
@@ -1480,6 +1524,12 @@ jobs:
           python3 -m pip install --quiet pyyaml
           python3 tests/test_base_service_security_context.py
 
+      - name: Render the Streamline pilot routes and backing Service
+        run: |
+          python3 -m pip install --quiet pyyaml
+          python3 tests/test_streamline_pilot_ingress.py
+          python3 tests/test_streamline_authority.py
+
       - name: Unit-test base-service's containerPort on both workload kinds
         # service.containerPort moves only the container; the Service and
         # Ingress stay on service.port (gitops#1933 broke docs.mctl.ai by
@@ -1490,8 +1540,7 @@ jobs:
 
       - name: Only workflow SAs read every Secret in a tenant namespace
         # The namespace holds the gitops deploy key and github-actions-pat.
-        # The team's Argo UI SSO account reads only the artifact credentials
-        # its log view needs, and mctl-api reads none.
+        # Neither the team's Argo UI SSO account nor mctl-api reads any.
         run: |
           python3 -m pip install --quiet pyyaml
           python3 tests/test_tenant_secret_readers.py
@@ -1848,6 +1897,7 @@ jobs:
         run: |
           python3 -m pip install --quiet pyyaml
           python3 tests/test_forgejo_reconcile_teams.py
+          python3 tests/test_forgejo_actions.py
 
   # The declarative Vault human sign-in root. Like zitadel-iac, the in-cluster
   # Job applies it after merge, so formatting, provider schema errors and a

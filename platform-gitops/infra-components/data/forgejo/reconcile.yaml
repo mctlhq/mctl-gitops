@@ -63,6 +63,17 @@ data:
     variable "manifest" {
       description = "JSON desired state: {users: [...], orgs: [...]}."
       type        = string
+
+      # Validate before for_each. A malformed opt-in must not collapse to
+      # zero resources, including the very first time it is requested.
+      validation {
+        condition = !can(jsondecode(var.manifest).actions_pilot) || try(
+          length(trimspace(jsondecode(var.manifest).actions_pilot.owner)) > 0 &&
+          jsonencode(jsondecode(var.manifest).actions_pilot.owner) == jsonencode(tostring(jsondecode(var.manifest).actions_pilot.owner)),
+          false
+        )
+        error_message = "The Actions pilot requires a nonempty owner string."
+      }
     }
 
     # For what svalabs/forgejo has no resource for. Same per-run token.
@@ -364,12 +375,48 @@ data:
       private        = true
       auto_init      = false
       default_branch = each.value.default_branch
-      # Repositories are seeded from forks whose upstream workflows must never
-      # run here; Actions are off at the instance level too.
+      # This resource may have received upstream branches in an earlier
+      # reconcile. Even removing the seed configuration cannot enable jobs.
       has_actions  = false
       has_packages = false
       # Removing a repo from the manifest archives it instead of deleting code.
       archive_on_destroy = true
+    }
+
+    # A separate create-only identity outside local.repos. Never adopt an
+    # existing repository or inherit a seeded branch as a workflow source.
+    locals {
+      pilot_owner = try(local.m.actions_pilot.owner, null)
+      pilot_valid = try(
+        sort(keys(local.m.actions_pilot)) == sort(["enabled", "owner"]) &&
+        contains(keys(local.orgs), local.pilot_owner) &&
+        jsonencode(local.orgs[local.pilot_owner].repos) == "[]" &&
+        contains([true, false], local.m.actions_pilot.enabled),
+        false
+      )
+    }
+
+    resource "forgejo_repository" "actions_pilot" {
+      for_each = local.pilot_owner == null ? toset([]) : toset([local.pilot_owner])
+
+      owner              = forgejo_organization.this[each.key].name
+      name               = "actions-smoke"
+      private            = true
+      auto_init          = false
+      default_branch     = "main"
+      has_actions        = try(local.m.actions_pilot.enabled == true, false)
+      has_packages       = false
+      archive_on_destroy = true
+
+      lifecycle {
+        # Removing or changing the owner must never archive a live pilot.
+        # Keep the identity stable during rollback and toggle enabled only.
+        prevent_destroy = true
+        precondition {
+          condition     = local.pilot_valid
+          error_message = "The Actions pilot requires a dedicated managed org with an empty repos list and a boolean enabled flag."
+        }
+      }
     }
 
     # The branch list flattened to one tab-separated line per branch, for

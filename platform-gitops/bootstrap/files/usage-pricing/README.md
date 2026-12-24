@@ -20,6 +20,8 @@ https://platform.claude.com/docs/en/about-claude/pricing, retrieved
 | `claude-sonnet-5-5` | 2.00 | 10.00 | 2.50 | 0.20 | 0.01 | "Model pricing" table, retrieved 2026-09-30 |
 | `claude-haiku-4-5` | 1.00 | 5.00 | 1.25 | 0.10 | 0.01 | "Model pricing" table |
 | `claude-haiku-5-5` | 0.10 | 0.50 | 0.125 | 0.01 | 0.01 | "Model pricing" table, prompts up to 100,000 tokens, retrieved 2026-10-17 |
+| `claude-opus-5-6` | 4.00 | 20.00 | 5.00 | 0.20 | 0.01 | "Model pricing" table, retrieved 2026-12-22 |
+| `claude-sonnet-5-6` | 2.00 | 10.00 | 2.50 | 0.10 | 0.01 | "Model pricing" table, retrieved 2026-12-22 |
 
 `claude-opus-5-5` and `claude-sonnet-5-5` are their own entries (version
 `2026-09-30-firstparty-1`, `effective_from: 2026-09-30T00:00:00Z`), added
@@ -30,7 +32,16 @@ Opus 5 and its cache hits are 0.05x base input (\$0.20), not the usual 0.1x
 (pricing page footnote 2). The `claude-opus-5` and `claude-sonnet-5`
 entries stay for the rows recorded before the move.
 
-`web_search_per_call: 0.01` for all six comes from the same page's
+`claude-opus-5-6` and `claude-sonnet-5-6` (version `2026-12-21-firstparty-1`,
+`effective_from: 2026-12-21T00:00:00Z`, the day both models launched) are
+priced like their 5.5 predecessors on input, output and cache writes. Cache
+hits are 0.05x base input for both (pricing page footnote 2): \$0.20 for Opus
+5.6 and \$0.10 for Sonnet 5.6. The Sonnet 5.5 row above carries 0.20, which
+is the 0.1x multiplier; the page now lists 0.05x ($0.10) for Sonnet 5.5, so
+that row may over-price cache reads. It is left as recorded (append-only
+rule below) and tracked separately.
+
+`web_search_per_call: 0.01` for all eight comes from the same page's
 "Specific tool pricing -> Web search tool" section: $10 per 1,000 searches,
 i.e. $0.01 per call.
 

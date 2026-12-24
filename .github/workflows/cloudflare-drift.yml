@@ -459,7 +459,7 @@ jobs:
       - name: Generate a read token for the private upstreams
         id: allowlist_token
         if: matrix.root == 'infrastructure/cloudflare/portal' && steps.plan.conclusion == 'success' && !cancelled() && github.ref == 'refs/heads/main'
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ vars.ORG_READ_APP_CLIENT_ID }}
           private-key: ${{ secrets.ORG_READ_APP_PRIVATE_KEY }}
@@ -847,7 +847,7 @@ jobs:
       - name: Generate a write token for the catalogue PR
         id: land_token
         if: steps.decide.outputs.state == 'land'
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ vars.GITOPS_PR_APP_CLIENT_ID }}
           private-key: ${{ secrets.GITOPS_PR_APP_PRIVATE_KEY }}
