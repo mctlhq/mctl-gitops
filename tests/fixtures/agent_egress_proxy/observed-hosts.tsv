@@ -1,0 +1,59 @@
+# Hosts seen in the agent-egress-proxy access log (stage A, allow-all),
+# 2026-12-10T16:00Z to 2026-12-24T16:00Z, the 14 days Loki keeps. Every line
+# was `CONNECT host:443 ... TCP_TUNNEL/200`. Read through Grafana with four
+# 84h instant queries; method and gaps are in
+# docs/runbooks/mctl-agents-egress.md ("Observed traffic").
+#
+# Columns, tab-separated: host, decision, group, requests, first seen, last
+# seen. decision is what the stage B draft does with the host:
+#   allow  on the Squid allowlist (mctl-agents-egress-proxy-allowlist)
+#   hold   seen, deliberately not allowed; needs an owner decision
+# productionresultssa<N> stands for the GitHub Actions result storage
+# accounts (N = 0-19 and 30-32 seen); they are allowed by one anchored regex.
+# tests/test_agent_egress_proxy_allowlist.py reads this file: every `allow`
+# host must pass the rendered ACL and every `hold` host must be refused.
+api.github.com	allow	github	133116	2026-12-10T16:09:43Z	2026-12-24T15:54:42Z
+productionresultssa<N>.blob.core.windows.net	allow	github-actions-results	93125	2026-12-10T16:21:14Z	2026-12-24T15:29:27Z
+dl-cdn.alpinelinux.org	allow	os-packages	8536	2026-12-10T16:09:08Z	2026-12-24T15:56:04Z
+api.mctl.ai	allow	mctl-control-plane	8449	2026-12-10T16:09:41Z	2026-12-24T15:54:37Z
+ssh.github.com	allow	github	4333	2026-12-10T16:09:18Z	2026-12-24T15:55:10Z
+api.anthropic.com	allow	model-provider	2295	2026-12-10T16:11:33Z	2026-12-24T15:15:35Z
+cafe.github.com	allow	github	425	2026-12-10T19:27:47Z	2026-12-24T13:26:18Z
+github.com	allow	github	110	2026-12-10T20:05:28Z	2026-12-24T08:02:35Z
+registry.npmjs.org	allow	language-registries	50	2026-12-10T20:25:20Z	2026-12-12T10:38:13Z
+api.telegram.org	allow	notifications	18	2026-12-10T20:56:08Z	2026-12-24T06:41:13Z
+platform.claude.com	allow	scout-feeds	15	2026-12-11T06:40:24Z	2026-12-24T06:40:21Z
+backstage.io	allow	scout-feeds	14	2026-12-11T06:40:20Z	2026-12-24T06:40:18Z
+blog.argoproj.io	allow	scout-feeds	14	2026-12-11T06:40:21Z	2026-12-24T06:40:19Z
+blog.cloudflare.com	allow	scout-feeds	14	2026-12-11T06:40:19Z	2026-12-24T06:40:17Z
+blog.github.com	allow	scout-feeds	14	2026-12-11T06:40:19Z	2026-12-24T06:40:17Z
+blog.modelcontextprotocol.io	allow	scout-feeds	14	2026-12-11T06:40:24Z	2026-12-24T06:40:21Z
+cloudnative-pg.io	allow	scout-feeds	14	2026-12-11T06:40:21Z	2026-12-24T06:40:19Z
+engineering.atspotify.com	allow	scout-feeds	14	2026-12-11T06:40:20Z	2026-12-24T06:40:18Z
+feed.infoq.com	allow	scout-feeds	14	2026-12-11T06:40:18Z	2026-12-24T06:40:17Z
+forgejo.org	allow	scout-feeds	14	2026-12-11T06:40:21Z	2026-12-24T06:40:20Z
+github.blog	allow	scout-feeds	14	2026-12-11T06:40:19Z	2026-12-24T06:40:17Z
+go.dev	allow	scout-feeds	14	2026-12-11T06:40:22Z	2026-12-24T06:40:21Z
+grafana.com	allow	scout-feeds	14	2026-12-11T06:40:21Z	2026-12-24T06:40:20Z
+itnext.io	allow	scout-feeds	14	2026-12-11T06:40:19Z	2026-12-24T06:40:18Z
+kubernetes.io	allow	scout-feeds	14	2026-12-11T06:40:21Z	2026-12-24T06:40:19Z
+netflixtechblog.com	allow	scout-feeds	14	2026-12-11T06:40:24Z	2026-12-24T06:40:21Z
+opentelemetry.io	allow	scout-feeds	14	2026-12-11T06:40:21Z	2026-12-24T06:40:20Z
+opentofu.org	allow	scout-feeds	14	2026-12-11T06:40:22Z	2026-12-24T06:40:20Z
+planet.postgresql.org	allow	scout-feeds	14	2026-12-11T06:40:23Z	2026-12-24T06:40:21Z
+temporal.io	allow	scout-feeds	14	2026-12-11T06:40:20Z	2026-12-24T06:40:18Z
+thenewstack.io	allow	scout-feeds	14	2026-12-11T06:40:18Z	2026-12-24T06:40:17Z
+valkey.io	allow	scout-feeds	14	2026-12-11T06:40:22Z	2026-12-24T06:40:20Z
+victoriametrics.com	allow	scout-feeds	14	2026-12-11T06:40:21Z	2026-12-24T06:40:20Z
+www.anthropic.com	allow	scout-feeds	14	2026-12-11T06:40:24Z	2026-12-24T06:40:21Z
+www.hashicorp.com	allow	scout-feeds	14	2026-12-11T06:40:21Z	2026-12-24T06:40:19Z
+www.hetzner.com	allow	scout-feeds	14	2026-12-11T06:40:24Z	2026-12-24T06:40:21Z
+proxy.golang.org	allow	language-registries	6	2026-12-11T09:24:11Z	2026-12-11T09:25:56Z
+nodejs.org	hold	unidentified	2	2026-12-12T00:00:52Z	2026-12-12T00:01:02Z
+claude.com	hold	ad-hoc-web	1	2026-12-21T00:09:51Z	2026-12-21T00:09:51Z
+fullstackdeeplearning.com	hold	ad-hoc-web	1	2026-12-20T14:06:31Z	2026-12-20T14:06:31Z
+npm.pkg.github.com	allow	language-registries	1	2026-12-12T10:38:05Z	2026-12-12T10:38:05Z
+storage.googleapis.com	hold	unidentified	1	2026-12-11T09:24:11Z	2026-12-11T09:24:11Z
+sum.golang.org	allow	language-registries	1	2026-12-11T09:24:11Z	2026-12-11T09:24:11Z
+www.deeplearning.ai	hold	ad-hoc-web	1	2026-12-20T14:06:29Z	2026-12-20T14:06:29Z
+www.educative.io	hold	ad-hoc-web	1	2026-12-20T14:06:30Z	2026-12-20T14:06:30Z

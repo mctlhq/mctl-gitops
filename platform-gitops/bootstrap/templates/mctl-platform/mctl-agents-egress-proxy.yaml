@@ -41,7 +41,7 @@ spec:
   source:
     repoURL: https://github.com/mctlhq/mctl-gitops.git
     targetRevision: main
-    path: platform-gitops/infra-components/mctl-platform/mctl-agents-egress-proxy
+    path: platform-gitops/infra-components/mctl-platform/mctl-agents-egress-proxy{{ include "mctlAgentsEgressProxy.pathSuffix" . }}
   destination:
     server: https://kubernetes.default.svc
     namespace: mctl-agents-egress

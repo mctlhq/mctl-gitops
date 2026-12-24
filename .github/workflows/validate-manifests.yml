@@ -1137,6 +1137,17 @@ jobs:
           python3 -m pip install --quiet pyyaml
           python3 tests/test_loki_ingress_netpol.py
 
+      - name: Unit-test the agent egress proxy stage switch and allowlist (#2159)
+        # bootstrap values pick which directory the mctl-agents-egress-proxy
+        # Application syncs: allow-all (stage A) or the allowlist (stage B).
+        # The two directories must differ only in squid.conf and the config
+        # revision annotation, and the stage B rules must admit exactly the
+        # observed hosts. Needs helm (installed above in this job); fails
+        # rather than skips when it cannot render.
+        run: |
+          python3 -m pip install --quiet pyyaml
+          python3 tests/test_agent_egress_proxy_allowlist.py
+
       - name: Check the ADR rubric stays frozen and Stage A honest (issue-903)
         # T6/T7: weights sum to 100 and agree with the ADR's Markdown table,
         # every score cell is null before any candidate is deployed, and no

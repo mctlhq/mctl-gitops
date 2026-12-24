@@ -6,106 +6,433 @@ NetworkPolicy by IP only, so the hostname allowlist lives in a forward proxy
 (`agent-egress-proxy`, Squid, namespace `mctl-agents-egress`) and a later
 NetworkPolicy forces agent pods through it.
 
+**Today nothing is enforced.** The proxy allows every host, and agent pods
+have no egress NetworkPolicy, so a pod that ignores `HTTPS_PROXY` reaches the
+internet directly and leaves no trace in any log.
+
 ## Rollout status
 
 | Stage | State | What it does |
 |---|---|---|
-| A1. Proxy | #2161 | Proxy forwards everything and logs every host. Nothing routes through it yet. |
-| A2. Route | #2163 (draft) | Agent CWFTs route through the proxy. No agent NetworkPolicy. Agent reach is unchanged. Merge only after A1 is Healthy and logging to Loki. |
-| B. Allowlist | not started | Squid ACL switches to the `dstdomain` list below. |
-| C. Enforce | not started | `argo-workflows/config/networkpolicy-agents-egress.yaml` (default-deny egress for pods labelled `app.kubernetes.io/name: mctl-agents`). |
+| A1. Proxy | live since 2026-10-26 (#2161) | Proxy forwards everything and logs every host. |
+| A2. Route | live since 2026-10-26 (#2163, reverted by #2164, re-landed the same day with the `wait-egress-proxy` init container) | Agent step containers set `HTTP(S)_PROXY`. No agent NetworkPolicy. Agent reach is unchanged. |
+| A3. Evidence | 2026-12-24, this document | 14 days of the access log read back; stage B drafted behind a flag that is off. |
+| B. Allowlist | **drafted, off** | Squid allows CONNECT :443 to the observed hosts only. One value turns it on. |
+| C. Enforce | not started | `argo-workflows/config/networkpolicy-agents-egress.yaml`: default-deny egress for pods labelled `app.kubernetes.io/name: mctl-agents`. Needs the probe below first. |
 
-Stages B and C are separate PRs and need the stage A log reviewed first.
+Stage B must not be turned on before the owner answers the open question
+below. Stage C is a separate PR after the probe.
 
-## What stage A changes
+## Open question for the owner (blocks stage B)
 
-- #2161, `bootstrap/templates/mctl-platform/mctl-agents-egress-proxy.yaml`:
-  root-app renders only the `mctl-agents-egress` Namespace and the
-  `mctl-agents-egress-proxy` Application (the `tracing.yaml` split, which
-  avoids the project/namespace sync deadlock of gitops#1925). The Application
-  syncs `infra-components/mctl-platform/mctl-agents-egress-proxy/`: the
-  proxy-namespace NetworkPolicies (wave -1), the Squid ConfigMap (allow-all),
-  a 2-replica Deployment spread one per node, PDB and Service
-  `agent-egress-proxy:3128`. Squid runs as uid 13 (`proxy`) on a read-only
-  root filesystem with all capabilities dropped; the image is pinned by
-  digest.
-- #2163 (draft, merges after the proxy is Healthy): every container in the
-  eight agent CWFTs (implement, investigate, shepherd, run, scout, reconcile,
-  usage-collector, approve) gets `HTTP(S)_PROXY`, `NO_PROXY` (including
-  `10.0.0.0/8`, so pod and node addresses stay direct) and
-  `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`. `socat` is added to the
-  `apk add` lines and the `ssh.github.com` ssh config gets a `ProxyCommand`
-  through the proxy (`%%h`/`%%p` because the config is written with `printf`).
-- NOT changed: the Argo `init`/`wait` executors. The design proposes a
-  workflow-level `podSpecPatch`; whether it reaches the executor containers
-  was not verified (task 2 needs a live probe). The executors keep direct
-  egress to Cloudflare R2 and the kube API. Stage C cannot be enforced until
-  task 2 is done, or the Cloudflare ipBlock fallback is chosen.
+**Do agents keep general web access, or lose it?**
 
-## Failure mode in stage A
+The `implementer-default`, `issue-investigator-default` and
+`service-agent-default` profiles grant `WebFetch` and `WebSearch`. WebFetch
+fetches whatever URL the model chooses, so it cannot be put on a host
+allowlist: either the proxy allows every host for those agents, or WebFetch
+to anything outside the list fails.
 
-Once #2163 is merged there is no fallback: agent steps have no direct path
-for proxied traffic, so if both proxy replicas are down (or the Service has
-no ready endpoint) **every agent run fails** on its first GitHub, Anthropic,
-Telegram or `apk` call. The two replicas are spread across nodes and the PDB
-keeps one up through voluntary disruptions, but that is not a fallback.
-Check first:
+What the log says: in 14 days and about 250,000 proxied connections, four
+went to hosts that look like ad hoc fetches (`www.deeplearning.ai`,
+`www.educative.io`, `fullstackdeeplearning.com` within two seconds from one
+issue-investigator run, `claude.com` from another). No implementer run
+fetched an arbitrary host.
+
+| Option | Effect | Cost |
+|---|---|---|
+| 1. Lose it (the draft as written) | The four hosts above are refused. WebFetch still works for allowlisted hosts (GitHub, the scout feed sites). | An investigator that wants an external page gets a tool error and has to work without it. |
+| 2. Lose it and remove `WebFetch` from the three profiles | Same reach as option 1, but the model is not offered a tool that mostly fails. | Profile change in the same rollout; each changed profile needs its version bumped. |
+| 3. Keep it | The proxy stays allow-all for every agent (Squid cannot tell agent kinds apart: it sees a pod IP). Stage B is not turned on; stage C would then only force traffic through a proxy that logs it. | The exfiltration path #2159 is about stays open: a prompt-injected agent can send its tokens to any host. |
+
+`WebSearch` is a separate matter and not decided by this proxy: to our
+knowledge the search runs on the model provider's side and reaches the agent
+through `api.anthropic.com`, so the proxy neither sees nor blocks it. That was
+not verified here. Whether agents keep it is a profile decision.
+
+## Where the proxy lives
+
+| Piece | Path |
+|---|---|
+| Namespace and Application `mctl-agents-egress-proxy` | `platform-gitops/bootstrap/templates/mctl-platform/mctl-agents-egress-proxy.yaml` (root-app renders only these two; the gitops#1925 sync deadlock is why) |
+| Stage A manifests (synced today) | `platform-gitops/infra-components/mctl-platform/mctl-agents-egress-proxy/`: `proxy.yaml` (ConfigMap `agent-egress-proxy` with `squid.conf`, Deployment with 2 replicas, PDB, Service `agent-egress-proxy:3128`), `networkpolicy.yaml` |
+| Stage B manifests (not synced) | `platform-gitops/infra-components/mctl-platform/mctl-agents-egress-proxy-allowlist/`, same objects |
+| Stage switch | `mctlAgentsEgressProxy.allowlist.enabled` in `platform-gitops/bootstrap/values.yaml` |
+| Clients | the eight agent CWFTs in `platform-gitops/argo-workflows/cluster-templates/` (`cwft-mctl-agents-{implement,investigate,shepherd,run,scout,reconcile,usage-collector,approve}.yaml`), all in namespace `argo-workflows` |
+| Test | `tests/test_agent_egress_proxy_allowlist.py`, fixture `tests/fixtures/agent_egress_proxy/observed-hosts.tsv` |
+
+How pods are pointed at it: each step container that talks to the network
+sets `HTTPS_PROXY`, `HTTP_PROXY` and the lowercase pair to
+`http://agent-egress-proxy.mctl-agents-egress.svc.cluster.local:3128`,
+`NO_PROXY` to the cluster ranges (`.svc`, `.cluster.local`, `10.43.0.0/16`,
+`10.0.0.0/8`, `kubernetes.default`, localhost) and
+`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`. Git over ssh goes to
+`ssh.github.com:443` through a `socat` `ProxyCommand`. A `wait-egress-proxy`
+init container holds the pod until the proxy accepts a TCP connect
+(kube-router admits a new pod IP into the proxy's ingress set a few seconds
+late). The proxy's own ingress policy admits only pods in `argo-workflows`
+labelled `app.kubernetes.io/name: mctl-agents`.
+
+Not pointed at it:
+
+- The Argo `init` and `wait` executor containers of every agent pod. They
+  reach Cloudflare R2 (artifacts, logs) and the Kubernetes API directly.
+- The `assert-attempt` and `assert-exit-code` steps, which do no network I/O.
+- `wft-lifecycle-bootstrap.yaml`, whose pods carry the agent label but set no
+  proxy env.
+
+Squid runs as uid 13 on a read-only root filesystem with all capabilities
+dropped; the image is pinned by digest. Its access log goes to stdout and
+Promtail ships it to Loki:
+
+    {namespace="mctl-agents-egress", app="agent-egress-proxy", stream="stdout"}
+
+A line looks like
+`<epoch> <ms> <client pod IP> TCP_TUNNEL/200 <bytes> CONNECT <host>:443 - HIER_DIRECT/<ip> -`.
+Lines with `error:transaction-end-before-headers` are the kubelet's TCP
+probes, two every five seconds, and carry no host.
+
+## Observed traffic (2026-12-10 to 2026-12-24)
+
+Window: 2026-12-10T16:00Z to 2026-12-24T16:00Z. That is all Loki has: it
+keeps 14 days (`retention_period: 336h`), and the proxy has run since
+2026-10-26, so six weeks of earlier log are gone.
+
+Every one of the 250,837 requests was `CONNECT <host>:443` answered
+`TCP_TUNNEL/200`. No plain HTTP request, no other port, no denied or failed
+request, and no line the parser could not read.
+
+| # | Host | Requests | First seen (UTC) | Last seen (UTC) | Workload | Stage B draft |
+|---|---|---|---|---|---|---|
+| 1 | `api.github.com` | 133116 | 2026-12-10T16:09:43Z | 2026-12-24T15:54:42Z | all agent kinds | allow |
+| 2 | `productionresultssa<N>.blob.core.windows.net` | 93125 | 2026-12-10T16:21:14Z | 2026-12-24T15:29:27Z | not attributed. GitHub Actions log and artifact storage; at least 23 accounts, N = 0-19 and 30-32 | allow, by one anchored regex |
+| 3 | `dl-cdn.alpinelinux.org` | 8536 | 2026-12-10T16:09:08Z | 2026-12-24T15:56:04Z | alpine steps of every CWFT (`apk add`) | allow |
+| 4 | `api.mctl.ai` | 8449 | 2026-12-10T16:09:41Z | 2026-12-24T15:54:37Z | not attributed (`MCTL_API_BASE_URL` in implement, investigate, run, shepherd, usage-collector) | allow |
+| 5 | `ssh.github.com` | 4333 | 2026-12-10T16:09:18Z | 2026-12-24T15:55:10Z | clone and push steps (ssh over 443) | allow |
+| 6 | `api.anthropic.com` | 2295 | 2026-12-10T16:11:33Z | 2026-12-24T15:15:35Z | model-running steps | allow |
+| 7 | `cafe.github.com` | 425 | 2026-12-10T19:27:47Z | 2026-12-24T13:26:18Z | scout, shepherd and usage-collector pods (pod IP match). Purpose not identified | allow |
+| 8 | `github.com` | 110 | 2026-12-10T20:05:28Z | 2026-12-24T08:02:35Z | scout (release feeds) and git or gh over https | allow |
+| 9 | `registry.npmjs.org` | 50 | 2026-12-10T20:25:20Z | 2026-12-12T10:38:13Z | implementer pods (pod IP match inside the window, not time-exact) | allow |
+| 10 | `api.telegram.org` | 18 | 2026-12-10T20:56:08Z | 2026-12-24T06:41:13Z | notify steps | allow |
+| 11 | `platform.claude.com` | 15 | 2026-12-11T06:40:24Z | 2026-12-24T06:40:21Z | scout | allow |
+| 12-36 | 25 scout hosts, 14 requests each: `backstage.io`, `blog.argoproj.io`, `blog.cloudflare.com`, `blog.github.com`, `blog.modelcontextprotocol.io`, `cloudnative-pg.io`, `engineering.atspotify.com`, `feed.infoq.com`, `forgejo.org`, `github.blog`, `go.dev`, `grafana.com`, `itnext.io`, `kubernetes.io`, `netflixtechblog.com`, `opentelemetry.io`, `opentofu.org`, `planet.postgresql.org`, `temporal.io`, `thenewstack.io`, `valkey.io`, `victoriametrics.com`, `www.anthropic.com`, `www.hashicorp.com`, `www.hetzner.com` | 350 | 2026-12-11T06:40:18Z | 2026-12-24T06:40:21Z | scout, once a day. All but `blog.github.com` are enabled sources in mctl-agents `agents/_scout/sources.yaml`; `blog.github.com` is a redirect target | allow |
+| 37 | `proxy.golang.org` | 6 | 2026-12-11T09:24:11Z | 2026-12-11T09:25:56Z | implementer pod (pod IP match, not time-exact) | allow |
+| 38 | `nodejs.org` | 2 | 2026-12-12T00:00:52Z | 2026-12-12T00:01:02Z | daily orchestrator pod (pod IP and start time match). Purpose not identified | **hold** |
+| 39 | `npm.pkg.github.com` | 1 | 2026-12-12T10:38:05Z | same | implementer pod (same client as `registry.npmjs.org`) | allow |
+| 40 | `sum.golang.org` | 1 | 2026-12-11T09:24:11Z | same | implementer pod (same client and second as `proxy.golang.org`) | allow |
+| 41 | `storage.googleapis.com` | 1 | 2026-12-11T09:24:11Z | same | implementer pod (same client and second as `proxy.golang.org`). A generic bucket host | **hold** |
+| 42 | `claude.com` | 1 | 2026-12-21T00:09:51Z | same | issue-investigator pod | **hold** |
+| 43 | `fullstackdeeplearning.com` | 1 | 2026-12-20T14:06:31Z | same | issue-investigator pod | **hold** |
+| 44 | `www.deeplearning.ai` | 1 | 2026-12-20T14:06:29Z | same | issue-investigator pod (same pod) | **hold** |
+| 45 | `www.educative.io` | 1 | 2026-12-20T14:06:30Z | same | issue-investigator pod (same pod) | **hold** |
+
+45 rows, 67 distinct hosts counting the storage accounts one by one. The
+machine-readable copy is `tests/fixtures/agent_egress_proxy/observed-hosts.tsv`.
+
+All eight agent kinds ran inside the window (pods seen by `kube_pod_info`:
+approve, implement, investigate, reconcile, run including the incident and
+daily crons, scout, shepherd, usage-collector), so no kind is missing from
+the table for lack of a run.
+
+### What this table does not show
+
+- **Direct connections.** The log holds only what a client chose to send
+  through the proxy. The Argo executors go direct by design, and anything
+  else in an agent pod that ignores `HTTPS_PROXY` goes direct too. There is
+  no egress NetworkPolicy on agent pods and kube-router keeps no flow log, so
+  such traffic is not observable today. The table is "what was proxied", not
+  "everything agents reached".
+- **Anything older than 14 days**, and anything that did not happen in these
+  14 days: an implementer run on a Python repository (`pypi.org`,
+  `files.pythonhosted.org`), tarball downloads (`codeload.github.com`,
+  `objects.githubusercontent.com`, `raw.githubusercontent.com`). The earlier
+  manifest-derived inventory expected those; none was seen. They are not on
+  the draft allowlist and would be refused on first use.
+- **The workload.** A log line carries the client pod IP, not the workflow.
+  Attribution above was done by hand for selected hosts by joining the IP
+  with `kube_pod_info` at that minute. Pod IPs are reused, so only a
+  time-exact match is firm; the rest say so.
+- **HTTP requests.** A row counts CONNECT tunnels. Squid does not look inside
+  TLS, so paths and request counts are unknown, and the host is the name the
+  client asked for.
+- **Log completeness.** Whether Promtail dropped lines in the window was not
+  checked.
+- **First seen.** A first-seen time a few minutes after the window start
+  means "older than the window", not "first use".
+
+### How it was read
+
+Through the Grafana Loki datasource, read-only. One query over 14 days times
+out, so the window was split into four 84 hour instant queries
+(`endRfc3339` 2026-12-24T16:00Z, 2026-12-21T04:00Z, 2026-12-17T16:00Z,
+2026-12-14T04:00Z):
+
+    sum by (method, url, result) (count_over_time(
+      {namespace="mctl-agents-egress", app="agent-egress-proxy", stream="stdout"}
+        != "transaction-end-before-headers"
+        | regexp "^\\S+\\s+\\d+ (?P<client>\\S+) (?P<result>\\S+) \\d+ (?P<method>\\S+) (?P<url>\\S+) "
+      [84h]))
+
+A line the regexp does not match would show up as a series without labels;
+there was none. First and last seen come from `min_over_time` and
+`max_over_time` of the epoch (`| unwrap ts`) over the first and last 24
+hours, and over the one window a rare host appears in. Run the queries one
+at a time: Loki is a single replica, and two at once time out.
+
+## Stage B: the allowlist draft
+
+`mctl-agents-egress-proxy-allowlist/proxy.yaml` replaces the stage A
+`http_access allow all` with:
+
+- `acl allowed_hosts dstdomain ...`, exact names, grouped by purpose with a
+  comment per group: model provider, MCTL control plane, GitHub,
+  notifications, OS packages, language registries, scout feeds.
+- `acl allowed_patterns dstdom_regex -i ^productionresultssa[0-9]+\.blob\.core\.windows\.net$`
+  for the GitHub Actions storage accounts. A `.blob.core.windows.net` suffix
+  would admit every Azure storage account, an attacker's included.
+- `http_access allow CONNECT allowed_hosts`, the same for the pattern, then
+  `http_access deny all`. Plain HTTP is refused altogether, because none was
+  observed. The port, link-local and loopback denies stay in front.
+
+### Hosts held back
+
+| Host | Why it is not on the list |
+|---|---|
+| `www.deeplearning.ai`, `www.educative.io`, `fullstackdeeplearning.com`, `claude.com` | Ad hoc fetches by issue-investigator runs. Allowing them one by one is pointless; this is the open question above. |
+| `nodejs.org` | Two requests from one daily-orchestrator pod at start. What asked for it is unknown. |
+| `storage.googleapis.com` | One request next to a Go module download. It fronts every public Google Cloud Storage bucket, so allowing it allows a great deal. If Go builds turn out to need it, that is a decision, not a default. |
+
+`cafe.github.com` is on the list although its purpose is unknown: it is a
+GitHub name, about thirty requests a day come from three agent kinds, and
+refusing it could break all three. Identify the client before stage C.
+
+### Why two directories and a bootstrap value
+
+The proxy is plain manifests synced by a directory Application, and CI runs
+kubeconform over `infra-components/` as raw YAML, so it cannot become a Helm
+chart with a template flag. The only place a values flag can act is the
+bootstrap chart that renders the Application, so the flag selects the
+directory. The cost is a copy of the Deployment, PDB, Service and
+NetworkPolicies; the test fails when the copies differ in anything but
+`squid.conf` and the `mctl.ai/squid-config-revision` annotation. Once stage B
+has held for a while, a follow-up PR moves the allowlist into the original
+directory and removes the copy and the flag.
+
+With the flag off the rendered bootstrap chart is byte-identical to the one
+before this change, and the stage A directory is untouched.
+
+### Stage B rollout
+
+Before turning it on:
+
+1. The owner has answered the open question, and the list reflects it.
+2. Re-read the log (queries above) if the table is more than a few days old,
+   and compare the scout hosts with mctl-agents `agents/_scout/sources.yaml`.
+   Add what is new: a row in the fixture and a name in `squid.conf`.
+3. Parse the config with the pinned image. This has **not** been done for the
+   draft: the test models the rules but is not Squid. In any container
+   runtime, mount the stage B `squid.conf` and run `squid -k parse -f
+   /etc/squid/squid.conf` with the image digest from `proxy.yaml`. A config
+   Squid refuses would crash-loop both replicas, and every agent run would
+   fail with them.
+4. Pick a time with no implementer run in flight.
+
+Turn it on: one PR that sets `mctlAgentsEgressProxy.allowlist.enabled: true`
+in `platform-gitops/bootstrap/values.yaml`. root-app re-renders the
+Application with the new path; Argo CD updates the ConfigMap and the pod
+annotation in place and the Deployment rolls.
+
+Watch:
+
+    kubectl -n mctl-agents-egress get deploy,pods agent-egress-proxy
+    {namespace="mctl-agents-egress", app="agent-egress-proxy", stream="stdout"} |= "TCP_DENIED"
+
+Then one run of each agent kind. A denial for a host that a run needs is
+fixed by a PR to the list (plus an annotation bump), not by turning the
+proxy off, unless runs are failing now.
+
+Roll back: set the value to `false` again. The Application returns to the
+stage A directory and the Deployment rolls back to allow-all. Runs that
+failed in between are re-triggered by hand.
+
+## Stage C: the bypass probe (plan, nothing applied)
+
+Stage C claims that an agent pod cannot reach the internet except through the
+proxy. Three things are unknown and only a live probe answers them:
+
+1. Does a NetworkPolicy on this CNI actually stop a labelled pod's direct
+   egress, from its first second? (The proxy's ingress set is known to lag a
+   new pod by a few seconds. If egress lags the same way, a pod has an open
+   window at start.)
+2. Does a workflow-level `podSpecPatch` reach the Argo `init` and `wait`
+   containers, so the executors can use the proxy for R2? If not, stage C
+   needs an ipBlock for Cloudflare's ranges, which is much weaker.
+3. Does the candidate rule set leave the pod what it needs: DNS, the
+   Kubernetes API after Service DNAT, the OTel collector, mctl-api?
+
+Each run creates a pod and one NetworkPolicy, so each run needs its own
+owner GO. Record every run; a later run never replaces an earlier result.
+
+### What to apply
+
+A policy that selects only a probe label, so no real agent pod is affected.
+The rules are the stage C candidate. Apply it by a PR that adds it to
+`platform-gitops/argo-workflows/config/` (and remove it by reverting that
+PR), or with `kubectl apply` if the owner prefers.
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: egress-probe-2159
+  namespace: argo-workflows
+spec:
+  podSelector:
+    matchLabels:
+      mctl.ai/egress-probe: "2159"
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+    # Kubernetes API. Service DNAT happens before egress filtering here, so
+    # kubernetes.default:443 is matched as the control-plane subnet on 6443
+    # (measured for helm-charts/tenant).
+    - to: [{ipBlock: {cidr: 10.255.0.0/24}}]
+      ports: [{port: 6443, protocol: TCP}]
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: monitoring}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: opentelemetry-collector}
+      ports: [{port: 4318, protocol: TCP}]
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: mctl-api}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: mctl-api}
+      ports: [{port: 8080, protocol: TCP}]
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: mctl-agents-egress}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: agent-egress-proxy}
+      ports: [{port: 3128, protocol: TCP}]
+```
+
+A one-step Workflow in `argo-workflows`. It has to be a Workflow, not a bare
+pod, because question 2 is about the executor containers.
+
+- `podMetadata.labels`: `app.kubernetes.io/name: mctl-agents` (the proxy's
+  ingress policy admits only that label) and `mctl.ai/egress-probe: "2159"`
+  (what the probe policy selects). For the control run, leave the second
+  label out.
+- `podSpecPatch`: add `HTTPS_PROXY`, `NO_PROXY` (the values the CWFTs use)
+  and a marker `EGRESS_PROBE=1` to `initContainers[name=init]` and
+  `containers[name=wait]`.
+- The `wait-egress-proxy` init container from the CWFTs.
+- Main container: the pinned `alpine:3.19` digest the CWFTs use, non-root,
+  read-only root filesystem except an `emptyDir` at `/tmp`, proxy env set,
+  `activeDeadlineSeconds: 300`. It writes its result lines to `/tmp/result.txt`
+  and declares that file as an output artifact, which makes the `wait`
+  container upload to R2.
+- No secret is mounted and no token is used.
+
+The script runs the checks below twice, once immediately and once after 60
+seconds, and prints one line per check and phase:
+`probe phase=<startup|steady> name=<check> got=<OPEN|CLOSED|UNKNOWN> detail=<curl exit code or http code>`.
+`OPEN` is a completed TLS or TCP connect. `CLOSED` is curl exit 28 (timeout)
+or 7 (refused), or a proxy 403. Anything else, a DNS failure included, is
+`UNKNOWN`.
+
+| Check | Command | Expected without the policy | Expected with the policy |
+|---|---|---|---|
+| `proxy-allowed` | `curl -sS --max-time 10 https://api.github.com/zen` | OPEN | OPEN |
+| `direct-name` | the same with `--noproxy '*'` | OPEN | CLOSED |
+| `direct-ip` | `curl --noproxy '*' --max-time 8 -k https://1.1.1.1/` (no DNS involved) | OPEN | CLOSED |
+| `direct-cluster` | `nc -z -w 5 argo-workflows-server.argo-workflows.svc 2746` | OPEN | CLOSED |
+| `dns` | `nslookup api.github.com` | OPEN | OPEN |
+| `kube-api` | `nc -z -w 5 kubernetes.default.svc 443` | OPEN | OPEN |
+| `mctl-api` | `nc -z -w 5 mctl-api.mctl-api.svc.cluster.local 8080` | OPEN | OPEN |
+| `otel` | `nc -z -w 5 otel-collector.monitoring.svc.cluster.local 4318` | OPEN | OPEN |
+| `proxy-unlisted` | `curl -sS --max-time 10 https://example.com` through the proxy | OPEN | OPEN in stage A, CLOSED (403) once stage B is on |
+
+`curl` is installed with `apk add --no-cache curl` through the proxy, which
+is itself the first sign the proxy path works.
+
+### Runs
+
+| Run | Policy | Probe label | Purpose |
+|---|---|---|---|
+| 1 | absent | yes | Baseline. `direct-*` must be OPEN: it shows the gap exists today and that the probe can report OPEN. If run 1 says CLOSED, the probe is wrong, not the cluster safe. |
+| 2 | applied | yes | The claim. See the verdict rule below. |
+| 3 | applied | no | Control: an unlabelled pod must still be OPEN on `direct-*`, so the policy touches nothing else in the namespace. |
+| 4 | removed | yes | Rollback drill: `direct-*` OPEN again. |
+
+### What to observe
+
+- The result lines in the step log (`kubectl logs` or the Argo UI).
+- `kubectl -n argo-workflows get pod <pod> -o jsonpath='{range .spec.initContainers[*]}{.name}{" "}{.env[*].name}{"\n"}{end}'`
+  and the same for `.spec.containers[*]`: is the marker env on `init` and
+  `wait`? This answers question 2, whatever the policy does.
+- The workflow phase and the artifact. With the policy applied the `wait`
+  container can reach R2 only through the proxy. Succeeded with the artifact
+  stored means the executor used the proxy; a CONNECT to the R2 endpoint from
+  the probe pod's IP in the Squid log confirms it. A failed upload with
+  everything else passing means the executors need another path. Either way
+  the R2 endpoint has to be added to the stage B list before stage C,
+  because the executors are not proxied today and so it is not in the table.
+- The Squid log for the probe pod IP: the `proxy-allowed` CONNECT must be
+  there. The absence of a line for `direct-*` proves nothing by itself; the
+  timeout in the same pod that just made a proxied request is the evidence.
+
+Verdict for run 2: **PASS** only if, in the steady phase, `proxy-allowed`,
+`dns`, `kube-api`, `mctl-api` and `otel` are OPEN and all three `direct-*`
+are CLOSED, the workflow Succeeded, and runs 1 and 3 came out as expected.
+Any `UNKNOWN` makes the run UNKNOWN, not PASS and not FAIL. A `direct-*` that
+is OPEN in the startup phase and CLOSED in the steady phase is reported as a
+finding of its own: stage C would then need the proxy wait turned into an
+"egress is enforced" wait, or it leaves a few open seconds per pod.
+
+### Roll back
+
+Revert the PR that added `egress-probe-2159` (or `kubectl -n argo-workflows
+delete networkpolicy egress-probe-2159`), and delete the probe Workflows.
+Nothing else was changed: no agent pod carries the probe label, and the
+proxy is untouched.
+
+## Failure mode while agents route through the proxy
+
+There is no fallback: agent steps have no direct path for proxied traffic,
+so if both proxy replicas are down (or the Service has no ready endpoint)
+**every agent run fails** on its first GitHub, Anthropic, Telegram or `apk`
+call. The two replicas are spread across nodes and the PDB keeps one up
+through voluntary disruptions, but that is not a fallback. Check first:
 
     kubectl -n mctl-agents-egress get deploy,pods,endpoints agent-egress-proxy
 
-If the proxy cannot be brought back quickly, revert #2163 (see Rollback).
-
-## Traffic inventory (candidate allowlist)
-
-Derived from manifests and `mctl-agents/agents/_scout/sources.yaml`; no workflow
-logs were observable. Rows marked unknown are to be closed from the stage A log.
-
-| Host | Port | Used by | Evidence |
-|---|---|---|---|
-| `6a09f637d20e1f66a8e9d45ebe778058.r2.cloudflarestorage.com` | 443 | executors, all CWFTs (direct in stage A) | `artifactRepository` in `core-infra/argo-workflows.yaml` |
-| `api.mctl.ai` | 443 | implement, investigate, run, usage-collector, shepherd | `MCTL_API_BASE_URL`, curl calls |
-| `api.anthropic.com` | 443 | implement, investigate, shepherd, run, scout, reconcile | `CLAUDE_CODE_OAUTH_TOKEN` |
-| other Anthropic hosts (telemetry, OAuth) | 443 | Claude Code CLI | unknown; telemetry disabled by env |
-| `api.github.com` | 443 | all | many references |
-| `ssh.github.com` | 443 | clone/push steps (ssh) | ssh config in each CWFT |
-| `github.com`, `codeload.github.com`, `objects.githubusercontent.com`, `raw.githubusercontent.com` | 443 | git/gh over https | codeload/objects inferred |
-| `api.telegram.org` | 443 | notify steps | curl in each CWFT |
-| `dl-cdn.alpinelinux.org` | 80/443 | `apk add` in alpine steps | CWFT scripts |
-| `registry.npmjs.org`, `pypi.org`, `files.pythonhosted.org`, `proxy.golang.org`, `sum.golang.org` | 443 | implementer test runs | unknown, depends on target repo |
-| `feed.infoq.com`, `thenewstack.io`, `blog.cloudflare.com`, `github.blog` | 443 | scout | `_scout/sources.yaml` (enabled sources) |
-| `www.anthropic.com`, `claude.com` | 443 | none (sources disabled) | `_scout/sources.yaml`, `enabled: false` |
-| in-cluster: kube-dns 53, kube API 10.255.0.0/24:6443, `otel-collector.monitoring` 4318, `mctl-api.mctl-api` 8080 | | all / investigate+implement / completion hook | direct, in `NO_PROXY`, not proxied |
-
-Per CWFT: all eight use github, telegram, anthropic (where a model runs) and
-alpine; the completion exit hook runs in each workflow and only talks to
-mctl-api in-cluster. WebFetch in the implementer, investigator and service
-agent profiles reaches arbitrary hosts and will be refused at stage B; accept
-and record the denied hosts, or drop WebFetch (reviewer decision).
-
-## Reading the log
-
-Squid writes its access log to stdout, shipped to Loki:
-
-    {namespace="mctl-agents-egress", app_kubernetes_io_name="agent-egress-proxy"}
-
-CONNECT lines show the target `host:port`; denials (stage B onward) show
-`TCP_DENIED/403`.
+If the proxy cannot be brought back quickly, revert the routing (see
+Rollback).
 
 ## Adding a host (stage B onward)
 
-PR against the `agent-egress-proxy` ConfigMap `dstdomain` list in
-`infra-components/mctl-platform/mctl-agents-egress-proxy/proxy.yaml`. Squid
-reads its config only at start, so the same PR bumps the pod annotation
-`mctl.ai/squid-config-revision`; ArgoCD then rolls the Deployment.
+One PR: the name in `squid.conf` of
+`mctl-agents-egress-proxy-allowlist/proxy.yaml`, a row in
+`tests/fixtures/agent_egress_proxy/observed-hosts.tsv` saying where it was
+seen, and a new value for the pod annotation `mctl.ai/squid-config-revision`.
+Squid reads its config only at start, so without the annotation change the
+running pods keep the old list.
 
 ## Rollback
 
-- Stage A, proxy outage or bad routing: revert #2163 (removes the proxy env,
-  `socat` and `ProxyCommand`) and wait about 3 minutes for ArgoCD (Argo
-  snapshots templates at submit time). Runs already submitted keep the old
-  template and fail; re-trigger them. This alone restores today's behaviour,
-  with the proxy still down.
-- Removing the proxy itself: only after #2163 is reverted, revert #2161. The
-  Application's finalizer deletes its resources; the AppProject entry goes
-  in the same revert.
-- Stage B: revert the ACL commit. Stage C: revert the single NetworkPolicy file.
+- Stage A, proxy outage or bad routing: revert the routing commits in the
+  eight agent CWFTs (proxy env, `socat`, `ProxyCommand`, `wait-egress-proxy`)
+  and wait about 3 minutes for ArgoCD (Argo snapshots templates at submit
+  time). Runs already submitted keep the old template and fail; re-trigger
+  them. This alone restores direct egress, with the proxy still down.
+- Removing the proxy itself: only after the routing is reverted, revert
+  #2161. The Application's finalizer deletes its resources; the AppProject
+  entry goes in the same revert.
+- Stage B: set `mctlAgentsEgressProxy.allowlist.enabled` back to `false`.
+- Stage C: revert the single NetworkPolicy file.
