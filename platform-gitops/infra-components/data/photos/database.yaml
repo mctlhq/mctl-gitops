@@ -103,10 +103,10 @@ spec:
                   key: password
             - name: POSTGRES_INITDB_ARGS
               value: --data-checksums
-            # A subdirectory: the volume root holds lost+found, and initdb
-            # refuses a non-empty directory.
-            - name: PGDATA
-              value: /var/lib/postgresql/data/pgdata
+            # No PGDATA: with the volume mounted at /var/lib/postgresql/data
+            # the image keeps the cluster in the subdirectory data/19. That
+            # is its documented layout, lost+found at the volume root is not
+            # in the way, and its -upgrade variant finds the old cluster.
           ports:
             - name: postgres
               containerPort: 5432
@@ -130,13 +130,16 @@ spec:
             periodSeconds: 30
             timeoutSeconds: 5
             failureThreshold: 6
+          # Upstream asks for at least 2GB for Postgres under a memory
+          # limit, and the image sets shared_buffers to 512MB. An OOM kill
+          # alerts at once (ContainerOOMKilled has no delay).
           resources:
             requests:
               cpu: 100m
               memory: 256Mi
             limits:
               cpu: "1"
-              memory: 1Gi
+              memory: 2Gi
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -153,12 +156,18 @@ spec:
             medium: Memory
             sizeLimit: 128Mi
   volumeClaimTemplates:
-    - metadata:
+    # apiVersion, kind and volumeMode are the values Kubernetes fills in;
+    # stating them keeps git equal to live, as the platform valkey
+    # StatefulSet does (#789).
+    - apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
         name: data
       spec:
         accessModes:
           - ReadWriteOnce
         storageClassName: hcloud-volumes
+        volumeMode: Filesystem
         resources:
           requests:
             storage: 10Gi

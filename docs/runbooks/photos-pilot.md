@@ -42,11 +42,13 @@ Two 10Gi `hcloud-volumes` volumes, about EUR 1.14 a month together.
   A node directory would need a privileged helper pod and has no limit.
 - **Growth.** None expected: the pilot holds a few test files. The
   ResourceQuota admits exactly the two claims in use, so a third volume
-  needs a quota change in a PR. It leaves 5Gi to grow an existing volume.
-- **Restore.** A restore drill into fresh volumes is part of the pilot.
-  Fresh volumes are extra claims: the PR that adds them raises the claim
-  count and `requests.storage` in the quota, and the PR that removes them
-  lowers both again. There is no backup outside the cluster yet.
+  needs a quota change in a PR. It leaves 5Gi to grow a volume. The media
+  claim grows through `media-pvc.yaml`. The database claim grows by
+  patching `data-photos-db-0` itself; leave the size in the StatefulSet
+  template as it is, because Kubernetes refuses a change to
+  `volumeClaimTemplates`.
+- **Backup.** None outside the cluster yet. A restore drill is part of the
+  pilot (below).
 - **If a volume is deleted.** Test data is lost and has to be uploaded again.
 
 ## Verify
@@ -57,23 +59,86 @@ kubectl -n photos port-forward svc/photos-server 2283:2283
 curl -s http://127.0.0.1:2283/api/server/ping   # {"res":"pong"}
 ```
 
-Pilot acceptance, all on test data: first administrator set up over the
-port-forward; a JPEG and an MP4 larger than 100 MB upload and play back;
-the server and the database restart without losing assets; the database
-dump and the media tree restore into fresh volumes.
+Argo CD does not show the pods of this Application, because the project
+lists no Pod or ReplicaSet kind. Use kubectl for pod status and logs.
+
+A restart or two of `photos-server` right after a pod is created is
+expected. The server exits when its first database query fails, and that
+happens while the database is still starting, or for the few seconds until
+the network policies admit the address of a new pod. The same can follow a
+node reboot. It is a problem only if it does not settle within a few
+minutes.
+
+The first account that signs up becomes the administrator, and sign-up is
+open to anyone who reaches port 2283 until then. Only a port-forward
+reaches it. The owner registers that account first.
+
+Pilot acceptance, all on test data: a JPEG and an MP4 larger than 100 MB
+upload and play back; the server and the database restart without losing
+assets; the database dump and the media tree restore into fresh volumes.
+
+## Restore drill
+
+- Take the copies without a second mount where possible: `pg_dump` from
+  inside the database pod and a tar of `/data` from inside the server pod.
+- Never let a second pod mount `photos-media` or `data-photos-db-0` while
+  its workload runs. The runtime relabels a ReadWriteOnce volume to the
+  SELinux level of the pod that mounts it, which locks the running pod out
+  of its own data (this happened to Forgejo, see `forgejo.md`). Stop the
+  consumer first, or give both pods the same
+  `securityContext.seLinuxOptions.level`.
+- Fresh volumes are extra claims and extra pods. The PR that adds them also
+  raises `persistentvolumeclaims` and `requests.storage` in the quota and
+  adds NetworkPolicy rules for every extra pod: the existing rules name
+  exactly one server and one database, and any other pod is denied in both
+  directions.
+- Removing the drill: `prune` is off for this Application, so a PR that
+  removes the drill manifests deletes nothing. Delete the drill pods and
+  claims by hand first, which also ends their cost. Then merge the PR that
+  removes the manifests and lowers the quota. Left in place they keep
+  costing, the Application stays OutOfSync, and
+  `ArgoCDApplicationOutOfSyncLong` fires after an hour.
+
+## Secrets
+
+The database password is in Vault at `secret/platform/photos`, field
+`db-password`, read through `vault-backend`. It was created by hand on
+2026-12-24, not by `wft-bootstrap-platform`:
+
+```bash
+openssl rand -hex 24 | tr -d '\n' | vault kv put -mount=secret platform/photos db-password=-
+```
+
+Keep it on one line with no trailing newline: the database takes only the
+first line of the password when it initialises, while the server uses the
+whole value.
+
+The database reads the password only when it initialises an empty volume.
+To change it later, in this order:
+
+1. Write the new value to Vault.
+2. Refresh the Secret and confirm that it changed:
+   `kubectl -n photos annotate externalsecret photos-db force-sync=$(date +%s) --overwrite`,
+   or wait up to an hour.
+3. Run `ALTER ROLE immich PASSWORD` with the new value inside the database pod.
+4. Restart the server straight away. It reads the password only at start.
 
 ## Known gaps
 
-- Alerts from this namespace follow the default route. A pod that fails for
-  15 minutes opens an incident like in any other namespace.
-- The database password is in Vault at `secret/platform/photos`
-  (`db-password`). The database reads it only when it initialises an empty
-  volume. After a change in Vault, run `ALTER ROLE immich PASSWORD` with the
-  new value from inside the database pod, then restart the server.
+- Alerts from this namespace follow the default route. Most pod alerts
+  need 15 minutes of failure. An OOM kill alerts at once:
+  `ContainerOOMKilled` has no delay.
+- Argo CD alerts for an Application in project `photos` reach the agent
+  webhook only. The route that also notifies the operator matches the
+  projects `default` and `platform`.
 - The claim-count quota is fully used by design, so `KubeQuotaFullyUsed`
   (info) fires for this namespace, as it does for `labs`.
-- The server memory limit (3Gi) is an estimate: a local start passed
-  650 MiB before it was measured to the end. Adjust after watching it.
+- The memory limits are estimates. The server limit (3Gi) is not measured:
+  a local start passed 650 MiB before it was stopped. The database limit
+  (2Gi) is the minimum upstream states for Postgres under a limit.
+- The tenant name `photos` is reserved in the two workflow templates here.
+  The matching list in mctl-api (`internal/operations/reserved_tenant.go`)
+  needs the same entry.
 
 ## Stop and remove
 
@@ -81,8 +146,14 @@ dump and the media tree restore into fresh volumes.
   the Application values and for the `photos-db` StatefulSet. Both volumes
   stay and keep costing.
 - **Remove.** Delete the Application, the project and
-  `infra-components/data/photos/` in one PR. The Application has no
-  finalizer and the namespace is `Prune=false`, so nothing in the cluster
-  is deleted by that PR. Deleting the namespace by hand then deletes both
-  volumes (`reclaimPolicy: Delete`) and ends the cost. That step destroys
-  data and needs the owner's decision.
+  `infra-components/data/photos/` in one PR. That PR deletes nothing that
+  holds data. root-app prunes the Application and the project objects; the
+  Application has no finalizer, so its workloads keep running, unmanaged.
+  The namespace stays (`Prune=false`) and does not keep root-app OutOfSync
+  (`IgnoreExtraneous`). Deleting the namespace by hand then deletes the
+  workloads and both volumes (`reclaimPolicy: Delete`) and ends the cost.
+  That step destroys data and needs the owner's decision.
+- Do not delete the Application from the Argo CD UI with the default
+  cascade option. That deletes the workloads at once. The two volumes
+  survive it: `photos-media` through `Delete=false`, and the database claim
+  because Argo CD does not manage it.

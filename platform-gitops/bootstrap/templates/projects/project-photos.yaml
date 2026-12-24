@@ -3,6 +3,8 @@
 # is rendered by root-app in data/photos.yaml, so this project never needs
 # a cluster resource. The kinds below are exactly what the two sources
 # render; a new kind is a deliberate edit here, reviewed in a PR.
+# Pod, ReplicaSet and Secret are not on the list, so Argo CD does not show
+# them under the Application: look at pods and logs with kubectl.
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
 metadata:

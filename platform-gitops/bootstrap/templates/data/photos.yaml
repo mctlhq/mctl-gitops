@@ -4,13 +4,15 @@
 # The namespace is rendered here, by root-app, so that the photos project
 # (projects/project-photos.yaml) holds no cluster-scoped permission.
 # Prune=false,Delete=false: removing this file must not delete the
-# namespace and the volumes in it.
+# namespace and the volumes in it. IgnoreExtraneous: the namespace left
+# behind after such a removal does not keep root-app OutOfSync.
 apiVersion: v1
 kind: Namespace
 metadata:
   name: photos
   annotations:
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    argocd.argoproj.io/compare-options: IgnoreExtraneous
   labels:
     pod-security.kubernetes.io/enforce: restricted
     pod-security.kubernetes.io/audit: restricted
@@ -90,6 +92,20 @@ spec:
                       allowPrivilegeEscalation: false
                       capabilities:
                         drop: ["ALL"]
+                    # The chart's probes time out after 1s. A ping can take
+                    # longer while ffmpeg runs against the CPU limit, and
+                    # three misses restart the server. Forgejo raised its
+                    # timeout on this cluster for the same reason.
+                    probes:
+                      liveness:
+                        spec:
+                          timeoutSeconds: 5
+                      readiness:
+                        spec:
+                          timeoutSeconds: 5
+                      startup:
+                        spec:
+                          timeoutSeconds: 5
                     resources:
                       requests:
                         cpu: 300m

@@ -2,7 +2,9 @@
 # so the claim count is exact: the two claims in use are all it admits, and a
 # third needs a change here. A fully used count fires KubeQuotaFullyUsed
 # (info), as it already does for the labs namespace; that is the intended
-# state. requests.storage leaves 5Gi to grow an existing volume. The compute
+# state. requests.storage leaves 5Gi to grow a volume: the media claim through
+# media-pvc.yaml, the database claim by patching data-photos-db-0 itself,
+# because a StatefulSet's volumeClaimTemplates cannot be changed. The compute
 # limits keep usage under 90%, the threshold of KubeQuotaAlmostFull.
 apiVersion: v1
 kind: ResourceQuota
@@ -15,7 +17,7 @@ spec:
     requests.cpu: "1"
     requests.memory: 2Gi
     limits.cpu: "5"
-    limits.memory: 6Gi
+    limits.memory: 7Gi
     persistentvolumeclaims: "2"
     requests.storage: 25Gi
     services.loadbalancers: "0"
