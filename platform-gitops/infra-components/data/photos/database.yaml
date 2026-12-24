@@ -7,6 +7,9 @@
 #
 # The password lives in Vault at secret/platform/photos (db-password) and
 # reaches both the database and the server through this one Secret. The
+# path follows the other platform components rendered by root-app, such as
+# platform/forgejo next to this directory; teams/<team>/<service> is the
+# hierarchy of tenant services under platform-gitops/services/. The
 # database reads it only when it initialises an empty volume: changing the
 # value in Vault afterwards also needs ALTER ROLE (runbook).
 apiVersion: external-secrets.io/v1beta1

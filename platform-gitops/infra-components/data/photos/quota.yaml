@@ -1,6 +1,8 @@
 # Caps what the namespace can ask for. Storage is the part that costs money:
-# two 10Gi volumes are in use, and a third would need a change here.
-# Every limit keeps usage under 90%, the threshold of KubeQuotaAlmostFull.
+# two 10Gi claims are in use, and the cap is three claims and 25Gi. It is
+# not set to exactly two because a fully used quota fires
+# KubeQuotaFullyUsed: every limit here keeps usage under 90%. A third claim
+# is still a manifest change, reviewed in a PR.
 apiVersion: v1
 kind: ResourceQuota
 metadata:
