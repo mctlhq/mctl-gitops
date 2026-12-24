@@ -311,6 +311,61 @@ spec:
                     metricRelabelConfigs:
                       - action: labeldrop
                         regex: (uid|container_id|image_id)
+            # K3s etcd snapshot records as metrics (mctl-gitops#2222). K3s
+            # exposes no snapshot metric of its own; it keeps one cluster-scoped
+            # ETCDSnapshotFile per snapshot and per store, so one scheduled
+            # snapshot is two objects: spec.location file://... on the
+            # control-plane disk and s3://... in R2. The rules in
+            # vm-rules/backup-alerts.yaml (EtcdSnapshot*) read these series,
+            # and tests/test_etcd_snapshot_metrics_contract.py fails when a
+            # metric or label they use is renamed here.
+            #
+            # status.creationTime is when the snapshot was taken.
+            # metadata.creationTimestamp is when K3s wrote the record, which a
+            # reconcile can renew for an old snapshot, so it is not used.
+            # status.readyToUse is false on a failed snapshot or upload, which
+            # still gets a record with a creationTime: age is only meaningful
+            # joined with ready == 1.
+            rbac:
+              extraRules:
+                - apiGroups: ["k3s.cattle.io"]
+                  resources: ["etcdsnapshotfiles"]
+                  verbs: ["list", "watch"]
+            customResourceState:
+              enabled: true
+              config:
+                kind: CustomResourceStateMetrics
+                spec:
+                  resources:
+                    - groupVersionKind:
+                        group: k3s.cattle.io
+                        version: v1
+                        kind: ETCDSnapshotFile
+                      metricNamePrefix: k3s_etcdsnapshot
+                      labelsFromPath:
+                        etcdsnapshotfile: [metadata, name]
+                        snapshot_name: [spec, snapshotName]
+                        snapshot_node: [spec, nodeName]
+                        location: [spec, location]
+                      metrics:
+                        - name: created_timestamp_seconds
+                          help: Unix time the etcd snapshot was taken (status.creationTime).
+                          each:
+                            type: Gauge
+                            gauge:
+                              path: [status, creationTime]
+                        - name: ready
+                          help: 1 if the etcd snapshot is usable (status.readyToUse), 0 if it failed.
+                          each:
+                            type: Gauge
+                            gauge:
+                              path: [status, readyToUse]
+                        - name: size_bytes
+                          help: Size of the etcd snapshot file (status.size).
+                          each:
+                            type: Gauge
+                            gauge:
+                              path: [status, size]
             resources:
               # 2026-10-20: 7d peak working set 173Mi (90% of 192Mi).
               requests:
@@ -661,6 +716,14 @@ spec:
                   - receiver: telegram
                     matchers:
                       - alertname =~ "VaultBackupStale|VaultBackupMetricAbsent|VaultBackupSuspended"
+                  # The same for K3s etcd snapshots (EtcdSnapshot* in
+                  # vm-rules/backup-alerts.yaml, #2222): a missing or unreadable
+                  # snapshot is fixed on the control-plane node, not by the
+                  # agent. The warning ones page too: "the snapshot state is
+                  # unknown" is not something to leave in the agent's queue.
+                  - receiver: telegram
+                    matchers:
+                      - alertname =~ "EtcdSnapshot.*"
                   # The same for the audit trail (vm-rules/vault-audit-alerts.yaml):
                   # re-enabling an audit device or replacing a Vault pod that
                   # cannot write one is an operator's job.

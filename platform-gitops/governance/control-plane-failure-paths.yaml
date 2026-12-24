@@ -59,9 +59,14 @@ paths:
     class: etcd
     failure: Scheduled etcd snapshot upload to R2 stops.
     blast_radius: Restore after CP loss would use old data or be impossible.
-    detection: []
-    status: unmonitored
-    evidence: [infrastructure/k3s-preview/kube.tf, platform-gitops/infra-components/observability/vm-rules/backup-alerts.yaml]
+    detection:
+      - {alert: EtcdSnapshotStale, source: vm-rules, route: "alertname=~EtcdSnapshot.* -> telegram"}
+      - {alert: EtcdSnapshotMetricAbsent, source: vm-rules, route: "alertname=~EtcdSnapshot.* -> telegram"}
+    # Rules and routing are in git and unit-tested. Not yet observed live:
+    # the k3s_etcdsnapshot_* series must be seen in VictoriaMetrics and one
+    # alert seen delivered before this row may say monitored.
+    status: unverified
+    evidence: [infrastructure/k3s-preview/kube.tf, platform-gitops/infra-components/observability/vm-rules/backup-alerts.yaml, platform-gitops/bootstrap/templates/observability/monitoring.yaml, docs/runbooks/control-plane.md]
     recovery: docs/runbooks/restore.md
     tracked_by: "https://github.com/mctlhq/mctl-gitops/issues/2222"
   - id: etcd-restore-untested

@@ -40,6 +40,93 @@ Compensating controls in place:
 
 Do not add a second CP node from this runbook.
 
+### Etcd snapshot alerts
+
+K3s takes an etcd snapshot every 12 hours (`etcd-snapshot-schedule-cron` in
+`infrastructure/k3s-preview/kube.tf`), writes it to the control-plane disk
+and uploads it to R2. K3s has no snapshot metric. It keeps one cluster-scoped
+`ETCDSnapshotFile` record per snapshot and per store, and kube-state-metrics
+turns those records into series (config under `kube-state-metrics:` in
+`platform-gitops/bootstrap/templates/observability/monitoring.yaml`):
+
+| Series | Value | Source field |
+|---|---|---|
+| `k3s_etcdsnapshot_created_timestamp_seconds` | unix time the snapshot was taken | `status.creationTime` |
+| `k3s_etcdsnapshot_ready` | 1 usable, 0 failed | `status.readyToUse` |
+| `k3s_etcdsnapshot_size_bytes` | snapshot size | `status.size` |
+
+Labels: `etcdsnapshotfile` (record name), `snapshot_name`, `snapshot_node`,
+`location` (`file://...` for the local copy, `s3://...` for R2).
+
+The rules are in `vm-rules/backup-alerts.yaml`. Both carry a `storage` label
+(`s3` or `local`) and both page Telegram.
+
+| Alert | Meaning | Severity |
+|---|---|---|
+| `EtcdSnapshotStale` | The newest usable snapshot seen in that store in the last 45 minutes is over 13 hours old, for 10 minutes. A failed snapshot or upload is not counted, however recent. | critical for `s3`, warning for `local` |
+| `EtcdSnapshotMetricAbsent` | Monitoring has seen no usable snapshot in that store for 30 minutes without a break. The state is unknown, not bad. | warning |
+
+`EtcdSnapshotStale` looks back 45 minutes so that gaps in the readings do not
+restart its timer: a store that alternates between stale and unreadable still
+fires it. A gap of 30 minutes or more fires `EtcdSnapshotMetricAbsent`.
+
+**Quiet is not instant proof of a fresh snapshot.** Neither alert fires before
+its condition has held for 10 or 30 minutes, so a pair that is quiet but
+pending, or that has just been loaded (new rules, vmalert restarted without
+its state), says nothing yet. Once the rules have been evaluated for at least
+30 minutes, a quiet pair means that a usable snapshot was read within the last
+30 minutes or so, and that the newest one seen was at most about 13 hours 10
+minutes old. To know the state right now, list the records (step 1 below).
+
+**`EtcdSnapshotStale` resolving is not always a recovery.** It also resolves
+45 minutes after the last usable record disappears from view: the readings
+stopped, or in a long outage K3s retention pruned the last good record.
+`EtcdSnapshotMetricAbsent` for the same `storage` is firing by then. Although
+its severity is only warning, treat that handoff from a critical `s3` alert as
+the same incident getting worse. The store has recovered only when both alerts
+are clear and a fresh record is listed with `READY` true.
+
+`EtcdSnapshotStale`:
+
+1. List the records and look at the newest ones per store:
+   `kubectl get etcdsnapshotfiles.k3s.cattle.io -o custom-columns='NAME:.metadata.name,CREATED:.status.creationTime,READY:.status.readyToUse,ERROR:.status.error.message'`
+2. A recent record with `READY` false: the snapshot or the upload failed, and
+   `ERROR` says why. For `storage="s3"` with fresh local records, suspect the
+   R2 token or endpoint (`etcd_s3_backup` in `kube.tf`).
+3. No recent record at all: the schedule did not run. On the control-plane
+   node read `journalctl -u k3s | grep -i snapshot`.
+4. After the cause is fixed, take a snapshot by hand on the control-plane node
+   (`sudo k3s etcd-snapshot save`) and check that both a `local-` and an `s3-`
+   record appear with `READY` true. The alert clears on the next evaluation.
+
+`EtcdSnapshotMetricAbsent`:
+
+1. Check whether the records exist: the `kubectl get` above. If they do, with
+   `READY` true, the gap is in monitoring, not in the backups.
+2. kube-state-metrics: is the pod running, and does its log name
+   `etcdsnapshotfiles` in a list or watch error? A `forbidden` there means the
+   `k3s.cattle.io` rule is missing from its ClusterRole.
+3. Query `k3s_etcdsnapshot_ready` in Grafana. No series at all: the custom
+   resource config is not loaded or the scrape is failing. Series present but
+   none with value 1 for the store: no record is known to be usable, which is
+   not the same as every record having failed. A record with value 0 failed. A
+   record that has a `k3s_etcdsnapshot_created_timestamp_seconds` series but
+   no `k3s_etcdsnapshot_ready` one has an unread state. Decide from `READY`
+   and `ERROR` in the `kubectl get` above; if every record there is failed,
+   continue with the `EtcdSnapshotStale` steps.
+4. Only `storage="s3"` absent while `local` is fine: this alone does not say
+   why. Either no `s3-` record exists (K3s may be running without its S3
+   settings, so nothing is uploaded), or the records exist but none is ready
+   (uploads fail), or their readiness could not be read. Run the `kubectl get`
+   above and look at the `s3-` records before concluding; only if there are
+   none, compare the node's K3s config with `etcd_s3_backup` in `kube.tf`.
+
+These alerts run inside the cluster they watch. If the whole cluster or its
+alerting stack is down, nothing fires (failure path `alerting-path-loss`,
+[#2220](https://github.com/mctlhq/mctl-gitops/issues/2220)). They also say
+nothing about whether a snapshot restores; that is the restore drill in
+`docs/runbooks/restore.md`.
+
 ## F15 — Vault east-west TLS (accepted residual)
 
 Vault's Raft listener is `tls_disable = 1`. Edge TLS already terminates at

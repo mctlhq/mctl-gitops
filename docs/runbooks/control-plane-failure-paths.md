@@ -14,7 +14,7 @@ verified live when written.
 | alerting-path-loss | alerting-path | Whole cluster (and the in-cluster alerting stack) is lost. | none | unmonitored | [#2220](https://github.com/mctlhq/mctl-gitops/issues/2220) |
 | etcd-disk-full-quota | etcd | etcd database grows to its quota or the node disk fills. | NodeDiskSpaceHigh, NodeDiskSpaceCritical | partial | [#2221](https://github.com/mctlhq/mctl-gitops/issues/2221) |
 | etcd-slow-fsync-leader-loss | etcd | etcd fsync latency or leader churn degrades the apiserver. | none | unmonitored | [#2221](https://github.com/mctlhq/mctl-gitops/issues/2221) |
-| etcd-snapshot-stale | etcd | Scheduled etcd snapshot upload to R2 stops. | none | unmonitored | [#2222](https://github.com/mctlhq/mctl-gitops/issues/2222) |
+| etcd-snapshot-stale | etcd | Scheduled etcd snapshot upload to R2 stops. | EtcdSnapshotStale, EtcdSnapshotMetricAbsent | unverified | [#2222](https://github.com/mctlhq/mctl-gitops/issues/2222) |
 | etcd-restore-untested | etcd | Restore procedure has never been drilled and may not work. | none | unmonitored | [#2224](https://github.com/mctlhq/mctl-gitops/issues/2224) |
 | apiserver-overload-5xx | apiserver | Apiserver overloaded, erroring or terminating requests. | KubeAPIErrorBudgetBurn, KubeAPITerminatedRequests | unverified | [#2225](https://github.com/mctlhq/mctl-gitops/issues/2225) |
 | apiserver-cert-expiry | apiserver | Client or serving certificates expire. | KubeClientCertificateExpiration | partial | [#2225](https://github.com/mctlhq/mctl-gitops/issues/2225) |
@@ -32,6 +32,7 @@ replace it with the issue URL when it is.
 
 - etcd: `k3s etcd-snapshot ls` on the control-plane node; DB size under
   `/var/lib/rancher/k3s/server/db/etcd`. Recovery: `docs/runbooks/restore.md` section 3.
+  Snapshot freshness alerts: `docs/runbooks/control-plane.md`, "Etcd snapshot alerts".
 - apiserver: `journalctl -u k3s | grep 'Running kube-apiserver'` to check the
   effective args (audit, OIDC), see `docs/runbooks/control-plane.md`. OIDC login
   depends on in-cluster ZITADEL; break-glass is `tofu output --raw kubeconfig`.
