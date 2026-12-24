@@ -17,15 +17,11 @@ metadata:
 spec:
   hard:
     pods: "6"
-    # Restore drill: a second full copy of the pilot runs next to the live
-    # one, on three more claims (photos-backup and the two fresh volumes of
-    # photos-restore). After the drill: requests 1 and 2Gi, limits 5 and
-    # 7Gi, 2 claims, 25Gi.
-    requests.cpu: "2"
-    requests.memory: 4Gi
-    limits.cpu: "10"
-    limits.memory: 14Gi
-    persistentvolumeclaims: "5"
-    requests.storage: 60Gi
+    requests.cpu: "1"
+    requests.memory: 2Gi
+    limits.cpu: "5"
+    limits.memory: 7Gi
+    persistentvolumeclaims: "2"
+    requests.storage: 25Gi
     services.loadbalancers: "0"
     services.nodeports: "0"
