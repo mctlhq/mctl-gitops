@@ -140,7 +140,8 @@
       "mctl_trigger_shepherd",
       "mctl_trigger_single_service",
       "mctl_verify_domain",
-      "mctl_whoami"
+      "mctl_whoami",
+      "mctl_propose_allowlist_change"
     ],
     "coolify": [
       "get_version",
