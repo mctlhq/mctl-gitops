@@ -739,6 +739,10 @@ jobs:
           helm template root platform-gitops/bootstrap -f platform-gitops/bootstrap/values.yaml > "$tmpdir/bootstrap.yaml"
           helm template root platform-gitops/bootstrap -f platform-gitops/bootstrap/values.yaml \
             -f tests/fixtures/otel-eval-candidates.example-values.yaml > "$tmpdir/bootstrap-eval.yaml"
+          # Off by default, so nothing else renders this Application before
+          # the change that switches it on.
+          helm template root platform-gitops/bootstrap -f platform-gitops/bootstrap/values.yaml \
+            --set photosPublic.enabled=true > "$tmpdir/bootstrap-photos-public.yaml"
           helm template argocd platform-gitops/argocd -f platform-gitops/argocd/values.yaml \
             --namespace argocd > "$tmpdir/argocd.yaml"
           python3 -m pip install --quiet pyyaml
@@ -746,6 +750,9 @@ jobs:
             "$tmpdir/bootstrap.yaml:root-app" "$tmpdir/argocd.yaml:argocd-self-managed"
           scripts/validate-argocd-project-scope.py --strict default \
             "$tmpdir/bootstrap-eval.yaml:root-app" "$tmpdir/argocd.yaml:argocd-self-managed"
+          scripts/validate-argocd-project-scope.py --strict default \
+            "$tmpdir/bootstrap-photos-public.yaml:root-app" "$tmpdir/argocd.yaml:argocd-self-managed"
+          python3 tests/test_photos_public_route.py
 
       # Argo CD 3.6.2 + ServerSideApply mis-predicts atomic-spec CRDs (CWFT,
       # CronWorkflow, ...) as Synced and applies nothing unless the app diffs
