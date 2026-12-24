@@ -874,9 +874,20 @@ are tracked follow-ups, not blockers:
 
 ## Upgrades
 
-Bump `targetRevision` in `bootstrap/templates/core-infra/zitadel.yaml`. Read
-the ZITADEL and chart release notes first: setup migrates the schema on the
-next sync, and a downgrade after that needs the database backup.
+Bump `targetRevision` in `bootstrap/templates/core-infra/zitadel.yaml`, or both
+image tags (`image.tag` and `login.image.tag`, always together) while they
+override the chart's version. Read the ZITADEL and chart release notes first:
+setup migrates the schema on the next sync, and a merge is the rollout.
+
+Rehearse the upgrade and the rollback locally on a database that came through
+the same versions, and take an on-demand shared-pg backup right before the
+merge. Whether the previous release still runs on the migrated schema differs
+per release. Unless a rehearsal showed that it does, a downgrade needs the
+database backup.
+
+| Upgrade | Rollback, as rehearsed |
+| --- | --- |
+| v4.20.5 to v4.23.2 (2026-12-24) | Set both tags back. v4.20.5 init, setup and server ran on the migrated database, and data written by v4.23.2 stayed usable. No restore needed. |
 
 After the bump, re-run the in-cluster probe in
 `zitadel-internal-endpoint.md`: server-side OIDC callers rely on the
