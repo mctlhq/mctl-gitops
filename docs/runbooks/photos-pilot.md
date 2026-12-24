@@ -82,8 +82,8 @@ assets; the database dump and the media tree restore into fresh volumes.
 
 ## Public entry
 
-`photosPublic.enabled` in `bootstrap/values.yaml`, `false` by default. When
-it is on, `https://photos.mctl.ai` goes through Cloudflare and Traefik like
+`photosPublic.enabled` in `bootstrap/values.yaml`. On since 2026-12-24 with
+the owner's approval, for test data. While it is on, `https://photos.mctl.ai` goes through Cloudflare and Traefik like
 every other platform host: same origin mTLS, same Cloudflare allowlist, no
 DNS record and no certificate of its own.
 
