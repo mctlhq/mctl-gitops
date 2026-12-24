@@ -70,8 +70,117 @@ spec:
               newVersionCheck:
                 enabled: false
           server:
+            # Restore drill, step 1 (runbook): before the server starts, an
+            # init container dumps the database and copies /data, mounted
+            # read-only, to the separate volume photos-backup. It always
+            # exits 0 and every step has a timeout, so the server starts
+            # whatever happens. Removed again in step 2.
+            persistence:
+              data:
+                type: persistentVolumeClaim
+                existingClaim: photos-media
+                advancedMounts:
+                  main:
+                    main:
+                      - path: /data
+                    drill-backup:
+                      - path: /data
+                        readOnly: true
+              config:
+                type: configMap
+                name: photos-immich-config
+                advancedMounts:
+                  main:
+                    main:
+                      - path: /config
+              cache:
+                type: emptyDir
+                advancedMounts:
+                  main:
+                    main:
+                      - path: /cache
+              backup:
+                type: persistentVolumeClaim
+                existingClaim: photos-backup
+                advancedMounts:
+                  main:
+                    drill-backup:
+                      - path: /backup
             controllers:
               main:
+                initContainers:
+                  drill-backup:
+                    image:
+                      repository: ghcr.io/immich-app/immich-server
+                      tag: v4.0.1@sha256:f77527b0defb6cb2a031913d654664096258383d80888cae77c15661b9593907
+                    command: ["/bin/bash", "-c"]
+                    args:
+                      - |
+                        # drill-backup: start (tests/test_photos_restore_drill.py runs this block)
+                        ROOT=${DRILL_ROOT:-/backup}; SRC=${DRILL_SRC:-/data}; P=${DRILL_PGBIN:-/usr/lib/postgresql/19/bin}
+                        R=$ROOT/run-${DRILL_RUN}; L=$ROOT/.lock-${DRILL_RUN}
+                        if [ -s "$R/COMPLETE" ]; then
+                          echo "DRILL_BACKUP already complete started=$(cat "$R/STARTED")"; exit 0
+                        fi
+                        # One writer per run. A lock older than 15 minutes is a dead run.
+                        find "$L" -maxdepth 0 -mmin +15 -exec rmdir {} \; 2>/dev/null
+                        if ! mkdir "$L" 2>/dev/null; then
+                          echo "DRILL_BACKUP_FAILED another run holds the lock run=${DRILL_RUN}"; exit 0
+                        fi
+                        work() {
+                          set -e -o pipefail
+                          rm -rf "$R"; mkdir -p "$R/media"
+                          for i in $(seq 1 12); do $P/pg_isready -h photos-db -U immich -d immich && break; sleep 5; done
+                          date -u +%Y-%m-%dT%H:%M:%SZ > "$R/STARTED"
+                          $P/pg_dump --clean --if-exists --host photos-db --port 5432 --username immich immich | gzip > "$R/dump.sql.gz"
+                          gzip -t "$R/dump.sql.gz"
+                          test "$(stat -c %s "$R/dump.sql.gz")" -gt ${DRILL_MIN_DUMP:-20000}
+                          cp -a "$SRC/." "$R/media/"
+                          (cd "$SRC" && find . -type f -print0 | sort -z | xargs -0 sha256sum) > "$R/SHA256SUMS"
+                          test -s "$R/SHA256SUMS"
+                          (cd "$R/media" && sha256sum -c --quiet "$R/SHA256SUMS")
+                          (cd "$R" && sha256sum dump.sql.gz > DUMP.SHA256)
+                          sync
+                          # The marker is the last write and is renamed into place, so it is
+                          # either absent or complete.
+                          date -u +%Y-%m-%dT%H:%M:%SZ > "$R/COMPLETE.tmp"
+                          test -s "$R/COMPLETE.tmp"
+                          mv "$R/COMPLETE.tmp" "$R/COMPLETE"
+                          sync
+                        }
+                        # One budget for the whole copy. The work runs in the background so that
+                        # the TERM from the watchdog is handled even while a read or write hangs.
+                        trap 'kill "$W" 2>/dev/null; rmdir "$L" 2>/dev/null; echo "DRILL_BACKUP_FAILED timed out run=${DRILL_RUN}"; exit 0' TERM
+                        ( work ) & W=$!
+                        ( sleep ${DRILL_BUDGET:-420}; kill -TERM $$ ) >/dev/null 2>&1 & K=$!
+                        wait "$W"; rc=$?
+                        kill "$K" 2>/dev/null; rmdir "$L" 2>/dev/null
+                        if [ "$rc" -eq 0 ] && [ -s "$R/COMPLETE" ]; then
+                          echo "DRILL_BACKUP_OK started=$(cat "$R/STARTED") finished=$(cat "$R/COMPLETE") dump_bytes=$(stat -c %s "$R/dump.sql.gz") files=$(wc -l < "$R/SHA256SUMS")"
+                          grep -E ' \./(upload|library)/' "$R/SHA256SUMS"
+                        else
+                          echo "DRILL_BACKUP_FAILED rc=$rc run=${DRILL_RUN}"
+                        fi
+                        exit 0
+                        # drill-backup: end
+                    env:
+                      DRILL_RUN: "1"
+                      PGPASSWORD:
+                        valueFrom:
+                          secretKeyRef:
+                            name: photos-db
+                            key: password
+                    securityContext:
+                      allowPrivilegeEscalation: false
+                      capabilities:
+                        drop: ["ALL"]
+                    resources:
+                      requests:
+                        cpu: 300m
+                        memory: 1Gi
+                      limits:
+                        cpu: "2"
+                        memory: 3Gi
                 # Changing this value restarts the server through Git.
                 # Set for the restart check of the pilot acceptance.
                 pod:

@@ -21,7 +21,8 @@ spec:
     requests.memory: 2Gi
     limits.cpu: "5"
     limits.memory: 7Gi
-    persistentvolumeclaims: "2"
-    requests.storage: 25Gi
+    # Restore drill: one more claim, photos-backup. Back to 2 and 25Gi after it.
+    persistentvolumeclaims: "3"
+    requests.storage: 35Gi
     services.loadbalancers: "0"
     services.nodeports: "0"
