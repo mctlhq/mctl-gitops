@@ -14,7 +14,7 @@ Uses the [`kube-hetzner`](https://github.com/kube-hetzner/terraform-hcloud-kube-
 | Control plane | 1 × cx33 — single node, non-HA |
 | Workers | 3 × cx43 |
 | Load balancer | `lb11` (fsn1) |
-| Ingress | Traefik |
+| Ingress | Traefik chart 42.0.0 (pinned: `local.traefik_version` in `kube.tf`), image v3.7.23 (pinned: `image.tag` in `extra-manifests/traefik-helmchartconfig.yaml.tpl`) |
 | OS | openSUSE MicroOS (immutable; OS auto-upgrade **disabled** — single CP, see kube.tf) |
 | Module version | 2.19.1 (pinned in `kube.tf`) |
 | etcd snapshots | every 6h → R2 bucket `mctl-etcd-snapshots` (56 kept = 14 days) |
@@ -142,6 +142,46 @@ reverse happens after a local apply.
 Local applies read all of these from the Keychain via `tfenv.sh` and are
 unaffected.
 
+## Traefik image pin
+
+The Traefik chart is pinned in `kube.tf` (`local.traefik_version`) and the
+image is pinned separately, as `image.tag` in
+`extra-manifests/traefik-helmchartconfig.yaml.tpl`. The chart defaults the
+image to its own appVersion, and the v3.7 chart line stopped publishing before
+the v3.7 image line stopped receiving security fixes (#3381), so a patch
+release is taken by moving the image tag and leaving the chart alone.
+
+To take a v3.7.x security release:
+
+1. Read the release notes and the migration guide
+   (`https://doc.traefik.io/traefik/v3.7/migrate/v3/`) for every version
+   between the current tag and the new one.
+2. Change `image.tag`. The `render` job in
+   `.github/workflows/cloudflare-origin-allowlist.yml` renders the chart and
+   fails unless the Deployment carries exactly that tag.
+3. Merge, then apply as described under "Day-to-day operations": dispatch
+   `terraform.yml` from `main` with `apply: true`. The plan must replace only
+   the user kustomization resources. helm-controller then re-runs the
+   `helm-install-traefik` job in `kube-system` and the Deployment rolls one
+   pod at a time (`maxSurge: 1`, `maxUnavailable: 0`).
+4. Check the result:
+
+   ```bash
+   kubectl -n kube-system get jobs | grep helm-install-traefik
+   kubectl -n traefik rollout status deploy/traefik
+   kubectl -n traefik get deploy traefik \
+     -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'
+   ```
+
+To roll back, revert the pull request and apply again. If that is too slow,
+`kubectl -n kube-system edit helmchartconfig traefik` and restore the previous
+`image.tag`; like the break-glass patches below, the next apply undoes a live
+edit, so it must be followed by a pull request.
+
+Drop the pin in the same change that moves `local.traefik_version` to a chart
+whose appVersion is the pinned version or newer, and remove the image check
+from the `render` job with it.
+
 ## Updating the kube-hetzner module
 
 The module version is pinned in `kube.tf`:
@@ -174,7 +214,7 @@ k3s-preview/
     ├── letsencrypt-*.yaml.tpl # cert-manager ClusterIssuers (prod + staging + http01)
     ├── cert-manager-helmchartconfig.yaml.tpl
     ├── cloudflare-origin-allowlist.yaml.tpl  # Traefik Middleware: Cloudflare-only ingress (#1119)
-    ├── traefik-helmchartconfig.yaml.tpl      # Traefik PDB + the websecure entrypoint reference
+    ├── traefik-helmchartconfig.yaml.tpl      # Traefik image pin, PDB + the websecure entrypoint reference
     ├── kured.yaml.tpl         # Automated node reboots after OS upgrades
     └── metrics-server-*.tpl   # metrics-server resource patches
 ```
