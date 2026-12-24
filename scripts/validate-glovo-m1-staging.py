@@ -485,10 +485,8 @@ def render_checks(root: Path) -> None:
         if shutil.which(tool) is None:
             raise Unknown(f"{tool} not installed")
     base = root / STAGED
-    schema = ["-schema-location", "default"]
-    crd = os.environ.get("CRD_SCHEMA_LOCATION")
-    if crd:
-        schema += ["-schema-location", crd]
+    # Set by validate-manifests.yml; without it only built-in kinds resolve.
+    schema = ["-schema-location", os.environ.get("SCHEMA_LOCATION") or "default"]
     jobs = []
     for name in ("facade", "provider", "control"):
         for flag in ("false", "true"):
