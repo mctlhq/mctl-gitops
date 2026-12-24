@@ -41,10 +41,12 @@ Two 10Gi `hcloud-volumes` volumes, about EUR 1.14 a month together.
 - **Why not the node disk.** A volume has a hard size and follows the pod.
   A node directory would need a privileged helper pod and has no limit.
 - **Growth.** None expected: the pilot holds a few test files. The
-  ResourceQuota caps the namespace at three claims and 25Gi of requested
-  storage, and any new claim is a manifest change reviewed in a PR.
+  ResourceQuota admits exactly the two claims in use, so a third volume
+  needs a quota change in a PR. It leaves 5Gi to grow an existing volume.
 - **Restore.** A restore drill into fresh volumes is part of the pilot.
-  There is no backup outside the cluster yet.
+  Fresh volumes are extra claims: the PR that adds them raises the claim
+  count and `requests.storage` in the quota, and the PR that removes them
+  lowers both again. There is no backup outside the cluster yet.
 - **If a volume is deleted.** Test data is lost and has to be uploaded again.
 
 ## Verify
@@ -68,6 +70,8 @@ dump and the media tree restore into fresh volumes.
   (`db-password`). The database reads it only when it initialises an empty
   volume. After a change in Vault, run `ALTER ROLE immich PASSWORD` with the
   new value from inside the database pod, then restart the server.
+- The claim-count quota is fully used by design, so `KubeQuotaFullyUsed`
+  (info) fires for this namespace, as it does for `labs`.
 - The server memory limit (3Gi) is an estimate: a local start passed
   650 MiB before it was measured to the end. Adjust after watching it.
 

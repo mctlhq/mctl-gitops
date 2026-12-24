@@ -1,8 +1,9 @@
-# Caps what the namespace can ask for. Storage is the part that costs money:
-# two 10Gi claims are in use, and the cap is three claims and 25Gi. It is
-# not set to exactly two because a fully used quota fires
-# KubeQuotaFullyUsed: every limit here keeps usage under 90%. A third claim
-# is still a manifest change, reviewed in a PR.
+# Caps what the namespace can ask for. Storage is the part that costs money,
+# so the claim count is exact: the two claims in use are all it admits, and a
+# third needs a change here. A fully used count fires KubeQuotaFullyUsed
+# (info), as it already does for the labs namespace; that is the intended
+# state. requests.storage leaves 5Gi to grow an existing volume. The compute
+# limits keep usage under 90%, the threshold of KubeQuotaAlmostFull.
 apiVersion: v1
 kind: ResourceQuota
 metadata:
@@ -15,7 +16,7 @@ spec:
     requests.memory: 2Gi
     limits.cpu: "5"
     limits.memory: 6Gi
-    persistentvolumeclaims: "3"
+    persistentvolumeclaims: "2"
     requests.storage: 25Gi
     services.loadbalancers: "0"
     services.nodeports: "0"
