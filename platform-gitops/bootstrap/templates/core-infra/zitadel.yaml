@@ -134,6 +134,10 @@ spec:
             ingress:
               enabled: true
               className: traefik
+              annotations:
+                # Fixes the public host headers; both ingresses need it
+                # (infra-components/identity/zitadel/public-host-headers.yaml).
+                traefik.ingress.kubernetes.io/router.middlewares: zitadel-zitadel-public-host@kubernetescrd
               hosts:
                 - host: auth.mctl.ai
                   paths:
@@ -161,6 +165,7 @@ spec:
             className: traefik
             annotations:
               cert-manager.io/cluster-issuer: letsencrypt-prod
+              traefik.ingress.kubernetes.io/router.middlewares: zitadel-zitadel-public-host@kubernetescrd
             hosts:
               - host: auth.mctl.ai
                 paths:
