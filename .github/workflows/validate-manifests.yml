@@ -1142,6 +1142,13 @@ jobs:
           python3 -m pip install --quiet pyyaml
           python3 tests/test_loki_ingress_netpol.py
 
+      - name: Check mctl-api client address settings match the ingress
+        # TRUSTED_EDGE_CIDRS must equal the Cloudflare origin allowlist, and
+        # the trusted proxies must be followed by name, not by pod address.
+        run: |
+          python3 -m pip install --quiet pyyaml
+          python3 tests/test_mctl_api_client_ip.py
+
       - name: Check the ADR rubric stays frozen and Stage A honest (issue-903)
         # T6/T7: weights sum to 100 and agree with the ADR's Markdown table,
         # every score cell is null before any candidate is deployed, and no
