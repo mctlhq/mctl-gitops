@@ -9,11 +9,11 @@ including the two volumes below and deployment through this repository.
 - **Test data only.** Real photos and any import need a separate owner
   decision. Cluster administrators and node-level agents can read every
   volume, so the namespace is not a privacy boundary.
-- **No route.** There is no Ingress, IngressRoute or certificate for it.
-  The name `photos.mctl.ai` does resolve, through the wildcard record, and
-  gets the same 404 from Traefik as any unknown host. The only way in is
-  `kubectl port-forward`. A public entry with OIDC is a later stage with
-  its own approval.
+- **No route while `photosPublic.enabled` is false.** The name
+  `photos.mctl.ai` does resolve, through the wildcard record, and gets the
+  same 404 from Traefik as any unknown host. The only way in is
+  `kubectl port-forward`. Switching the route on needs its own approval
+  (see "Public entry").
 - **No outbound traffic.** Machine learning and the version check are off.
   Egress is cluster DNS plus the two in-namespace backends.
 
@@ -25,6 +25,7 @@ including the two volumes below and deployment through this repository.
 | AppProject `photos`: one namespace, no cluster-scoped kind | `bootstrap/templates/projects/project-photos.yaml` |
 | Application `photos`: chart `immich` 0.14.0 plus the manifests below | `bootstrap/templates/data/photos.yaml` |
 | NetworkPolicies, ResourceQuota, media volume, database | `infra-components/data/photos/` |
+| Application `photos-public`: the route, only while switched on | `bootstrap/templates/data/photos-public.yaml`, `infra-components/data/photos-public/` |
 
 | Workload | Image, pinned by digest | State |
 | --- | --- | --- |
@@ -78,6 +79,52 @@ reaches it. The owner registers that account first.
 Pilot acceptance, all on test data: a JPEG and an MP4 larger than 100 MB
 upload and play back; the server and the database restart without losing
 assets; the database dump and the media tree restore into fresh volumes.
+
+## Public entry
+
+`photosPublic.enabled` in `bootstrap/values.yaml`, `false` by default. When
+it is on, `https://photos.mctl.ai` goes through Cloudflare and Traefik like
+every other platform host: same origin mTLS, same Cloudflare allowlist, no
+DNS record and no certificate of its own.
+
+Test data only. The owner chose password sign-in for this stage on
+2026-12-24; MCTL sign-in (OIDC) is required before real photos.
+
+**Before switching on**
+
+- First-administrator setup, passkeys and OAuth are off.
+- No API keys and no shared links exist: they would work from the internet.
+- The phone uses its own account: not an administrator, storage quota 0
+  outside an upload test. A quota limits what is kept, not what is sent.
+
+**Limits**
+
+- One file is at most 100 MB, the request limit of the Cloudflare plan. The
+  app sends a file as one request. Larger files need a port-forward.
+- An upload that takes longer than about a minute may be cut off by
+  Traefik's default read timeout. Not measured yet.
+- Sign-in endpoints allow 10 requests a minute per client, the rest 100 a
+  second, both counted by each Traefik replica on its own.
+- Video through the proxy is for short tests, not for regular use.
+
+**On the phone.** Give the app access to selected test pictures only, leave
+Backup off, and never use "Free up space": nothing copies the pilot's data
+out of the cluster.
+
+**Switch off.** Set the value back to `false`. root-app removes the
+Application and its finalizer the route. `Synced` is not proof, so check:
+
+```bash
+kubectl -n argocd get application photos-public        # NotFound
+kubectl -n photos get ingressroute,middleware          # none
+kubectl -n photos get networkpolicy server-from-traefik # NotFound
+curl -s -o /dev/null -w '%{http_code}\n' https://photos.mctl.ai/ # 404
+```
+
+Do not remove the project, its `traefik.io` kinds or the reserved host in
+the same change: Argo CD skips live objects its project no longer permits.
+Closing the route does not end sessions. If an account may be compromised,
+also change its password and close its sessions through a port-forward.
 
 ## Restore drill
 

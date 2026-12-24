@@ -1,0 +1,93 @@
+# Public entry of the Immich pilot. Synced only while photosPublic.enabled is
+# true (bootstrap/templates/data/photos-public.yaml); see
+# docs/runbooks/photos-pilot.md, "Public entry".
+#
+# No DNS record and no certificate here: the proxied wildcard already resolves
+# the name, and Traefik's default certificate covers it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: server-from-traefik
+  namespace: photos
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: photos
+      app.kubernetes.io/name: server
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: traefik
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+      ports:
+        - protocol: TCP
+          port: 2283
+---
+# Immich 4.0.1 has no lockout after failed sign-ins. Counted per client and
+# per Traefik replica, so the real ceiling is up to three times higher. The
+# control is a long random password; this only slows guessing down.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: photos-login-rate
+  namespace: photos
+spec:
+  rateLimit:
+    average: 10
+    period: 1m
+    burst: 10
+    # Traefik sees Cloudflare as the client. The websecure entrypoint admits
+    # Cloudflare addresses only, so the header cannot be set by a caller.
+    sourceCriterion:
+      requestHeaderName: CF-Connecting-IP
+---
+# Wide enough for a timeline that loads hundreds of thumbnails at once.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: photos-rate
+  namespace: photos
+spec:
+  rateLimit:
+    average: 100
+    period: 1s
+    burst: 300
+    sourceCriterion:
+      requestHeaderName: CF-Connecting-IP
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: photos
+  namespace: photos
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    # Every endpoint of 4.0.1 that takes a credential without a session.
+    # Session checks and logout are not here: the app calls them at start.
+    # Case-insensitive, because the server's router is.
+    - match: Host(`photos.mctl.ai`) && PathRegexp(`(?i)^/api/(auth/(login|exchange|admin-sign-up)|passkeys/authentication|oauth|shared-links/login|admin/maintenance/login|admin/database-backups/start-restore)(/|$)`)
+      kind: Rule
+      priority: 1000
+      middlewares:
+        - name: photos-login-rate
+      services:
+        - name: photos-server
+          port: 2283
+    - match: Host(`photos.mctl.ai`)
+      kind: Rule
+      priority: 100
+      middlewares:
+        - name: photos-rate
+      services:
+        - name: photos-server
+          port: 2283
+  # Empty on purpose. Naming a TLS option here would replace the default one,
+  # which is what demands Cloudflare's client certificate.
+  tls: {}
