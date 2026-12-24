@@ -489,14 +489,17 @@ spec:
         passwordSecret:
           name: forgejo-db-creds
       # ZITADEL (bootstrap/templates/core-infra/zitadel.yaml): one API replica
-      # capped at MaxOpenConns 15, plus the init/setup Sync-hook Jobs that run
-      # while the old pod is still up during an upgrade. Kept tight because
-      # the per-role limits here already sum past max_connections (200). The
+      # capped at MaxOpenConns 15. A rollout runs the old and the new replica
+      # side by side, so the role needs 2 x 15 plus a few for the init/setup
+      # Sync-hook Jobs. At 25 a new server that starts during the overlap can
+      # be refused (SQLSTATE 53300) and exits with code 1; at 40 a local
+      # rehearsal saw no refusal in 10 starts. Not higher, because the
+      # per-role limits here already sum past max_connections (200). The
       # role owns the zitadel database, so ZITADEL's `init zitadel` creates
       # its schemas without any superuser credential.
       - name: zitadel
         login: true
-        connectionLimit: 25
+        connectionLimit: 40
         ensure: present
         passwordSecret:
           name: zitadel-db-creds
