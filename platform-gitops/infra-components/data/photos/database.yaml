@@ -111,19 +111,22 @@ spec:
             - name: postgres
               containerPort: 5432
               protocol: TCP
+          # Over TCP, not the Unix socket: while the image initialises an
+          # empty volume it runs a temporary server that listens on the
+          # socket only, and the probes must not pass on that one.
           startupProbe:
             exec:
-              command: ["pg_isready", "-U", "immich", "-d", "immich"]
+              command: ["pg_isready", "-h", "127.0.0.1", "-U", "immich", "-d", "immich"]
             periodSeconds: 5
             failureThreshold: 60
           readinessProbe:
             exec:
-              command: ["pg_isready", "-U", "immich", "-d", "immich"]
+              command: ["pg_isready", "-h", "127.0.0.1", "-U", "immich", "-d", "immich"]
             periodSeconds: 10
             timeoutSeconds: 5
           livenessProbe:
             exec:
-              command: ["pg_isready", "-U", "immich", "-d", "immich"]
+              command: ["pg_isready", "-h", "127.0.0.1", "-U", "immich", "-d", "immich"]
             periodSeconds: 30
             timeoutSeconds: 5
             failureThreshold: 6
