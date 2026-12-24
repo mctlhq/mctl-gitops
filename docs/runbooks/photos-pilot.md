@@ -47,8 +47,8 @@ Two 10Gi `hcloud-volumes` volumes, about EUR 1.14 a month together.
   patching `data-photos-db-0` itself; leave the size in the StatefulSet
   template as it is, because Kubernetes refuses a change to
   `volumeClaimTemplates`.
-- **Backup.** None outside the cluster yet. A restore drill is part of the
-  pilot (below).
+- **Backup.** None outside the cluster yet. A restore drill is a later
+  step of the pilot and is not designed yet (below).
 - **If a volume is deleted.** Test data is lost and has to be uploaded again.
 
 ## Verify
@@ -79,26 +79,33 @@ assets; the database dump and the media tree restore into fresh volumes.
 
 ## Restore drill
 
-- Take the copies without a second mount where possible: `pg_dump` from
-  inside the database pod and a tar of `/data` from inside the server pod.
-- Never let a second pod mount `photos-media` or `data-photos-db-0` while
-  its workload runs. The runtime relabels a ReadWriteOnce volume to the
-  SELinux level of the pod that mounts it, which locks the running pod out
-  of its own data (this happened to Forgejo, see `forgejo.md`). Stop the
-  consumer first, or give both pods the same
-  `securityContext.seLinuxOptions.level`.
-- Fresh volumes are extra claims and extra pods. The PR that adds them also
-  raises `persistentvolumeclaims` and `requests.storage` in the quota and
-  adds NetworkPolicy rules for every extra pod: the existing rules name
-  exactly one server and one database, and any other pod is denied in both
-  directions.
-- Removing the drill: `prune` is off for this Application, so a PR that
-  removes the drill manifests deletes nothing. Merge that PR first, with
-  the lower quota in it: while the manifests are in Git, self-heal
-  recreates anything deleted by hand. Then delete the drill pods and claims
-  by hand straight away, which ends their cost. Until they are gone the
-  Application stays OutOfSync, and `ArgoCDApplicationOutOfSyncLong` fires
-  after an hour.
+Not designed yet. It comes as its own PR, with its own manifests, and that
+PR is where its steps are written down. What the design has to account for:
+
+- **Copies without a second mount.** `pg_dump` from inside the database pod
+  and a tar of `/data` from inside the server pod need no extra volume
+  mount.
+- **SELinux.** Never let a second pod mount `photos-media` or
+  `data-photos-db-0` while its workload runs. The runtime relabels a
+  ReadWriteOnce volume to the SELinux level of the pod that mounts it,
+  which locks the running pod out of its own data (this happened to
+  Forgejo, see `forgejo.md`). Stop the consumer first, or give both pods
+  the same `securityContext.seLinuxOptions.level`.
+- **Quota.** The ResourceQuota admits the pilot and nothing next to it: two
+  claims, and compute sized for its three pods (memory requests are 66%
+  used, limits 75%). Extra claims and extra pods need
+  `persistentvolumeclaims`, `requests.storage` and the cpu and memory
+  requests and limits raised in the same PR.
+- **Network.** The policies name exactly one server and one database. Any
+  other pod is denied in both directions until a rule admits it.
+- **Removal.** `prune` is off and self-heal is on. A PR that removes
+  manifests deletes nothing, and anything deleted by hand while it is still
+  in Git is recreated. So the removal PR merges first, with the quota
+  lowered in it. What it leaves behind is then deleted by hand straight
+  away, controllers (Deployments, StatefulSets) before their pods and
+  claims. Until that is done the leftovers keep costing, the Application
+  stays OutOfSync, and `ArgoCDApplicationOutOfSyncLong` fires after an
+  hour.
 
 ## Secrets
 
