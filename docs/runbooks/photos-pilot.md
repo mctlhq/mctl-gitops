@@ -9,9 +9,11 @@ including the two volumes below and deployment through this repository.
 - **Test data only.** Real photos and any import need a separate owner
   decision. Cluster administrators and node-level agents can read every
   volume, so the namespace is not a privacy boundary.
-- **No route.** There is no Ingress, IngressRoute, DNS record or
-  certificate. The only way in is `kubectl port-forward`. A public entry
-  with OIDC is a later stage with its own approval.
+- **No route.** There is no Ingress, IngressRoute or certificate for it.
+  The name `photos.mctl.ai` does resolve, through the wildcard record, and
+  gets the same 404 from Traefik as any unknown host. The only way in is
+  `kubectl port-forward`. A public entry with OIDC is a later stage with
+  its own approval.
 - **No outbound traffic.** Machine learning and the version check are off.
   Egress is cluster DNS plus the two in-namespace backends.
 
