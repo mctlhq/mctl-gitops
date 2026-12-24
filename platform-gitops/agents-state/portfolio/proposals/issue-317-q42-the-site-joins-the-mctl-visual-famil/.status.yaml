@@ -1,5 +1,5 @@
 status: implemented
-updated_at: '2026-12-24T17:16:37Z'
+updated_at: '2026-12-24T17:31:21Z'
 updated_by: mctl-agents[bot]
 execution:
   context_id: ex-ce3685075c7234f9
@@ -47,7 +47,7 @@ completion:
       required_total: 4
       optional_total: 2
   primary_observed: true
-ci_blockers_head: 4fd47f8c3f83132e1d143a7e772f9d5b57fbef5f
+ci_blockers_head: ef1d5706aa36976d431a6773de361f53f9e7abe0
 ci_blockers:
 - Codex PR review / codex-review / review
 review_attempts: 1
