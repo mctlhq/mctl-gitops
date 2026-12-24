@@ -148,7 +148,9 @@ PORTAL = "mcp"
 
 # What mcp-portal.tf builds `servers[].updated_tools` from, because provider
 # 5.24 cannot read the catalogue itself (mctlhq/mctl-gitops#1382). Compared
-# here with the live catalogue, names and order both: the attribute is a list.
+# here with the live catalogue by name only. Order belongs to `tofu plan`: the
+# portal keeps its own stored order in updated_tools, new tools last, while the
+# server's tool list comes back sorted, so no file can match both (tg, 2026-12-24).
 CATALOGUE_FILE = (pathlib.Path(__file__).resolve().parents[1]
                   / "infrastructure/cloudflare/portal/allowlists/catalogue.json")
 
@@ -378,8 +380,8 @@ def catalogue_file_lag(server: str, snapshot: dict, committed: dict) -> str | No
         return None
     want = committed.get(server)
     if want is None:
-        return f"{server}: not in catalogue.json; add its {len(live)} tool(s) in portal order"
-    if want == live:
+        return f"{server}: not in catalogue.json; add its {len(live)} tool(s)"
+    if sorted(want, key=str) == sorted(live, key=str):
         return None
     added = [n for n in live if n not in want]
     gone = [n for n in want if n not in live]
@@ -387,7 +389,18 @@ def catalogue_file_lag(server: str, snapshot: dict, committed: dict) -> str | No
         return (f"{server}: catalogue.json differs from the live catalogue "
                 f"(last_synced {snapshot.get('last_synced')}) -- synced but not "
                 f"committed: {added or 'none'}; committed but not synced: {gone or 'none'}")
-    return f"{server}: catalogue.json has the live tools in a different order; copy the portal's order"
+    return f"{server}: catalogue.json and the live catalogue repeat a tool name a different number of times"
+
+
+def updated_catalogue(committed: list | None, live: list[str]) -> list[str]:
+    """The live tools in the order catalogue.json should carry them.
+
+    Kept tools stay where they are and new ones go last, which is how the
+    portal stores them. Writing the live (sorted) order instead turned the
+    plan red with a reorder that no apply could settle.
+    """
+    kept = [n for n in dict.fromkeys(committed or []) if n in live]
+    return kept + [n for n in dict.fromkeys(live) if n not in kept]
 
 
 KINDS = ("missing-tool", "extra-tool",
@@ -1201,10 +1214,20 @@ def selftest() -> int:
         ("an identical committed catalogue is quiet", {"s": ["a", "b", "c"]}, "s", False),
         ("a tool synced but not committed fires", {"s": ["a", "b"]}, "s", True),
         ("a tool committed but no longer synced fires", {"s": ["a", "b", "c", "d"]}, "s", True),
-        ("the same tools in another order fire", {"s": ["c", "b", "a"]}, "s", True),
+        ("the same tools in another order are quiet, the plan owns order", {"s": ["c", "b", "a"]}, "s", False),
+        ("a repeated name in the committed catalogue fires", {"s": ["a", "b", "c", "c"]}, "s", True),
         ("a server absent from the file fires", {}, "s", True),
     ):
         ok = (catalogue_file_lag(server, live3, committed_cat) is not None) == want_fire
+        print(f"{'ok  ' if ok else 'FAIL'} {label}")
+        if not ok:
+            failures.append(label)
+    for label, before, live_names, after in (
+        ("an update keeps the committed order and appends new tools", ["c", "a"], ["a", "b", "c"], ["c", "a", "b"]),
+        ("an update drops tools that are gone", ["c", "x", "a"], ["a", "c"], ["c", "a"]),
+        ("an update of a server absent from the file takes the live list", None, ["a", "b"], ["a", "b"]),
+    ):
+        ok = updated_catalogue(before, live_names) == after
         print(f"{'ok  ' if ok else 'FAIL'} {label}")
         if not ok:
             failures.append(label)
@@ -1422,10 +1445,11 @@ def main() -> int:
                 if lag:
                     lagging.append(lag)
                     lag_live[server] = []
-                    # Replace the catalogue entry wholesale with the portal's live tools in portal order.
+                    # Every live tool, committed order first, new tools last: see updated_catalogue().
                     # An empty or non-array tool list is left to compare() to report as undetermined.
                     live_tools = [t.get("name") for t in (snapshot.get("tools") or []) if isinstance(t, dict) and t.get("name")]
                     if live_tools:
+                        live_tools = updated_catalogue(committed.get(server), live_tools)
                         fix_updates[server] = live_tools
                         lag_live[server] = live_tools
             allowlist = owner_allowlist(server)

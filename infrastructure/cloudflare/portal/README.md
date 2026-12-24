@@ -284,8 +284,8 @@ otherwise have written back, returning it to manual mode. Both are on
 
 With nothing manual left, `portal-auth-credentials-drift.py` compares no
 blob. It now checks the DCR side instead: a DCR server whose live
-`auth_config_summary` is not empty (someone chose "Manual credentials" in the
-dashboard) is reported as drift, exit 1.
+`auth_config_summary` is neither empty nor `auth_mode: "dcr"` (someone chose
+"Manual credentials" in the dashboard) is reported as drift, exit 1.
 
 Creating the Terraform resource above registers a server with Cloudflare, but
 it does not make the server reachable through `mcp.mctl.ai`. The portal keeps
@@ -300,7 +300,7 @@ that list is `mcp-portal.tf`. To add a seventh server, in this order:
 3. The owning repository commits a `docs/portal-allowlist.json` that
    decides every tool. Vendor it here as `allowlists/<id>.json`, and add
    the server to `mapping.json`, `sources.json`, `baseline.json` and
-   `catalogue.json` (catalogue in portal order). Then merge and apply.
+   `catalogue.json` (catalogue, new tools last). Then merge and apply.
    `scripts/validate-portal-allowlists.py` refuses a catalogue tool with no
    decision, and a server whose `baseline.json` entry is missing.
 4. Add the new server's row to the per-resource table above ("What each
@@ -343,8 +343,9 @@ re-snapshot below):
 
 - the nightly `portal` plan in `cloudflare-drift.yml` goes red;
 - `scripts/portal-catalogue-drift.py` exits 5 and names the difference;
-- the fix is a PR that updates the server's list in `catalogue.json` to the
-  portal's order. A newly synced tool also needs a decision in the owning
+- the fix is a PR that updates the server's list in `catalogue.json`: keep the
+  existing order and add new tools at the end, as the portal stores them. The
+  plan checks order; the script compares names only. A newly synced tool also needs a decision in the owning
   repo's allowlist first, and `scripts/validate-portal-allowlists.py` refuses
   a catalogue tool that has none.
 - when the change cannot widen exposure, `scripts/portal-catalogue-land.py`
@@ -613,7 +614,7 @@ esac
 # 5. the catalogue moved, so the portal mapping follows it through a PR,
 #    not an API call: give any new tool a decision in the owning repository's
 #    docs/portal-allowlist.json, vendor that file into allowlists/, copy the
-#    refreshed catalogue (names, in portal order) into allowlists/catalogue.json,
+#    refreshed catalogue (names, new tools last) into allowlists/catalogue.json,
 #    and merge. The nightly plan is red until this lands, and
 #    portal-catalogue-drift.py exits 5 and names the difference. Then
 #    dispatch cloudflare-apply.yml for this root.
