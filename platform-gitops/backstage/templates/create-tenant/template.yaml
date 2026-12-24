@@ -130,8 +130,8 @@ spec:
           1. ✅ Tenant directory committed to `mctl-gitops`
           2. ⏳ ArgoCD will provision namespace + quotas + NetworkPolicy (~2-3 min)
           3. ⏳ Backstage catalog will refresh tenant Resource entity (~5 min)
-          4. Add team members via Backstage tenant management
-          5. Members get ArgoCD RBAC automatically via OIDC teams
+          4. Add team members with a pull request to `mctl-gitops` that edits `tenant.members` in `platform-gitops/tenants/${{ parameters.tenantName }}/values.yaml`. The portal shows the member list read-only
+          5. Members get ArgoCD RBAC automatically via OIDC teams once that pull request is merged and synced
     links:
       - title: Argo Workflows Run
         icon: dashboard
