@@ -1,5 +1,5 @@
-status: implemented
-updated_at: '2026-12-24T20:16:58Z'
+status: review-stuck
+updated_at: '2026-12-24T20:31:58Z'
 updated_by: mctl-agents[bot]
 execution:
   context_id: ex-ce3685075c7234f9
@@ -47,9 +47,19 @@ completion:
       required_total: 4
       optional_total: 2
   primary_observed: true
-ci_blockers_head: 8f9fa7e2aeead0f8e8a6529d5f5ba30a6da54f20
+ci_blockers_head: 66f4f554953c5debbeacd2a5c53bb163d4c87b1a
 ci_blockers:
 - Claude PR review / claude-review / review
 - Codex PR review / codex-review / review
 review_attempts: 1
-harness_failures: 2
+harness_failures: 3
+notes: 'The platform lost the implementer''s work 3 time(s) in a row (implementer
+  follow-up exited non-zero (50) for portfolio/issue-317-q42-the-site-joins-the-mctl-visual-famil).
+  This is a harness defect, not a problem with the proposal — review_attempts was
+  never charged. Human triage required; see mctl-agents#366. Reason: codex-review
+  failed with "Codex reported P1/P2 findings. Review the Codex comment on this PR."
+  but the findings text is not in the bounded log or the review bundle (which states
+  there are no findings), so no specific code defect can be identified. claude-review
+  failed with "no unedited APPROVED verdict found" plus restrict_untrusted_prs/Bash-rule
+  warnings, which are reviewer-workflow/infrastructure conditions, not defects fixable
+  by a code change.'
