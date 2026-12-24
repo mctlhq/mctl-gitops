@@ -51,7 +51,10 @@ tenant:
     # ProgressDeadlineExceeded for 34h with the old 1.115.0 pod still serving
     # and the ArgoCD app Degraded. 3Gi leaves room for one surge pod plus
     # one more.
-    requests.memory: "3Gi"
+    # Bumped 2026-12-18: 3Gi -> 6Gi, together with limits.memory, pods and
+    # services, to leave headroom for libertex-mcp rollouts and the planned
+    # session-store work (full auth stack for libertex-mcp).
+    requests.memory: "6Gi"
     # Bumped 2026-05-13: openclaw sidecar limit increase (s3-sync 2000m +
     # skills-fanout 300m) brings pod limits to 6300m; bumped from 7 to 8
     # to preserve 1000m+ headroom for deploy workflow pods.
@@ -65,15 +68,21 @@ tenant:
     # above) for deploy-pipeline/rollback workflow pods. Frees 1Gi of
     # cluster-wide memory-limit quota ceiling for onboarding more tenants
     # (docs/audit/PLATFORM_ASSESSMENT_2026-07.md capacity note).
-    limits.memory: "5Gi"
+    # Bumped 2026-12-18: 5Gi -> 10Gi (see requests.memory note above).
+    limits.memory: "10Gi"
     # Bumped for the control worker's pre-pull: 3 DaemonSet pods and the PreSync
     # Job on top of 10 steady-state pods (mctl-agents#1007).
-    pods: "16"
+    # Bumped 2026-12-18: 16 -> 32. Live usage was 15/16 pods, which blocked
+    # the libertex-mcp rollout.
+    pods: "32"
     persistentvolumeclaims: "2"
     # Added 2026-10-20: a PVC count alone does not bound storage; every
     # PVC on the default class is a billed Hetzner volume.
     requests.storage: "20Gi"
-    services: "10"
+    # Bumped 2026-12-16: 10 -> 20. All 10 Service objects were in use, so a
+    # new service or preview Service could not be created; on 2026-12-14 the
+    # namespace raised incident 5173aef8 ("services quota 10/10").
+    services: "25"
   limitRange:
     enabled: true
     default:

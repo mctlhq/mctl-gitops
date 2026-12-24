@@ -272,6 +272,14 @@ entries:
     reason: 'Baseline: values.env.GLOVO_MCP_RESOURCE points at public https://glovo.mctl.ai/mcp; owner to move it to an internal <DEP>_INTERNAL_URL under #3279, or reclassify with evidence (link generation, audience, issuer never fetched).'
   - source: platform-gitops/bootstrap/values.yaml
     workload: Application/admins-mctl-api
+    variable: values.env.OAUTH_MCP_RESOURCES
+    destination: https://libertex.mctl.ai/mcp
+    class: oauth-audience
+    owner: platform
+    evidence: 'mctl-api@087b04cb internal/auth/oauth_downstream.go:35-47,89-120 and internal/auth/oauth_resource.go:92-94 validate the downstream token audience.'
+    reason: The authorization server matches the resource identifier to issue admin-only tokens without contacting Libertex.
+  - source: platform-gitops/bootstrap/values.yaml
+    workload: Application/admins-mctl-api
     variable: values.env.MCTL_GITHUB_ACTIONS_OIDC
     destination: https://api.mctl.ai
     class: pending-migration
@@ -686,6 +694,30 @@ entries:
     class: outside-in-probe
     owner: platform
     reason: Blackbox probe on purpose measures auth.mctl.ai from outside through the public edge; it is an outside-in check, not a service dependency.
+  - source: platform-gitops/services/admins/libertex-mcp/values.yaml
+    workload: Deployment/admins-libertex-mcp-base-service
+    variable: containers.base-service.env.MCTL_OAUTH_ISSUER
+    destination: https://api.mctl.ai
+    class: oidc-issuer
+    owner: admins/libertex-mcp
+    evidence: 'mctl-libertex-mcp src/oauth.ts:31-39,48-52,100-107,192-194 uses the explicit internal MCTL_JWKS_URL for key retrieval.'
+    reason: External clients discover the public authorization server and the verifier compares the signed issuer literally.
+  - source: platform-gitops/services/admins/libertex-mcp/values.yaml
+    workload: Deployment/admins-libertex-mcp-base-service
+    variable: containers.base-service.env.MCTL_RESOURCE
+    destination: https://libertex.mctl.ai/mcp
+    class: oauth-audience
+    owner: admins/libertex-mcp
+    evidence: 'mctl-libertex-mcp src/public-url.ts resourceUrl and src/oauth.ts:48-52,192-194 advertise the resource and check the token audience locally.'
+    reason: MCP clients request a token for this exact public resource identifier.
+  - source: platform-gitops/services/admins/libertex-mcp/values.yaml
+    workload: Deployment/admins-libertex-mcp-base-service
+    variable: containers.base-service.env.PUBLIC_BASE_URL
+    destination: https://libertex.mctl.ai
+    class: link-generation
+    owner: admins/libertex-mcp
+    evidence: 'mctl-libertex-mcp src/public-url.ts:11-16,31-58 builds browser links and the metadata URL from the configured origin.'
+    reason: Clients and browsers follow these links outside the cluster.
   - source: platform-gitops/services/admins/mctl-support/values.yaml
     workload: Deployment/admins-mctl-support-base-service
     variable: containers.base-service.env.MCTL_AUTH_ISSUER
@@ -766,6 +798,14 @@ entries:
     owner: labs/argocd-mcp
     tracked_by: mctlhq/mctl-gitops#3279
     reason: 'Baseline: containers.base-service.args[7] points at public argocd.mctl.ai; owner to move it to an internal <DEP>_INTERNAL_URL under #3279, or reclassify with evidence (link generation, audience, issuer never fetched).'
+  - source: platform-gitops/services/labs/grafana-mcp/values.yaml
+    workload: Deployment/labs-grafana-mcp-base-service
+    variable: containers.mcp-grafana.args[8]
+    destination: grafana-mcp.mctl.ai
+    class: link-generation
+    owner: labs/grafana-mcp
+    evidence: 'grafana/mcp-grafana cmd/mcp-grafana/main.go:740@v2.10.0 defines --allowed-hosts as the Host header allowlist; main.go:944-956 hands it only to DNSRebindingProtectionMiddleware. The server never dials it: its one upstream is GRAFANA_URL (in-cluster).'
+    reason: Inbound Host allowlist, not a destination. Envoy in the same pod forwards the public Host of requests that came through Cloudflare Access, and mcp-grafana refuses any other Host. Nothing is fetched from this host.
   - source: platform-gitops/services/labs/claude-remote/values.yaml
     workload: Deployment/labs-claude-remote-base-service
     variable: containers.base-service.env.MCTL_EVENTS_TELEGRAM_MCP_URL

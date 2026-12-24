@@ -31,8 +31,8 @@
 replicaCount: 1
 image:
   repository: ghcr.io/mctlhq/pa-server
-  tag: "0.168.0"
-  digest: "sha256:7518f5d6bf48dbb5536d2db9db895a93897188e00dddf77ed78cac8c78303b3c"
+  tag: "0.175.0"
+  digest: "sha256:03ccd3be6a81156eba63856f7af16639be3dd6a348565d85186bbdfd6f757240"
 imagePullSecrets:
   - name: ghcr-credentials
 service:

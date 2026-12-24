@@ -98,6 +98,29 @@ job red right away (tested by `tests/test_k3s_plan_guard.py`). It refuses:
   k3s configuration over SSH and restart k3s, on the single control plane for
   the first.
 
+### Isolated etcd compression
+
+Pushes and ordinary dispatches use `scope=full`. For the one-time rollout
+of native etcd compression, first dispatch **plan only** from main with
+`scope=etcd-compression`, `allow_reprovision=true`, `allow_destroy=false`
+and `apply=false`. The compression setting from #3464 must already be in
+the checked-out root. This workflow change alone cannot enable compression.
+
+Both jobs target only the control-plane configuration and its dependencies.
+The module stores one hash for the entire K3s config. Each job first plans
+a private copy without the compression line and requires zero changes.
+The candidate must replace exactly one configuration record for the same
+node with a different config hash. Any other pending change in that scope
+blocks the rollout. The user Kustomize overlay stays outside the target.
+
+For a separately authorized maintenance window, use the same inputs with
+`apply=true`. Review the new plan before approving the environment. Expect
+a K3s restart and temporary API interruption. After API recovery, dispatch
+a full **plan only** to review outstanding changes. Check the next scheduled
+ZIP locally and in R2 and repeat the [offline restore](../../docs/runbooks/restore.md).
+Do not use this scope for routine convergence or rollback. A revert requires
+a new review and a separate plan.
+
 | Input | Where | Notes |
 | --- | --- | --- |
 | `HCLOUD_TOKEN`, `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` | environment secrets on **both** `k3s-plan` and `k3s-apply` (the R2 pair also on `state-backup`) | Hetzner API and the state backend. Moved off repository scope on 2026-11-07 (#1118); must not reappear in `gh secret list`. Sources: Keychain `mctl-hcloud-token`, Vault `secret/platform/terraform/r2-state`. |

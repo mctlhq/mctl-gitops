@@ -127,11 +127,13 @@ check(trust["env"] == {
 
 first = "steps.trust.outputs.login_before_build == 'true'"
 late = "steps.trust.outputs.login_before_build != 'true'"
+# A release image that is already published is handed on, not built again.
+build = f"{first} && steps.release_check.outputs.reuse_digest == ''"
 names = [s.get("name") for s in steps]
 by_name = {s.get("name"): s for s in steps}
 check([s.get("name") for s in steps if "docker/login-action" in str(s.get("uses"))]
       == ["Log in to GHCR", "Log in to GHCR after the build"], f"registry logins: {names}")
-for name, cond in [("Log in to GHCR", first), ("Build and push", first), ("Build without registry credentials", late),
+for name, cond in [("Log in to GHCR", first), ("Build and push", build), ("Build without registry credentials", late),
                    ("Log in to GHCR after the build", late), ("Push the built image", late)]:
     check(by_name[name].get("if") == cond, f"{name} if: {by_name[name].get('if')!r}")
 order = [names.index(n) for n in ("Decide source trust", "Log in to GHCR", "Build without registry credentials",

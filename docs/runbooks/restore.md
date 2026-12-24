@@ -9,25 +9,75 @@
 
 | Состояние | Где живёт | Бэкап | Куда | Retention | Переживает потерю кластера? |
 |---|---|---|---|---|---|
-| Postgres (9 tenant DB + backstage, argo, temporal, mctl-api audit) | CNPG `shared-pg` | barman + daily ScheduledBackup 02:00 | R2 `s3://vault-backup/postgres-backups/shared-pg` | 14d | да |
+| Postgres (9 tenant DB + backstage, argo, temporal, mctl-api audit) | CNPG `shared-pg` | barman + daily ScheduledBackup 02:00 | R2 `s3://postgres-backup/postgres-backups/shared-pg` | 14d | да |
 | Vault (все секреты платформы) | vault ns, raft | CronJob 03:00 | R2 `s3://<bucket>/vault-backups/` | 30 копий | да |
 | Кластерное состояние k8s (etcd) | single CP node | k3s snapshot 12h local + S3 upload (включено 2026-08-15) | R2 `s3://mctl-etcd-snapshots/k3s-preview` | 28 копий (14d) | да |
-| Метрики | VMSingle (28d retention) | vmbackup daily (сайдкар) | R2 `s3://vault-backup/victoria-metrics` | инкрементальная копия последнего снапшота | да |
+| Метрики | VMSingle (28d retention) | vmbackup daily (сайдкар) | R2 `s3://victoria-metrics-backup/victoria-metrics` | инкрементальная копия последнего снапшота | да |
 | Логи | Loki | хранение сразу в R2 | R2 | 7d | да |
 | Terraform state | R2 `mctl-terraform-state` | версионирование R2 | — | — | да |
 | Forgejo (git.mctl.ai): репозитории, app.ini с SECRET_KEY | PVC `forgejo-data` | CronJob `forgejo-backup` 03:30; **ежедневный автоматический restore drill 05:00** (`forgejo-restore-drill`) | R2 `s3://forgejo-backup/forgejo-backups/` | 14 копий | да (БД — как Postgres) |
 | mctl-agent tickets/webhooks/metrics | Postgres `mctl-agent` DB в shared-pg (`DATABASE_URL`) | через CNPG | — | 14d | как Postgres |
 
-### Закрытый gap: бэкапы Postgres переведены с in-cluster MinIO на R2
-
-До 2026-07 `barmanObjectStore` писал в MinIO на PVC этого же кластера — при
-потере кластера пропадали и база, и её бэкапы. Теперь destination — R2
-(креды: ExternalSecret `cnpg-backup-r2` ← Vault `platform/vault/r2-backup`).
-Старые бэкапы в MinIO (`s3://postgres-backups/shared-pg`) удалены вместе с
-самим MinIO (выведен из эксплуатации в 2026-10): PITR возможен только начиная
-с первого базового бэкапа в R2 (одноразовый `Backup` CR `shared-pg-r2-initial`).
-
 ## 1. CNPG / Postgres
+
+### Archive selection and cutover
+
+Check the live Cluster plugin reference first. During reconciliation the
+writer may still be using the previous ObjectStore.
+
+| ObjectStore | Destination | Writer Secret | Vault KV v2 path |
+| --- | --- | --- | --- |
+| `shared-pg-postgres-r2` | `s3://postgres-backup/postgres-backups/shared-pg` | `cnpg-postgres-backup` | `secret/backups/postgres-backup` |
+| `shared-pg-r2` | `s3://vault-backup/postgres-backups/shared-pg` | `cnpg-backup-r2` | `secret/platform/vault/r2-backup` |
+
+Barman appends `shared-pg/` to each destination. Before merging the
+writer change, verify the dedicated ExternalSecret is Ready, private
+bucket access is scoped, the target is empty, and the source is healthy.
+Confirm overlap cost approval, disk headroom and two ready instances.
+Avoid scheduled backup and retention runs. Record the system identifier,
+timeline, last old WAL, first new WAL, times and backup IDs privately.
+Reconcile listings again after in-flight uploads finish. Stop on gaps,
+conflicts, archiving failures or an unexpected timeline.
+
+After the first new segment is verified, submit this one-off Backup in a
+separately approved GitOps change. Keep it out of the initial sync.
+A completed standby backup can still require WAL from the old bucket.
+
+```yaml
+apiVersion: postgresql.cnpg.io/v1
+kind: Backup
+metadata:
+  name: shared-pg-postgres-r2-initial
+  namespace: platform-db
+spec:
+  cluster:
+    name: shared-pg
+  method: plugin
+  target: primary
+  pluginConfiguration:
+    name: barman-cloud.cloudnative-pg.io
+```
+
+Confirm the selected instance was primary. Verify every required segment
+from begin WAL onwards and restore to a later point using the new bucket
+alone. Check replication, pending WAL and application rows. The regular
+02:00 UTC schedule stays on `prefer-standby`.
+
+For older targets use the original archive. For a target spanning the
+switch, stage the original base, metadata and required WAL from both
+buckets in isolated storage, including timeline history and partial files.
+Verify system identifier, timeline ancestry, continuity and checksums.
+Compare decompressed overlaps and reject conflicts. Point the drill at
+that verified union with read-only credentials, the original server name,
+explicit backup ID, target time and timeline. Verify rows before and after
+the boundary. A catalog window alone does not prove recoverability.
+
+For rollback, keep the new writer running while reconciling the new WAL
+and history back under explicit approval. Never overwrite conflicts.
+Verify the tail, revert only the Cluster reference via PR, then recheck
+both archives for late segments and prove source-only recovery. A blind
+revert can leave a gap. Preserve both stores and credentials until the
+[retirement gates](../plans/r2-backup-isolation.md) pass and cleanup is approved.
 
 ### Drill (безопасно, не трогает прод)
 
@@ -45,14 +95,14 @@ metadata:
   namespace: pg-restore-drill
 spec:
   configuration:
-    destinationPath: s3://vault-backup/postgres-backups/shared-pg
+    destinationPath: s3://postgres-backup/postgres-backups/shared-pg
     endpointURL: https://6a09f637d20e1f66a8e9d45ebe778058.r2.cloudflarestorage.com
     s3Credentials:
       accessKeyId:
-        name: cnpg-backup-r2   # скопировать Secret в drill-namespace
+        name: pg-drill-readonly
         key: ACCESS_KEY_ID
       secretAccessKey:
-        name: cnpg-backup-r2
+        name: pg-drill-readonly
         key: SECRET_ACCESS_KEY
     wal:
       compression: gzip
@@ -84,31 +134,29 @@ spec:
           serverName: shared-pg
 ```
 
-Проверка:
+Use an approved isolated drill environment with outbound integrations
+disabled. Provision `pg-drill-readonly` there through a protected channel
+with only the two keys referenced above and read access to the selected
+archive. Confirm the context, namespace and storage cost before deploying.
+
 ```bash
-kubectl create ns pg-restore-drill
-# Копируются только два ключа. Копия через `get -o yaml | sed` переносит
-# ownerReferences на ExternalSecret из platform-db, а ссылки на владельца
-# между namespace недопустимы: GC может удалить такой Secret.
-kubectl -n pg-restore-drill create secret generic cnpg-backup-r2 \
-  --from-literal=ACCESS_KEY_ID="$(kubectl -n platform-db get secret cnpg-backup-r2 -o jsonpath='{.data.ACCESS_KEY_ID}' | base64 -d)" \
-  --from-literal=SECRET_ACCESS_KEY="$(kubectl -n platform-db get secret cnpg-backup-r2 -o jsonpath='{.data.SECRET_ACCESS_KEY}' | base64 -d)"
-kubectl apply -f restore-drill.yaml
-kubectl -n pg-restore-drill wait cluster/shared-pg-drill --for=condition=Ready --timeout=15m
-# При bootstrap через recovery CNPG создаёт пустую базу `app`, если её нет:
-# в копии она лишняя, это ожидаемо.
-# сверить данные: список БД + счётчики строк в паре ключевых таблиц
-kubectl -n pg-restore-drill exec shared-pg-drill-1 -c postgres -- psql -c '\l'
-kubectl -n pg-restore-drill exec shared-pg-drill-1 -c postgres -- \
-  psql -d backstage -c 'select count(*) from catalog.final_entities;'
-# какой base backup взят: LABEL в backup_label.old
-kubectl -n pg-restore-drill exec shared-pg-drill-1 -c postgres -- \
-  cat /var/lib/postgresql/data/pgdata/backup_label.old
-# убрать за собой
-kubectl delete ns pg-restore-drill
+# Use only a disposable drill environment with the namespace already prepared.
+: "${DRILL_KUBECONFIG:?Set an isolated drill kubeconfig}"
+: "${DRILL_CONTEXT:?Set the isolated drill context}"
+drillctl() {
+  kubectl --kubeconfig="$DRILL_KUBECONFIG" --context="$DRILL_CONTEXT" -n pg-restore-drill "$@"
+}
+drillctl apply -f restore-drill.yaml
+drillctl wait cluster/shared-pg-drill --for=condition=Ready --timeout=15m
+drillctl exec shared-pg-drill-1 -c postgres -- psql -c 'SELECT count(*) FROM pg_database WHERE datallowconn AND NOT datistemplate;'
+drillctl exec shared-pg-drill-1 -c postgres -- psql -d backstage -c 'SELECT count(*) FROM catalog.final_entities;'
 ```
 
-PITR: добавить в `recovery` блок `recoveryTarget: { targetTime: "2026-07-18 03:00:00+00" }`.
+For PITR set `spec.bootstrap.recovery.recoveryTarget` before creating the
+drill cluster. Use a verified `backupID`, `targetTime` in UTC and `targetTLI`
+from the selected archive. Confirm the restore reached that target and
+compare application data with expected results. Retire only the disposable
+resources after recording evidence and receiving cleanup approval.
 
 ### Реальное восстановление
 
@@ -208,16 +256,28 @@ restore Vault (§2) и Postgres (§1) — в этом порядке, т.к. ESO
 (`vm-rules/mctl-telegram-slo.yaml`, `docs/slo.md` в том репозитории): потеря
 истории метрик — это потеря учёта бюджета, а не просто графиков.
 
-Restore: `vmrestore -src=s3://vault-backup/victoria-metrics
--storageDataPath=/victoria-metrics-data` при ОСТАНОВЛЕННОМ vmsingle. `-src` —
-это сам путь назначения бэкапа, без имени снапшота: vmbackup держит там
-инкрементальную копию последнего снапшота, а не набор датированных.
+Use the bucket-scoped credentials and S3 endpoint from Vault
+`secret/platform/victoria-metrics-backup` via a protected environment.
+Check the timestamp of the last successful vmbackup and the completion
+marker before restoring. Each destination holds one updated snapshot.
+Use an empty isolated directory for a drill. For production recovery stop
+VMSingle first and preserve the existing volume. vmrestore can remove files
+from the destination.
 
-**Дрилл ни разу не проводился** — в журнале внизу этого файла есть CNPG, Vault и
-etcd, и нет VictoriaMetrics. До 2026-09-10 проводить было и нечего: сайдкар
-vmbackup не отработал ни разу с момента появления в 2026-03 и не записал в R2 ни
-одного объекта (#1071). Первый дрилл после того, как в
-`s3://vault-backup/victoria-metrics/` появятся объекты со свежей датой.
+```sh
+EMPTY_RESTORE_DIR=$(mktemp -d "${RESTORE_PARENT:?}/vmrestore.XXXXXXXX") || exit 1
+vmrestore -src=s3://victoria-metrics-backup/victoria-metrics \
+  -customS3Endpoint="${S3_ENDPOINT:?}" -s3ForcePathStyle=true \
+  -storageDataPath="${EMPTY_RESTORE_DIR:?}"
+```
+
+Verify readiness and historical queries including data older than 14 days.
+During the cutover keep `s3://vault-backup/victoria-metrics` and its original
+credential at `secret/platform/victoria-backup` as a fallback. Until the first
+new production backup succeeds, the copied marker reflects transfer time.
+Check the actual data horizon. Follow the
+[rollback and retirement gates](../plans/r2-backup-isolation.md) before
+resuming writes to the old prefix or retiring it.
 
 ## Порядок полного DR (кластер потерян целиком)
 
@@ -242,3 +302,4 @@ Forgejo-том сюда не пишется: его drill идёт каждый 
 | 2026-08-16 | etcd snapshot → R2 | OK | Off-cluster etcd backup подтверждён живым. `kubectl get etcdsnapshotfile`: 17 снапшотов, из них 6 с `spec.s3`, все `readyToUse: true`, по расписанию каждые 6 часов (18:00 / 00:00 / 06:00 / 12:00), последний 2026-08-16T12:00:02Z. Закрывает PARTIAL от 2026-08-14, где `--etcd-s3` отдавал `s3 configuration was not set` (включено 2026-08-15, gitops#841). **Проверено наличие снапшотов в S3, не восстановление из них** — полноценный etcd restore drill остаётся непройденным. |
 | 2026-10-19 | CNPG restore (R2) | OK | First drill of the R2 lineage (backups moved off MinIO in 2026-10). Restored `shared-pg` into `pg-restore-drill` from `s3://vault-backup/postgres-backups/shared-pg` on operator 1.27.1, image 17.11, in 5 min (21:11:29Z to 21:16:32Z), with WAL replayed to about 21:15Z. All 25 prod databases are present with the same size and table count; the extra empty `app` is created by the recovery bootstrap. Namespace and volume deleted after the drill. |
 | 2026-10-23 | CNPG restore (Barman Cloud Plugin) | OK | First drill after the switch to the Barman Cloud Plugin (#2014) on operator 1.30.1, plugin 0.15.1. Restored `shared-pg` into `pg-restore-drill` through a plugin-backed externalCluster in 2.5 min (08:28:56Z to 08:31:25Z). The base used was the first plugin-written backup `20261023T071832` (`backup_label.old`), with WAL replayed up to the drill start. All 25 prod databases are present with sizes within 0.6% of prod; `catalog.final_entities` 68 = prod. The drill promoted to timeline 18 and the R2 archive has no `00000012` history or segments, so it wrote nothing back. Namespace and volume deleted after the drill. |
+| 2026-12-23 | VictoriaMetrics before cutover | OK | Isolated restores of the original and staged snapshots matched across 740 data files and three historical query dates. The staged copy is from the previous backup cycle. |

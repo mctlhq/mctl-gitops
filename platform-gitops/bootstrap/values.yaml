@@ -822,3 +822,13 @@ mctlGlovo:
   # leaves it off; a whole number of hours 1h..24h. Single replica only. Reached
   # by the pod through its environment, so changing it rolls the pod.
   keepaliveInterval: "12h"
+
+# Private Streamline access-decision process. Switched on one step at a time:
+# secrets, then migrate, then enabled.
+streamlineAuthority:
+  secrets: true
+  migrate: false
+  enabled: true
+  # Claim for the relay's refresh grants, mounted by streamline-pilot in labs.
+  relayGrants: true
+  digest: sha256:08a8f4c18e34755221d9bf113d77a342b928072d223e41a8241ce00fd0eac0e4  # mctl-api 4.190.0

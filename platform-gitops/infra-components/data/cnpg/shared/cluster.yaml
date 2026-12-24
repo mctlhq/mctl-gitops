@@ -31,7 +31,7 @@ spec:
   imageName: ghcr.io/cloudnative-pg/postgresql:17.11@sha256:70664ebcfa1100361b5bdc28bbf06fdbe08db2dc4ad7bd14de33c5e05fe8ea8e
 
   # WAL archiving and base backups go through the Barman Cloud Plugin
-  # (#2014), to the R2 object store defined in object-store.yaml (path,
+  # (#2014), to the R2 object store defined in postgres-backup.yaml (path,
   # credentials, compression and the 14d retention live there now). The
   # in-tree spec.backup.barmanObjectStore that used to be here is deprecated
   # since CNPG 1.26 and due for removal. isWALArchiver makes the plugin the
@@ -40,7 +40,7 @@ spec:
     - name: barman-cloud.cloudnative-pg.io
       isWALArchiver: true
       parameters:
-        barmanObjectName: shared-pg-r2
+        barmanObjectName: shared-pg-postgres-r2
   backup:
     # Base backups run on the standby when there is one, so the nightly
     # immediate checkpoint and data-directory read stay off the primary.
@@ -176,6 +176,11 @@ spec:
       # without it a connection falls through to the reject-all below and the
       # store never initialises.
       - host mctl_collab mctl_collab all scram-sha-256
+      - host admins-libertex-mcp admins-libertex-mcp all scram-sha-256
+      # Read-only role of the Streamline access-decision process, on the
+      # mctl-api database only. Column grants come from the one-off
+      # streamline-authority-migrate Application.
+      - host mctl-api streamline_authority_reader all scram-sha-256
       - host all all 0.0.0.0/0 reject
 
   managed:
@@ -323,7 +328,30 @@ spec:
         ensure: present
         passwordSecret:
           name: mctl-collab-db-creds
+      # Streamline access-decision process: SELECT on a few columns of
+      # principals and external_identities in the mctl-api database, granted
+      # after the schema migration (helm-charts/streamline-authority-migrate).
+      # Password from Vault streamline/reader (secrets.yaml). One replica with
+      # one small pool.
+      - name: streamline_authority_reader
+        login: true
+        inherit: false
+        superuser: false
+        createdb: false
+        createrole: false
+        replication: false
+        bypassrls: false
+        connectionLimit: 8
+        ensure: present
+        passwordSecret:
+          name: streamline-authority-reader-db-creds
       # Team app roles
+      - name: admins-libertex-mcp
+        login: true
+        connectionLimit: 10
+        ensure: present
+        passwordSecret:
+          name: admins-libertex-mcp-db-creds
       - name: admins-mctl-support
         login: true
         connectionLimit: 10
@@ -461,14 +489,17 @@ spec:
         passwordSecret:
           name: forgejo-db-creds
       # ZITADEL (bootstrap/templates/core-infra/zitadel.yaml): one API replica
-      # capped at MaxOpenConns 15, plus the init/setup Sync-hook Jobs that run
-      # while the old pod is still up during an upgrade. Kept tight because
-      # the per-role limits here already sum past max_connections (200). The
+      # capped at MaxOpenConns 15. A rollout runs the old and the new replica
+      # side by side, so the role needs 2 x 15 plus a few for the init/setup
+      # Sync-hook Jobs. At 25 a new server that starts during the overlap can
+      # be refused (SQLSTATE 53300) and exits with code 1; at 40 a local
+      # rehearsal saw no refusal in 10 starts. Not higher, because the
+      # per-role limits here already sum past max_connections (200). The
       # role owns the zitadel database, so ZITADEL's `init zitadel` creates
       # its schemas without any superuser credential.
       - name: zitadel
         login: true
-        connectionLimit: 25
+        connectionLimit: 40
         ensure: present
         passwordSecret:
           name: zitadel-db-creds

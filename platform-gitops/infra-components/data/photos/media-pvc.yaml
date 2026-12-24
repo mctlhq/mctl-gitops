@@ -1,0 +1,18 @@
+# Originals, thumbnails and transcoded video. A separate volume, not the
+# node disk: it has a hard size and moves with the pod. Cost and the other
+# reasons are in docs/runbooks/photos-pilot.md.
+# Prune=false,Delete=false: only a deliberate delete removes the volume.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: photos-media
+  namespace: photos
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: hcloud-volumes
+  resources:
+    requests:
+      storage: 10Gi

@@ -157,6 +157,22 @@ jobs:
 
   build:
     needs: preflight
+    # One build at a time per release image and tag. Two services can run one
+    # image (labs/agent-worker-managed and labs/agent-worker-pa), and a release
+    # dispatches a run for each. Side by side, both saw the tag free and both
+    # pushed it: 0.173.1 was published twice with different digests. In turn,
+    # the second run finds the tag and reuses the published digest
+    # (scripts/release-preflight.py, reusable_digest).
+    # queue: max, because the default keeps one waiting run and cancels the
+    # rest, which would drop the deploy of a third service. A `main-<sha>` tag
+    # may be rebuilt from the same source, so previews keep a per-run group.
+    concurrency:
+      group: >-
+        ${{ startsWith(inputs.image_tag, 'main-')
+            && format('release-image-run-{0}', github.run_id)
+            || format('release-image-{0}:{1}', inputs.image_name, inputs.image_tag) }}
+      cancel-in-progress: false
+      queue: max
     # A called workflow can never hold more than the job that calls it, and
     # the default GITHUB_TOKEN permission for this org is read. build-image
     # asks for packages: write (push to GHCR) and id-token: write (the OIDC

@@ -170,14 +170,13 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
 ---
 # SSO RBAC: what the Argo UI needs, as the team's SSO SA, to show a run's
-# events and logs. Live logs come from pods/log; archived logs are read from
-# the artifact repository with the credentials Secret the controller config
-# names (bootstrap core-infra/argo-workflows.yaml artifactRepository), which
-# argo-server fetches with the signed-in user's client. That one Secret is all
-# it reads: the old binding to the cluster-wide argo-workflows-admin-extra
-# gave tenant members get on every Secret here, including the gitops deploy
-# key and github-actions-pat the tenant workflows mount. Named apart from the
-# old sso-team-logs binding because a roleRef cannot change in place.
+# events and live logs (pods/log). It reads no Secret. argo-server serves
+# archived logs and artifacts with the signed-in user's client, so that would
+# need get on the artifact-repository credentials, and those reach the whole
+# log bucket, not one tenant (mctlhq/mctl-gitops#1999). Logs of a completed
+# run are read through mctl_get_workflow_logs, which is team-scoped. Named
+# apart from the old sso-team-logs binding because a roleRef cannot change in
+# place.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -192,10 +191,6 @@ rules:
   - apiGroups: [""]
     resources: ["pods", "pods/log"]
     verbs: ["get", "list", "watch"]
-  - apiGroups: [""]
-    resources: ["secrets"]
-    resourceNames: ["minio-artifact-credentials"]
-    verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -380,7 +375,8 @@ roleRef:
 # container. Secret name kept as "minio-artifact-credentials" (legacy), but
 # points at the Cloudflare R2 bucket used since the 2026-07 migration — see
 # argo-workflows/config/vault-auth.yaml for the argo-workflows-namespace copy
-# this must stay in sync with. K8s resolves this SecretKeySelector within the
+# this must stay in sync with. The key reaches the argo-workflows-logs bucket
+# only, which all tenants share (mctlhq/mctl-gitops#1999). K8s resolves this SecretKeySelector within the
 # workflow's own namespace, so every tenant needs its own up-to-date copy.
 apiVersion: external-secrets.io/v1beta1
 kind: ExternalSecret
@@ -406,14 +402,14 @@ spec:
   data:
     - secretKey: accessKey
       remoteRef:
-        key: platform/r2-loki-argo
+        key: platform/r2-argo-logs
         property: access-key
         conversionStrategy: Default
         decodingStrategy: None
         metadataPolicy: None
     - secretKey: secretKey
       remoteRef:
-        key: platform/r2-loki-argo
+        key: platform/r2-argo-logs
         property: secret-key
         conversionStrategy: Default
         decodingStrategy: None

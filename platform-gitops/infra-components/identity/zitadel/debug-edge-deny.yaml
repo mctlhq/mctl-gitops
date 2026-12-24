@@ -40,5 +40,17 @@ spec:
       services:
         - name: zitadel
           port: 8080
+    # The Next.js image handler of the Login UI. The login pages use plain
+    # <img> tags (upstream's ESLint config forbids next/image), so nothing
+    # requests it. Re-check that on a ZITADEL upgrade:
+    #   grep -rn next/image apps/login   (in zitadel/zitadel)
+    - match: Host(`auth.mctl.ai`) && PathPrefix(`/ui/v2/login/_next/image`)
+      kind: Rule
+      priority: 1000
+      middlewares:
+        - name: zitadel-deny-debug
+      services:
+        - name: zitadel
+          port: 8080
   tls:
     secretName: zitadel-tls

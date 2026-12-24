@@ -89,6 +89,9 @@
       "vault-human-auth-iac"
       "zitadel"
 }}
+{{- if (default dict .Values.streamlineAuthority).secrets }}
+{{- $namespaces = append $namespaces "mctl-streamline-authority" }}
+{{- end }}
 {{- if .Values.tracing.enabled }}
 {{- $namespaces = append $namespaces "tracing" }}
 {{- $sourceRepos = append $sourceRepos .Values.tracing.tempo.repoURL }}

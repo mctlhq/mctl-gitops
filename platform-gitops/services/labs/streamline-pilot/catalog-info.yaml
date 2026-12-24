@@ -1,0 +1,21 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: streamline-pilot
+  namespace: labs
+  description: "Streamline MCP pilot with isolated demos and an owner-paired device"
+  annotations:
+    backstage.io/kubernetes-label-selector: app.kubernetes.io/instance=labs-streamline-pilot
+    backstage.io/kubernetes-id: streamline-pilot
+    backstage.io/kubernetes-namespace: labs
+    argocd/app-name: labs-streamline-pilot
+    github.com/source-repo: mctlhq/mctl-mcp-runtime
+    mctl.me/auto-deploy: "false"
+  labels:
+    team: labs
+    env: apps
+spec:
+  type: service
+  lifecycle: experimental
+  owner: group:default/labs
+  system: system:default/team-labs

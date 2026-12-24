@@ -50,7 +50,7 @@ spec:
 
           image:
             repository: ghcr.io/mctlhq/mctl-api
-            tag: "4.189.0"
+            tag: "4.190.0"
 
           ingress:
             enabled: true
@@ -106,11 +106,10 @@ spec:
             # start, so when a rollout depends on generated configuration
             # (for example zitadel-iac output), bump only after it is applied.
             # The line below records why the current value was set.
-            # This rollout loads the orchestrator subject_audiences entry
-            # (mctlhq/mctl-api#963, #973) that zitadel-iac writes into
-            # MCTL_OIDC_PROVIDERS (mctl-gitops#2517); envFrom is read only at
-            # container start.
-            ROLLOUT_MARKER: "2026-12-05-collab-stage9"
+            # This rollout loads the dedicated workflow log archive key:
+            # mctl-api-secrets now reads platform/r2-argo-logs
+            # (mctl-gitops#1999), and env is read only at container start.
+            ROLLOUT_MARKER: "2026-12-23-argo-logs-key"
             ARGOCD_URL: https://ops.mctl.ai
             # Repositories the orchestrator DevLoop principal may start or
             # read a DevLoop for (mctlhq/mctl-api#963), exact and
@@ -343,6 +342,8 @@ spec:
             # more than one token TTL, so the grace ends here.
             # Rollback: delete this line.
             OAUTH_JWT_REQUIRE_AUD: "true"
+            # The admins connector verifies this exact audience using our JWKS.
+            OAUTH_MCP_RESOURCES: '[{"resource":"https://libertex.mctl.ai/mcp","admin_only":true}]'
             # Access-token signing algorithm, step C of mctlhq/mctl-api#805.
             # New tokens are signed EdDSA with the active key of
             # OAUTH_JWT_SIGNING_KEYS (mapped in mctl-api-secrets, kid
@@ -415,7 +416,7 @@ spec:
             # serve an Argo step pod. Argo's wait sidecar uploads each step's log
             # here as part of the step, making it the complete (and longer-lived)
             # source for workflow post-mortems.
-            # Credentials come from mctl-api-secrets (Vault: platform/r2-loki-argo).
+            # Credentials come from mctl-api-secrets (Vault: platform/r2-argo-logs).
             ARGO_LOGS_R2_ENDPOINT: "6a09f637d20e1f66a8e9d45ebe778058.r2.cloudflarestorage.com"
             ARGO_LOGS_R2_BUCKET: "argo-workflows-logs"
             # CNPG shared-pg has TLS on (server cert SANs include
