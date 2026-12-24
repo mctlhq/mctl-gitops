@@ -859,6 +859,8 @@ are tracked follow-ups, not blockers:
 - `/debug/*` (health, readiness, metrics) is denied at the edge by
   `identity/zitadel/debug-edge-deny.yaml`; probes and the metrics scrape
   reach it in-cluster.
+- The Next.js image handler of the Login UI (`/ui/v2/login/_next/image`) is
+  denied by the same file: the login pages do not use it.
 - The public host headers are fixed at the edge by
   `identity/zitadel/public-host-headers.yaml`, on both ingresses. A second
   public domain needs its own route and middleware, not an edit of that one.

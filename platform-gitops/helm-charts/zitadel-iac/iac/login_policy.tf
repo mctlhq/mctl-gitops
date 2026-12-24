@@ -24,6 +24,12 @@
 # so tenant organizations (erpact included) inherit this one, unless one was
 # created outside it (console): that would override it, and the rollout
 # checks erpact for exactly that.
+#
+# default_redirect_uri: where Login V2 sends a user who finished signing in
+# without an application to return to. From v4.23.2 a mail link leads back to
+# the application only in the browser that asked for it, within an hour;
+# everyone else lands here, and with an empty value on a page without a way
+# forward. Same value as the customers policy (customers.tf).
 import {
   to = zitadel_default_login_policy.default
   id = "default"
@@ -41,7 +47,7 @@ resource "zitadel_default_login_policy" "default" {
   ignore_unknown_usernames      = true
   disable_login_with_email      = false
   disable_login_with_phone      = false
-  default_redirect_uri          = ""
+  default_redirect_uri          = "https://mctl.ai"
   password_check_lifetime       = "240h0m0s"
   external_login_check_lifetime = "240h0m0s"
   mfa_init_skip_lifetime        = "720h0m0s"
