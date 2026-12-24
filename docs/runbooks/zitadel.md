@@ -880,14 +880,27 @@ override the chart's version. Read the ZITADEL and chart release notes first:
 setup migrates the schema on the next sync, and a merge is the rollout.
 
 Rehearse the upgrade and the rollback locally on a database that came through
-the same versions, and take an on-demand shared-pg backup right before the
-merge. Whether the previous release still runs on the migrated schema differs
+the same versions. Merge only when a shared-pg backup completed shortly before
+(the ObjectStore status shows it; the cluster's `lastSuccessfulBackup` field
+is frozen since the move to the backup plugin), no dump or other long
+transaction runs on the `zitadel` database, and the hourly zitadel-iac run
+(minute 17) is over. Whether the previous release still runs on the migrated schema differs
 per release. Unless a rehearsal showed that it does, a downgrade needs the
 database backup.
 
 | Upgrade | Rollback, as rehearsed |
 | --- | --- |
 | v4.20.5 to v4.23.2 (2026-12-24) | Set both tags back. v4.20.5 init, setup and server ran on the migrated database, and data written by v4.23.2 stayed usable. No restore needed. |
+
+A rollback starts with ending the running Argo CD operation (Terminate in the
+UI): a sync keeps the sources it started with through all its retries, so a
+revert on `main` is not picked up before that operation is over. Never go below
+v4.20.5: older Login UI releases answer 403 `QUERY-dsfr3` to browsers that hold
+the cookie of an expired session.
+
+"Synced" does not prove an upgrade. Check the image of both Deployments, the
+setup log (`setup completed` with the new version), a zitadel-iac run without
+changes, and one real sign-in of each kind (passkey, GitHub, Google).
 
 After the bump, re-run the in-cluster probe in
 `zitadel-internal-endpoint.md`: server-side OIDC callers rely on the

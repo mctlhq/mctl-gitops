@@ -25,7 +25,7 @@
 
 locals {
   # Every user-creating, IdP-linking and metadata-writing method of ZITADEL
-  # v4.23.2 that the gate covers. Re-check this list on every ZITADEL
+  # v4.19.2 that the gate covers. Re-check this list on every ZITADEL
   # upgrade: a method missing here is a way into `customers` that skips the
   # hook (B0 found v1 ImportHumanUser bypassing a v2-only gate). The
   # organization-creating methods (AddOrg, SetUpOrg, AddOrganization) are
@@ -42,7 +42,7 @@ locals {
     "/zitadel.admin.v1.AdminService/ImportData",
     # IdP-linking methods: a GitHub link added to an existing user would let
     # that GitHub account sign in as the user. Management v1 has no add-link
-    # RPC in v4.23.2.
+    # RPC in v4.19.2.
     "/zitadel.user.v2.UserService/AddIDPLink",
     "/zitadel.user.v2beta.UserService/AddIDPLink",
     "/zitadel.resources.user.v3alpha.ZITADELUsers/AddIDPAuthenticator",
