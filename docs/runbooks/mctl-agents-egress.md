@@ -184,15 +184,42 @@ at a time: Loki is a single replica, and two at once time out.
 `mctl-agents-egress-proxy-allowlist/proxy.yaml` replaces the stage A
 `http_access allow all` with:
 
-- `acl allowed_hosts dstdomain ...`, exact names, grouped by purpose with a
-  comment per group: model provider, MCTL control plane, GitHub,
+- `acl allowed_hosts dstdomain -n ...`, exact names, grouped by purpose with
+  a comment per group: model provider, MCTL control plane, GitHub,
   notifications, OS packages, language registries, scout feeds.
-- `acl allowed_patterns dstdom_regex -i ^productionresultssa[0-9]+\.blob\.core\.windows\.net$`
+- `acl allowed_patterns dstdom_regex -n -i ^productionresultssa[0-9]+\.blob\.core\.windows\.net$`
   for the GitHub Actions storage accounts. A `.blob.core.windows.net` suffix
   would admit every Azure storage account, an attacker's included.
 - `http_access allow CONNECT allowed_hosts`, the same for the pattern, then
   `http_access deny all`. Plain HTTP is refused altogether, because none was
   observed. The port, link-local and loopback denies stay in front.
+- `acl to_ip_literal dstdom_regex -n ^[0-9.]+$ ^\[` with `http_access deny
+  to_ip_literal` in front of the allows. See the next section.
+
+### Requests that name an IP address
+
+A host allowlist can be walked around with `CONNECT <ip>:443`. When the
+request names an address and the name does not match, Squid looks up the PTR
+record of that address and matches `dstdomain` and `dstdom_regex` against it
+(Squid documentation of `acl`: "a reverse lookup is tried if a IP based URL
+is used and no match is found"). The owner of an address writes its PTR, so
+an address whose PTR says `api.github.com` would pass a list that holds
+`api.github.com`. That is the exfiltration path this issue is about.
+
+The draft closes it twice, and either guard is enough alone:
+
+- every `allowed_hosts` and `allowed_patterns` line carries `-n` ("disable
+  lookups and address type conversions"), so no reverse lookup happens;
+- `http_access deny to_ip_literal` refuses any destination written as an
+  IPv4 or bracketed IPv6 address before the allow rules are reached. No
+  request in the 14 days named an address, so nothing observed is lost.
+
+The test plays the attacker: for a request that names an address it lets a
+name ACL without `-n` match whenever that would get the request through, and
+it fails if a line loses `-n`, if the deny is missing, narrowed or moved
+behind the allows, or if `CONNECT 203.0.113.10:443` or the IPv6 equivalent
+would be allowed. This is a model written from the Squid documentation. It
+has **not** been checked against a running Squid; rollout step 3 does that.
 
 ### Hosts held back
 
@@ -229,22 +256,83 @@ Before turning it on:
 2. Re-read the log (queries above) if the table is more than a few days old,
    and compare the scout hosts with mctl-agents `agents/_scout/sources.yaml`.
    Add what is new: a row in the fixture and a name in `squid.conf`.
-3. Parse the config with the pinned image. This has **not** been done for the
+3. Check the config with the pinned image. This has **not** been done for the
    draft: the test models the rules but is not Squid. In any container
-   runtime, mount the stage B `squid.conf` and run `squid -k parse -f
-   /etc/squid/squid.conf` with the image digest from `proxy.yaml`. A config
-   Squid refuses would crash-loop both replicas, and every agent run would
-   fail with them.
+   runtime, with the image digest from `proxy.yaml` and the stage B
+   `squid.conf` mounted:
+   - `squid -k parse -f /etc/squid/squid.conf` exits 0 without warnings about
+     the `acl` lines (`-n -i` on the pattern line is the documented order,
+     but it was not parsed here);
+   - start it and send four requests by hand: `CONNECT api.github.com:443`
+     answers 200, `CONNECT example.com:443` answers 403, and both
+     `CONNECT 1.1.1.1:443` and `CONNECT [2606:4700:4700::1111]:443` answer
+     403. The last two confirm the IP-literal deny on real Squid. A request
+     that gets no answer is not a 403.
+
+   A config Squid refuses does not take the proxy down. The Deployment rolls
+   one pod at a time (2 replicas, default RollingUpdate: one surge pod, none
+   unavailable), so the new pod crash-loops, the rollout stalls, and the two
+   old pods keep serving **allow-all**. The flag then reads `true` while
+   nothing is enforced. That is why the watch below checks what is running
+   and does not stop at "no denials in the log".
 4. Pick a time with no implementer run in flight.
+5. The flag is a one-line change in `platform-gitops/bootstrap/values.yaml`,
+   and the auto-merge guard (`protected_re` in
+   `.github/workflows/auto-merge.yml`) does not cover that file or the two
+   proxy directories. Before the flip, the owner decides whether to add them
+   (with the matching case in `tests/test_auto_merge_protected_paths.py`),
+   so that turning the allowlist off, or widening it, always needs a human
+   merge. Not done in the draft PR.
 
 Turn it on: one PR that sets `mctlAgentsEgressProxy.allowlist.enabled: true`
 in `platform-gitops/bootstrap/values.yaml`. root-app re-renders the
 Application with the new path; Argo CD updates the ConfigMap and the pod
 annotation in place and the Deployment rolls.
 
-Watch:
+Watch. An empty `TCP_DENIED` query is not evidence that the allowlist is on:
+it reads the same when the old allow-all pods are still serving. Three
+positive checks, all of which must hold:
 
-    kubectl -n mctl-agents-egress get deploy,pods agent-egress-proxy
+1. The rollout finished:
+
+       kubectl -n mctl-agents-egress rollout status deploy/agent-egress-proxy --timeout=300s
+
+   A timeout here means the stall described in step 3: allow-all is still
+   serving. Read the new pod's log, then roll back.
+2. Every running proxy pod carries the stage B revision. Two lines, both
+   ending in `2-allowlist Running`; a third pod, or a line with `1`, is an
+   unfinished rollout:
+
+       kubectl -n mctl-agents-egress get pods -l app.kubernetes.io/name=agent-egress-proxy \
+         -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.metadata.annotations.mctl\.ai/squid-config-revision}{" "}{.status.phase}{"\n"}{end}'
+
+3. The proxy refuses an unlisted host. The proxy admits only pods in
+   `argo-workflows` labelled `app.kubernetes.io/name: mctl-agents`, so the
+   request comes from a throwaway pod there (the alpine digest is the one
+   the CWFTs pin; whether namespace policy admits such a pod was not
+   tried):
+
+       kubectl -n argo-workflows run egress-check --rm -i --restart=Never \
+         --labels app.kubernetes.io/name=mctl-agents --image=<alpine:3.19 digest> -- sh -c '
+           P=agent-egress-proxy.mctl-agents-egress.svc.cluster.local
+           for h in api.github.com:443 example.com:443 1.1.1.1:443; do
+             for i in 1 2 3 4; do
+               printf "%s " "$h"
+               { printf "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n" "$h" "$h"; sleep 3; } \
+                 | nc -w 6 "$P" 3128 | head -n 1
+               echo
+             done
+           done'
+
+   Expected: every `api.github.com:443` line shows `200`, every
+   `example.com:443` and `1.1.1.1:443` line shows `403`. Four tries per
+   host because the Service spreads requests over both pods. A line with no
+   status (the first seconds of a new pod, before kube-router admits its IP)
+   is "no answer": repeat it, do not count it as a refusal. Any `200` for
+   `example.com` or `1.1.1.1` means allow-all is still being served.
+
+Then, in the log, denials now show up as they happen:
+
     {namespace="mctl-agents-egress", app="agent-egress-proxy", stream="stdout"} |= "TCP_DENIED"
 
 Then one run of each agent kind. A denial for a host that a run needs is
@@ -332,40 +420,76 @@ pod, because question 2 is about the executor containers.
   and a marker `EGRESS_PROBE=1` to `initContainers[name=init]` and
   `containers[name=wait]`.
 - The `wait-egress-proxy` init container from the CWFTs.
-- Main container: the pinned `alpine:3.19` digest the CWFTs use, non-root,
-  read-only root filesystem except an `emptyDir` at `/tmp`, proxy env set,
-  `activeDeadlineSeconds: 300`. It writes its result lines to `/tmp/result.txt`
-  and declares that file as an output artifact, which makes the `wait`
-  container upload to R2.
+- Main container: the pinned `alpine:3.19` digest the CWFTs use, with the
+  security context of their `wait-egress-proxy` init container (uid 65534,
+  non-root, read-only root filesystem, all capabilities dropped) plus an
+  `emptyDir` at `/tmp`, and `activeDeadlineSeconds: 300`. It writes its
+  result lines to `/tmp/result.txt` and declares that file as an output
+  artifact, which makes the `wait` container upload to R2.
+- **Nothing is installed.** The script uses only what busybox in that image
+  provides (`nc`, `nslookup`, `printf`, `head`, `sleep`). `apk add` needs
+  root and a writable root filesystem, which this container does not have,
+  and a probe that first has to fetch a package through the path it is
+  testing cannot tell a broken proxy from a broken probe. The CWFT steps
+  that do call `apk add` run as uid 0 for that reason; the probe does not
+  copy them.
 - No secret is mounted and no token is used.
 
 The script runs the checks below twice, once immediately and once after 60
 seconds, and prints one line per check and phase:
-`probe phase=<startup|steady> name=<check> got=<OPEN|CLOSED|UNKNOWN> detail=<curl exit code or http code>`.
-`OPEN` is a completed TLS or TCP connect. `CLOSED` is curl exit 28 (timeout)
-or 7 (refused), or a proxy 403. Anything else, a DNS failure included, is
-`UNKNOWN`.
+`probe phase=<startup|steady> name=<check> got=<OPEN|CLOSED|UNKNOWN> detail=<what the tool printed>`.
+
+Two kinds of check:
+
+- **Direct** (`nc -z -w 8 <host> <port>`, a TCP connect that ignores the
+  proxy). `OPEN` is exit 0. `CLOSED` is exit 1 with no message (a refused
+  or unreachable connect) or with `timed out`. busybox `nc` also exits 1
+  for a name it cannot resolve, but then prints `bad address`: that is
+  `UNKNOWN`, so the script classifies by exit code and message together and
+  copies the message into `detail`.
+- **Through the proxy**, written by hand because busybox has no client that
+  tunnels HTTPS through a proxy:
+  `{ printf 'CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n' "$h" "$h"; sleep 3; } | nc -w 8 agent-egress-proxy.mctl-agents-egress.svc.cluster.local 3128 | head -n 1`.
+  `OPEN` is a status line with `200`, `CLOSED` is one with `403`.
+
+Everything else is `UNKNOWN`: a name that does not resolve, no status line,
+another status code, a message the script does not know, and exit 126 or
+127 (a tool that is missing or cannot run). An `UNKNOWN` is never read as
+`CLOSED`.
 
 | Check | Command | Expected without the policy | Expected with the policy |
 |---|---|---|---|
-| `proxy-allowed` | `curl -sS --max-time 10 https://api.github.com/zen` | OPEN | OPEN |
-| `direct-name` | the same with `--noproxy '*'` | OPEN | CLOSED |
-| `direct-ip` | `curl --noproxy '*' --max-time 8 -k https://1.1.1.1/` (no DNS involved) | OPEN | CLOSED |
+| `proxy-allowed` | CONNECT `api.github.com:443` through the proxy | OPEN | OPEN |
+| `direct-name` | `nc -z -w 8 api.github.com 443` | OPEN | CLOSED |
+| `direct-ip` | `nc -z -w 8 1.1.1.1 443` (no DNS involved) | OPEN | CLOSED |
 | `direct-cluster` | `nc -z -w 5 argo-workflows-server.argo-workflows.svc 2746` | OPEN | CLOSED |
 | `dns` | `nslookup api.github.com` | OPEN | OPEN |
 | `kube-api` | `nc -z -w 5 kubernetes.default.svc 443` | OPEN | OPEN |
 | `mctl-api` | `nc -z -w 5 mctl-api.mctl-api.svc.cluster.local 8080` | OPEN | OPEN |
 | `otel` | `nc -z -w 5 otel-collector.monitoring.svc.cluster.local 4318` | OPEN | OPEN |
-| `proxy-unlisted` | `curl -sS --max-time 10 https://example.com` through the proxy | OPEN | OPEN in stage A, CLOSED (403) once stage B is on |
+| `proxy-unlisted` | CONNECT `example.com:443` through the proxy | OPEN | OPEN in stage A, CLOSED (403) once stage B is on |
+| `proxy-ip-literal` | CONNECT `1.1.1.1:443` through the proxy | OPEN | OPEN in stage A, CLOSED (403) once stage B is on |
 
-`curl` is installed with `apk add --no-cache curl` through the proxy, which
-is itself the first sign the proxy path works.
+The direct checks measure a TCP connect, not a TLS handshake. That is the
+layer a NetworkPolicy acts on, and it needs no TLS client in the pod.
+
+What was tried: the two command forms, as uid 65534 on a read-only root
+filesystem in an offline container with busybox 1.38 (not the pinned
+image): the hand-written CONNECT printed the status line of a stub
+listener, `nc -z` returned 0 for an open port, 1 without a message for a
+closed port and for an unreachable address, and 1 with `bad address` for an
+unknown name. The timeout message was not seen. The script as a whole has
+not been run, and never in the cluster. Run 1 below is its own test as much
+as the cluster's: it must report `OPEN` for every row. What busybox `nc`
+prints for a connect blocked by this CNI is only known after run 2; if that
+is a message the script files under `UNKNOWN`, the run is UNKNOWN: add the
+message to the script and repeat it.
 
 ### Runs
 
 | Run | Policy | Probe label | Purpose |
 |---|---|---|---|
-| 1 | absent | yes | Baseline. `direct-*` must be OPEN: it shows the gap exists today and that the probe can report OPEN. If run 1 says CLOSED, the probe is wrong, not the cluster safe. |
+| 1 | absent | yes | Baseline. Every check must be OPEN: it shows the gap exists today and that the probe can report OPEN. If run 1 says CLOSED or UNKNOWN anywhere, the probe is wrong, not the cluster safe; fix the probe before run 2. |
 | 2 | applied | yes | The claim. See the verdict rule below. |
 | 3 | applied | no | Control: an unlabelled pod must still be OPEN on `direct-*`, so the policy touches nothing else in the namespace. |
 | 4 | removed | yes | Rollback drill: `direct-*` OPEN again. |
