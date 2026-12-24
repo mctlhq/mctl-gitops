@@ -41,7 +41,8 @@ Two 10Gi `hcloud-volumes` volumes, about EUR 1.14 a month together.
 - **Why not the node disk.** A volume has a hard size and follows the pod.
   A node directory would need a privileged helper pod and has no limit.
 - **Growth.** None expected: the pilot holds a few test files. The
-  ResourceQuota stops a third volume.
+  ResourceQuota caps the namespace at three claims and 25Gi of requested
+  storage, and any new claim is a manifest change reviewed in a PR.
 - **Restore.** A restore drill into fresh volumes is part of the pilot.
   There is no backup outside the cluster yet.
 - **If a volume is deleted.** Test data is lost and has to be uploaded again.
@@ -63,11 +64,10 @@ dump and the media tree restore into fresh volumes.
 
 - Alerts from this namespace follow the default route. A pod that fails for
   15 minutes opens an incident like in any other namespace.
-- The database password is generated once by External Secrets
-  (`refreshInterval: "0"`). Deleting the Secret, or editing the
-  `photos-db` ExternalSecret, generates a new one that the database does not
-  know. Fix: `ALTER ROLE immich PASSWORD` to the new value from inside the
-  database pod, then restart the server.
+- The database password is in Vault at `secret/platform/photos`
+  (`db-password`). The database reads it only when it initialises an empty
+  volume. After a change in Vault, run `ALTER ROLE immich PASSWORD` with the
+  new value from inside the database pod, then restart the server.
 - The server memory limit (3Gi) is an estimate: a local start passed
   650 MiB before it was measured to the end. Adjust after watching it.
 

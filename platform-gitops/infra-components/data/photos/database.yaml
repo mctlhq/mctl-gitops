@@ -5,39 +5,31 @@
 # recommendation, but it needs the ImageVolume feature gate, which is off
 # in this cluster.
 #
-# The password is generated in the cluster once and never refreshed
-# (refreshInterval: "0"): a new value would not match the initialised
-# database. It is in no repository and not in Vault. If the Secret is
-# deleted, ESO generates a different password and the database role has to
-# be altered to match (runbook).
-apiVersion: generators.external-secrets.io/v1alpha1
-kind: Password
-metadata:
-  name: photos-db
-  namespace: photos
-spec:
-  length: 40
-  digits: 8
-  symbols: 0
-  noUpper: false
-  allowRepeat: true
----
+# The password lives in Vault at secret/platform/photos (db-password) and
+# reaches both the database and the server through this one Secret. The
+# database reads it only when it initialises an empty volume: changing the
+# value in Vault afterwards also needs ALTER ROLE (runbook).
 apiVersion: external-secrets.io/v1beta1
 kind: ExternalSecret
 metadata:
   name: photos-db
   namespace: photos
 spec:
-  refreshInterval: "0"
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: vault-backend
   target:
     name: photos-db
     creationPolicy: Owner
-  dataFrom:
-    - sourceRef:
-        generatorRef:
-          apiVersion: generators.external-secrets.io/v1alpha1
-          kind: Password
-          name: photos-db
+  data:
+    - secretKey: password
+      remoteRef:
+        key: platform/photos
+        property: db-password
+        conversionStrategy: Default
+        decodingStrategy: None
+        metadataPolicy: None
 ---
 apiVersion: v1
 kind: Service
