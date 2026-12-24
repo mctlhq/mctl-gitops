@@ -69,6 +69,13 @@ spec:
               # services only (networkpolicy.yaml).
               newVersionCheck:
                 enabled: false
+              # The Immich password is the only way to sign in. Passkeys are
+              # on by default upstream, OAuth is off. With a config file the
+              # admin pages cannot change either.
+              oauth:
+                enabled: false
+              passkey:
+                enabled: false
           server:
             controllers:
               main:
@@ -88,6 +95,11 @@ spec:
                       DB_HOSTNAME: photos-db
                       DB_DATABASE_NAME: immich
                       DB_USERNAME: immich
+                      # The administrator exists. Without this, an empty
+                      # database opens first-administrator sign-up and the
+                      # restore of an uploaded backup to anyone who can
+                      # reach the server.
+                      IMMICH_ALLOW_SETUP: "false"
                       DB_PASSWORD:
                         valueFrom:
                           secretKeyRef:
