@@ -95,9 +95,12 @@ hours was read, not that nothing was read.
    resource config is not loaded or the scrape is failing. Series present but
    none with value 1 for the store: every record is a failed one, treat it as
    `EtcdSnapshotStale`.
-4. Only `storage="s3"` absent while `local` is fine: K3s is running without
-   its S3 settings, so nothing is being uploaded. Compare the node's K3s
-   config with `etcd_s3_backup` in `kube.tf`.
+4. Only `storage="s3"` absent while `local` is fine: this alone does not say
+   why. Either no `s3-` record exists (K3s may be running without its S3
+   settings, so nothing is uploaded), or the records exist but none is ready
+   (uploads fail), or their readiness could not be read. Run the `kubectl get`
+   above and look at the `s3-` records before concluding; only if there are
+   none, compare the node's K3s config with `etcd_s3_backup` in `kube.tf`.
 
 These alerts run inside the cluster they watch. If the whole cluster or its
 alerting stack is down, nothing fires (failure path `alerting-path-loss`,

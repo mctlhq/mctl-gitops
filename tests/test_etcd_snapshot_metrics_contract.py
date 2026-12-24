@@ -102,7 +102,7 @@ def check(ksm, rules):
         res = {}
 
     granted = any(
-        "k3s.cattle.io" in (rule.get("apiGroups") or [])
+        any(g == GVK["group"] for g in (rule.get("apiGroups") or []))
         and "etcdsnapshotfiles" in (rule.get("resources") or [])
         and {"list", "watch"} <= set(rule.get("verbs") or [])
         for rule in ((ksm.get("rbac") or {}).get("extraRules") or []))
@@ -110,11 +110,12 @@ def check(ksm, rules):
         errs.append("rbac.extraRules does not grant list+watch on k3s.cattle.io etcdsnapshotfiles")
 
     prefix = res.get("metricNamePrefix", "")
-    exported = {}
+    exported, kinds = {}, {}
     for m in res.get("metrics") or []:
         each = m.get("each") or {}
         kind = str(each.get("type", "")).lower()
         exported[f"{prefix}_{m.get('name')}"] = (each.get(kind) or {}).get("path")
+        kinds[f"{prefix}_{m.get('name')}"] = kind
     labels = dict(res.get("labelsFromPath") or {})
 
     for metric, path in VALUE_PATHS.items():
@@ -122,6 +123,10 @@ def check(ksm, rules):
             errs.append(f"{metric} is not exported")
         elif exported[metric] != path:
             errs.append(f"{metric} reads {exported[metric]}, expected {path}")
+        elif kinds[metric] != "gauge":
+            # The rules compare and join on the current value. A Counter (or
+            # any other type) with the same path changes what they mean.
+            errs.append(f"{metric} is exported as {kinds[metric] or 'no type'}, expected gauge")
     for label, path in LABEL_PATHS.items():
         if labels.get(label) != path:
             errs.append(f"label {label} reads {labels.get(label)}, expected {path}")
@@ -202,6 +207,10 @@ def main():
                lambda k, r: res(k).update(metrics=[m for m in res(k)["metrics"] if m["name"] != "ready"]))
         broken("timestamp read from metadata.creationTimestamp",
                lambda k, r: res(k)["metrics"][0]["each"]["gauge"].update(path=["metadata", "creationTimestamp"]))
+        broken("ready metric exported as a counter",
+               lambda k, r: next(m for m in res(k)["metrics"] if m["name"] == "ready")["each"].update(
+                   type="Counter", counter=next(
+                       m for m in res(k)["metrics"] if m["name"] == "ready")["each"]["gauge"]))
         broken("location label removed", lambda k, r: res(k)["labelsFromPath"].pop("location"))
         broken("join label renamed",
                lambda k, r: res(k)["labelsFromPath"].update(
