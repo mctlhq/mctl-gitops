@@ -1,5 +1,5 @@
-status: review-stuck
-updated_at: '2026-12-24T20:31:58Z'
+status: merged
+updated_at: '2026-12-24T21:48:24Z'
 updated_by: mctl-agents[bot]
 execution:
   context_id: ex-ce3685075c7234f9
@@ -51,8 +51,6 @@ ci_blockers_head: 66f4f554953c5debbeacd2a5c53bb163d4c87b1a
 ci_blockers:
 - Claude PR review / claude-review / review
 - Codex PR review / codex-review / review
-review_attempts: 1
-harness_failures: 3
 notes: 'The platform lost the implementer''s work 3 time(s) in a row (implementer
   follow-up exited non-zero (50) for portfolio/issue-317-q42-the-site-joins-the-mctl-visual-famil).
   This is a harness defect, not a problem with the proposal — review_attempts was
@@ -63,3 +61,9 @@ notes: 'The platform lost the implementer''s work 3 time(s) in a row (implemente
   failed with "no unedited APPROVED verdict found" plus restrict_untrusted_prs/Bash-rule
   warnings, which are reviewer-workflow/infrastructure conditions, not defects fixable
   by a code change.'
+github:
+  state: merged
+  head_sha: 9c5e576a28909286aabdc3329fd7471a4666a03b
+  observed_at: '2026-12-24T21:48:24Z'
+merged_at: '2026-12-24T21:48:24Z'
+merge_commit: 84cd5e613f8b1865a0577b32b325dabf7b85c530
