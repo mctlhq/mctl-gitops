@@ -24,7 +24,7 @@
       "recorded": "2026-11-29"
     },
     "api": {
-      "tools_total": 123,
+      "tools_total": 124,
       "tools_enabled": 83,
       "enabled_tools": [
         "mctl_abandon_dev_loop",
@@ -119,7 +119,7 @@
         "platform-skill",
         "troubleshoot_incident"
       ],
-      "recorded": "2026-11-27"
+      "recorded": "2026-12-24"
     },
     "coolify": {
       "tools_total": 45,
