@@ -56,15 +56,14 @@ entry has a `userId` (GitHub login), a `principalId` and a `role` (`owner`,
 
 To add a member or to change a role, open a pull request to `mctl-gitops` that
 edits that list. After the pull request is merged the portal picks the change
-up on its next sync. The Team Members card in the portal is read-only and the
-portal API refuses member changes, so every added member and every role goes
-through review.
+up on its next sync. The portal cannot add a member or change a role, so every
+added member and every role goes through review.
 
 Removing a member is not synced yet. Deleting an entry from the list does not
 remove the member from the portal: the sync only adds members and updates
 roles, so the person keeps their portal access. After the pull request that
-deletes the entry is merged, ask a platform admin to remove the member from the
-portal as well. Removal sync is tracked in mctlhq/mctl-portal#193.
+deletes the entry is merged, ask a platform admin to remove the member on the
+Team Members card as well. Only platform admins see that control. Removal sync is tracked in mctlhq/mctl-portal#193.
 
 ## Notes
 
