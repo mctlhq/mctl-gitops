@@ -63,13 +63,28 @@ The rules are in `vm-rules/backup-alerts.yaml`. Both carry a `storage` label
 
 | Alert | Meaning | Severity |
 |---|---|---|
-| `EtcdSnapshotStale` | The newest usable snapshot in that store is over 13 hours old. A failed snapshot or upload is not counted, however recent. | critical for `s3`, warning for `local` |
-| `EtcdSnapshotMetricAbsent` | Monitoring sees no usable snapshot in that store for 30 minutes. The state is unknown, not bad: `EtcdSnapshotStale` cannot fire while this lasts. | warning |
+| `EtcdSnapshotStale` | The newest usable snapshot seen in that store in the last 45 minutes is over 13 hours old, for 10 minutes. A failed snapshot or upload is not counted, however recent. | critical for `s3`, warning for `local` |
+| `EtcdSnapshotMetricAbsent` | Monitoring has seen no usable snapshot in that store for 30 minutes without a break. The state is unknown, not bad. | warning |
 
-The two are complements. `EtcdSnapshotStale` has a value only when at least
-one usable snapshot is visible, and `EtcdSnapshotMetricAbsent` fires exactly
-when none is. A quiet pair therefore means a usable snapshot younger than 13
-hours was read, not that nothing was read.
+`EtcdSnapshotStale` looks back 45 minutes so that gaps in the readings do not
+restart its timer: a store that alternates between stale and unreadable still
+fires it. A gap of 30 minutes or more fires `EtcdSnapshotMetricAbsent`.
+
+**Quiet is not instant proof of a fresh snapshot.** Neither alert fires before
+its condition has held for 10 or 30 minutes, so a pair that is quiet but
+pending, or that has just been loaded (new rules, vmalert restarted without
+its state), says nothing yet. Once the rules have been evaluated for at least
+30 minutes, a quiet pair means that a usable snapshot was read within the last
+30 minutes or so, and that the newest one seen was at most about 13 hours 10
+minutes old. To know the state right now, list the records (step 1 below).
+
+**`EtcdSnapshotStale` resolving is not always a recovery.** It also resolves
+45 minutes after the last usable record disappears from view: the readings
+stopped, or in a long outage K3s retention pruned the last good record.
+`EtcdSnapshotMetricAbsent` for the same `storage` is firing by then. Although
+its severity is only warning, treat that handoff from a critical `s3` alert as
+the same incident getting worse. The store has recovered only when both alerts
+are clear and a fresh record is listed with `READY` true.
 
 `EtcdSnapshotStale`:
 
@@ -93,8 +108,12 @@ hours was read, not that nothing was read.
    `k3s.cattle.io` rule is missing from its ClusterRole.
 3. Query `k3s_etcdsnapshot_ready` in Grafana. No series at all: the custom
    resource config is not loaded or the scrape is failing. Series present but
-   none with value 1 for the store: every record is a failed one, treat it as
-   `EtcdSnapshotStale`.
+   none with value 1 for the store: no record is known to be usable, which is
+   not the same as every record having failed. A record with value 0 failed. A
+   record that has a `k3s_etcdsnapshot_created_timestamp_seconds` series but
+   no `k3s_etcdsnapshot_ready` one has an unread state. Decide from `READY`
+   and `ERROR` in the `kubectl get` above; if every record there is failed,
+   continue with the `EtcdSnapshotStale` steps.
 4. Only `storage="s3"` absent while `local` is fine: this alone does not say
    why. Either no `s3-` record exists (K3s may be running without its S3
    settings, so nothing is uploaded), or the records exist but none is ready

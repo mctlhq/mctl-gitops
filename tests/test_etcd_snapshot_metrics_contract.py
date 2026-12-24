@@ -20,10 +20,14 @@ checks:
   4. every k3s_etcdsnapshot_* metric and every label an EtcdSnapshot* rule
      uses is one the config exports;
   5. each store (s3, local) has one EtcdSnapshotStale and one
-     EtcdSnapshotMetricAbsent rule, and the pair reads the same selection.
-     That last part is what makes "could not observe" distinct from "fresh":
-     Stale has a value exactly when the selection is non-empty and
-     MetricAbsent fires exactly when it is empty.
+     EtcdSnapshotMetricAbsent rule, and the pair reads the same selection:
+     Stale judges its newest record seen within a lookback window, and
+     MetricAbsent is true while it is empty. That is what makes "could not
+     observe" distinct from "fresh";
+  6. the lookback fits the other windows. It is longer than MetricAbsent's
+     `for`, or a store that alternates between stale and unreadable would
+     fire neither alert. It is shorter than threshold + `for` - schedule, or a
+     blackout that hides a scheduled snapshot would be reported as stale.
 
 The same checks then run against deliberately broken copies, and each break
 must be reported.
@@ -59,8 +63,10 @@ METRIC_RE = re.compile(r"\bk3s_etcdsnapshot_\w+")
 SELECTOR_RE = re.compile(r"\bk3s_etcdsnapshot_\w+\{([^}]*)\}")
 MATCHER_RE = re.compile(r"(\w+)\s*(?:=~|!~|!=|=)")
 ON_RE = re.compile(r"\b(?:on|ignoring|by|without)\s*\(([^)]*)\)")
-STALE_RE = re.compile(r"^time\(\) - max\((.*)\) > \d+$")
+STALE_RE = re.compile(r"^time\(\) - max_over_time\(\(max\((.*)\)\)\[(\w+):1m\]\) > (\d+)$")
 ABSENT_RE = re.compile(r"^absent\((.*)\)$")
+KUBE_TF = REPO / "infrastructure/k3s-preview/kube.tf"
+CRON_RE = re.compile(r'etcd-snapshot-schedule-cron\s*=\s*"0 \*/(\d+) \* \* \*"')
 
 
 def ksm_values():
@@ -86,11 +92,24 @@ def snapshot_rules():
             if str(r.get("alert", "")).startswith("EtcdSnapshot")]
 
 
+def schedule_seconds():
+    m = CRON_RE.search(KUBE_TF.read_text())
+    if not m:
+        raise RuntimeError(f"no 'every N hours' etcd snapshot schedule found in {KUBE_TF}")
+    return int(m.group(1)) * 3600
+
+
+def seconds(duration):
+    """Seconds in a single-unit duration such as 45m; None if it is not one."""
+    m = re.fullmatch(r"(\d+)([smh])", str(duration))
+    return int(m.group(1)) * {"s": 1, "m": 60, "h": 3600}[m.group(2)] if m else None
+
+
 def norm(expr):
     return re.sub(r"\s+", " ", expr).strip().replace("( ", "(").replace(" )", ")")
 
 
-def check(ksm, rules):
+def check(ksm, rules, schedule):
     errs = []
     crs = ksm.get("customResourceState") or {}
     if crs.get("enabled") is not True:
@@ -131,7 +150,7 @@ def check(ksm, rules):
         if labels.get(label) != path:
             errs.append(f"label {label} reads {labels.get(label)}, expected {path}")
 
-    selections = {}
+    selections, holds, lookbacks = {}, {}, {}
     for r in rules:
         alert, expr = r.get("alert"), norm(str(r.get("expr", "")))
         store = (r.get("labels") or {}).get("storage")
@@ -159,6 +178,9 @@ def check(ksm, rules):
         if (alert, store) in selections:
             errs.append(f"{alert}[{store}]: defined more than once")
         selections[(alert, store)] = m.group(1).strip()
+        holds[(alert, store)] = seconds(r.get("for"))
+        if alert == "EtcdSnapshotStale":
+            lookbacks[store] = (seconds(m.group(2)), int(m.group(3)))
 
     for store in STORES:
         stale = selections.get(("EtcdSnapshotStale", store))
@@ -171,6 +193,21 @@ def check(ksm, rules):
             errs.append(
                 f"storage={store}: Stale and MetricAbsent read different selections, so a "
                 f"state can exist in which neither has anything to say: {stale!r} vs {absent!r}")
+        if stale is not None and absent is not None:
+            lookback, threshold = lookbacks[store]
+            stale_for = holds[("EtcdSnapshotStale", store)]
+            absent_for = holds[("EtcdSnapshotMetricAbsent", store)]
+            if None in (lookback, stale_for, absent_for):
+                errs.append(f"storage={store}: cannot read the lookback or a `for` duration")
+            else:
+                if lookback <= absent_for:
+                    errs.append(
+                        f"storage={store}: lookback {lookback}s does not outlast MetricAbsent's "
+                        f"for {absent_for}s: alternating stale and unreadable fires neither alert")
+                if lookback >= threshold + stale_for - schedule:
+                    errs.append(
+                        f"storage={store}: lookback {lookback}s is long enough for a blackout "
+                        "over a scheduled snapshot to be reported as stale")
         scheme = "s3://" if store == "s3" else "file://"
         for name, sel in (("Stale", stale), ("MetricAbsent", absent)):
             if sel is not None and (f'location=~"{scheme}' not in sel
@@ -180,13 +217,14 @@ def check(ksm, rules):
 
 
 def main():
-    ksm, rules = ksm_values(), snapshot_rules()
-    errs = check(ksm, rules)
+    ksm, rules, schedule = ksm_values(), snapshot_rules(), schedule_seconds()
+    errs = check(ksm, rules, schedule)
 
-    def broken(label, mutate):
+    def broken(label, mutate, expect=""):
+        """`expect` pins the reason, where another check could also object."""
         k, r = copy.deepcopy(ksm), copy.deepcopy(rules)
         mutate(k, r)
-        if not check(k, r):
+        if not any(expect in e for e in check(k, r, schedule)):
             errs.append(f"negative did not fail: {label}")
 
     def res(k):
@@ -221,7 +259,28 @@ def main():
                lambda k, r: r.remove(rule(r, "EtcdSnapshotStale", "local")))
         broken("Stale s3 without the ready join",
                lambda k, r: rule(r, "EtcdSnapshotStale", "s3").update(
-                   expr='time() - max(k3s_etcdsnapshot_created_timestamp_seconds{location=~"s3://.+"}) > 46800'))
+                   expr='time() - max_over_time((max(k3s_etcdsnapshot_created_timestamp_seconds'
+                        '{location=~"s3://.+"}))[45m:1m]) > 46800'),
+               expect="Stale does not select ready")
+        broken("Stale s3 judged on the current reading only",
+               lambda k, r: rule(r, "EtcdSnapshotStale", "s3").update(
+                   expr=rule(r, "EtcdSnapshotStale", "s3")["expr"].replace(
+                       "max_over_time((max(", "max(").replace("))[45m:1m])", ")")),
+               expect="unexpected shape")
+        broken("lookback no longer than MetricAbsent's for",
+               lambda k, r: rule(r, "EtcdSnapshotStale", "s3").update(
+                   expr=rule(r, "EtcdSnapshotStale", "s3")["expr"].replace("[45m:", "[30m:")),
+               expect="does not outlast")
+        broken("MetricAbsent for raised past the lookback",
+               lambda k, r: rule(r, "EtcdSnapshotMetricAbsent", "local").update({"for": "1h"}),
+               expect="does not outlast")
+        broken("lookback long enough to call a blackout stale",
+               lambda k, r: rule(r, "EtcdSnapshotStale", "local").update(
+                   expr=rule(r, "EtcdSnapshotStale", "local")["expr"].replace("[45m:", "[70m:")),
+               expect="reported as stale")
+        broken("unreadable for duration",
+               lambda k, r: rule(r, "EtcdSnapshotMetricAbsent", "s3").pop("for"),
+               expect="cannot read")
         broken("MetricAbsent s3 reads the other store",
                lambda k, r: rule(r, "EtcdSnapshotMetricAbsent", "s3").update(
                    expr=rule(r, "EtcdSnapshotMetricAbsent", "local")["expr"]))
