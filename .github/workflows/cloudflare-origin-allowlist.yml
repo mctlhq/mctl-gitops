@@ -140,10 +140,10 @@ jobs:
       # succeeds, and the origin is wide open with nothing in any log to say so.
       # Rendering the real chart is the only way to see it before an apply.
       #
-      # The chart version is deliberately not pinned here: the cluster's
-      # HelmChart has no version either, so it installs whatever is current.
-      # Tracking latest is what makes this an early warning rather than a
-      # restatement of what we already committed.
+      # The chart version is deliberately not pinned here, although the
+      # cluster's is (local.traefik_version in infrastructure/k3s-preview/kube.tf).
+      # Tracking latest is what makes this an early warning for the next chart
+      # bump rather than a restatement of what we already committed.
       - name: Render Traefik with the module's base values plus ours
         run: |
           set -euo pipefail
@@ -218,6 +218,32 @@ jobs:
             echo "ok: TLSStore/default -> secretName traefik-origin-ca"
           else
             echo "::error::the rendered chart no longer emits TLSStore/default with secretName traefik-origin-ca -- see the tlsStore comment in traefik-helmchartconfig.yaml.tpl"
+            fail=1
+          fi
+          # #3381: the image pin. The tag is read from the values file, not
+          # repeated here, so a bump is one edit. A values path that stops
+          # reaching the Deployment would leave the chart's default image
+          # running while Git says the patched one is; nothing else reports it.
+          # A missing image.tag fails too: from here a pin lost to a moved or
+          # misspelled key looks the same as one dropped on purpose. When the
+          # pin is dropped with a chart bump, remove this check in that change.
+          if python3 -c "
+          import sys, yaml
+          want = (yaml.safe_load(open('/tmp/ours.yaml')).get('image') or {}).get('tag')
+          if not want:
+              print('no image.tag in the values of traefik-helmchartconfig.yaml.tpl')
+              sys.exit(1)
+          docs = [d for d in yaml.safe_load_all(open('/tmp/rendered.yaml')) if d]
+          images = [c['image'] for d in docs if d.get('kind') == 'Deployment'
+                    for c in d['spec']['template']['spec']['containers']]
+          if images != ['docker.io/traefik:' + want]:
+              print('rendered Deployment images: %r, wanted exactly docker.io/traefik:%s' % (images, want))
+              sys.exit(1)
+          print('ok: Deployment image docker.io/traefik:' + want)
+          "; then
+            :
+          else
+            echo "::error::the rendered Traefik image is not the tag pinned in traefik-helmchartconfig.yaml.tpl -- see the image comment there"
             fail=1
           fi
           exit "$fail"
