@@ -70,8 +70,97 @@ spec:
               newVersionCheck:
                 enabled: false
           server:
+            # Restore drill, step 1 (runbook): before the server starts, an
+            # init container dumps the database and copies /data, mounted
+            # read-only, to the separate volume photos-backup. It always
+            # exits 0 and every step has a timeout, so the server starts
+            # whatever happens. Removed again in step 2.
+            persistence:
+              data:
+                type: persistentVolumeClaim
+                existingClaim: photos-media
+                advancedMounts:
+                  main:
+                    main:
+                      - path: /data
+                    drill-backup:
+                      - path: /data
+                        readOnly: true
+              config:
+                type: configMap
+                name: photos-immich-config
+                advancedMounts:
+                  main:
+                    main:
+                      - path: /config
+              cache:
+                type: emptyDir
+                advancedMounts:
+                  main:
+                    main:
+                      - path: /cache
+              backup:
+                type: persistentVolumeClaim
+                existingClaim: photos-backup
+                advancedMounts:
+                  main:
+                    drill-backup:
+                      - path: /backup
             controllers:
               main:
+                initContainers:
+                  drill-backup:
+                    image:
+                      repository: ghcr.io/immich-app/immich-server
+                      tag: v4.0.1@sha256:f77527b0defb6cb2a031913d654664096258383d80888cae77c15661b9593907
+                    command: ["/bin/bash", "-c"]
+                    args:
+                      - |
+                        R=/backup/run-${DRILL_RUN}; P=/usr/lib/postgresql/19/bin
+                        if [ -f "$R/COMPLETE" ]; then
+                          echo "DRILL_BACKUP already complete started=$(cat "$R/STARTED")"; exit 0
+                        fi
+                        (
+                          set -e -o pipefail
+                          rm -rf "$R"; mkdir -p "$R/media"
+                          for i in $(seq 1 12); do $P/pg_isready -h photos-db -U immich -d immich && break; sleep 5; done
+                          date -u +%Y-%m-%dT%H:%M:%SZ > "$R/STARTED"
+                          timeout 120 $P/pg_dump --clean --if-exists --host photos-db --port 5432 --username immich immich | gzip > "$R/dump.sql.gz"
+                          gzip -t "$R/dump.sql.gz"
+                          test "$(stat -c %s "$R/dump.sql.gz")" -gt 20000
+                          timeout 180 cp -a /data/. "$R/media/"
+                          (cd /data && timeout 120 find . -type f -print0 | sort -z | xargs -0 sha256sum) > "$R/SHA256SUMS"
+                          (cd "$R/media" && timeout 120 sha256sum -c --quiet "$R/SHA256SUMS")
+                          (cd "$R" && sha256sum dump.sql.gz > DUMP.SHA256)
+                          sync
+                        )
+                        rc=$?
+                        if [ "$rc" -eq 0 ]; then
+                          date -u +%Y-%m-%dT%H:%M:%SZ > "$R/COMPLETE"
+                          echo "DRILL_BACKUP_OK started=$(cat "$R/STARTED") finished=$(cat "$R/COMPLETE") dump_bytes=$(stat -c %s "$R/dump.sql.gz") files=$(wc -l < "$R/SHA256SUMS")"
+                          grep -E ' \./(upload|library)/' "$R/SHA256SUMS"
+                        else
+                          echo "DRILL_BACKUP_FAILED rc=$rc run=${DRILL_RUN}"
+                        fi
+                        exit 0
+                    env:
+                      DRILL_RUN: "1"
+                      PGPASSWORD:
+                        valueFrom:
+                          secretKeyRef:
+                            name: photos-db
+                            key: password
+                    securityContext:
+                      allowPrivilegeEscalation: false
+                      capabilities:
+                        drop: ["ALL"]
+                    resources:
+                      requests:
+                        cpu: 300m
+                        memory: 1Gi
+                      limits:
+                        cpu: "2"
+                        memory: 3Gi
                 # Changing this value restarts the server through Git.
                 # Set for the restart check of the pilot acceptance.
                 pod:

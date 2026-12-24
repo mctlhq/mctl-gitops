@@ -1,0 +1,15 @@
+# Restore drill (docs/runbooks/photos-pilot.md). Temporary: the separate
+# copy of the database dump and of the media tree. Deleted by hand at the
+# end of the drill, which also ends its cost.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: photos-backup
+  namespace: photos
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: hcloud-volumes
+  resources:
+    requests:
+      storage: 10Gi
