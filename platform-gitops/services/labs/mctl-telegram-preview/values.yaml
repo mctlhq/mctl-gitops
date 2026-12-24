@@ -15,8 +15,8 @@ strategy:
 
 image:
   repository: ghcr.io/mctlhq/mctl-telegram
-  tag: "main-f05b201"
-  digest: "sha256:14ab1a76eec4a047c2361986e13ee8a41aa79bb9e5db480ef6134225c94090c8"
+  tag: "main-39bf221"
+  digest: "sha256:af8fc28d309abaa3588e5eea9fb71687ef5b11206afa87d602a077bef172b1af"
 imagePullSecrets:
   - name: ghcr-credentials
 service:
