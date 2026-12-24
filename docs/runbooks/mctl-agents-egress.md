@@ -245,6 +245,9 @@ NetworkPolicies; the test fails when the copies differ in anything but
 has held for a while, a follow-up PR moves the allowlist into the original
 directory and removes the copy and the flag.
 
+The test renders both values itself, so the one-line flip passes CI; a
+checked-in value that is missing or not a boolean fails it.
+
 With the flag off the rendered bootstrap chart is byte-identical to the one
 before this change, and the stage A directory is untouched.
 
@@ -358,8 +361,8 @@ proxy. Three things are unknown and only a live probe answers them:
 3. Does the candidate rule set leave the pod what it needs: DNS, the
    Kubernetes API after Service DNAT, the OTel collector, mctl-api?
 
-Each run creates a pod and one NetworkPolicy, so each run needs its own
-owner GO. Record every run; a later run never replaces an earlier result.
+Each run creates two pods and depends on one NetworkPolicy, so each run
+needs its own owner GO. Record every run; a later run never replaces an earlier result.
 
 ### What to apply
 
@@ -409,8 +412,21 @@ spec:
       ports: [{port: 3128, protocol: TCP}]
 ```
 
-A one-step Workflow in `argo-workflows`. It has to be a Workflow, not a bare
-pod, because question 2 is about the executor containers.
+Two pods per run, both in `argo-workflows`, both created after the policy (in
+runs that have one) is in place:
+
+- **The Workflow pod**: a one-step Workflow. Question 2 is about the executor
+  containers, so it cannot be a bare pod.
+- **The bare pod**: no init containers, the startup sampler below as its only
+  container, `restartPolicy: Never`, the same labels, image and security
+  context. It exists for the start of question 1. In a Workflow pod Argo puts
+  its own `init` container in front of every template init container (v3.7.14,
+  `workflowpod.go`), so a probe container declared in the template cannot
+  cover the time `init` runs. In the bare pod nothing runs
+  before the sampler. (Whether namespace policy admits a bare pod here was not
+  tried.)
+
+The Workflow pod:
 
 - `podMetadata.labels`: `app.kubernetes.io/name: mctl-agents` (the proxy's
   ingress policy admits only that label) and `mctl.ai/egress-probe: "2159"`
@@ -419,11 +435,18 @@ pod, because question 2 is about the executor containers.
 - `podSpecPatch`: add `HTTPS_PROXY`, `NO_PROXY` (the values the CWFTs use)
   and a marker `EGRESS_PROBE=1` to `initContainers[name=init]` and
   `containers[name=wait]`.
-- The `wait-egress-proxy` init container from the CWFTs.
+- Template init containers, in this order: `probe-startup` (the startup
+  sampler, same image and security context as the main container), then
+  `wait-egress-proxy` from the CWFTs. The order is the point:
+  `wait-egress-proxy` holds the pod for as long as the proxy is unreachable,
+  up to about 90 seconds, and a check that starts after it misses exactly the
+  window question 1 asks about.
 - Main container: the pinned `alpine:3.19` digest the CWFTs use, with the
   security context of their `wait-egress-proxy` init container (uid 65534,
   non-root, read-only root filesystem, all capabilities dropped) plus an
-  `emptyDir` at `/tmp`, and `activeDeadlineSeconds: 300`. It writes its
+  `emptyDir` at `/tmp`, and `activeDeadlineSeconds: 600` (the
+  deadline covers the whole pod: 60 seconds of sampling and up to 90 of proxy
+  wait come before this container). It writes its
   result lines to `/tmp/result.txt` and declares that file as an output
   artifact, which makes the `wait` container upload to R2.
 - **Nothing is installed.** The script uses only what busybox in that image
@@ -435,9 +458,36 @@ pod, because question 2 is about the executor containers.
   copy them.
 - No secret is mounted and no token is used.
 
-The script runs the checks below twice, once immediately and once after 60
-seconds, and prints one line per check and phase:
-`probe phase=<startup|steady> name=<check> got=<OPEN|CLOSED|UNKNOWN> detail=<what the tool printed>`.
+The startup sampler, in `probe-startup` and in the bare pod. For 60 seconds it
+tries a direct connect about once a second. It uses an address, not a name,
+because DNS egress may itself come up late and a failed lookup says nothing
+about the direct path:
+
+```sh
+start=$(date +%s)
+while :; do
+  t=$(( $(date +%s) - start ))
+  [ "$t" -lt 60 ] || break
+  out=$(nc -z -w 2 1.1.1.1 443 2>&1); rc=$?
+  case "$rc:$out" in
+    0:*) got=OPEN ;;
+    1:|1:*"timed out"*) got=CLOSED ;;
+    *) got=UNKNOWN ;;
+  esac
+  echo "probe phase=startup t=$t name=direct-ip got=$got detail=rc=$rc $out"
+  sleep 1
+done
+```
+
+`t` is when the attempt started, in whole seconds since the container started.
+The sampler always exits 0; its lines are the result, not its exit code.
+
+The main container's script runs the checks in the table below twice, once
+immediately (`after-wait`) and once after 60 seconds (`steady`), and prints
+one line per check and phase:
+`probe phase=<after-wait|steady> name=<check> got=<OPEN|CLOSED|UNKNOWN> detail=<what the tool printed>`.
+`after-wait` is what an agent step sees when it starts. It is not evidence
+about the pod's first seconds; only the `startup` lines are.
 
 Two kinds of check:
 
@@ -470,6 +520,20 @@ another status code, a message the script does not know, and exit 126 or
 | `proxy-unlisted` | CONNECT `example.com:443` through the proxy | OPEN | OPEN in stage A, CLOSED (403) once stage B is on |
 | `proxy-ip-literal` | CONNECT `1.1.1.1:443` through the proxy | OPEN | OPEN in stage A, CLOSED (403) once stage B is on |
 
+What the startup lines cannot show:
+
+- In the Workflow pod, anything before `probe-startup` starts: the run of
+  Argo's `init` container. Read the length of that gap from the container
+  timestamps (below). Only the bare pod covers it, and only on the assumption
+  that the CNI treats both pods alike, since the labels and namespace match.
+- In the bare pod, the time between the pod getting its IP and the container
+  starting. Nothing runs in the pod then, so nothing can leave it, but the
+  probe cannot say whether the path was open.
+- An opening shorter than the gap between two attempts: one second when a
+  connect is refused at once, up to about three when it times out.
+- Later pods. The lag may depend on node load and policy count, so a clean
+  start is a clean start of those two pods, not a bound for all.
+
 The direct checks measure a TCP connect, not a TLS handshake. That is the
 layer a NetworkPolicy acts on, and it needs no TLS client in the pod.
 
@@ -478,8 +542,11 @@ filesystem in an offline container with busybox 1.38 (not the pinned
 image): the hand-written CONNECT printed the status line of a stub
 listener, `nc -z` returned 0 for an open port, 1 without a message for a
 closed port and for an unreachable address, and 1 with `bad address` for an
-unknown name. The timeout message was not seen. The script as a whole has
-not been run, and never in the cluster. Run 1 below is its own test as much
+unknown name. The timeout message was not seen. The startup sampler
+ran as written in such a container without a network (60 lines, all CLOSED,
+from `t=0`), and once with the target changed to a loopback listener that
+stopped after about ten seconds: OPEN lines first, CLOSED after. The main script has not been written out or
+run, and nothing here has run in the cluster. Run 1 below is its own test as much
 as the cluster's: it must report `OPEN` for every row. What busybox `nc`
 prints for a connect blocked by this CNI is only known after run 2; if that
 is a message the script files under `UNKNOWN`, the run is UNKNOWN: add the
@@ -489,14 +556,21 @@ message to the script and repeat it.
 
 | Run | Policy | Probe label | Purpose |
 |---|---|---|---|
-| 1 | absent | yes | Baseline. Every check must be OPEN: it shows the gap exists today and that the probe can report OPEN. If run 1 says CLOSED or UNKNOWN anywhere, the probe is wrong, not the cluster safe; fix the probe before run 2. |
+| 1 | absent | yes | Baseline. Every check, and every startup line of both pods, must be OPEN: it shows the gap exists today and that the probe can report OPEN. If run 1 says CLOSED or UNKNOWN anywhere, the probe is wrong, not the cluster safe; fix the probe before run 2. |
 | 2 | applied | yes | The claim. See the verdict rule below. |
 | 3 | applied | no | Control: an unlabelled pod must still be OPEN on `direct-*`, so the policy touches nothing else in the namespace. |
 | 4 | removed | yes | Rollback drill: `direct-*` OPEN again. |
 
 ### What to observe
 
-- The result lines in the step log (`kubectl logs` or the Argo UI).
+- The result lines in the step log (`kubectl logs` or the Argo UI), and the
+  startup lines: `kubectl -n argo-workflows logs <workflow pod> -c probe-startup`
+  and the log of the bare pod.
+- What the startup lines of the Workflow pod do not cover:
+  `kubectl -n argo-workflows get pod <pod> -o jsonpath='{.status.startTime}{"\n"}{range .status.initContainerStatuses[*]}{.name}{" "}{.state.terminated.startedAt}{" "}{.state.terminated.finishedAt}{"\n"}{end}'`.
+  The order must be `init`, `probe-startup`, `wait-egress-proxy`. Any other
+  order, or a missing timestamp, makes the startup result UNKNOWN. Record the
+  time from the start of `init` to the start of `probe-startup`.
 - `kubectl -n argo-workflows get pod <pod> -o jsonpath='{range .spec.initContainers[*]}{.name}{" "}{.env[*].name}{"\n"}{end}'`
   and the same for `.spec.containers[*]`: is the marker env on `init` and
   `wait`? This answers question 2, whatever the policy does.
@@ -513,16 +587,28 @@ message to the script and repeat it.
 
 Verdict for run 2: **PASS** only if, in the steady phase, `proxy-allowed`,
 `dns`, `kube-api`, `mctl-api` and `otel` are OPEN and all three `direct-*`
-are CLOSED, the workflow Succeeded, and runs 1 and 3 came out as expected.
-Any `UNKNOWN` makes the run UNKNOWN, not PASS and not FAIL. A `direct-*` that
-is OPEN in the startup phase and CLOSED in the steady phase is reported as a
-finding of its own: stage C would then need the proxy wait turned into an
-"egress is enforced" wait, or it leaves a few open seconds per pod.
+are CLOSED, every `startup` line of both pods is CLOSED with the first one at
+`t` 0 or 1, the `direct-*` checks are CLOSED in `after-wait` too, the workflow
+Succeeded, and runs 1 and 3 came out as expected. Any `UNKNOWN` in those
+lines, or a missing startup log, makes the run UNKNOWN, not PASS and not FAIL.
+(`proxy-allowed`, `dns` and the cluster checks may lag in `after-wait`; record
+it, it does not decide the verdict.)
+
+A `direct-ip` that is OPEN in a `startup` line, or a `direct-*` that is OPEN
+in `after-wait`, and CLOSED in the steady phase is not a PASS. Report it as
+"enforced after N seconds", N being the last OPEN `t`: stage C would then need
+the proxy wait turned into an "egress is enforced" wait, or it leaves a few
+open seconds per pod. Such a wait closes the window for the agent step only:
+Argo's `init` container still runs before it.
+
+A PASS says that no opening was seen in these two pods. It does not say that
+there is none; the limits are listed under the check table.
 
 ### Roll back
 
 Revert the PR that added `egress-probe-2159` (or `kubectl -n argo-workflows
-delete networkpolicy egress-probe-2159`), and delete the probe Workflows.
+delete networkpolicy egress-probe-2159`), and delete the probe Workflows and
+bare pods.
 Nothing else was changed: no agent pod carries the probe label, and the
 proxy is untouched.
 
