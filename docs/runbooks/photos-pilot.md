@@ -49,8 +49,8 @@ Two 10Gi `hcloud-volumes` volumes, about EUR 1.14 a month together.
   patching `data-photos-db-0` itself; leave the size in the StatefulSet
   template as it is, because Kubernetes refuses a change to
   `volumeClaimTemplates`.
-- **Backup.** None outside the cluster yet. A restore drill is a later
-  step of the pilot and is not designed yet (below).
+- **Backup.** None outside the cluster yet, and nothing copies the data off
+  these two volumes on a schedule. The restore itself is proven (below).
 - **If a volume is deleted.** Test data is lost and has to be uploaded again.
 
 ## Verify
@@ -81,12 +81,47 @@ assets; the database dump and the media tree restore into fresh volumes.
 
 ## Restore drill
 
-Not designed yet. It comes as its own PR, with its own manifests, and that
-PR is where its steps are written down. What the design has to account for:
+Passed on 2026-12-24 with test data. The manifests are out of Git again;
+take them from the history to repeat it: the copy is mctl-gitops#3528, the
+restore is mctl-gitops#3531.
 
-- **Copies without a second mount.** `pg_dump` from inside the database pod
-  and a tar of `/data` from inside the server pod need no extra volume
-  mount.
+**How it works**
+
+1. **Copy.** An init container in the `photos-server` pod runs before the
+   server starts, so nothing writes. It runs `pg_dump --clean --if-exists`
+   and copies `/data`, mounted read-only, to a separate volume
+   `photos-backup`, with a SHA-256 for every file. It never keeps the
+   server from starting: it has 7 minutes and always exits 0.
+2. **Restore.** A Deployment `photos-restore` runs its own database, valkey
+   and server on two fresh volumes. It mounts no live volume and the network
+   policies keep it from the live database. The restore step fails the pod
+   unless the row count of every table and the hash of every media file
+   equal the copy.
+
+**Result**
+
+| What | Measured |
+| --- | --- |
+| Copy | 8 s: a 19 MB compressed dump and 12 files (122 MiB) |
+| Live server not ready for the copy | about 1 min |
+| Restore step | 53 s: 88 tables, 12 files |
+| RTO, from the merge to a ready server | 3 min 45 s, of which 52 s pulled the server image |
+| RPO, from the copy to the start of the restore | 27 min |
+
+- **The RTO leaves out review and the merge queue**, about 5 to 12 minutes
+  more. It also holds for this amount of data only: the copy of the media
+  grows with the library.
+- **The RPO is not a property of the pilot.** It is the time this drill took
+  between its two PRs. With no scheduled copy, the real RPO is the age of
+  the last one taken by hand.
+- **Compared over the API with the live pilot:** the account, the API key,
+  both assets with their checksums, both thumbnails, a video seek (206) and
+  both originals by SHA-256. All equal.
+- **Not covered:** a copy outside the cluster, the loss of the cluster or of
+  Vault, and the restore of the Immich administrator's sign-in by password.
+
+**What a repeat has to account for**
+
 - **SELinux.** Never let a second pod mount `photos-media` or
   `data-photos-db-0` while its workload runs. The runtime relabels a
   ReadWriteOnce volume to the SELinux level of the pod that mounts it,
@@ -102,12 +137,13 @@ PR is where its steps are written down. What the design has to account for:
   other pod is denied in both directions until a rule admits it.
 - **Removal.** `prune` is off and self-heal is on. A PR that removes
   manifests deletes nothing, and anything deleted by hand while it is still
-  in Git is recreated. So the removal PR merges first, with the quota
-  lowered in it. What it leaves behind is then deleted by hand straight
-  away, controllers (Deployments, StatefulSets) before their pods and
-  claims. Until that is done the leftovers keep costing, the Application
-  stays OutOfSync, and `ArgoCDApplicationOutOfSyncLong` fires after an
-  hour.
+  in Git is recreated. So the removal PR merges first, without touching
+  the quota. What it leaves behind is then deleted by hand straight away,
+  controllers (Deployments, StatefulSets) before their pods and claims.
+  Until that is done the leftovers keep costing, the Application stays
+  OutOfSync, and `ArgoCDApplicationOutOfSyncLong` fires after an hour. A
+  last PR lowers the quota: lowered earlier, it would be exceeded, and a
+  restart of the live server would be refused.
 
 ## Secrets
 
