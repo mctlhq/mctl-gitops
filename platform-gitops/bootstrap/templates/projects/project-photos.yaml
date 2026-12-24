@@ -1,0 +1,40 @@
+# Boundary of the synthetic Immich pilot (docs/runbooks/photos-pilot.md):
+# one namespace, two sources, no cluster-scoped kind. The Namespace object
+# is rendered by root-app in data/photos.yaml, so this project never needs
+# a cluster resource. The kinds below are exactly what the two sources
+# render; a new kind is a deliberate edit here, reviewed in a PR.
+# Pod, ReplicaSet and Secret are not on the list, so Argo CD does not show
+# them under the Application: look at pods and logs with kubectl.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: photos
+  namespace: argocd
+spec:
+  description: Synthetic Immich pilot, namespace photos only
+  sourceRepos:
+    - {{ .Values.spec.source.repoURL }}
+    - ghcr.io/immich-app/immich-charts
+  destinations:
+    - server: {{ .Values.spec.destination.server }}
+      namespace: photos
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - group: ""
+      kind: ConfigMap
+    - group: ""
+      kind: PersistentVolumeClaim
+    - group: ""
+      kind: ResourceQuota
+    - group: ""
+      kind: Service
+    - group: ""
+      kind: ServiceAccount
+    - group: apps
+      kind: Deployment
+    - group: apps
+      kind: StatefulSet
+    - group: external-secrets.io
+      kind: ExternalSecret
+    - group: networking.k8s.io
+      kind: NetworkPolicy
