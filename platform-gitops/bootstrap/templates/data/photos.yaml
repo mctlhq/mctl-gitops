@@ -72,6 +72,11 @@ spec:
           server:
             controllers:
               main:
+                # Changing this value restarts the server through Git.
+                # Set for the restart check of the pilot acceptance.
+                pod:
+                  annotations:
+                    mctl.ai/restarted-at: "2026-12-24T16:30Z"
                 replicas: 1
                 # The media volume is ReadWriteOnce.
                 strategy: Recreate

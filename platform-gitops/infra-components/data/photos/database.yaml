@@ -74,6 +74,9 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: photos-db
+      # Changing this value restarts the database through Git.
+      annotations:
+        mctl.ai/restarted-at: "2026-12-24T16:30Z"
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
