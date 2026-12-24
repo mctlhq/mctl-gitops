@@ -983,10 +983,9 @@ jobs:
         # it does, and a failed LIST or DELETE fails the step.
         run: python3 tests/test_tpl_vault_delete_service_tree.py
 
-      # The backup hook of the photos restore drill: complete only when every
-      # step succeeded, exit 0 and one time budget so the server always starts,
-      # one writer per run. Each case is checked both ways.
-      - name: Unit-test the photos restore-drill backup hook
+      # The restore step of the photos restore drill: it succeeds only when the
+      # rows and the files equal the copy. Each check is proven both ways.
+      - name: Unit-test the photos restore-drill restore step
         run: python3 tests/test_photos_restore_drill.py
 
       - name: Unit-test create-tenant's existing-tenant checks

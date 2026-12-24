@@ -13,3 +13,287 @@ spec:
   resources:
     requests:
       storage: 10Gi
+---
+# The restored pilot: database, valkey, restore step and server in one pod,
+# on fresh volumes the pod owns. Its labels match no allow policy but DNS and
+# no Service, so it can reach neither the live database nor live traffic, and
+# it mounts no live volume: whatever it serves came from photos-backup.
+# Do not add app.kubernetes.io/instance: photos here, that would admit it.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: photos-restore
+  namespace: photos
+  labels:
+    app.kubernetes.io/name: photos-restore
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: photos-restore
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: photos-restore
+      # Changing this value repeats the restore on new empty volumes.
+      annotations:
+        mctl.ai/drill-run: "1"
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        # Also makes the database volume writable for uid 999 below.
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        # db and valkey are native sidecars: they start in order and stay up
+        # beside the server.
+        - name: db
+          restartPolicy: Always
+          image: ghcr.io/immich-app/postgres:19-vectorchord1.5.0@sha256:a1c18549fff597b92a7b7dbe25aac3f0a284195b2ca49d89a5fb15a1a226e0c3
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: POSTGRES_USER
+              value: immich
+            - name: POSTGRES_DB
+              value: immich
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: photos-db
+                  key: password
+            - name: POSTGRES_INITDB_ARGS
+              value: --data-checksums
+          # Over TCP for the reason given in database.yaml.
+          startupProbe:
+            exec:
+              command: ["pg_isready", "-h", "127.0.0.1", "-U", "immich", "-d", "immich"]
+            periodSeconds: 5
+            failureThreshold: 60
+          livenessProbe:
+            exec:
+              command: ["pg_isready", "-h", "127.0.0.1", "-U", "immich", "-d", "immich"]
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 2Gi
+          securityContext:
+            runAsUser: 999
+            runAsGroup: 999
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: database
+              mountPath: /var/lib/postgresql/data
+            - name: dshm
+              mountPath: /dev/shm
+        - name: valkey
+          restartPolicy: Always
+          image: docker.io/valkey/valkey:9.2.2-alpine@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a
+          imagePullPolicy: IfNotPresent
+          startupProbe:
+            exec:
+              command: ["sh", "-c", "valkey-cli ping | grep PONG"]
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 30
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: valkey
+              mountPath: /data
+        # Runs once, before the server has ever touched the database, as the
+        # Immich restore procedure asks. Any mismatch fails the pod: a server
+        # on a partial restore must never look healthy.
+        - name: restore
+          image: ghcr.io/immich-app/immich-server:v4.0.1@sha256:f77527b0defb6cb2a031913d654664096258383d80888cae77c15661b9593907
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/bash", "-c"]
+          args:
+            - |
+              # drill-restore: start (tests/test_photos_restore_drill.py runs this block)
+              set -euo pipefail
+              B=${DRILL_BACKUP:-/backup}/run-${DRILL_RUN}; T=${DRILL_TARGET:-/restore}
+              P=${DRILL_PGBIN:-/usr/lib/postgresql/19/bin}; W=$(mktemp -d)
+              sql() { "$P/psql" --no-psqlrc --host 127.0.0.1 --username immich --dbname immich --set ON_ERROR_STOP=on "$@"; }
+              step=start; trap 'rc=$?; [ "$rc" -eq 0 ] || echo "DRILL_RESTORE_FAILED step=$step rc=$rc"' EXIT
+              if [ -s "$T/RESTORED" ]; then echo "DRILL_RESTORE already done at $(cat "$T/RESTORED")"; exit 0; fi
+              step=copy-complete; test -s "$B/COMPLETE"
+              begin=$(date -u +%s)
+              echo "backup_started=$(cat "$B/STARTED") restore_started=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+              step=dump-checksum; (cd "$B" && sha256sum -c --quiet DUMP.SHA256)
+              # Media first: it can be repeated after a failure, the load cannot.
+              step=media
+              mkdir -p "$T/media"; cp -a "$B/media/." "$T/media/"
+              (cd "$T/media" && sha256sum -c --quiet "$B/SHA256SUMS")
+              step=empty-database
+              tables=$(sql --tuples-only --no-align --command "select count(*) from pg_tables where schemaname = 'public'")
+              test "$tables" = 0
+              step=load-dump
+              gunzip --stdout "$B/dump.sql.gz" \
+                | sed "s/SELECT pg_catalog.set_config('search_path', '', false);/SELECT pg_catalog.set_config('search_path', 'public, pg_catalog', true);/" \
+                | sql --quiet --single-transaction --output=/dev/null
+              # Every table must hold as many rows as its COPY block in the dump.
+              step=row-counts
+              gunzip --stdout "$B/dump.sql.gz" | awk '
+                !t && /^COPY .* FROM stdin;$/ { t = $2; n = 0; next }
+                t && $0 == "\\." { print n, t; t = ""; next }
+                t { n++ }' > "$W/rows"
+              test -s "$W/rows"
+              while read -r want table; do
+                got=$(sql --tuples-only --no-align --command "select count(*) from $table" < /dev/null)
+                if [ "$got" != "$want" ]; then echo "row count of $table: dump $want, restored $got"; exit 1; fi
+              done < "$W/rows"
+              step=marker
+              date -u +%Y-%m-%dT%H:%M:%SZ > "$T/RESTORED.tmp"; sync; mv "$T/RESTORED.tmp" "$T/RESTORED"
+              echo "DRILL_RESTORE_OK seconds=$(( $(date -u +%s) - begin )) tables=$(wc -l < "$W/rows") files=$(wc -l < "$B/SHA256SUMS")"
+              grep -E ' (public\.)?("user"|asset)$' "$W/rows" || true
+              grep -E ' \./(upload|library)/' "$B/SHA256SUMS" || true
+              # drill-restore: end
+          env:
+            - name: DRILL_RUN
+              value: "1"
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: photos-db
+                  key: password
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: backup
+              mountPath: /backup
+              readOnly: true
+            - name: media
+              mountPath: /restore
+      containers:
+        - name: server
+          image: ghcr.io/immich-app/immich-server:v4.0.1@sha256:f77527b0defb6cb2a031913d654664096258383d80888cae77c15661b9593907
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: DB_HOSTNAME
+              value: 127.0.0.1
+            - name: DB_USERNAME
+              value: immich
+            - name: DB_DATABASE_NAME
+              value: immich
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: photos-db
+                  key: password
+            - name: REDIS_HOSTNAME
+              value: 127.0.0.1
+            - name: IMMICH_CONFIG_FILE
+              value: /config/immich-config.yaml
+          ports:
+            - name: http
+              containerPort: 2283
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /api/server/ping
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /api/server/ping
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /api/server/ping
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+          resources:
+            requests:
+              cpu: 300m
+              memory: 1Gi
+            limits:
+              cpu: "2"
+              memory: 3Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            # The restore step creates this directory before the server starts.
+            - name: media
+              mountPath: /data
+              subPath: media
+            - name: config
+              mountPath: /config
+            - name: cache
+              mountPath: /cache
+      volumes:
+        - name: backup
+          persistentVolumeClaim:
+            claimName: photos-backup
+        # Both are owned by the pod: deleted, with their cost, when it is.
+        - name: database
+          ephemeral:
+            volumeClaimTemplate:
+              spec:
+                accessModes: ["ReadWriteOnce"]
+                storageClassName: hcloud-volumes
+                resources:
+                  requests:
+                    storage: 10Gi
+        - name: media
+          ephemeral:
+            volumeClaimTemplate:
+              spec:
+                accessModes: ["ReadWriteOnce"]
+                storageClassName: hcloud-volumes
+                resources:
+                  requests:
+                    storage: 10Gi
+        - name: config
+          configMap:
+            name: photos-immich-config
+        - name: cache
+          emptyDir: {}
+        - name: valkey
+          emptyDir: {}
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 128Mi
