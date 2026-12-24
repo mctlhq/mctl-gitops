@@ -1,0 +1,252 @@
+# agent-egress-proxy (mctlhq/mctl-gitops#2159, stage B: allowlist). DRAFT.
+#
+# NOT synced while bootstrap/values.yaml has
+# mctlAgentsEgressProxy.allowlist.enabled: false. With the flag on, the
+# `mctl-agents-egress-proxy` Application syncs this directory instead of
+# ../mctl-agents-egress-proxy.
+#
+# Everything here is a copy of ../mctl-agents-egress-proxy except squid.conf
+# and the pod annotation mctl.ai/squid-config-revision.
+# tests/test_agent_egress_proxy_allowlist.py fails on any other difference,
+# so change the two directories together.
+# Runbook: docs/runbooks/mctl-agents-egress.md.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: agent-egress-proxy
+  namespace: mctl-agents-egress
+data:
+  squid.conf: |
+    http_port 3128
+    visible_hostname agent-egress-proxy
+
+    # Logs go to stdout/stderr so Promtail ships them to Loki. The default
+    # squid log format already records the CONNECT target host:port. Squid
+    # runs as `proxy` from the start (no root, no privilege drop), so it can
+    # open the container's stdio, which the runtime hands to that uid.
+    access_log stdio:/dev/stdout squid
+    cache_log /dev/stderr
+    logfile_rotate 0
+    cache deny all
+    pid_filename none
+    netdb_filename none
+    coredump_dir none
+    # The ICMP pinger helper needs CAP_NET_RAW, which this pod drops.
+    pinger_enable off
+    # Do not leak the client address chain or proxy identity upstream.
+    forwarded_for delete
+    via off
+
+    # STAGE B: CONNECT to port 443 of the hosts below, nothing else.
+    # The list is the stage A access log of 2026-12-10..2026-12-24 (table in
+    # docs/runbooks/mctl-agents-egress.md): every request in it was a CONNECT
+    # to port 443, so plain HTTP is not allowed at all. Names are exact: no
+    # leading dot, so no subdomain is admitted by accident. Add a host by PR
+    # here plus a row in tests/fixtures/agent_egress_proxy/observed-hosts.tsv,
+    # and bump mctl.ai/squid-config-revision below.
+    acl SSL_ports port 443
+    acl Safe_ports port 80 443
+    acl CONNECT method CONNECT
+    http_access deny !Safe_ports
+    http_access deny CONNECT !SSL_ports
+    # Never proxy to link-local (instance metadata at 169.254.169.254) or
+    # loopback, whatever the allowlist says.
+    acl to_linklocal dst 169.254.0.0/16 fe80::/10
+    acl to_loopback dst 127.0.0.0/8 ::1
+    http_access deny to_linklocal
+    http_access deny to_loopback
+    # Never proxy to an IP-literal destination. For a request that names an
+    # IP, Squid matches dstdomain and dstdom_regex against the PTR record of
+    # that IP, and the owner of an address writes its PTR: `CONNECT
+    # <their-ip>:443` with a PTR of api.github.com would pass the list below.
+    # Two independent guards: this deny (no observed request named an IP),
+    # and `-n` on every name ACL, which turns the reverse lookup off. `-n`
+    # here too, so the deny itself never waits on DNS. IPv6 literals reach
+    # the ACL in brackets.
+    acl to_ip_literal dstdom_regex -n ^[0-9.]+$ ^\[
+    http_access deny to_ip_literal
+
+    # Every `acl allowed_*` line carries `-n` (see above). A line without it
+    # re-opens the PTR bypass for the whole list; the test refuses it.
+    # Model provider: every step that runs a model.
+    acl allowed_hosts dstdomain -n api.anthropic.com
+    # MCTL control plane: MCTL_API_BASE_URL in the agent CWFTs.
+    acl allowed_hosts dstdomain -n api.mctl.ai
+    # GitHub: REST and GraphQL, git over https, git over ssh on 443.
+    # cafe.github.com is contacted about once per scout, shepherd and
+    # usage-collector run; which client does it is not identified yet.
+    acl allowed_hosts dstdomain -n api.github.com github.com ssh.github.com
+    acl allowed_hosts dstdomain -n cafe.github.com
+    # Notifications: the notify steps of every CWFT.
+    acl allowed_hosts dstdomain -n api.telegram.org
+    # OS packages: `apk add` in the alpine steps (https only).
+    acl allowed_hosts dstdomain -n dl-cdn.alpinelinux.org
+    # Language registries, seen from implementer runs only.
+    acl allowed_hosts dstdomain -n registry.npmjs.org npm.pkg.github.com
+    acl allowed_hosts dstdomain -n proxy.golang.org sum.golang.org
+    # Scout feeds: the enabled sources of mctl-agents
+    # agents/_scout/sources.yaml, plus blog.github.com, which one of them
+    # redirects to. A new source there needs a line here first.
+    acl allowed_hosts dstdomain -n backstage.io blog.argoproj.io
+    acl allowed_hosts dstdomain -n blog.cloudflare.com blog.github.com
+    acl allowed_hosts dstdomain -n blog.modelcontextprotocol.io cloudnative-pg.io
+    acl allowed_hosts dstdomain -n engineering.atspotify.com feed.infoq.com
+    acl allowed_hosts dstdomain -n forgejo.org github.blog go.dev grafana.com
+    acl allowed_hosts dstdomain -n itnext.io kubernetes.io netflixtechblog.com
+    acl allowed_hosts dstdomain -n opentelemetry.io opentofu.org
+    acl allowed_hosts dstdomain -n planet.postgresql.org platform.claude.com
+    acl allowed_hosts dstdomain -n temporal.io thenewstack.io valkey.io
+    acl allowed_hosts dstdomain -n victoriametrics.com www.anthropic.com
+    acl allowed_hosts dstdomain -n www.hashicorp.com www.hetzner.com
+    # GitHub Actions log and artifact storage: `gh run view --log` and the
+    # Actions API redirect to productionresultssa<N>.blob.core.windows.net
+    # (23 accounts seen). Anchored at both ends: `.blob.core.windows.net`
+    # would admit every Azure storage account, including an attacker's.
+    acl allowed_patterns dstdom_regex -n -i ^productionresultssa[0-9]+\.blob\.core\.windows\.net$
+
+    # Seen in the stage A log and deliberately NOT allowed (runbook, "Hosts
+    # held back"): claude.com, fullstackdeeplearning.com, www.deeplearning.ai,
+    # www.educative.io (ad hoc web fetches by an issue-investigator run),
+    # nodejs.org, storage.googleapis.com (purpose not identified).
+
+    http_access allow CONNECT allowed_hosts
+    http_access allow CONNECT allowed_patterns
+    # Denials are logged as TCP_DENIED/403 with the refused host.
+    http_access deny all
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent-egress-proxy
+  namespace: mctl-agents-egress
+  labels:
+    app.kubernetes.io/name: agent-egress-proxy
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: agent-egress-proxy
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: agent-egress-proxy
+      annotations:
+        # Squid reads its config only at start; a ConfigMap edit (the
+        # stage B allowlist) needs a rollout. Bump this with the edit.
+        mctl.ai/squid-config-revision: "2-allowlist"
+    spec:
+      automountServiceAccountToken: false
+      # One replica per node: in stage A every agent run depends on this
+      # proxy, so losing a node must not take both replicas.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: agent-egress-proxy
+      # uid/gid 13 is `proxy` in the image's /etc/passwd. Running as it from
+      # the start replaces Squid's own root -> cache_effective_user drop, so
+      # no capability is needed at all.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 13
+        runAsGroup: 13
+        fsGroup: 13
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: squid
+          # ubuntu/squid:6.6-24.04_edge, multi-arch index resolved
+          # 2026-10-26. `_edge` is rebuilt on security updates; bumping is a
+          # digest edit here.
+          image: ubuntu/squid@sha256:8a3baed477e2c282ab8aa5edad442f69873246964f225c5c2ae8364b6610963c
+          # Bypass the image's entrypoint.sh: it regenerates a snakeoil TLS
+          # key and tails log files we do not write, both of which need a
+          # writable root filesystem. No cache_dir, so `squid -z` is moot.
+          command: ["/usr/sbin/squid"]
+          # -N foreground, -C do not catch fatal signals. No -Y (still valid in 6.x):
+          # it only matters during a fast reload, which this pod never does.
+          args: ["-f", "/etc/squid/squid.conf", "-N", "-C"]
+          ports:
+            - name: proxy
+              containerPort: 3128
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          readinessProbe:
+            tcpSocket:
+              port: proxy
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: proxy
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          volumeMounts:
+            - name: config
+              mountPath: /etc/squid/squid.conf
+              subPath: squid.conf
+              readOnly: true
+            # Squid's IPC/run dir and spool dir, writable on a read-only
+            # root filesystem.
+            - name: run
+              mountPath: /run/squid
+            - name: spool
+              mountPath: /var/spool/squid
+            - name: tmp
+              mountPath: /tmp
+            # cache_log and access_log go to stderr/stdout, but the default
+            # log dir stays writable in case anything opens it before
+            # squid.conf is parsed.
+            - name: log
+              mountPath: /var/log/squid
+      volumes:
+        - name: config
+          configMap:
+            name: agent-egress-proxy
+        - name: run
+          emptyDir:
+            sizeLimit: 16Mi
+        - name: spool
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi
+        - name: log
+          emptyDir:
+            sizeLimit: 16Mi
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: agent-egress-proxy
+  namespace: mctl-agents-egress
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: agent-egress-proxy
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: agent-egress-proxy
+  namespace: mctl-agents-egress
+spec:
+  selector:
+    app.kubernetes.io/name: agent-egress-proxy
+  ports:
+    - name: proxy
+      port: 3128
+      targetPort: proxy

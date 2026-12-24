@@ -832,3 +832,17 @@ streamlineAuthority:
   # Claim for the relay's refresh grants, mounted by streamline-pilot in labs.
   relayGrants: true
   digest: sha256:08a8f4c18e34755221d9bf113d77a342b928072d223e41a8241ce00fd0eac0e4  # mctl-api 4.190.0
+
+# Egress proxy for mctl-agents step pods (mctlhq/mctl-gitops#2159). The proxy
+# manifests are plain files, so the stage is chosen by which directory the
+# mctl-agents-egress-proxy Application syncs:
+#   false  infra-components/mctl-platform/mctl-agents-egress-proxy
+#          stage A, allow-all, log every host (what runs today)
+#   true   infra-components/mctl-platform/mctl-agents-egress-proxy-allowlist
+#          stage B, CONNECT only to the hosts observed in the stage A log
+# Turning it on denies every other host to every agent run and rolls the
+# proxy. Do it only after the checks in docs/runbooks/mctl-agents-egress.md
+# ("Stage B rollout") and the owner's decision on WebFetch recorded there.
+mctlAgentsEgressProxy:
+  allowlist:
+    enabled: false
