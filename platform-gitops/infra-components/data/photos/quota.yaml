@@ -11,6 +11,9 @@ kind: ResourceQuota
 metadata:
   name: photos
   namespace: photos
+  annotations:
+    # With the policies, before any workload.
+    argocd.argoproj.io/sync-wave: "-1"
 spec:
   hard:
     pods: "6"

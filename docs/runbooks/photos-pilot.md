@@ -93,11 +93,12 @@ assets; the database dump and the media tree restore into fresh volumes.
   exactly one server and one database, and any other pod is denied in both
   directions.
 - Removing the drill: `prune` is off for this Application, so a PR that
-  removes the drill manifests deletes nothing. Delete the drill pods and
-  claims by hand first, which also ends their cost. Then merge the PR that
-  removes the manifests and lowers the quota. Left in place they keep
-  costing, the Application stays OutOfSync, and
-  `ArgoCDApplicationOutOfSyncLong` fires after an hour.
+  removes the drill manifests deletes nothing. Merge that PR first, with
+  the lower quota in it: while the manifests are in Git, self-heal
+  recreates anything deleted by hand. Then delete the drill pods and claims
+  by hand straight away, which ends their cost. Until they are gone the
+  Application stays OutOfSync, and `ArgoCDApplicationOutOfSyncLong` fires
+  after an hour.
 
 ## Secrets
 
