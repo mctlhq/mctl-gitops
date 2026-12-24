@@ -219,6 +219,8 @@
       "get_broadcast",
       "get_connect_audience_report",
       "get_media",
+      "get_message_context",
+      "get_message_reactions",
       "get_messages",
       "get_my_audit_log",
       "get_my_identity",
@@ -232,6 +234,7 @@
       "list_broadcasts",
       "list_dialogs",
       "list_folders",
+      "list_pinned_messages",
       "list_telegram_identities",
       "list_topics",
       "mark_read",
@@ -249,6 +252,7 @@
       "send_message",
       "set_account_mode",
       "set_account_send",
+      "set_dialog_state",
       "set_my_notification_preferences",
       "set_pa_principal_disabled",
       "set_reaction",
@@ -256,11 +260,7 @@
       "set_telegram_access",
       "telegram_dashboard",
       "update_fork",
-      "update_install",
-      "get_message_context",
-      "get_message_reactions",
-      "list_pinned_messages",
-      "set_dialog_state"
+      "update_install"
     ],
     "argocd": [
       "list_applications",
