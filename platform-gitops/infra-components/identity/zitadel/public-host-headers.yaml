@@ -1,0 +1,28 @@
+# The public host of this instance is fixed: auth.mctl.ai. ZITADEL and the
+# Login UI read it from request headers when they build links and return URLs
+# (x-zitadel-public-host, x-zitadel-forward-host, x-forwarded-host, host, in
+# that order), so the public ingresses set it here and never take it from the
+# client. The internal proxy (internal-proxy.yaml) does the same for in-cluster
+# callers.
+#
+# A header set to "" is removed, not sent empty (traefik headers middleware).
+# X-Forwarded-Host is set rather than removed: traefik already sends this value.
+# Wave -2, before both Ingresses (wave 0) that name it: traefik drops a router
+# whose middleware does not exist. Remove it in the opposite order: the
+# annotations in bootstrap/templates/core-infra/zitadel.yaml first.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: zitadel-public-host
+  namespace: zitadel
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  headers:
+    customRequestHeaders:
+      X-Zitadel-Public-Host: auth.mctl.ai
+      X-Forwarded-Host: auth.mctl.ai
+      X-Zitadel-Forward-Host: ""
+      X-Zitadel-Instance-Host: ""
+      X-Zitadel-Forwarded: ""
+      Forwarded: ""

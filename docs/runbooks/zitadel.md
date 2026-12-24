@@ -859,6 +859,11 @@ are tracked follow-ups, not blockers:
 - `/debug/*` (health, readiness, metrics) is denied at the edge by
   `identity/zitadel/debug-edge-deny.yaml`; probes and the metrics scrape
   reach it in-cluster.
+- The Next.js image handler of the Login UI (`/ui/v2/login/_next/image`) is
+  denied by the same file: the login pages do not use it.
+- The public host headers are fixed at the edge by
+  `identity/zitadel/public-host-headers.yaml`, on both ingresses. A second
+  public domain needs its own route and middleware, not an edit of that one.
 - Egress is DNS + shared-pg only. Adding GitHub/Google as identity providers,
   SMTP, or Actions targets needs an explicit internet egress rule in
   `identity/zitadel/networkpolicy.yaml`.
@@ -871,9 +876,33 @@ are tracked follow-ups, not blockers:
 
 ## Upgrades
 
-Bump `targetRevision` in `bootstrap/templates/core-infra/zitadel.yaml`. Read
-the ZITADEL and chart release notes first: setup migrates the schema on the
-next sync, and a downgrade after that needs the database backup.
+Bump `targetRevision` in `bootstrap/templates/core-infra/zitadel.yaml`, or both
+image tags (`image.tag` and `login.image.tag`, always together) while they
+override the chart's version. Read the ZITADEL and chart release notes first:
+setup migrates the schema on the next sync, and a merge is the rollout.
+
+Rehearse the upgrade and the rollback locally on a database that came through
+the same versions. Merge only when a shared-pg backup completed shortly before
+(the ObjectStore status shows it; the cluster's `lastSuccessfulBackup` field
+is frozen since the move to the backup plugin), no dump or other long
+transaction runs on the `zitadel` database, and the hourly zitadel-iac run
+(minute 17) is over. Whether the previous release still runs on the migrated schema differs
+per release. Unless a rehearsal showed that it does, a downgrade needs the
+database backup.
+
+| Upgrade | Rollback, as rehearsed |
+| --- | --- |
+| v4.20.5 to v4.23.2 (2026-12-24) | Set both tags back. v4.20.5 init, setup and server ran on the migrated database, and data written by v4.23.2 stayed usable. No restore needed. |
+
+A rollback starts with ending the running Argo CD operation (Terminate in the
+UI): a sync keeps the sources it started with through all its retries, so a
+revert on `main` is not picked up before that operation is over. Never go below
+v4.20.5: older Login UI releases answer 403 `QUERY-dsfr3` to browsers that hold
+the cookie of an expired session.
+
+"Synced" does not prove an upgrade. Check the image of both Deployments, the
+setup log (`setup completed` with the new version), a zitadel-iac run without
+changes, and one real sign-in of each kind (passkey, GitHub, Google).
 
 After the bump, re-run the in-cluster probe in
 `zitadel-internal-endpoint.md`: server-side OIDC callers rely on the
