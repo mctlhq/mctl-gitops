@@ -518,7 +518,7 @@ def compare(server: str, snapshot: dict, allowlist: dict) -> list[dict]:
 # excuses for things that were fixed months ago.
 KNOWN_STALE = {
     ("tg", "missing-tool"): {
-        "until": "2026-12-31",
+        "until": "2027-03-31",
         # None of these is stale, and re-snapshotting would change nothing:
         # tg is a DCR server (since 2026-09-26), the portal re-syncs it on its
         # own (last_synced moves nightly), and the sync still lacks them.
@@ -553,7 +553,7 @@ KNOWN_STALE = {
                "(draft_reply, send_reply); a re-snapshot cannot add them",
     },
     ("alice", "closed-input-schemas"): {
-        "until": "2026-12-31",
+        "until": "2027-03-31",
         # Deliberate upstream: mctlhq/mctl-alice src/tools/definitions.ts
         # declares additionalProperties:false, and the handler refuses any
         # argument besides 'device' and 'query'.
@@ -562,7 +562,7 @@ KNOWN_STALE = {
                "'device' and 'query'",
     },
     ("argocd", "closed-input-schemas"): {
-        "until": "2026-12-31",
+        "until": "2027-03-31",
         # argocd has no owning allowlist repo (a third-party MCP server), and
         # its published input schemas are closed. There is no release of ours
         # that opens them and a re-snapshot captures them closed again.

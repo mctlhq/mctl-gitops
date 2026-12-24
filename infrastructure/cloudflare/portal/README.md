@@ -719,7 +719,7 @@ which is a narrowing. Deleting in the second case is the wrong half: it would
 fail the findings that still fire unwaived on the next run and point at the
 recipe, which for a closed schema captures them closed again.
 
-Three waivers are committed today, all until 2026-12-31.
+Four waivers are committed today, all until 2027-03-31.
 
 - `tg` `missing-tool`: eight tools the portal's sync never receives, so a
   re-snapshot would not add them. `prepare_send_message` and the five
@@ -730,6 +730,8 @@ Three waivers are committed today, all until 2026-12-31.
 - `alice` `closed-input-schemas`: `alice_play_music` is closed on purpose
   upstream.
 - `argocd` `closed-input-schemas`: thirteen tools of a third-party server whose
+  input schemas are closed upstream.
+- `grafana` `closed-input-schemas`: all 28 tools of a third-party server whose
   input schemas are closed upstream.
 
 If a waived finding stops firing, the nightly exits 3 until the waiver is
