@@ -42,8 +42,8 @@ API = "https://api.cloudflare.com/client/v4"
 # Servers registered by Dynamic Client Registration. They carry no
 # `auth_credentials` at all -- supplying one is what opts a server into manual
 # mode -- so there is no applied blob for this script to compare. The check
-# for them is the absence itself, on both sides: none in state, and no
-# manual registration in the live auth_config_summary (a dashboard switch
+# for them is that absence in state, and a live auth_config_summary that is
+# either empty or says auth_mode "dcr" (a dashboard switch
 # back to "Manual credentials" would otherwise be invisible to plan and to
 # this script alike, since every server is now DCR).
 #
@@ -61,7 +61,7 @@ API = "https://api.cloudflare.com/client/v4"
 # without it here, its empty blob would abort the scan. `api` and `tg`, the
 # last two manual servers, joined on 2026-09-26 in the change that moved them
 # (mctlhq/mctl-gitops#1363). With them there is no manual registration left,
-# so a scan now compares nothing but the DCR absence -- which is still a check,
+# so a scan now compares nothing but the DCR mode -- which is still a check,
 # and is reported as one rather than as "no resources". `argocd` is the seventh,
 # registered by DCR from the start (mcp-servers.tf, no auth_credentials, no
 # client_secret); in state before it was named here, it would abort the scan
@@ -186,7 +186,7 @@ def live_summary(account: str, server: str, token: str, opener=None) -> dict:
         raise Undetermined(f"{server}: API answer has no result object")
     summary = result.get("auth_config_summary")
     if summary is None:
-        # Absent is the documented DCR state (measured 2026-09-26).
+        # Absent was the DCR state until December 2026; see compare_dcr().
         return {}
     if not isinstance(summary, dict):
         raise Undetermined(f"{server}: auth_config_summary is not an object")
@@ -264,12 +264,21 @@ def compare(server: str, want: dict, live: dict, applied_summary: dict | None = 
 
 def compare_dcr(server: str, live: dict) -> list[str]:
     """A DCR server has no registration of ours to compare; what can drift is
-    that one appears. An empty projection is the DCR state (measured on api
-    and tg on 2026-09-26: auth_config_summary is absent after the move)."""
+    that a manual one appears. Two projections are the DCR state: an empty one
+    (measured on api and tg on 2026-09-26) and one with auth_mode "dcr" (seen on
+    all eight servers on 2026-12-24; Cloudflare's API schema now says the summary
+    includes the saved public client ID for DCR). The client ID is not compared:
+    Cloudflare registers it, so Git has no value for it. Any other mode, a
+    missing one, or a key this script does not know is reported."""
     if not live:
         return []
+    if live.get("auth_mode") == "dcr":
+        return [
+            f"{server}: unknown top-level key {key} live={json.dumps(live[key])}"
+            for key in sorted(set(live) - KNOWN_TOP_LEVEL)
+        ]
     return [
-        f"{server}: registered by DCR, but live holds a registration "
+        f"{server}: registered by DCR, but live holds another registration "
         f"(auth_mode={live.get('auth_mode')!r}, "
         f"client_id={(live.get('registration_info') or {}).get('client_id')!r})"
     ]
@@ -410,6 +419,19 @@ def selftest() -> int:
     print(f"{'ok  ' if ok else 'FAIL'} a DCR server that went back to manual fires")
     if not ok:
         failures.append("dcr to manual")
+
+    dcr_live = {"auth_mode": "dcr", "registration_info": {"client_id": "c"}}
+    no_mode = {"registration_info": {"client_id": "c"}}
+    for label, live, want_fire in (
+        ("a DCR server whose summary says dcr is quiet", dcr_live, False),
+        ("a DCR server whose summary has no auth_mode fires", no_mode, True),
+        ("a DCR server with an unknown auth_mode fires", dict(dcr_live, auth_mode="cimd"), True),
+        ("a DCR server with an unknown top-level key fires", dict(dcr_live, new_policy=1), True),
+    ):
+        ok = bool(compare_dcr("projects", live)) == want_fire
+        print(f"{'ok  ' if ok else 'FAIL'} {label}")
+        if not ok:
+            failures.append(label)
 
     try:
         desired_from_state(state_with({"id": "unapplied", "account_id": "a"}))
