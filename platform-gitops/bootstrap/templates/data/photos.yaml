@@ -1,0 +1,147 @@
+# Synthetic Immich pilot: upstream chart, no fork, test data only.
+# Runbook, scope and removal: docs/runbooks/photos-pilot.md.
+#
+# The namespace is rendered here, by root-app, so that the photos project
+# (projects/project-photos.yaml) holds no cluster-scoped permission.
+# Prune=false,Delete=false: removing this file must not delete the
+# namespace and the volumes in it.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: photos
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+# No resources-finalizer: deleting this Application leaves the workloads and
+# both volumes in place. prune: false for the same reason. Removal is a
+# deliberate, separate step (runbook).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: photos
+  namespace: argocd
+spec:
+  project: photos
+  sources:
+    - repoURL: ghcr.io/immich-app/immich-charts
+      chart: immich
+      targetRevision: 0.14.0
+      helm:
+        releaseName: photos
+        values: |
+          # Applied to both components (server and valkey). The namespace
+          # enforces the restricted Pod Security Standard.
+          defaultPodOptions:
+            automountServiceAccountToken: false
+            enableServiceLinks: false
+            securityContext:
+              runAsNonRoot: true
+              runAsUser: 1000
+              runAsGroup: 1000
+              fsGroup: 1000
+              fsGroupChangePolicy: OnRootMismatch
+              seccompProfile:
+                type: RuntimeDefault
+          controllers:
+            main:
+              containers:
+                main:
+                  env:
+                    # The chart points every component at a machine-learning
+                    # service by default. That component is off here.
+                    IMMICH_CONFIG_MACHINE_LEARNING_URLS: null
+                  image:
+                    tag: v4.0.1@sha256:f77527b0defb6cb2a031913d654664096258383d80888cae77c15661b9593907
+          immich:
+            persistence:
+              library:
+                existingClaim: photos-media
+            configuration:
+              machineLearning:
+                enabled: false
+              # No outbound calls: egress is DNS and the two in-namespace
+              # services only (networkpolicy.yaml).
+              newVersionCheck:
+                enabled: false
+          server:
+            controllers:
+              main:
+                replicas: 1
+                # The media volume is ReadWriteOnce.
+                strategy: Recreate
+                containers:
+                  main:
+                    env:
+                      # Database settings live on the server only. Set at the
+                      # top level they would also reach valkey.
+                      DB_HOSTNAME: photos-db
+                      DB_DATABASE_NAME: immich
+                      DB_USERNAME: immich
+                      DB_PASSWORD:
+                        valueFrom:
+                          secretKeyRef:
+                            name: photos-db
+                            key: password
+                    securityContext: &containerSecurity
+                      allowPrivilegeEscalation: false
+                      capabilities:
+                        drop: ["ALL"]
+                    resources:
+                      requests:
+                        cpu: 300m
+                        memory: 1Gi
+                      limits:
+                        cpu: "2"
+                        memory: 3Gi
+          machine-learning:
+            enabled: false
+          valkey:
+            enabled: true
+            controllers:
+              main:
+                replicas: 1
+                strategy: Recreate
+                containers:
+                  main:
+                    image:
+                      repository: docker.io/valkey/valkey
+                      tag: 9.2.2-alpine@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a
+                    securityContext: *containerSecurity
+                    resources:
+                      requests:
+                        cpu: 50m
+                        memory: 64Mi
+                      limits:
+                        cpu: 500m
+                        memory: 256Mi
+    - repoURL: {{ .Values.spec.source.repoURL }}
+      targetRevision: {{ .Values.spec.source.targetRevision }}
+      path: platform-gitops/infra-components/data/photos
+  destination:
+    server: {{ .Values.spec.destination.server }}
+    namespace: photos
+  ignoreDifferences:
+    - group: external-secrets.io
+      kind: ExternalSecret
+      jqPathExpressions:
+        - .metadata.annotations
+        - .spec.target.deletionPolicy
+        - .status
+  syncPolicy:
+    automated:
+      prune: false
+      selfHeal: true
+    retry:
+      limit: 5
+      backoff:
+        duration: 30s
+        factor: 2
+        maxDuration: 5m
+    syncOptions:
+      - ApplyOutOfSyncOnly=true
+      - ServerSideApply=true
+      - RespectIgnoreDifferences=true

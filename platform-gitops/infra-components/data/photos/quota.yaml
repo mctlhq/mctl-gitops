@@ -1,0 +1,19 @@
+# Caps what the namespace can ask for. Storage is the part that costs money:
+# two 10Gi volumes are in use, and a third would need a change here.
+# Every limit keeps usage under 90%, the threshold of KubeQuotaAlmostFull.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: photos
+  namespace: photos
+spec:
+  hard:
+    pods: "6"
+    requests.cpu: "1"
+    requests.memory: 2Gi
+    limits.cpu: "5"
+    limits.memory: 6Gi
+    persistentvolumeclaims: "3"
+    requests.storage: 25Gi
+    services.loadbalancers: "0"
+    services.nodeports: "0"
