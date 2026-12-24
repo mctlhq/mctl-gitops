@@ -55,42 +55,54 @@ data:
     acl to_loopback dst 127.0.0.0/8 ::1
     http_access deny to_linklocal
     http_access deny to_loopback
+    # Never proxy to an IP-literal destination. For a request that names an
+    # IP, Squid matches dstdomain and dstdom_regex against the PTR record of
+    # that IP, and the owner of an address writes its PTR: `CONNECT
+    # <their-ip>:443` with a PTR of api.github.com would pass the list below.
+    # Two independent guards: this deny (no observed request named an IP),
+    # and `-n` on every name ACL, which turns the reverse lookup off. `-n`
+    # here too, so the deny itself never waits on DNS. IPv6 literals reach
+    # the ACL in brackets.
+    acl to_ip_literal dstdom_regex -n ^[0-9.]+$ ^\[
+    http_access deny to_ip_literal
 
+    # Every `acl allowed_*` line carries `-n` (see above). A line without it
+    # re-opens the PTR bypass for the whole list; the test refuses it.
     # Model provider: every step that runs a model.
-    acl allowed_hosts dstdomain api.anthropic.com
+    acl allowed_hosts dstdomain -n api.anthropic.com
     # MCTL control plane: MCTL_API_BASE_URL in the agent CWFTs.
-    acl allowed_hosts dstdomain api.mctl.ai
+    acl allowed_hosts dstdomain -n api.mctl.ai
     # GitHub: REST and GraphQL, git over https, git over ssh on 443.
     # cafe.github.com is contacted about once per scout, shepherd and
     # usage-collector run; which client does it is not identified yet.
-    acl allowed_hosts dstdomain api.github.com github.com ssh.github.com
-    acl allowed_hosts dstdomain cafe.github.com
+    acl allowed_hosts dstdomain -n api.github.com github.com ssh.github.com
+    acl allowed_hosts dstdomain -n cafe.github.com
     # Notifications: the notify steps of every CWFT.
-    acl allowed_hosts dstdomain api.telegram.org
+    acl allowed_hosts dstdomain -n api.telegram.org
     # OS packages: `apk add` in the alpine steps (https only).
-    acl allowed_hosts dstdomain dl-cdn.alpinelinux.org
+    acl allowed_hosts dstdomain -n dl-cdn.alpinelinux.org
     # Language registries, seen from implementer runs only.
-    acl allowed_hosts dstdomain registry.npmjs.org npm.pkg.github.com
-    acl allowed_hosts dstdomain proxy.golang.org sum.golang.org
+    acl allowed_hosts dstdomain -n registry.npmjs.org npm.pkg.github.com
+    acl allowed_hosts dstdomain -n proxy.golang.org sum.golang.org
     # Scout feeds: the enabled sources of mctl-agents
     # agents/_scout/sources.yaml, plus blog.github.com, which one of them
     # redirects to. A new source there needs a line here first.
-    acl allowed_hosts dstdomain backstage.io blog.argoproj.io
-    acl allowed_hosts dstdomain blog.cloudflare.com blog.github.com
-    acl allowed_hosts dstdomain blog.modelcontextprotocol.io cloudnative-pg.io
-    acl allowed_hosts dstdomain engineering.atspotify.com feed.infoq.com
-    acl allowed_hosts dstdomain forgejo.org github.blog go.dev grafana.com
-    acl allowed_hosts dstdomain itnext.io kubernetes.io netflixtechblog.com
-    acl allowed_hosts dstdomain opentelemetry.io opentofu.org
-    acl allowed_hosts dstdomain planet.postgresql.org platform.claude.com
-    acl allowed_hosts dstdomain temporal.io thenewstack.io valkey.io
-    acl allowed_hosts dstdomain victoriametrics.com www.anthropic.com
-    acl allowed_hosts dstdomain www.hashicorp.com www.hetzner.com
+    acl allowed_hosts dstdomain -n backstage.io blog.argoproj.io
+    acl allowed_hosts dstdomain -n blog.cloudflare.com blog.github.com
+    acl allowed_hosts dstdomain -n blog.modelcontextprotocol.io cloudnative-pg.io
+    acl allowed_hosts dstdomain -n engineering.atspotify.com feed.infoq.com
+    acl allowed_hosts dstdomain -n forgejo.org github.blog go.dev grafana.com
+    acl allowed_hosts dstdomain -n itnext.io kubernetes.io netflixtechblog.com
+    acl allowed_hosts dstdomain -n opentelemetry.io opentofu.org
+    acl allowed_hosts dstdomain -n planet.postgresql.org platform.claude.com
+    acl allowed_hosts dstdomain -n temporal.io thenewstack.io valkey.io
+    acl allowed_hosts dstdomain -n victoriametrics.com www.anthropic.com
+    acl allowed_hosts dstdomain -n www.hashicorp.com www.hetzner.com
     # GitHub Actions log and artifact storage: `gh run view --log` and the
     # Actions API redirect to productionresultssa<N>.blob.core.windows.net
     # (23 accounts seen). Anchored at both ends: `.blob.core.windows.net`
     # would admit every Azure storage account, including an attacker's.
-    acl allowed_patterns dstdom_regex -i ^productionresultssa[0-9]+\.blob\.core\.windows\.net$
+    acl allowed_patterns dstdom_regex -n -i ^productionresultssa[0-9]+\.blob\.core\.windows\.net$
 
     # Seen in the stage A log and deliberately NOT allowed (runbook, "Hosts
     # held back"): claude.com, fullstackdeeplearning.com, www.deeplearning.ai,

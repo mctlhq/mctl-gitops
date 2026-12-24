@@ -25,6 +25,13 @@ T3. The stage B squid.conf does what the observed-host table says. The
     `deny all`. The stage A config is evaluated with the same code and must
     still allow an arbitrary host, so the evaluator is known to answer both
     ways on real input.
+T4. No request that names an IP address is allowed. For such a request Squid
+    matches dstdomain and dstdom_regex against the PTR record of the address
+    unless the ACL carries `-n`, and whoever owns an address writes its PTR.
+    The evaluator therefore plays the attacker: a name ACL without `-n`
+    matches an IP-literal host whenever that helps the request through. The
+    config must hold two guards, each sufficient alone: `-n` on every name
+    ACL line, and a deny for IP-literal hosts before the first allow.
 
 Every check is also run against deliberate mutations of the real files
 (MUTANTS below) and must fail on each one. A check that cannot fail is not a
@@ -34,9 +41,11 @@ check.
 are failures, not skips: an input that could not be read proves nothing.
 
 The evaluator covers only the ACL types these two configs use (port, method,
-dst, dstdomain, dstdom_regex). An unknown type is an error. It does not
-replace `squid -k parse` on the pinned image, which the runbook requires
-before the flag is turned on.
+dst, dstdomain, dstdom_regex) and the options `-n`, `-i`, `+i`. An unknown
+type or option is an error. It is a model, written from the Squid
+documentation of `acl`, and has not been compared with a running Squid: it
+does not replace `squid -k parse` and the live refusal checks on the pinned
+image, which the runbook requires before the flag is turned on.
 
 Run: python3 tests/test_agent_egress_proxy_allowlist.py   (needs helm, pyyaml)
 """
@@ -65,6 +74,11 @@ PLACEHOLDER_HOST = "productionresultssa<N>.blob.core.windows.net"
 # The storage accounts seen in the log; the regex must admit all of them.
 PLACEHOLDER_NUMBERS = list(range(0, 20)) + [30, 31, 32]
 EXPECTED_PATTERNS = {r"^productionresultssa[0-9]+\.blob\.core\.windows\.net$"}
+# The deny for IP-literal hosts: dotted IPv4, and IPv6, which Squid hands to
+# the ACL in brackets.
+IP_LITERAL_ACL = "to_ip_literal"
+IP_LITERAL_PATTERNS = {r"^[0-9.]+$", r"^\["}
+NAME_KINDS = ("dstdomain", "dstdom_regex")
 
 # Never observed, must be refused by stage B. (method, host, port, why)
 CONTROLS = [
@@ -78,6 +92,8 @@ CONTROLS = [
      "the storage pattern with a suffix"),
     ("CONNECT", "productionresultssa.blob.core.windows.net", 443,
      "the storage pattern without a number"),
+    ("CONNECT", "203.0.113.10", 443, "a public IPv4 literal, PTR set by its owner"),
+    ("CONNECT", "[2001:db8::10]", 443, "a public IPv6 literal, PTR set by its owner"),
     ("CONNECT", "169.254.169.254", 443, "instance metadata"),
     ("CONNECT", "127.0.0.1", 443, "loopback"),
     ("CONNECT", "api.github.com", 22, "a listed host on another port"),
@@ -168,13 +184,25 @@ def load_fixture(text: str) -> dict[str, str]:
 # A small model of Squid's http_access evaluation
 # --------------------------------------------------------------------------
 
+def literal_ip(host: str):
+    """The address a request host names, or None for a domain name."""
+    try:
+        return ipaddress.ip_address(host[1:-1] if host.startswith("[") else host)
+    except ValueError:
+        return None
+
+
 class Conf:
     def __init__(self, text: str) -> None:
+        # name -> (type, values). For dstdom_regex the values keep `-i`/`+i`,
+        # which switch case sensitivity for the patterns after them.
         self.acls: dict[str, tuple[str, list[str]]] = {}
+        # name -> one bool per `acl` line: does the line carry `-n`?
+        self.no_lookup: dict[str, list[bool]] = {}
         self.rules: list[tuple[str, list[str]]] = []
         for raw in text.splitlines():
-            line = raw.split("#", 1)[0].strip() if raw.lstrip().startswith("#") else raw.strip()
-            if not line:
+            line = raw.strip()
+            if not line or line.startswith("#"):
                 continue
             words = line.split()
             if words[0] == "acl":
@@ -183,7 +211,21 @@ class Conf:
                 name, kind, values = words[1], words[2], words[3:]
                 if name in self.acls and self.acls[name][0] != kind:
                     raise Unreadable(f"acl {name} has two types")
-                self.acls.setdefault(name, (kind, []))[1].extend(values)
+                options = []
+                while values and values[0][:1] in "-+":
+                    options.append(values.pop(0))
+                allowed = {"dstdomain": {"-n"}, "dstdom_regex": {"-n", "-i", "+i"}}.get(kind, set())
+                for option in options:
+                    if option not in allowed:
+                        raise Unreadable(f"acl {name}: option {option} on a {kind} "
+                                         "acl is not modelled")
+                if not values:
+                    raise Unreadable(f"acl line without a value: {raw!r}")
+                if any(v[:1] in "-+" for v in values) and kind != "dstdom_regex":
+                    raise Unreadable(f"acl {name}: option after the first value: {raw!r}")
+                kept = [o for o in options if o != "-n"] + values
+                self.acls.setdefault(name, (kind, []))[1].extend(kept)
+                self.no_lookup.setdefault(name, []).append("-n" in options)
             elif words[0] == "http_access":
                 if len(words) < 3 or words[1] not in ("allow", "deny"):
                     raise Unreadable(f"bad http_access line: {raw!r}")
@@ -191,7 +233,12 @@ class Conf:
         if not self.rules:
             raise Unreadable("squid.conf has no http_access rule")
 
-    def _match(self, name: str, method: str, host: str, port: int) -> bool:
+    def lookup_banned(self, name: str) -> bool:
+        """`-n` on every line of the acl. One line without it is treated as
+        lookups allowed for the whole acl, the reading that is safe to assume."""
+        return all(self.no_lookup[name])
+
+    def _match(self, name: str, method: str, host: str, port: int, ptr_matches: bool) -> bool:
         if name == "all":
             return True
         if name not in self.acls:
@@ -202,42 +249,54 @@ class Conf:
         if kind == "method":
             return method in values
         if kind == "dst":
-            try:
-                address = ipaddress.ip_address(host)
-            except ValueError:
+            address = literal_ip(host)
+            if address is None:
                 # A name: Squid would resolve it. None of the names used here
                 # resolves to link-local or loopback.
                 return False
             return any(address in ipaddress.ip_network(v) for v in values
                        if ipaddress.ip_network(v).version == address.version)
-        if kind == "dstdomain":
-            for value in values:
-                if value.startswith("."):
-                    if host == value[1:] or host.endswith(value):
-                        return True
-                elif host == value:
-                    return True
-            return False
-        if kind == "dstdom_regex":
-            flags = 0
-            for value in values:
-                if value == "-i":
-                    flags = re.IGNORECASE
-                    continue
-                if re.search(value, host, flags):
-                    return True
+        if kind in NAME_KINDS:
+            if kind == "dstdomain":
+                matched = any(host == v[1:] or host.endswith(v) if v.startswith(".")
+                              else host == v for v in values)
+            else:
+                matched, flags = False, 0
+                for value in values:
+                    if value in ("-i", "+i"):
+                        flags = re.IGNORECASE if value == "-i" else 0
+                    elif re.search(value, host, flags):
+                        matched = True
+            if matched:
+                return True
+            # No match on the text of the host. If the host is an address,
+            # Squid now looks up its PTR record and matches that, unless the
+            # acl says `-n`. The PTR is whatever the owner of the address
+            # published, so the caller chooses the outcome.
+            if literal_ip(host) is not None and not self.lookup_banned(name):
+                return ptr_matches
             return False
         raise Unreadable(f"acl {name}: type {kind} is not modelled")
 
-    def decide(self, method: str, host: str, port: int) -> str:
+    def _evaluate(self, method: str, host: str, port: int, ptr_matches: bool) -> str:
         for action, names in self.rules:
-            if all(self._match(n[1:], method, host, port) is False if n.startswith("!")
-                   else self._match(n, method, host, port) for n in names):
+            if all(not self._match(n[1:], method, host, port, ptr_matches) if n.startswith("!")
+                   else self._match(n, method, host, port, ptr_matches) for n in names):
                 return action
         # Squid would apply the opposite of the last rule. Neither config may
         # rely on that, so it is reported as its own answer and every check
         # treats it as wrong.
         return "no rule matched"
+
+    def decide(self, method: str, host: str, port: int) -> str:
+        """The answer most favourable to the client. A request that names an
+        address is evaluated with a PTR record that matches every name ACL and
+        with one that matches none; `allow` wins if either gets through."""
+        outcomes = {self._evaluate(method, host, port, ptr) for ptr in (False, True)}
+        for answer in ("allow", "no rule matched"):
+            if answer in outcomes:
+                return answer
+        return "deny"
 
 
 # --------------------------------------------------------------------------
@@ -295,25 +354,41 @@ def check_stage_b(conf_text: str, fixture: dict[str, str]) -> list[str]:
         problems.append("stage B allows nothing")
     for _, names in allows:
         ok = (len(names) == 2 and names[0] == "CONNECT" and names[1] in conf.acls
-              and conf.acls[names[1]][0] in ("dstdomain", "dstdom_regex"))
+              and conf.acls[names[1]][0] in NAME_KINDS)
         if not ok:
             problems.append(f"allow rule {names} is not `CONNECT <dstdomain or dstdom_regex acl>`")
     if allows:
         first_allow = allows[0][0]
-        guards = [["!Safe_ports"], ["CONNECT", "!SSL_ports"], ["to_linklocal"], ["to_loopback"]]
+        guards = [["!Safe_ports"], ["CONNECT", "!SSL_ports"], ["to_linklocal"], ["to_loopback"],
+                  [IP_LITERAL_ACL]]
         before = [names for action, names in conf.rules[:first_allow] if action == "deny"]
         for guard in guards:
             if guard not in before:
                 problems.append(f"`http_access deny {' '.join(guard)}` does not come "
                                 "before the first allow")
 
+    # T4, guard one: no name ACL may fall back to a reverse lookup.
+    for name, (kind, _) in sorted(conf.acls.items()):
+        if kind in NAME_KINDS and not conf.lookup_banned(name):
+            problems.append(f"acl {name} ({kind}) has a line without `-n`: for a request "
+                            "that names an IP, Squid matches it against the PTR record")
+    # T4, guard two: the deny for IP-literal hosts is the expected one.
+    kind, values = conf.acls.get(IP_LITERAL_ACL, (None, []))
+    if kind != "dstdom_regex" or set(values) != IP_LITERAL_PATTERNS:
+        problems.append(f"acl {IP_LITERAL_ACL} is {kind} {sorted(values)}, expected "
+                        f"dstdom_regex {sorted(IP_LITERAL_PATTERNS)}")
+
+    # The list is what the allow rules name; deny ACLs are not part of it.
+    allow_acls = {names[-1] for _, names in allows}
     listed: list[str] = []
     patterns: set[str] = set()
-    for kind, values in conf.acls.values():
+    for name, (kind, values) in conf.acls.items():
+        if name not in allow_acls:
+            continue
         if kind == "dstdomain":
             listed.extend(values)
         if kind == "dstdom_regex":
-            patterns.update(v for v in values if v != "-i")
+            patterns.update(v for v in values if v not in ("-i", "+i"))
     for value in listed:
         if value.startswith("."):
             problems.append(f"dstdomain {value} has a leading dot and admits subdomains")
@@ -397,18 +472,62 @@ def _replaced(text: str, old: str, new: str) -> str:
     return text.replace(old, new)
 
 
-def stage_b_mutants(conf: str) -> list[tuple[str, str]]:
+def _without_no_lookup(text: str) -> str:
+    """Every name ACL of the allowlist back to reverse lookups allowed."""
+    out = text.replace("acl allowed_hosts dstdomain -n ", "acl allowed_hosts dstdomain ")
+    out = out.replace("acl allowed_patterns dstdom_regex -n ", "acl allowed_patterns dstdom_regex ")
+    left = [line for line in out.splitlines()
+            if line.strip().startswith("acl allowed_") and " -n " in line]
+    if left or out == text:
+        raise Unreadable(f"mutation: `-n` was not removed from every allowlist acl line: {left}")
+    return out
+
+
+def stage_b_mutants(conf: str) -> list[tuple[str, str, str]]:
+    """(label, mutated squid.conf, text a reported problem must contain)."""
+    ipv4 = "CONNECT 203.0.113.10:443 is allowed"
+    ipv6 = "CONNECT [2001:db8::10]:443 is allowed"
+    no_guard = _without_line(conf, "http_access deny to_ip_literal")
+    return [(label, text, "") for label, text in _list_mutants(conf)] + [
+        # T4. Each guard removed alone is caught by its own structural check
+        # while the other still refuses the request; both removed is the
+        # config as first drafted, and the request then gets through.
+        ("`-n` dropped from one dstdomain line",
+         _replaced(conf, "dstdomain -n cafe.github.com", "dstdomain cafe.github.com"),
+         "acl allowed_hosts (dstdomain) has a line without `-n`"),
+        ("`-n` dropped from the storage pattern",
+         _replaced(conf, "dstdom_regex -n -i ^productionresultssa", "dstdom_regex -i ^productionresultssa"),
+         "acl allowed_patterns (dstdom_regex) has a line without `-n`"),
+        ("the IP-literal deny removed", no_guard, "`http_access deny to_ip_literal` does not come"),
+        ("the IP-literal deny moved after the allows",
+         _replaced(no_guard, "http_access deny all", "http_access deny to_ip_literal\nhttp_access deny all"),
+         "`http_access deny to_ip_literal` does not come"),
+        ("the IP-literal pattern narrowed to IPv4",
+         _replaced(conf, "acl to_ip_literal dstdom_regex -n ^[0-9.]+$ ^\\[",
+                   "acl to_ip_literal dstdom_regex -n ^[0-9.]+$"),
+         "acl to_ip_literal is"),
+        ("both IP guards removed: IPv4 literal", _without_no_lookup(no_guard), ipv4),
+        ("both IP guards removed: IPv6 literal", _without_no_lookup(no_guard), ipv6),
+        ("`-n` dropped everywhere and the deny narrowed to IPv4",
+         _without_no_lookup(_replaced(conf, "acl to_ip_literal dstdom_regex -n ^[0-9.]+$ ^\\[",
+                                      "acl to_ip_literal dstdom_regex -n ^[0-9.]+$")),
+         ipv6),
+    ]
+
+
+def _list_mutants(conf: str) -> list[tuple[str, str]]:
     return [
         ("an observed host dropped from the list",
-         _without_line(conf, "acl allowed_hosts dstdomain api.telegram.org")),
+         _without_line(conf, "acl allowed_hosts dstdomain -n api.telegram.org")),
         ("a held host added to the list",
-         _replaced(conf, "acl allowed_hosts dstdomain api.telegram.org",
-                   "acl allowed_hosts dstdomain api.telegram.org www.educative.io")),
+         _replaced(conf, "acl allowed_hosts dstdomain -n api.telegram.org",
+                   "acl allowed_hosts dstdomain -n api.telegram.org www.educative.io")),
         ("an unobserved host added to the list",
-         _replaced(conf, "acl allowed_hosts dstdomain api.telegram.org",
-                   "acl allowed_hosts dstdomain api.telegram.org pastebin.com")),
+         _replaced(conf, "acl allowed_hosts dstdomain -n api.telegram.org",
+                   "acl allowed_hosts dstdomain -n api.telegram.org pastebin.com")),
         ("a leading dot on a listed host",
-         _replaced(conf, "dstdomain api.github.com github.com", "dstdomain api.github.com .github.com")),
+         _replaced(conf, "dstdomain -n api.github.com github.com",
+                   "dstdomain -n api.github.com .github.com")),
         ("the storage pattern left unanchored",
          _replaced(conf, r"^productionresultssa[0-9]+\.blob\.core\.windows\.net$",
                    r"productionresultssa[0-9]+\.blob\.core\.windows\.net")),
@@ -472,10 +591,14 @@ def main() -> int:
         failures += [f"T3 {p}" for p in check_stage_b(conf_b, fixture)]
 
         mutants = 0
-        for label, mutant in stage_b_mutants(conf_b):
+        for label, mutant, expected in stage_b_mutants(conf_b):
             mutants += 1
-            if not check_stage_b(mutant, fixture):
-                failures.append(f"mutant not caught by T3: {label}")
+            found = check_stage_b(mutant, fixture)
+            if not found:
+                failures.append(f"mutant not caught by T3/T4: {label}")
+            elif expected and not any(expected in problem for problem in found):
+                failures.append(f"mutant caught for the wrong reason: {label}: "
+                                f"expected a problem with {expected!r}, got {found}")
         for label, mutant in parity_mutants(stage_a, stage_b):
             mutants += 1
             if not check_parity(stage_a, mutant):
@@ -510,7 +633,8 @@ def main() -> int:
     held = sum(1 for d in fixture.values() if d == "hold")
     print(f"OK: flag switches the stage; directories match outside squid.conf and "
           f"{ANNOTATION}; {allowed} observed hosts allowed, {held} held and "
-          f"{len(CONTROLS)} control requests refused; {mutants} mutants caught")
+          f"{len(CONTROLS)} control requests refused, IP literals included; "
+          f"{mutants} mutants caught")
     return 0
 
 
