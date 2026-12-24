@@ -878,8 +878,11 @@ are tracked follow-ups, not blockers:
 
 Bump `targetRevision` in `bootstrap/templates/core-infra/zitadel.yaml`, or both
 image tags (`image.tag` and `login.image.tag`, always together) while they
-override the chart's version. Read the ZITADEL and chart release notes first:
-setup migrates the schema on the next sync, and a merge is the rollout.
+override the chart's version. While the overrides are in place, a
+`targetRevision` bump alone changes only the chart: the server and the Login UI
+stay on the pinned release until both tags are changed or removed. Read the
+ZITADEL and chart release notes first: setup migrates the schema on the next
+sync, and a merge is the rollout.
 
 Rehearse the upgrade and the rollback locally on a database that came through
 the same versions. Merge only when a shared-pg backup completed shortly before
