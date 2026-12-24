@@ -1,5 +1,5 @@
 status: implemented
-updated_at: '2026-12-24T17:31:21Z'
+updated_at: '2026-12-24T17:46:21Z'
 updated_by: mctl-agents[bot]
 execution:
   context_id: ex-ce3685075c7234f9
@@ -47,8 +47,9 @@ completion:
       required_total: 4
       optional_total: 2
   primary_observed: true
-ci_blockers_head: ef1d5706aa36976d431a6773de361f53f9e7abe0
+ci_blockers_head: 8f9fa7e2aeead0f8e8a6529d5f5ba30a6da54f20
 ci_blockers:
+- Claude PR review / claude-review / review
 - Codex PR review / codex-review / review
 review_attempts: 1
 harness_failures: 1
