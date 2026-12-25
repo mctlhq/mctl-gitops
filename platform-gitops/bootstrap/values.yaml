@@ -855,4 +855,4 @@ mctlAgentsEgressProxy:
 # approval; false removes the route and leaves the pilot and its data alone.
 # Runbook: docs/runbooks/photos-pilot.md, "Public entry".
 photosPublic:
-  enabled: true
+  enabled: false
