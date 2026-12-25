@@ -81,7 +81,8 @@ class PilotTest(unittest.TestCase):
         self.assertEqual(len(env), len(container["env"]))
         self.assertEqual(sorted(env), [
             "MCTL_OIDC_CLIENT_ID", "MCTL_OWNER_BINDING",
-            "STREAMLINE_AUTHORITY_HOST", "STREAMLINE_RENEWABLE",
+            "STREAMLINE_AUTHORITY_HOST", "STREAMLINE_DIRECT_CHANGES",
+            "STREAMLINE_RENEWABLE",
         ])
         for key in ("MCTL_OIDC_CLIENT_ID", "MCTL_OWNER_BINDING"):
             self.assertEqual(env[key]["valueFrom"], {"secretKeyRef": {

@@ -69,6 +69,8 @@ jobs:
           # namespace lists, eval candidates included, in leading `$`
           # bindings. Its rendered output is parsed and checked by
           # scripts/validate-argocd-project-scope.py in validate-manifests.
+          # data/photos-public.yaml sits inside its switch gate; its render is
+          # checked by tests/test_photos_public_route.py.
           #
           # Named files rather than excluding bootstrap/templates/ as a
           # directory: that would drop 54 currently-linted templates to spare
@@ -97,6 +99,7 @@ jobs:
             platform-gitops/bootstrap/templates/mctl-platform/mctl-api-security-code-scanning.yaml
             platform-gitops/bootstrap/templates/mctl-platform/mctl-api-c2-control.yaml
             platform-gitops/bootstrap/templates/mctl-platform/mctl-glovo.yaml
+            platform-gitops/bootstrap/templates/data/photos-public.yaml
             platform-gitops/argocd/templates/argocd-rbac-cm.yaml
           rules:
             # Helm templates routinely exceed 80 cols and carry Go-template

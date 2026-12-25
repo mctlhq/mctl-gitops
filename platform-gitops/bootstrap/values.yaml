@@ -630,6 +630,9 @@ reservedPlatformHosts:
   tg-preview.mctl.ai: [labs]
   # Dedicated synthetic staging endpoint for RedLoop Phase P2 security audits.
   staging-redloop.mctl.ai: [redloop]
+  # Immich pilot (infra-components/data/photos-public). Reserved whether or
+  # not its route is on, so that no other namespace can claim the name.
+  photos.mctl.ai: [photos]
   # The Cloudflare MCP portal; never served from the cluster.
   mcp.mctl.ai: []
 
@@ -846,3 +849,10 @@ streamlineAuthority:
 mctlAgentsEgressProxy:
   allowlist:
     enabled: false
+
+# Public entry https://photos.mctl.ai of the synthetic Immich pilot. true
+# publishes the sign-in page to the internet and needs the owner's explicit
+# approval; false removes the route and leaves the pilot and its data alone.
+# Runbook: docs/runbooks/photos-pilot.md, "Public entry".
+photosPublic:
+  enabled: false
