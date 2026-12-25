@@ -1,7 +1,8 @@
-# The pilot has no route: nothing outside the namespace reaches it and it
-# reaches nothing outside but cluster DNS. Verification goes through
-# `kubectl port-forward`, which enters the pod's network namespace and is
-# not subject to these policies.
+# Nothing outside the namespace reaches the pilot and it reaches nothing
+# outside but cluster DNS. The one exception, Traefik to the server, comes
+# with the public entry (../photos-public) and goes with it.
+# `kubectl port-forward` enters the pod's network namespace and is not
+# subject to these policies.
 # Sync wave -1: the policies exist before any workload of the Application
 # is created, so no pod of the pilot ever starts without them.
 apiVersion: networking.k8s.io/v1
