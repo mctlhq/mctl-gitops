@@ -1,4 +1,5 @@
-# Originals, thumbnails and transcoded video. A separate volume, not the
+# Thumbnails and transcoded video; the originals are in upload-pvc.yaml. The
+# old copy of them is still here, hidden under the mount. A volume, not the
 # node disk: it has a hard size and moves with the pod. Cost and the other
 # reasons are in docs/runbooks/photos-pilot.md.
 # Prune=false,Delete=false: only a deliberate delete removes the volume.

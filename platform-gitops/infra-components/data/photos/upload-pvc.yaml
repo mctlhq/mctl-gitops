@@ -1,0 +1,23 @@
+# The originals, on the Hetzner Storage Box. The volume it binds to is made by
+# OpenTofu (infrastructure/k3s-preview/storage-box.tf), which keeps the address
+# and the password of the box out of Git.
+# Prune=false,Delete=false: only a deliberate delete removes the claim. The
+# files stay on the box even then (reclaim policy Retain).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: photos-upload
+  namespace: photos
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  accessModes:
+    - ReadWriteOnce
+  # Empty, not absent: absent means the default class and a new paid volume.
+  storageClassName: ""
+  volumeName: photos-upload
+  resources:
+    requests:
+      # Not a limit. The share has the size of the box (1 TB); this is only
+      # what the claim takes from the namespace quota.
+      storage: 1Gi
