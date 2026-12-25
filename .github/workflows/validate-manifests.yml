@@ -47,7 +47,6 @@ permissions:
   contents: read
 
 env:
-  KUBECONFORM_VERSION: "0.8.0"
   # Community CRD schema catalog — covers ArgoCD Application, Argo Workflows,
   # ExternalSecrets, CNPG Cluster, etc. that aren't in the core k8s schema set.
   #
@@ -58,7 +57,14 @@ env:
   # once. This SHA is the last commit before that bump (schemas regenerated from
   # Argo Workflows v3.7.7). Move it together with the argo-workflows chart in
   # platform-gitops/bootstrap/templates/core-infra/argo-workflows.yaml.
-  CRD_SCHEMA_LOCATION: "https://raw.githubusercontent.com/datreeio/CRDs-catalog/522267593c567f301ce7852e00463309fe62fa10/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
+  #
+  # One template instead of `default` plus the catalog: kubeconform tries the
+  # locations in order and does not cache a 404, so every custom resource cost a
+  # request to the core set even with a full cache. Built-in API groups go to the
+  # core set (the `default` source, pinned), every other group to the catalog. A
+  # built-in group missing from this list fails with "could not find schema".
+  # The value must start with "http": kubeconform reads anything else as a path.
+  SCHEMA_LOCATION: 'https://raw.githubusercontent.com/{{if eq .Group "v1" "apps" "autoscaling" "batch" "policy" "admissionregistration.k8s.io" "apiextensions.k8s.io" "apiregistration.k8s.io" "authentication.k8s.io" "authorization.k8s.io" "certificates.k8s.io" "coordination.k8s.io" "discovery.k8s.io" "events.k8s.io" "flowcontrol.apiserver.k8s.io" "networking.k8s.io" "node.k8s.io" "rbac.authorization.k8s.io" "resource.k8s.io" "scheduling.k8s.io" "storage.k8s.io"}}yannh/kubernetes-json-schema/d1c4696e4196b30341bd6831f1eaead0585ce936/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/{{.ResourceKind}}{{.KindSuffix}}{{else}}datreeio/CRDs-catalog/522267593c567f301ce7852e00463309fe62fa10/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}{{end}}.json'
 
 jobs:
   # `validate` is the REQUIRED check (ruleset main-protection) and stays the
@@ -101,11 +107,8 @@ jobs:
         with:
           version: "v3.16.4"
 
-      - name: Install kubeconform
-        run: |
-          curl -sSL "https://github.com/yannh/kubeconform/releases/download/v${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" \
-            | tar xz kubeconform
-          sudo mv kubeconform /usr/local/bin/
+      - name: Set up kubeconform
+        uses: ./.github/actions/setup-kubeconform
 
       - name: Install promtool
         env:
@@ -116,7 +119,7 @@ jobs:
         run: |
           set -euo pipefail
           tarball="prometheus-${PROMETHEUS_VERSION}.linux-amd64.tar.gz"
-          curl -sSfL -o "${tarball}" "https://github.com/prometheus/prometheus/releases/download/v${PROMETHEUS_VERSION}/${tarball}"
+          curl -sSfL --retry 5 --retry-all-errors -o "${tarball}" "https://github.com/prometheus/prometheus/releases/download/v${PROMETHEUS_VERSION}/${tarball}"
           echo "${PROMETHEUS_SHA256}  ${tarball}" | sha256sum -c -
           tar xzf "${tarball}" --strip-components=1 "prometheus-${PROMETHEUS_VERSION}.linux-amd64/promtool"
           rm -f "${tarball}"
@@ -152,6 +155,10 @@ jobs:
           python3 scripts/release-gate.py pr-identity --base HEAD^1 --head HEAD \
             --author "$AUTHOR" --branch "$BRANCH" --pusher "$PUSHER"
 
+      - name: Save the kubeconform schemas
+        if: always()
+        uses: ./.github/actions/save-kubeconform-schemas
+
   validate-2:
     runs-on: ubuntu-latest
     steps:
@@ -171,11 +178,8 @@ jobs:
         with:
           version: "v3.16.4"
 
-      - name: Install kubeconform
-        run: |
-          curl -sSL "https://github.com/yannh/kubeconform/releases/download/v${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" \
-            | tar xz kubeconform
-          sudo mv kubeconform /usr/local/bin/
+      - name: Set up kubeconform
+        uses: ./.github/actions/setup-kubeconform
 
       - name: Install promtool
         env:
@@ -186,7 +190,7 @@ jobs:
         run: |
           set -euo pipefail
           tarball="prometheus-${PROMETHEUS_VERSION}.linux-amd64.tar.gz"
-          curl -sSfL -o "${tarball}" "https://github.com/prometheus/prometheus/releases/download/v${PROMETHEUS_VERSION}/${tarball}"
+          curl -sSfL --retry 5 --retry-all-errors -o "${tarball}" "https://github.com/prometheus/prometheus/releases/download/v${PROMETHEUS_VERSION}/${tarball}"
           echo "${PROMETHEUS_SHA256}  ${tarball}" | sha256sum -c -
           tar xzf "${tarball}" --strip-components=1 "prometheus-${PROMETHEUS_VERSION}.linux-amd64/promtool"
           rm -f "${tarball}"
@@ -204,8 +208,6 @@ jobs:
         run: |
           set -euo pipefail
           tmpdir=$(mktemp -d)
-          # Reuse downloaded schemas only across services within this step.
-          mkdir "$tmpdir/schemas"
           fail=0
           for values in platform-gitops/services/*/*/values.yaml; do
             svc=$(dirname "$values")
@@ -214,8 +216,7 @@ jobs:
               fail=1
               continue
             fi
-            if ! kubeconform -cache "$tmpdir/schemas" -strict -summary -schema-location default \
-                -schema-location "$CRD_SCHEMA_LOCATION" \
+            if ! kubeconform -strict -summary -schema-location "$SCHEMA_LOCATION" \
                 "$tmpdir/render.yaml"; then
               echo "::error::manifest validation failed for $svc"
               fail=1
@@ -275,8 +276,7 @@ jobs:
             -f platform-gitops/bootstrap/values.yaml \
             -f tests/fixtures/obi-spike.example-values.yaml \
             -f "$tmpdir/teardown.yaml" > "$tmpdir/bootstrap-obi.yaml"
-          kubeconform -strict -summary -schema-location default \
-            -schema-location "$CRD_SCHEMA_LOCATION" \
+          kubeconform -strict -summary -schema-location "$SCHEMA_LOCATION" \
             "$tmpdir/bootstrap-obi.yaml"
 
       # issue-1409: the usage pricing ConfigMap renders unconditionally (no
@@ -335,6 +335,7 @@ jobs:
           set -euo pipefail
           python3 tests/test_required_check_job_ids.py
           python3 tests/test_validate_aggregator.py
+          python3 tests/test_kubeconform_cached.py
 
       - name: Check for shell interpolation of workflow parameters
         run: |
@@ -374,10 +375,9 @@ jobs:
           #    even though it's required for the CronWorkflow to schedule.
           find platform-gitops/tenants platform-gitops/argo-workflows platform-gitops/mcp platform-gitops/infra-components \
             \( -name "*.yaml" -o -name "*.yml" \) -print0 | \
-            xargs -0 kubeconform -strict -summary -schema-location default \
+            xargs -0 kubeconform -strict -summary -schema-location "$SCHEMA_LOCATION" \
               -ignore-filename-pattern '(^|.*/)(values\.yaml|catalog-info\.yaml|cwft-mctl-agents-(shepherd|implement|issue-poll)\.yaml|.*_test\.yaml)$' \
-              -ignore-filename-pattern '.*/vm-rules/tests/generated/.*' \
-              -schema-location "$CRD_SCHEMA_LOCATION"
+              -ignore-filename-pattern '.*/vm-rules/tests/generated/.*'
 
       - name: Unit-test the implement/shepherd CWFTs' optional work-context env
         # gitops#1408, mirroring gitops#1279 above onto cwft-mctl-agents-implement.yaml
@@ -651,6 +651,10 @@ jobs:
           python3 -m pip install --quiet pyyaml
           python3 tests/test_storage_finops_dashboard.py
 
+      - name: Save the kubeconform schemas
+        if: always()
+        uses: ./.github/actions/save-kubeconform-schemas
+
   # mctl-reserved-platform-hosts-{ingress,ingressroute} (#1503) are CEL that
   # only an API server can evaluate: a policy that never denies, or one that
   # denies every Ingress, renders and lints clean. This runs them in k3s at the
@@ -679,11 +683,8 @@ jobs:
         with:
           version: "v3.16.4"
 
-      - name: Install kubeconform
-        run: |
-          curl -sSL "https://github.com/yannh/kubeconform/releases/download/v${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" \
-            | tar xz kubeconform
-          sudo mv kubeconform /usr/local/bin/
+      - name: Set up kubeconform
+        uses: ./.github/actions/setup-kubeconform
 
       - name: Install promtool
         env:
@@ -694,7 +695,7 @@ jobs:
         run: |
           set -euo pipefail
           tarball="prometheus-${PROMETHEUS_VERSION}.linux-amd64.tar.gz"
-          curl -sSfL -o "${tarball}" "https://github.com/prometheus/prometheus/releases/download/v${PROMETHEUS_VERSION}/${tarball}"
+          curl -sSfL --retry 5 --retry-all-errors -o "${tarball}" "https://github.com/prometheus/prometheus/releases/download/v${PROMETHEUS_VERSION}/${tarball}"
           echo "${PROMETHEUS_SHA256}  ${tarball}" | sha256sum -c -
           tar xzf "${tarball}" --strip-components=1 "prometheus-${PROMETHEUS_VERSION}.linux-amd64/promtool"
           rm -f "${tarball}"
@@ -711,8 +712,7 @@ jobs:
           # schema location nor the CRD catalog ships a schema for the CRD
           # kind itself ("could not find schema for CustomResourceDefinition").
           # Every other kind, including the Argo CD resources, is still checked.
-          kubeconform -strict -summary -skip CustomResourceDefinition -schema-location default \
-            -schema-location "$CRD_SCHEMA_LOCATION" \
+          kubeconform -strict -summary -skip CustomResourceDefinition -schema-location "$SCHEMA_LOCATION" \
             "$tmpdir/bootstrap.yaml" "$tmpdir/argocd.yaml"
           # A platform NetworkPolicy placed in a tenant namespace must also be
           # on mctl-tenant-networkpolicy-allowlist, or the API server rejects
@@ -809,8 +809,7 @@ jobs:
           helm template test platform-gitops/bootstrap \
             -f platform-gitops/bootstrap/values.yaml \
             --set usageWriter.enabled=true > "$tmpdir/on.yaml"
-          kubeconform -strict -summary -schema-location default \
-            -schema-location "$CRD_SCHEMA_LOCATION" "$tmpdir/on.yaml"
+          kubeconform -strict -summary -schema-location "$SCHEMA_LOCATION" "$tmpdir/on.yaml"
           for marker in 'name: mctl-api-usage-writer' 'usageWriterTokenSecret: mctl-api-usage-writer' 'property: usage-writer-token'; do
             grep -qF "$marker" "$tmpdir/on.yaml" || { echo "::error::flag on: missing '$marker'"; exit 1; }
             if grep -qF "$marker" "$tmpdir/off.yaml"; then echo "::error::flag off: '$marker' rendered"; exit 1; fi
@@ -1183,6 +1182,10 @@ jobs:
         # mctlhq/mctl-api#1022 S4: cases and mutants for the ledger block.
         run: python3 tests/test_release_gate_ledger_hold.py
 
+      - name: Save the kubeconform schemas
+        if: always()
+        uses: ./.github/actions/save-kubeconform-schemas
+
   validate-4:
     runs-on: ubuntu-latest
     steps:
@@ -1202,11 +1205,8 @@ jobs:
         with:
           version: "v3.16.4"
 
-      - name: Install kubeconform
-        run: |
-          curl -sSL "https://github.com/yannh/kubeconform/releases/download/v${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" \
-            | tar xz kubeconform
-          sudo mv kubeconform /usr/local/bin/
+      - name: Set up kubeconform
+        uses: ./.github/actions/setup-kubeconform
 
       - name: Install promtool
         env:
@@ -1217,7 +1217,7 @@ jobs:
         run: |
           set -euo pipefail
           tarball="prometheus-${PROMETHEUS_VERSION}.linux-amd64.tar.gz"
-          curl -sSfL -o "${tarball}" "https://github.com/prometheus/prometheus/releases/download/v${PROMETHEUS_VERSION}/${tarball}"
+          curl -sSfL --retry 5 --retry-all-errors -o "${tarball}" "https://github.com/prometheus/prometheus/releases/download/v${PROMETHEUS_VERSION}/${tarball}"
           echo "${PROMETHEUS_SHA256}  ${tarball}" | sha256sum -c -
           tar xzf "${tarball}" --strip-components=1 "prometheus-${PROMETHEUS_VERSION}.linux-amd64/promtool"
           rm -f "${tarball}"
@@ -1267,8 +1267,7 @@ jobs:
             -f platform-gitops/bootstrap/values.yaml \
             -f tests/fixtures/otel-eval-candidates.example-values.yaml \
             > "$tmpdir/bootstrap-eval.yaml"
-          kubeconform -strict -summary -schema-location default \
-            -schema-location "$CRD_SCHEMA_LOCATION" \
+          kubeconform -strict -summary -schema-location "$SCHEMA_LOCATION" \
             "$tmpdir/bootstrap-eval.yaml"
 
       # mctlhq/mctl-gitops#1405: same both-states shape as the usage-writer
@@ -1284,8 +1283,7 @@ jobs:
           helm template test platform-gitops/bootstrap \
             -f platform-gitops/bootstrap/values.yaml \
             --set surfaceTelegramToken.enabled=true > "$tmpdir/on.yaml"
-          kubeconform -strict -summary -schema-location default \
-            -schema-location "$CRD_SCHEMA_LOCATION" "$tmpdir/on.yaml"
+          kubeconform -strict -summary -schema-location "$SCHEMA_LOCATION" "$tmpdir/on.yaml"
           for marker in 'name: mctl-api-surface-telegram' 'surfaceTelegramTokenSecret: mctl-api-surface-telegram' 'property: telegram-token'; do
             grep -qF "$marker" "$tmpdir/on.yaml" || { echo "::error::flag on: missing '$marker'"; exit 1; }
             if grep -qF "$marker" "$tmpdir/off.yaml"; then echo "::error::flag off: '$marker' rendered"; exit 1; fi
@@ -1304,8 +1302,7 @@ jobs:
           helm template test platform-gitops/bootstrap \
             -f platform-gitops/bootstrap/values.yaml \
             --set surfacePortalToken.enabled=true > "$tmpdir/on.yaml"
-          kubeconform -strict -summary -schema-location default \
-            -schema-location "$CRD_SCHEMA_LOCATION" "$tmpdir/on.yaml"
+          kubeconform -strict -summary -schema-location "$SCHEMA_LOCATION" "$tmpdir/on.yaml"
           for marker in 'name: mctl-api-surface-portal' 'name: backstage-surface-portal' 'surfacePortalTokenSecret: mctl-api-surface-portal' 'property: portal-token' 'name: MCTL_SURFACE_PORTAL_TOKEN' 'surfaceToken: ${MCTL_SURFACE_PORTAL_TOKEN}'; do
             grep -qF "$marker" "$tmpdir/on.yaml" || { echo "::error::flag on: missing '$marker'"; exit 1; }
             if grep -qF "$marker" "$tmpdir/off.yaml"; then echo "::error::flag off: '$marker' rendered"; exit 1; fi
@@ -1689,6 +1686,10 @@ jobs:
         # retire, and each guard layer is removed in turn to prove a test fails.
         run: python3 tests/test_release_gate_guard.py
 
+      - name: Save the kubeconform schemas
+        if: always()
+        uses: ./.github/actions/save-kubeconform-schemas
+
   reserved-hosts:
     timeout-minutes: 15
     runs-on: ubuntu-latest
@@ -1756,11 +1757,8 @@ jobs:
         with:
           version: "v3.16.4"
 
-      - name: Install kubeconform
-        run: |
-          curl -sSL "https://github.com/yannh/kubeconform/releases/download/v${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" \
-            | tar xz kubeconform
-          sudo mv kubeconform /usr/local/bin/
+      - name: Set up kubeconform
+        uses: ./.github/actions/setup-kubeconform
 
       - name: Validate the staged Glovo M1 package
         run: |
@@ -1770,6 +1768,10 @@ jobs:
           scripts/validate-glovo-m1-staging.py
           scripts/test-mctl-api-egress-policy.py --selftest
           scripts/test-mctl-api-egress-policy.py
+
+      - name: Save the kubeconform schemas
+        if: always()
+        uses: ./.github/actions/save-kubeconform-schemas
 
   # The declarative ZITADEL root (#1520). The in-cluster Job applies it after
   # merge, so formatting, provider schema errors and a lock file that does not
@@ -1870,20 +1872,19 @@ jobs:
           python3 scripts/check-zitadel-login-texts.py --selftest
           python3 scripts/check-zitadel-login-texts.py
 
+      - name: Set up kubeconform
+        uses: ./.github/actions/setup-kubeconform
+
       - name: Render the chart and validate the manifests
-        env:
-          KUBECONFORM_VERSION: "0.8.0"
         run: |
           set -euo pipefail
-          curl -sSL "https://github.com/yannh/kubeconform/releases/download/v${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" \
-            | tar xz kubeconform
           # Without a digest the chart must refuse to render. The chart's own
           # values.yaml always loads, so the digest is unset explicitly.
           if helm template t platform-gitops/helm-charts/zitadel-iac --set image.digest=null >/dev/null 2>&1; then
             echo "::error::zitadel-iac rendered without image.digest"; exit 1
           fi
           helm template t platform-gitops/helm-charts/zitadel-iac -f platform-gitops/helm-charts/zitadel-iac/values.yaml > rendered.yaml
-          ./kubeconform -strict -summary -schema-location default rendered.yaml
+          kubeconform -strict -summary -schema-location "$SCHEMA_LOCATION" rendered.yaml
           # The Job reads every file of the root from the inputs ConfigMap; a
           # glob that stops matching drops a file without any render error.
           python3 -m pip install --quiet pyyaml
@@ -1899,6 +1900,10 @@ jobs:
               sys.exit(f"zitadel-iac-inputs is missing {missing}")
           print(f"zitadel-iac-inputs carries all {len(want)} root files")
           PY
+
+      - name: Save the kubeconform schemas
+        if: always()
+        uses: ./.github/actions/save-kubeconform-schemas
 
   # The Forgejo reconciler's scoped-team rule, evaluated by OpenTofu itself
   # (main.tf lives in a ConfigMap, so no root here runs `tofu validate` on it).
@@ -1952,18 +1957,21 @@ jobs:
           tofu init -backend=false -lockfile=readonly -input=false
           tofu validate
 
+      - name: Set up kubeconform
+        uses: ./.github/actions/setup-kubeconform
+
       - name: Render the chart and validate the manifests
-        env:
-          KUBECONFORM_VERSION: "0.8.0"
         run: |
           set -euo pipefail
-          curl -sSL "https://github.com/yannh/kubeconform/releases/download/v${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" \
-            | tar xz kubeconform
           if helm template t platform-gitops/helm-charts/vault-human-auth-iac --set image.digest=null >/dev/null 2>&1; then
             echo "::error::vault-human-auth-iac rendered without image.digest"; exit 1
           fi
           helm template t platform-gitops/helm-charts/vault-human-auth-iac -f platform-gitops/helm-charts/vault-human-auth-iac/values.yaml \
-            | ./kubeconform -strict -summary -schema-location default
+            | kubeconform -strict -summary -schema-location "$SCHEMA_LOCATION" -
+
+      - name: Save the kubeconform schemas
+        if: always()
+        uses: ./.github/actions/save-kubeconform-schemas
 
   # The declarative Grafana root (#1601). Like the other IaC roots, the
   # in-cluster Job applies it after merge, so formatting, provider schema
@@ -1995,18 +2003,17 @@ jobs:
           tofu init -backend=false -lockfile=readonly -input=false
           tofu validate
 
+      - name: Set up kubeconform
+        uses: ./.github/actions/setup-kubeconform
+
       - name: Render the chart and validate the manifests
-        env:
-          KUBECONFORM_VERSION: "0.8.0"
         run: |
           set -euo pipefail
-          curl -sSL "https://github.com/yannh/kubeconform/releases/download/v${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" \
-            | tar xz kubeconform
           if helm template t platform-gitops/helm-charts/grafana-iac --set image.digest=null >/dev/null 2>&1; then
             echo "::error::grafana-iac rendered without image.digest"; exit 1
           fi
           helm template t platform-gitops/helm-charts/grafana-iac -f platform-gitops/helm-charts/grafana-iac/values.yaml > rendered.yaml
-          ./kubeconform -strict -summary -schema-location default rendered.yaml
+          kubeconform -strict -summary -schema-location "$SCHEMA_LOCATION" rendered.yaml
           # The Job reads every file of the root from the inputs ConfigMap; a
           # glob that stops matching drops a file without any render error.
           python3 -m pip install --quiet pyyaml
@@ -2022,3 +2029,7 @@ jobs:
               sys.exit(f"grafana-iac-inputs is missing {missing}")
           print(f"grafana-iac-inputs carries all {len(want)} root files")
           PY
+
+      - name: Save the kubeconform schemas
+        if: always()
+        uses: ./.github/actions/save-kubeconform-schemas
