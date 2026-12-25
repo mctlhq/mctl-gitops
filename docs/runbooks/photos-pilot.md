@@ -2,7 +2,7 @@
 
 A synthetic pilot of upstream [Immich](https://immich.app) from its official
 Helm chart. No fork, test data only. Approved by the owner on 2026-12-24,
-including the two volumes below and deployment through this repository.
+including the two volumes below, the Storage Box (2026-12-25) and deployment through this repository.
 
 ## Scope
 
@@ -24,12 +24,14 @@ including the two volumes below and deployment through this repository.
 | Namespace `photos`, Pod Security `restricted` | `bootstrap/templates/data/photos.yaml`, rendered by root-app |
 | AppProject `photos`: one namespace, no cluster-scoped kind | `bootstrap/templates/projects/project-photos.yaml` |
 | Application `photos`: chart `immich` 0.14.0 plus the manifests below | `bootstrap/templates/data/photos.yaml` |
-| NetworkPolicies, ResourceQuota, media volume, database | `infra-components/data/photos/` |
+| NetworkPolicies, ResourceQuota, storage claims, database | `infra-components/data/photos/` |
+| Storage Box, its account, the volume `photos-upload` and its Secret | `infrastructure/k3s-preview/storage-box.tf` (OpenTofu) |
+| SMB driver | `bootstrap/templates/core-infra/csi-driver-smb.yaml` |
 | Application `photos-public`: the route, only while switched on | `bootstrap/templates/data/photos-public.yaml`, `infra-components/data/photos-public/` |
 
 | Workload | Image, pinned by digest | State |
 | --- | --- | --- |
-| `photos-server` | `ghcr.io/immich-app/immich-server:v4.0.1` | `photos-media`, 10Gi |
+| `photos-server` | `ghcr.io/immich-app/immich-server:v4.0.1` | `photos-upload` on the Storage Box: originals. `photos-media`, 10Gi: thumbnails, transcoded video |
 | `photos-valkey` | `docker.io/valkey/valkey:9.2.2-alpine` | none, `emptyDir` |
 | `photos-db` | `ghcr.io/immich-app/postgres:19-vectorchord1.5.0` | `data-photos-db-0`, 10Gi |
 
@@ -37,21 +39,23 @@ All three run as a non-root user with every capability dropped.
 
 ## Storage and cost
 
-Two 10Gi `hcloud-volumes` volumes, about EUR 1.14 a month together.
+Two 10Gi `hcloud-volumes` volumes, about EUR 1.14 a month together, and a
+Storage Box BX11 (1 TB), EUR 3.20 a month. Prices without VAT.
 
 - **Why not shared-pg.** Immich needs the VectorChord extension, and the
   pilot has to restore on its own, without touching the platform database.
 - **Why not the node disk.** A volume has a hard size and follows the pod.
   A node directory would need a privileged helper pod and has no limit.
 - **Growth.** None expected: the pilot holds a few test files. The
-  ResourceQuota admits exactly the two claims in use, so a third volume
-  needs a quota change in a PR. It leaves 5Gi to grow a volume. The media
+  ResourceQuota admits exactly the three claims in use, so a fourth
+  needs a quota change in a PR. It leaves 4Gi to grow a volume. The media
   claim grows through `media-pvc.yaml`. The database claim grows by
   patching `data-photos-db-0` itself; leave the size in the StatefulSet
   template as it is, because Kubernetes refuses a change to
   `volumeClaimTemplates`.
 - **Backup.** None outside the cluster yet, and nothing copies the data off
-  these two volumes on a schedule. The restore itself is proven (below).
+  the volumes or the box on a schedule. The box is the primary storage of
+  the originals, not a backup. The restore itself is proven (below).
 - **If a volume is deleted.** Test data is lost and has to be uploaded again.
 
 ## Verify
@@ -81,6 +85,37 @@ administrator through a port-forward, then put it back.
 Pilot acceptance, all on test data: a JPEG and an MP4 larger than 100 MB
 upload and play back; the server and the database restart without losing
 assets; the database dump and the media tree restore into fresh volumes.
+
+## Originals on the Storage Box
+
+`/data/upload` is an SMB share on the Hetzner Storage Box, mounted by the
+node. Everything else under `/data` is on `photos-media`.
+
+**The first start copies.** The init container `copy-originals` copies
+`/data/upload` from `photos-media` to the share and compares the SHA-256 of
+every file. It never deletes or replaces a file, and on any error the server
+does not start. Once done, it leaves `.copied-from-volume` at the root of the
+share and skips the copy on later starts.
+
+```bash
+kubectl -n photos logs deploy/photos-server -c copy-originals  # COPY_OK or COPY_SKIPPED
+kubectl -n photos describe pod -l app.kubernetes.io/name=server # mount errors
+```
+
+**When the box is unreachable.** A running server should keep the timeline
+and thumbnails, while originals and uploads fail. A server that restarts
+meanwhile waits in `ContainerCreating` until the box is back. Not measured
+yet. The free space that Immich shows is that of `photos-media`.
+
+**Going back to the volume.** The old copy is still on `photos-media`, hidden
+under the mount. It lacks every photo uploaded since the switch.
+
+- Nothing uploaded since: revert the PR that made the switch.
+- Otherwise copy the new files back first. A plain revert starts a server
+  whose database lists photos it cannot find.
+
+**After acceptance**, in a separate PR: remove `copy-originals`, and clear
+the old copy off `photos-media`.
 
 ## Public entry
 
@@ -179,11 +214,11 @@ restore is mctl-gitops#3531.
   which locks the running pod out of its own data (this happened to
   Forgejo, see `forgejo.md`). Stop the consumer first, or give both pods
   the same `securityContext.seLinuxOptions.level`.
-- **Quota.** The ResourceQuota admits the pilot and nothing next to it: two
-  claims, and compute sized for its three pods (memory requests are 66%
-  used, limits 75%). Extra claims and extra pods need
-  `persistentvolumeclaims`, `requests.storage` and the cpu and memory
-  requests and limits raised in the same PR.
+- **Quota.** The ResourceQuota admits the pilot and nothing next to it:
+  three claims (two at the time of the drill), and compute sized for its
+  three pods (memory requests are 66% used, limits 75%). Extra claims and
+  extra pods need `persistentvolumeclaims`, `requests.storage` and the cpu
+  and memory requests and limits raised in the same PR.
 - **Network.** The policies name exactly one server and one database. Any
   other pod is denied in both directions until a rule admits it.
 - **Removal.** `prune` is off and self-heal is on. A PR that removes
@@ -242,6 +277,8 @@ To change it later, in this order:
 - **Stop, keep the data.** Set `replicas: 0` for `server` and `valkey` in
   the Application values and for the `photos-db` StatefulSet. Both volumes
   stay and keep costing.
+- **The Storage Box** has two deletion locks and costs money until it is
+  cancelled: see the comments in `storage-box.tf`.
 - **Remove.** Delete the Application, the project and
   `infra-components/data/photos/` in one PR. That PR deletes nothing that
   holds data. root-app prunes the Application and the project objects; the
