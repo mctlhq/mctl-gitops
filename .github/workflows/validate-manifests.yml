@@ -119,7 +119,7 @@ jobs:
         run: |
           set -euo pipefail
           tarball="prometheus-${PROMETHEUS_VERSION}.linux-amd64.tar.gz"
-          curl -sSfL -o "${tarball}" "https://github.com/prometheus/prometheus/releases/download/v${PROMETHEUS_VERSION}/${tarball}"
+          curl -sSfL --retry 5 --retry-all-errors -o "${tarball}" "https://github.com/prometheus/prometheus/releases/download/v${PROMETHEUS_VERSION}/${tarball}"
           echo "${PROMETHEUS_SHA256}  ${tarball}" | sha256sum -c -
           tar xzf "${tarball}" --strip-components=1 "prometheus-${PROMETHEUS_VERSION}.linux-amd64/promtool"
           rm -f "${tarball}"
@@ -190,7 +190,7 @@ jobs:
         run: |
           set -euo pipefail
           tarball="prometheus-${PROMETHEUS_VERSION}.linux-amd64.tar.gz"
-          curl -sSfL -o "${tarball}" "https://github.com/prometheus/prometheus/releases/download/v${PROMETHEUS_VERSION}/${tarball}"
+          curl -sSfL --retry 5 --retry-all-errors -o "${tarball}" "https://github.com/prometheus/prometheus/releases/download/v${PROMETHEUS_VERSION}/${tarball}"
           echo "${PROMETHEUS_SHA256}  ${tarball}" | sha256sum -c -
           tar xzf "${tarball}" --strip-components=1 "prometheus-${PROMETHEUS_VERSION}.linux-amd64/promtool"
           rm -f "${tarball}"
@@ -695,7 +695,7 @@ jobs:
         run: |
           set -euo pipefail
           tarball="prometheus-${PROMETHEUS_VERSION}.linux-amd64.tar.gz"
-          curl -sSfL -o "${tarball}" "https://github.com/prometheus/prometheus/releases/download/v${PROMETHEUS_VERSION}/${tarball}"
+          curl -sSfL --retry 5 --retry-all-errors -o "${tarball}" "https://github.com/prometheus/prometheus/releases/download/v${PROMETHEUS_VERSION}/${tarball}"
           echo "${PROMETHEUS_SHA256}  ${tarball}" | sha256sum -c -
           tar xzf "${tarball}" --strip-components=1 "prometheus-${PROMETHEUS_VERSION}.linux-amd64/promtool"
           rm -f "${tarball}"
@@ -1217,7 +1217,7 @@ jobs:
         run: |
           set -euo pipefail
           tarball="prometheus-${PROMETHEUS_VERSION}.linux-amd64.tar.gz"
-          curl -sSfL -o "${tarball}" "https://github.com/prometheus/prometheus/releases/download/v${PROMETHEUS_VERSION}/${tarball}"
+          curl -sSfL --retry 5 --retry-all-errors -o "${tarball}" "https://github.com/prometheus/prometheus/releases/download/v${PROMETHEUS_VERSION}/${tarball}"
           echo "${PROMETHEUS_SHA256}  ${tarball}" | sha256sum -c -
           tar xzf "${tarball}" --strip-components=1 "prometheus-${PROMETHEUS_VERSION}.linux-amd64/promtool"
           rm -f "${tarball}"
