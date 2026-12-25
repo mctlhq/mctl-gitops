@@ -1,0 +1,81 @@
+# SMB CSI driver: mounts an SMB share (a Hetzner Storage Box) as a volume.
+#
+# Why this exists: a Hetzner volume costs about 18 times more per GB than a
+# Storage Box, which is too much for a large library of originals. First user:
+# the photos pilot, for the originals only. Databases stay on hcloud-volumes:
+# PostgreSQL must not run on a network share.
+#
+# This file installs the driver only. It mounts nothing by itself: a workload
+# needs a PersistentVolume that names the share, and creating one is a
+# cluster-scoped, reviewed change.
+#
+# Smaller than the chart's defaults on purpose:
+#   - controller.replicas 0: the controller only creates and resizes shares on
+#     demand. We use static PersistentVolumes, so there is no StorageClass.
+#   - enableInlineVolume false: otherwise any pod spec could mount an SMB share
+#     of its choice without a PersistentVolume, and the chart would let the
+#     node service account read every Secret in the cluster. Kubelet reads the
+#     share's Secret itself and passes it to the driver.
+#   - rbac.create false: drops the roles of the unused controller, one of which
+#     can also read every Secret.
+#   - tolerations []: workers only, not the control-plane node.
+#
+# The `smb` container is privileged and shares /var/lib/kubelet with the host.
+# A CSI node plugin needs that to mount for other pods, as hcloud-csi does.
+#
+# Before the first volume: the node firewall allows outbound traffic by list
+# (extra_firewall_rules in infrastructure/k3s-preview/kube.tf), and TCP 445 is
+# not on it. Until a rule is added, every SMB mount times out.
+#
+# Before removing this file: stop every pod that uses an SMB volume, check that
+# the nodes have unmounted it, and delete its PVC and PV. Without the driver
+# kubelet cannot unmount, and the pod hangs in Terminating. If that happens,
+# restore this file and the unmount completes.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: csi-driver-smb
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://kubernetes-csi.github.io/csi-driver-smb
+    chart: csi-driver-smb
+    targetRevision: 1.20.4
+    helm:
+      values: |
+        image:
+          smb:
+            tag: v1.20.4@sha256:74e049de9d3203b4a968f26c8b73d4b3b15b9c4705688330cfa7281ae5f7b727
+          livenessProbe:
+            tag: v2.19.0@sha256:06da0d5b8908072f2e4522692aee8dc119fba7247a9658497e1153992cd777e9
+          nodeDriverRegistrar:
+            tag: v2.17.0@sha256:f9de845b170155199f2a2a3f9531cf13d78e31235e9db6b6582a8b0db0a50dad
+        controller:
+          replicas: 0
+        rbac:
+          create: false
+        feature:
+          enableInlineVolume: false
+        linux:
+          tolerations: []
+        windows:
+          enabled: false
+  destination:
+    server: {{ .Values.spec.destination.server }}
+    namespace: kube-system
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - ApplyOutOfSyncOnly=true
+      - ServerSideApply=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m
