@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The public entry of the Immich pilot: off by default, removable, narrow.
+"""The public entry of the Immich pilot: switchable, removable, narrow.
 
 Renders the bootstrap chart both ways and reads the route's manifests. Each
 check guards something that fails silently on the cluster: a route that stays
@@ -118,7 +118,7 @@ def main():
         capture_output=True, text=True)
     if refused.returncode == 0 or "photosPublic needs photos.mctl.ai" not in refused.stderr:
         sys.exit("FAIL: the switch renders although another namespace owns the host")
-    print(f"ok: public entry off by default, {len(mutations)} mutations noticed")
+    print(f"ok: public entry checked both ways, {len(mutations)} mutations noticed")
 
 
 if __name__ == "__main__":

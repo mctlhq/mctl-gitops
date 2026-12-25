@@ -82,10 +82,11 @@ assets; the database dump and the media tree restore into fresh volumes.
 
 ## Public entry
 
-`photosPublic.enabled` in `bootstrap/values.yaml`. On since 2026-12-24 with
-the owner's approval, for test data. While it is on, `https://photos.mctl.ai` goes through Cloudflare and Traefik like
-every other platform host: same origin mTLS, same Cloudflare allowlist, no
-DNS record and no certificate of its own.
+`photosPublic.enabled` in `bootstrap/values.yaml`. On since 2026-12-25 with
+the owner's approval, for test data. While it is on, `https://photos.mctl.ai`
+goes through Cloudflare and Traefik like every other platform host: same
+origin mTLS, same Cloudflare allowlist, no DNS record and no certificate of
+its own.
 
 Test data only. The owner chose password sign-in for this stage on
 2026-12-24; MCTL sign-in (OIDC) is required before real photos.
@@ -112,7 +113,8 @@ Backup off, and never use "Free up space": nothing copies the pilot's data
 out of the cluster.
 
 **Switch off.** Set the value back to `false`. root-app removes the
-Application and its finalizer the route. `Synced` is not proof, so check:
+Application, and the Application's finalizer removes the route. `Synced` is
+not proof, so check:
 
 ```bash
 kubectl -n argocd get application photos-public        # NotFound
