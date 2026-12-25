@@ -72,9 +72,11 @@ the network policies admit the address of a new pod. The same can follow a
 node reboot. It is a problem only if it does not settle within a few
 minutes.
 
-The first account that signs up becomes the administrator, and sign-up is
-open to anyone who reaches port 2283 until then. Only a port-forward
-reaches it. The owner registers that account first.
+First-administrator setup is closed (`IMMICH_ALLOW_SETUP=false`), and so are
+passkey and OAuth sign-in: a password is the only way in. With setup closed
+the server reports itself as initialised even over an empty database. To
+start again on an empty database, remove that variable in a PR, register the
+administrator through a port-forward, then put it back.
 
 Pilot acceptance, all on test data: a JPEG and an MP4 larger than 100 MB
 upload and play back; the server and the database restart without losing
