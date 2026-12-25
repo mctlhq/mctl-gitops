@@ -6,7 +6,9 @@
 # one host server, and its snapshots sit on the same box.
 #
 # It is in this root because the hcloud provider and its token are here. The
-# box itself has no link to the cluster until a PersistentVolume uses it.
+# volume and its Secret are here too, so that the address and the password
+# never pass through Git. The claim and the mount are in GitOps
+# (infra-components/data/photos).
 #
 # The plan and apply logs are public. `server` and `username` name the Hetzner
 # account, and the provider does not mark them sensitive, so wrap every use of
@@ -68,5 +70,78 @@ resource "hcloud_storage_box_subaccount" "photos_immich" {
     webdav_enabled       = false
     reachable_externally = false
     readonly             = false
+  }
+}
+
+# Read by the kubelet when it mounts the volume, never by a pod. A new password
+# reaches the box and this Secret in one apply, but a mounted share keeps the
+# old one: restart the pod after a change.
+resource "kubernetes_secret_v1" "photos_storage_box" {
+  metadata {
+    name      = "photos-storage-box"
+    namespace = "photos"
+  }
+
+  data = {
+    username = hcloud_storage_box_subaccount.photos_immich.username
+    password = random_password.photos_storage_box["immich"].result
+  }
+}
+
+resource "kubernetes_persistent_volume_v1" "photos_upload" {
+  metadata {
+    name = "photos-upload"
+  }
+
+  spec {
+    capacity = {
+      storage = "1Ti" # informational: nothing enforces it on a share
+    }
+    # One writer. Nothing enforces that either: the driver has no attach step.
+    access_modes                     = ["ReadWriteOnce"]
+    persistent_volume_reclaim_policy = "Retain"
+
+    # Only this claim can bind the volume.
+    claim_ref {
+      namespace = "photos"
+      name      = "photos-upload"
+    }
+
+    mount_options = [
+      # The share has no Unix owners: every file belongs to the user the
+      # server runs as.
+      "uid=1000",
+      "gid=1000",
+      "file_mode=0600",
+      "dir_mode=0700",
+      # Encrypted, and no fallback to an older dialect.
+      "vers=3.1.1",
+      "seal",
+      "noserverino",
+      # Hetzner lists copies of 4 GB and more that fail, and names cache=none
+      # as the fix. Measure it before files of that size go here.
+      "cache=strict",
+      # An unreachable box gives an I/O error instead of a hung process.
+      "soft",
+      "echo_interval=15",
+      "nosuid",
+      "nodev",
+      "noexec",
+    ]
+
+    persistent_volume_source {
+      csi {
+        driver        = "smb.csi.k8s.io"
+        volume_handle = "photos-upload"
+        # The share of a sub-account is named after its user.
+        volume_attributes = {
+          source = sensitive("//${hcloud_storage_box_subaccount.photos_immich.server}/${hcloud_storage_box_subaccount.photos_immich.username}")
+        }
+        node_stage_secret_ref {
+          name      = kubernetes_secret_v1.photos_storage_box.metadata[0].name
+          namespace = kubernetes_secret_v1.photos_storage_box.metadata[0].namespace
+        }
+      }
+    }
   }
 }
