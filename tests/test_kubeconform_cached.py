@@ -24,14 +24,19 @@ MISSING = "f.yaml - Foo a failed validation: could not find schema for Foo"
 fails = []
 
 
-def run(fail_times, msg, args=("-strict", "f.yaml"), stdin=""):
+def run(fail_times, msg, args=("-strict", "f.yaml"), stdin="", first=None):
     with tempfile.TemporaryDirectory() as d:
         stub = pathlib.Path(d, "stub")
         stub.write_text(STUB)
         stub.chmod(0o755)
-        r = subprocess.run([str(WRAPPER), *args], input=stdin, capture_output=True, text=True, env={
-            **os.environ, "STATE": d, "FAILS": str(fail_times), "MSG": msg, "KUBECONFORM_BIN": str(stub),
-            "KUBECONFORM_CACHE": f"{d}/schemas", "KUBECONFORM_ATTEMPTS": "3", "KUBECONFORM_RETRY_DELAY": "0"})
+        env = {**os.environ, "STATE": d, "KUBECONFORM_BIN": str(stub), "KUBECONFORM_CACHE": f"{d}/schemas",
+               "KUBECONFORM_ATTEMPTS": "3", "KUBECONFORM_RETRY_DELAY": "0"}
+        if first:  # an earlier call in the same job that never succeeds
+            subprocess.run([str(WRAPPER), *args], capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                           env={**env, "FAILS": "99", "MSG": first})
+            pathlib.Path(d, "calls").unlink()
+        r = subprocess.run([str(WRAPPER), *args], input=stdin, capture_output=True, text=True,
+                           env={**env, "FAILS": str(fail_times), "MSG": msg})
         return (r.returncode, len(pathlib.Path(d, "calls").read_text().splitlines()), r.stdout,
                 pathlib.Path(d, "stdin").read_text(), pathlib.Path(d, "args").read_text().replace(d, "D"))
 
@@ -53,6 +58,10 @@ for msg in (DOWNLOAD, HTTP_500):
 for msg in (INVALID, MISSING):
     rc, calls, out, _, _ = run(99, msg)
     check((rc, calls) == (1, 1) and msg in out, f"must fail at once: {msg}")
+rc, calls, *_ = run(99, DOWNLOAD, first=DOWNLOAD)
+check((rc, calls) == (1, 1), "after one call gave up, later calls must try once and still fail")
+rc, calls, *_ = run(2, DOWNLOAD, first=INVALID)
+check((rc, calls) == (0, 3), "an invalid manifest must not switch off the retries of later calls")
 rc, calls, _, stdin, _ = run(2, DOWNLOAD, ("-strict", "-"), "kind: A\n")
 check((rc, calls, stdin) == (0, 3, "kind: A\n"), "stdin must reach the last attempt too")
 

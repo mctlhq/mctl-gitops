@@ -11,6 +11,11 @@ bin=${KUBECONFORM_BIN:?}
 cache=${KUBECONFORM_CACHE:?}
 attempts=${KUBECONFORM_ATTEMPTS:-4}
 delay=${KUBECONFORM_RETRY_DELAY:-10}
+# Written when the attempts run out. The job is red from then on, so its later
+# calls try once: waiting again for each of 40 services would hold the merge
+# queue for an hour.
+gave_up="$cache.gave-up"
+if [ -e "$gave_up" ]; then attempts=1; fi
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -27,8 +32,11 @@ done
 for ((n = 1; ; n++)); do
   rc=0
   "$bin" -cache "$cache" "$@" < "$stdin" > "$work/out" 2> "$work/err" || rc=$?
-  if [ "$rc" -eq 0 ] || [ "$n" -ge "$attempts" ] \
-      || ! grep -qE 'failed downloading schema|error while downloading schema|failed parsing schema from' "$work/out" "$work/err"; then
+  retry=0
+  if [ "$rc" -ne 0 ] && grep -qE 'failed downloading schema|error while downloading schema|failed parsing schema from' "$work/out" "$work/err"; then
+    if [ "$n" -lt "$attempts" ]; then retry=1; else touch "$gave_up"; fi
+  fi
+  if [ "$retry" -eq 0 ]; then
     cat "$work/out"
     cat "$work/err" >&2
     exit "$rc"
