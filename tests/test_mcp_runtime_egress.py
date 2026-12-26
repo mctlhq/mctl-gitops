@@ -383,7 +383,7 @@ def check_routes(objects):
     """The runtime trusts the header, so each address must bind to its own endpoint."""
     names = {f"{tenant}-{endpoint}" for tenant, endpoint, _, _ in ROUTES}
     assert {k for k in objects if k[1] in ("Ingress", "Middleware")} == {
-        (RUNTIME, "Ingress", n) for n in names | {"published"}} | {(RUNTIME, "Middleware", n) for n in names | {"ratelimit"}}, "another route"
+        (RUNTIME, "Ingress", n) for n in names | {"published"}} | {(RUNTIME, "Middleware", n) for n in names | {"ratelimit", "published"}}, "another route"
     assert spec(objects, RUNTIME, "Middleware", "ratelimit") == {"rateLimit": {
         "average": 10, "period": "1s", "burst": 20,
         "sourceCriterion": {"requestHeaderName": "CF-Connecting-IP"}}}, "another rate limit"
@@ -400,14 +400,18 @@ def check_routes(objects):
             "rules": [{"host": host, "http": {"paths": [{"path": path, "pathType": "Exact", "backend": {
                 "service": {"name": "mcp-runtime", "port": {"name": "http"}}}}]}}]}, f"{n}: another address"
         # The Ingress has no wave of its own (annotations above), so it is in 0.
-    # The runtime drops the client's header under this prefix and nowhere else.
+    # The runtime drops the client's header under this prefix, but a pod of an
+    # older release would trust it, so the route removes it too.
+    assert spec(objects, RUNTIME, "Middleware", "published") == {"headers": {"customRequestHeaders": {
+        "Mctl-Mcp-Endpoint": ""}}}, "the published route keeps or sets the client's header"
     assert objects[RUNTIME, "Ingress", "published"]["metadata"].get("annotations") == {
-        "traefik.ingress.kubernetes.io/router.middlewares": f"{RUNTIME}-ratelimit@kubernetescrd"}
+        "traefik.ingress.kubernetes.io/router.middlewares":
+            f"{RUNTIME}-ratelimit@kubernetescrd,{RUNTIME}-published@kubernetescrd"}
     assert spec(objects, RUNTIME, "Ingress", "published") == {
         "ingressClassName": "traefik", "tls": [{"hosts": ["mctl.ai"]}],
         "rules": [{"host": "mctl.ai", "http": {"paths": [{"path": "/servers/", "pathType": "Prefix", "backend": {
             "service": {"name": "mcp-runtime", "port": {"name": "http"}}}}]}}]}, "another published address"
-    for n in names | {"ratelimit"}:
+    for n in names | {"ratelimit", "published"}:
         annotations = objects[RUNTIME, "Middleware", n]["metadata"].get("annotations", {})
         assert int(annotations.get("argocd.argoproj.io/sync-wave", 0)) < 0, "a route is there before its middleware"
 
@@ -502,6 +506,10 @@ MUTANTS = {
         edit_config(o, lambda c: c["grants"].update(keys=[None]))),
     "grant key version not pinned": lambda o: spec(o, RUNTIME, "ExternalSecret", newest_grant_key(o))["data"][0][
         "remoteRef"].pop("version"),
+    "published route keeps the client's header": lambda o: o[RUNTIME, "Ingress", "published"]["metadata"]["annotations"].update(
+        {"traefik.ingress.kubernetes.io/router.middlewares": f"{RUNTIME}-ratelimit@kubernetescrd"}),
+    "published route names an endpoint": lambda o: middleware(o, "published")["headers"]["customRequestHeaders"].update(
+        {"Mctl-Mcp-Endpoint": "admins/assistants"}),
     "published paths elsewhere": lambda o: spec(o, RUNTIME, "Ingress", "published")["rules"][0]["http"]["paths"][0].update(path="/"),
     "runtime default-deny gone": lambda o: o.pop((RUNTIME, "NetworkPolicy", "default-deny")),
     "runtime default-deny without egress": lambda o: spec(o, RUNTIME, "NetworkPolicy", "default-deny").update(policyTypes=["Ingress"]),
