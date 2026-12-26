@@ -17,6 +17,8 @@ spec:
         # An alert below that reads a live series carries keep_firing_for, set
         # longer than the matching "unknown" alert takes to start: losing the
         # series is not a recovery. The price is a late resolve.
+        # The hold covers a probe lost during an outage. After a successful ping
+        # the outage is over; losing the probe then is PhotosPublicProbeAbsent's.
         - alert: PhotosPublicDown
           expr: |
             probe_success{job="photos-public"} == 0
@@ -54,7 +56,8 @@ spec:
         # longer than PhotosVolumeStatsAbsent needs to start (20m window + 10m).
         # So a real recovery resolves 35m late, and a gap while the alert is
         # still pending restarts its "for". A claim that no pod mounts has no
-        # series: PhotosVolumeStatsAbsent reports that as unknown.
+        # series: PhotosVolumeStatsAbsent reports that as unknown, and patchy
+        # data too, which could restart "for" forever.
         - alert: PhotosVolumeSpaceLow
           expr: |
             min by (namespace, persistentvolumeclaim) (
@@ -112,6 +115,12 @@ spec:
           # The subquery only asks whether any usable ratio was seen in 20m.
           # Held 10m on top, this fires before the keep_firing_for (35m) of a
           # space alert that lost its input runs out.
+          # The last part is for patchy data. A space rule sees nothing only
+          # after a gap longer than the 5m lookback, and one such gap per "for"
+          # (10m or 30m) keeps it pending forever. So: more than 5 of the last
+          # 60 minutes without a ratio younger than 90s (scrapes are 30s apart).
+          # Minutes are counted only since the claim was first seen in that
+          # hour, so a new claim or an empty history does not fire.
           expr: |
             label_replace(label_replace(absent(
               (last_over_time((kubelet_volume_stats_available_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-upload"}
@@ -130,6 +139,20 @@ spec:
                 / kubelet_volume_stats_capacity_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="data-photos-db-0"})[20m:1m])
               >= 0) <= 1
             ), "namespace", "photos", "", ""), "persistentvolumeclaim", "data-photos-db-0", "", "")
+            or
+            (
+              count_over_time((
+                group by (namespace, persistentvolumeclaim) (
+                  last_over_time(kubelet_volume_stats_available_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim=~"photos-media|data-photos-db-0|photos-upload"}[60m]))
+              )[60m:1m])
+              -
+              count_over_time((
+                group by (namespace, persistentvolumeclaim) (
+                  ((kubelet_volume_stats_available_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim=~"photos-media|data-photos-db-0|photos-upload"}
+                    / kubelet_volume_stats_capacity_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim=~"photos-media|data-photos-db-0|photos-upload"}) <= 1)
+                  and (time() - timestamp(kubelet_volume_stats_available_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim=~"photos-media|data-photos-db-0|photos-upload"}) < 90))
+              )[60m:1m])
+            ) > 5
           for: 10m
           labels:
             severity: warning
@@ -137,9 +160,9 @@ spec:
           annotations:
             summary: "Free space of photos claim {{ $labels.persistentvolumeclaim }} is unknown"
             description: >-
-              No kubelet has reported a usable pair of free space and size for
-              this claim: no pod mounts it, the share does not answer, or the
-              kubelet is not scraped. This does not say whether the volume is
+              Usable pairs of free space and size for this claim are missing or
+              patchy: no pod mounts it, the share does not answer, or the
+              kubelet is not scraped reliably. This does not say whether the volume is
               full. A space alert that resolves now has not recovered.
               Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#alerts
         # Share canary (data/photos/share-probe.yaml). Same shape as the

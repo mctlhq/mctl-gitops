@@ -345,7 +345,7 @@ Alertmanager is down. Rules: `vm-rules/photos-alerts.yaml` and, for the copy,
 | `PhotosShareProbeMetricAbsent`, `PhotosShareProbeSuspended` | nothing is watching the share | the CronJob and kube-state-metrics |
 | `PhotosVolumeSpaceLow` | `photos-media` or the database volume under 25% free | grow the claim and `requests.storage` |
 | `PhotosBoxSpaceLow`, `PhotosBoxSpaceCritical` | the box under 30% or 10% free | enlarge the box (`storage-box.tf`, costs money) |
-| `PhotosVolumeStatsAbsent` | no usable free-space ratio of a claim for about 30 minutes: unknown | is a pod mounting it, does the share answer |
+| `PhotosVolumeStatsAbsent` | a claim has no usable free-space ratio for 20 minutes, or more than 5 of the last 60 minutes lack a fresh one; held 10 more: unknown | is a pod mounting it, does the share answer |
 | `PhotosBackup*` | see "Copy outside Hetzner" | the log of the Job |
 
 Losing a metric does not resolve an alert at once: `PhotosPublicDown` holds for
@@ -354,7 +354,8 @@ Losing a metric does not resolve an alert at once: `PhotosPublicDown` holds for
 "unknown" alert takes to start. The same delay applies to a real recovery. A
 space alert that resolves while `PhotosVolumeStatsAbsent` fires has not
 recovered. Limits: a gap in the metric while an alert is still pending restarts
-its wait, and a restart of vmalert drops an alert that is only being held.
+its wait (gaps frequent enough to do that for good raise
+`PhotosVolumeStatsAbsent`), and a restart of vmalert drops an alert that is only being held.
 
 A full import is expected to fill `photos-media` past its threshold.
 
