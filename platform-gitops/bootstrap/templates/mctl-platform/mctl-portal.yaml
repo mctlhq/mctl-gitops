@@ -559,6 +559,17 @@ spec:
               workspaceReady:
                 enabled: true
                 resendApiKey: ${WORKSPACE_READY_RESEND_API_KEY}
+            # Without this block the proposals backend serves nothing
+            # (mctlhq/mctl-portal#241). Same values as the repo's
+            # app-config.yaml. It also turns on Reject, which writes
+            # .status.yaml in this repository with the portal's GitHub App.
+            # Approve only links to the decide page under decideBaseUrl.
+            mctl:
+              proposals:
+                gitopsRepo: mctlhq/mctl-gitops
+                branch: main
+                basePath: platform-gitops/agents-state
+                decideBaseUrl: https://api.mctl.ai
             oidcProvider:
               issuer: https://app.mctl.ai/api/oidc-provider
               # ZITADEL only (mctlhq/mctl-gitops#1500, phase 7): no GitHub
