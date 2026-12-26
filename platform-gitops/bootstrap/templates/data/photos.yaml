@@ -169,8 +169,11 @@ spec:
                         cpu: 300m
                         memory: 1Gi
                       limits:
-                        cpu: "2"
-                        memory: 3Gi
+                        # 4 for the Google import only, then back to 2
+                        # together with limits.cpu in quota.yaml (runbook,
+                        # "Capacity for the Google import").
+                        cpu: "4"
+                        memory: 4Gi
           machine-learning:
             enabled: false
           valkey:

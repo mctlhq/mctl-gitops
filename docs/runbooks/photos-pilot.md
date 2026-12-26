@@ -34,7 +34,7 @@ It started with synthetic data and holds real photos since 2026-12-26.
 
 | Workload | Image, pinned by digest | State |
 | --- | --- | --- |
-| `photos-server` | `ghcr.io/immich-app/immich-server:v4.0.1` | `photos-upload` on the Storage Box: originals. `photos-media`, 10Gi: thumbnails, transcoded video |
+| `photos-server` | `ghcr.io/immich-app/immich-server:v4.0.1` | `photos-upload` on the Storage Box: originals. `photos-media`, 40Gi: thumbnails, transcoded video |
 | `photos-valkey` | `docker.io/valkey/valkey:9.2.2-alpine` | none, `emptyDir` |
 | `photos-db` | `ghcr.io/immich-app/postgres:19-vectorchord1.5.0` | `data-photos-db-0`, 10Gi |
 
@@ -42,14 +42,16 @@ All three run as a non-root user with every capability dropped.
 
 ## Storage and cost
 
-Two 10Gi `hcloud-volumes` volumes, about EUR 1.14 a month together, and a
-Storage Box BX11 (1 TB), EUR 3.20 a month. Prices without VAT.
+Two `hcloud-volumes` volumes, 40Gi for media and 10Gi for the database, about
+EUR 2.86 a month together, and a Storage Box BX11 (1 TB), EUR 3.20 a month.
+Prices without VAT. The volume price used, EUR 0.0572 per GB a month, comes
+from third-party sources: check it against the Hetzner invoice.
 
 - **Why not shared-pg.** Immich needs the VectorChord extension, and the
   pilot has to restore on its own, without touching the platform database.
 - **Why not the node disk.** A volume has a hard size and follows the pod.
   A node directory would need a privileged helper pod and has no limit.
-- **Growth.** Originals go to the Storage Box, but thumbnails and transcoded
+- **Growth.** A volume can be enlarged and never shrunk. Originals go to the Storage Box, but thumbnails and transcoded
   video grow on `photos-media`: about 40% of the size of the originals on
   2026-12-26. Check the room before a large upload or import. The
   ResourceQuota admits exactly the three claims in use, so a fourth
@@ -57,13 +59,40 @@ Storage Box BX11 (1 TB), EUR 3.20 a month. Prices without VAT.
   claim grows through `media-pvc.yaml`. The database claim grows by
   patching `data-photos-db-0` itself; leave the size in the StatefulSet
   template as it is, because Kubernetes refuses a change to
-  `volumeClaimTemplates`.
+  `volumeClaimTemplates`. With 51Gi of 55Gi claimed, `KubeQuotaAlmostFull`
+  (info) fires for `requests.storage`.
 - **Backup.** Once a day to Backblaze B2, encrypted (see "Copy outside
   Hetzner"). The box is the primary storage of the originals, not a backup.
 - **If a volume is deleted.** Thumbnails and transcodes can be made again from
   the originals; an empty `photos-media` first needs the marker files of
   "Restore", step 3. The database comes back from the copy, so changes since
   the last backup are lost.
+
+## Capacity for the Google import
+
+Sized for a full Google Photos import. The import itself needs its own owner
+decision (see "Scope").
+
+- **Media volume, 40Gi.** An estimate, not a measurement: media was about 40%
+  of the originals on 2026-12-26, and 66 GB of originals would give about
+  26 GB, some 60% of the volume. Compare the size of the export first: it can
+  be larger than what Google counts against its quota.
+- **Server memory limit, 4Gi.** The working set reached 2.8e9 bytes under the
+  old 3Gi limit with about 600 assets.
+- **Server CPU limit, 4, for the import only.** Processing ran at the old limit
+  of 2. The request stays 300m, so this is burst capacity on a shared node, not
+  a reservation.
+
+**After the import, put the CPU back.** Wait until the job queues in Immich are
+empty, then in one PR set the server's `limits.cpu` to `"2"` in
+`bootstrap/templates/data/photos.yaml`, set `limits.cpu` to `"6"` in
+`infra-components/data/photos/quota.yaml`, and remove the notes about it in
+both files and here. The server restarts. Do not merge it while a job of the
+off-site copy runs. Memory and storage stay.
+
+A change of the server's limits restarts it, and it cannot start while the
+Storage Box does not answer. Merge such a change before an import, not during
+it.
 
 ## Verify
 
@@ -564,8 +593,8 @@ To change it later, in this order:
   projects `default` and `platform`.
 - The claim-count quota is fully used by design, so `KubeQuotaFullyUsed`
   (info) fires for this namespace, as it does for `labs`.
-- The memory limits are estimates. The server limit (3Gi) is not measured:
-  a local start passed 650 MiB before it was stopped. The database limit
+- The memory limits are estimates. The server limit (4Gi) has not been tried
+  under a bulk import. The database limit
   (2Gi) is the minimum upstream states for Postgres under a limit.
 - The tenant name `photos` is reserved in the two workflow templates here.
   The matching list in mctl-api (`internal/operations/reserved_tenant.go`)
