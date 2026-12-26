@@ -74,12 +74,22 @@ spec:
       containers:
         - name: runtime
           # Dockerfile.runtime at the commit in the tag.
-          image: ghcr.io/mctlhq/mctl-mcp-runtime:runtime-e0348674e961@sha256:28aa56c3662524c66dd828fbaf06d36921ebb51434137b4fb90c485f8c30a25d
+          image: ghcr.io/mctlhq/mctl-mcp-runtime:runtime-2f9372c3b142@sha256:fd0a05103f18ae8be421e1690d8b44791926a900eba1764fbd3eb47c81904cb7
           env:
             - name: RUNTIME_CONFIG
               value: /config/config.json
             - name: GOMEMLIMIT
-              value: 200MiB
+              value: 300MiB
+            # The endpoints that are published under /servers/. Without the
+            # store the pinned ones are served all the same. The
+            # Secret is required, like the signing key below: a pod started
+            # without it would never see it. It is made once and stays; a rollout
+            # that waits for it keeps the old pods (maxUnavailable rounds to 0).
+            - name: STORE_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: mcp-store-runtime
+                  key: dsn
           ports:
             - name: http
               containerPort: 8080
@@ -104,10 +114,11 @@ spec:
               cpu: 25m
               memory: 64Mi
             # 4 calls at once, each up to 100 times maxResponseBytes (128 KiB)
-            # while its body is decoded: about 50 MiB per tenant.
+            # while its body is decoded: about 50 MiB per tenant, and as much
+            # again for its published endpoints, which have limits of their own.
             limits:
               cpu: 500m
-              memory: 256Mi
+              memory: 384Mi
           volumeMounts:
             - name: config
               mountPath: /config

@@ -181,6 +181,9 @@ spec:
       # mctl-api database only. Column grants come from the one-off
       # streamline-authority-migrate Application.
       - host mctl-api streamline_authority_reader all scram-sha-256
+      - host mcpdecl mcpdecl-owner all scram-sha-256
+      - host mcpdecl mcp-runtime all scram-sha-256
+      - host mcpdecl mcp-publisher all scram-sha-256
       - host all all 0.0.0.0/0 reject
 
   managed:
@@ -514,6 +517,40 @@ spec:
           name: grafana-db-creds
       #   passwordSecret:
       #     name: team1-app1-db-creds
+
+      # The revision store of the shared MCP runtime (mctlhq/.github#451). The
+      # first three are the group roles that its schema grants to.
+      - name: mcpdecl_runtime
+        login: false
+        ensure: present
+      - name: mcpdecl_publisher
+        login: false
+        ensure: present
+      - name: mcpdecl_auditor
+        login: false
+        ensure: present
+      - name: mcpdecl-owner
+        login: true
+        connectionLimit: 4
+        ensure: present
+        passwordSecret:
+          name: mcpdecl-owner-db-creds
+      - name: mcp-runtime
+        login: true
+        inherit: true
+        inRoles: [mcpdecl_runtime]
+        connectionLimit: 20
+        ensure: present
+        passwordSecret:
+          name: mcp-runtime-db-creds
+      - name: mcp-publisher
+        login: true
+        inherit: true
+        inRoles: [mcpdecl_publisher]
+        connectionLimit: 10
+        ensure: present
+        passwordSecret:
+          name: mcp-publisher-db-creds
 
   bootstrap:
     initdb:
