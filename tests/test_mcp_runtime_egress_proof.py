@@ -40,6 +40,11 @@ def answer(call, targets, key=True, assertion=True, tenant=True, target=True, co
     return 200 if not listed or call["host"] in [t["host"] for t in known] else 403
 
 
+def proxy_pod(i, image, owner="r"):
+    return {"metadata": {"uid": f"p{i}", "ownerReferences": [{"uid": owner, "controller": True}]},
+            "spec": {"containers": [{"image": image}]}, "status": {"podIP": f"10.42.1.{i}"}}
+
+
 class Cluster:
     def __init__(self, nodes=None, lb=("192.0.2.1",), leak=(), unreachable=(), refuse_delete="", stuck=False, left_over=(), rollout=None, service=("10.43.0.1",)):
         self.live = {ns: proof.manifests(ns) for ns in (proof.LIVE, proof.PROXY)}
@@ -47,6 +52,9 @@ class Cluster:
             if o["kind"] == "Deployment":
                 o["spec"] |= DEFAULTS
         self.during, self.proxy = lambda: None, answer
+        image = self.live[proof.PROXY]["Deployment", "mcp-egress-proxy"]["spec"]["template"]["spec"]["containers"][0]["image"]
+        self.proxies = [proxy_pod(i, image) for i in (1, 2)]
+        self.endpoints = ["10.42.1.1", "10.42.1.2"]
         self.nodes = [node("cp", CONTROL_PLANE), node("w1"), node("w2", CORDONED)] if nodes is None else nodes
         self.lb, self.leak, self.unreachable, self.refuse_delete = lb, leak, unreachable, refuse_delete
         self.rollout, self.service = rollout or {}, service
@@ -110,11 +118,16 @@ class Cluster:
             return {"items": self.nodes}
         if kind == "deployment":
             status = {"observedGeneration": 3, "replicas": 2, "updatedReplicas": 2, "readyReplicas": 2} | self.rollout
-            return self.live[proof.PROXY][kind.title(), name] | {"metadata": {"generation": 3}, "status": status}
+            return self.live[proof.PROXY][kind.title(), name] | {
+                "metadata": {"generation": 3, "uid": "d"}, "status": status}
+        if kind == "replicaset":
+            return {"items": [{"metadata": {"uid": "r", "ownerReferences": [{"uid": "d", "controller": True}]}}]}
+        if kind == "pod" and name == "-n":
+            return {"items": self.proxies}
+        if kind == "endpointslice":
+            return {"items": [{"ports": [{"port": 3128}], "endpoints": [{"addresses": [a]} for a in self.endpoints]}]}
         if kind == "configmap":
             return self.live[ns]["ConfigMap", name]
-        if kind == "externalsecret":
-            return {"apiVersion": "v1", "spec": {}}
         if kind == "networkpolicy":
             return {"items": [o for (k, _), o in self.live[ns].items() if k == "NetworkPolicy"]}
         if kind == "service":
@@ -231,6 +244,24 @@ class ProofTest(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "this checkout"):
                     self.prove(c)
                 self.assertIn("namespace", c.deleted)
+
+    def test_other_pod_behind_the_service(self):
+        changes = {
+            "additional pod": ("labels", lambda c: c.proxies.append(proxy_pod(
+                3, c.proxies[0]["spec"]["containers"][0]["image"])) or c.endpoints.append("10.42.1.3")),
+            "pod of another owner": ("labels", lambda c: c.proxies.__setitem__(1, proxy_pod(
+                2, c.proxies[0]["spec"]["containers"][0]["image"], owner="x"))),
+            "pod with another image": ("labels", lambda c: c.proxies.__setitem__(1, proxy_pod(2, "other"))),
+            "endpoint of no pod": ("leads to", lambda c: c.endpoints.append("10.42.1.9")),
+            "no endpoint": ("leads to", lambda c: c.endpoints.clear()),
+            "restarted pod": ("changed during", lambda c: c.proxies[1]["metadata"].update(uid="p9")),
+        }
+        for label, (message, change) in changes.items():
+            with self.subTest(label):
+                c = Cluster(unreachable=(V6,))
+                c.during = lambda c=c, change=change: change(c)
+                with self.assertRaisesRegex(RuntimeError, message):
+                    self.prove(c)
 
     def test_node_that_joins_during_the_proof(self):
         c = Cluster(unreachable=(V6,))

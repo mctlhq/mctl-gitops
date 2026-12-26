@@ -166,7 +166,25 @@ def deployed():
     config = get("configmap", name, "-n", PROXY)
     if not config.get("immutable") or config["data"] != want["ConfigMap", name]["data"]:
         raise RuntimeError("the proxy's config is not the one of this checkout")
-    return spec, config["data"]["config.json"], policies[LIVE]
+    return spec, config["data"]["config.json"], policies[LIVE], answering(proxy)
+
+
+def answering(proxy):
+    """The pods behind the proxy's Service, which must be the Deployment's own:
+    another pod with the same labels could answer in their place."""
+    def owned(o, uids):
+        return any(r["uid"] in uids and r.get("controller") for r in o["metadata"].get("ownerReferences", []))
+    sets = {s["metadata"]["uid"] for s in get("replicaset", "-n", PROXY)["items"] if owned(s, {proxy["metadata"]["uid"]})}
+    pods = get("pod", "-n", PROXY, "-l", "app.kubernetes.io/name=mcp-egress-proxy")["items"]
+    image = proxy["spec"]["template"]["spec"]["containers"][0]["image"]
+    if len(pods) != proxy["spec"]["replicas"] or any(
+            not owned(p, sets) or [c["image"] for c in p["spec"]["containers"]] != [image] for p in pods):
+        raise RuntimeError("a pod with the proxy's labels is not the Deployment's, or one is still terminating")
+    slices = get("endpointslice", "-n", PROXY, "-l", "kubernetes.io/service-name=mcp-egress-proxy")["items"]
+    behind = {(a, p["port"]) for s in slices for e in s["endpoints"] or [] for a in e["addresses"] for p in s["ports"]}
+    if behind != {(p["status"]["podIP"], 3128) for p in pods}:
+        raise RuntimeError("the proxy's Service leads to something else than its pods")
+    return sorted(p["metadata"]["uid"] for p in pods)
 
 
 def addresses():
@@ -185,9 +203,10 @@ def addresses():
 
 def main():
     before = deployed(), addresses()
-    (proxy, config, policies), nodes = before
+    (proxy, config, policies, _), nodes = before
     image = proxy["template"]["spec"]["containers"][0]["image"]
-    registry = get("externalsecret", "ghcr-credentials", "-n", LIVE)
+    # From the checkout: a live one could ask for other secrets.
+    registry = manifests(LIVE)["ExternalSecret", "ghcr-credentials"]
 
     kubectl("create", "namespace", CONTROL)  # fails if it exists: not ours to reuse
     try:
