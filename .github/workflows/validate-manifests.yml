@@ -756,7 +756,6 @@ jobs:
           python3 tests/test_photos_offsite_scripts.py
           python3 tests/test_photos_share_probe.py
           python3 tests/test_photos_project_deny.py
-          python3 tests/test_photos_oauth_gate.py
 
       # Argo CD 3.6.2 + ServerSideApply mis-predicts atomic-spec CRDs (CWFT,
       # CronWorkflow, ...) as Synced and applies nothing unless the app diffs

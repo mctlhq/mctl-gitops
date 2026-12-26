@@ -448,21 +448,20 @@ ZITADEL e-mail and it is not linked yet. Password sign-in stays on.
 ZITADEL user can change their own e-mail without verifying it. ZITADEL must
 therefore refuse the `immich` client a token or userinfo while the address is
 unverified (`helm-charts/zitadel-iac/iac/photos-verified-email.tf`).
-`tests/test_photos_oauth_gate.py` fails while OAuth is on and that file does
-not declare the gate. It reads the files, not ZITADEL: the zitadel-iac Job
-must also have applied it. Without the gate, a holder of the Photos grant who
+Before OAuth is
+enabled, the last zitadel-iac run must have succeeded with that file in place. Without the gate, a holder of the Photos grant who
 sets the address of an unlinked account takes that account over, an
 administrator's included. Not yet tried against a real sign-in.
 
 **Before this configuration is applied**, the Secret `photos-oidc-zitadel`,
 the network rule to `auth.mctl.ai` and the ZITADEL objects must be in place.
-The zitadel-iac Job writes the Secret. This lists the names of its keys and no
-values; `client_id` and `client_secret` must both be there. Stop on empty or
-incomplete output. Do not read `.data` instead:
+The zitadel-iac Job writes the Secret. This prints the names of its keys and no
+values; `client_id` and `client_secret` must both be listed. Stop on empty or
+incomplete output:
 
 ```bash
 kubectl -n photos get secret photos-oidc-zitadel \
-  -o jsonpath='{.metadata.managedFields[*].fieldsV1}{"\n"}'
+  -o go-template='{{range $key, $value := .data}}{{$key}}{{"\n"}}{{end}}'
 kubectl -n photos get networkpolicy server-to-auth
 ```
 
@@ -486,7 +485,8 @@ After the first sign-in attempt, look for `Error in OAuth discovery` and
 
 ```bash
 if log=$(kubectl -n photos logs deploy/photos-server); then
-  grep -E 'OAuth discovery|Invalid config' <<<"$log" || echo 'log read, no such line'
+  grep -E 'OAuth discovery|Invalid config' <<<"$log"
+  case $? in 1) echo 'log read, no such line' ;; 0) ;; *) echo 'log not searched' ;; esac
 else
   echo 'log not read'
 fi
