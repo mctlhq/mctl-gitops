@@ -94,6 +94,8 @@ node. Everything else under `/data` is on `photos-media`.
 **The move from the volume** ran on 2026-12-25: every file was copied and its
 SHA-256 compared. The init container `clear-old-originals` now deletes the old
 copy from `photos-media`, after comparing each file with the one on the share.
+Only the marker `.immich` may differ: Immich writes the time into it at every
+start.
 It is removed in the next PR.
 
 ```bash

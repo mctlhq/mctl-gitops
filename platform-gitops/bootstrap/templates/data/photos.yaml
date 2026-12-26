@@ -118,9 +118,9 @@ spec:
                 # Deletes the old copy of the originals from the media volume,
                 # once. It first compares every old file, byte for byte, with
                 # the one on the Storage Box, which it can only read. One
-                # difference and it deletes nothing. The server starts either
-                # way: it does not use the old copy. Temporary, the next PR
-                # removes it (runbook).
+                # difference in a photo and it deletes nothing. The server
+                # starts either way: it does not use the old copy. Temporary,
+                # the next PR removes it (runbook).
                 initContainers:
                   clear-old-originals:
                     image:
@@ -145,7 +145,10 @@ spec:
                         same=()
                         while IFS= read -r -d '' f; do
                           [ -f "$f" ] && [ ! -L "$f" ] || keep "the old copy has something that is not a plain file"
-                          cmp -s "$f" "$NEW/$f" || keep "a file is missing, different or unreadable"
+                          # Immich writes the time into this marker on the share at every
+                          # start, so it always differs. It is not a photo.
+                          { [ "$f" = ./.immich ] && [ -f "$NEW/$f" ] && [ ! -L "$NEW/$f" ] && [ -s "$NEW/$f" ]; } ||
+                            cmp -s "$f" "$NEW/$f" || keep "a file is missing, different or unreadable"
                           same+=("$f")
                         done < <(find . -mindepth 1 ! -type d -print0)
                         wait "$!" || keep "cannot read the whole old copy again"
