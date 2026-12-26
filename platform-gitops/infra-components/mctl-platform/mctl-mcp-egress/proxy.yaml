@@ -71,7 +71,7 @@ spec:
       containers:
         - name: proxy
           # Dockerfile.egress-proxy at the commit in the tag.
-          image: ghcr.io/mctlhq/mctl-mcp-runtime:__TAG__@__DIGEST__
+          image: ghcr.io/mctlhq/mctl-mcp-runtime:egress-proxy-56e7a2c5660d@sha256:2f82d0892cb361ab5986fbdb71a6ba14137d999b89f5a1c1c04c8ff1c6a64df9
           env:
             - name: EGRESS_CONFIG
               value: /config/config.json
