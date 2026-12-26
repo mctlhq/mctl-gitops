@@ -15,6 +15,7 @@ mock_provider "kubernetes" {}
 
 variables {
   smtp_password        = "test"
+  family_users         = jsonencode({ p1 = jsonencode({ email = "f@example.com", first_name = "F", last_name = "M", photos = true }) })
   customers_github_idp = jsonencode({ client_id = "test-id", client_secret = "test-secret" })
   # A valid value, as in the other test files: targeted plans prune the
   # validation of platform_admins today, which nothing here should rely on.

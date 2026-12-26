@@ -58,7 +58,8 @@ variable "platform_admins" {
     login, as for tenant users (github-login.tf); `kubectl`, optional
     (true), grants cluster-admin through kubectl sign-in (kubernetes.tf).
     `kubectl_tenants`, optional (list of existing tenant names), adds those
-    tenant roles to an opted-in admin's Kubernetes grant. The retired
+    tenant roles to an opted-in admin's Kubernetes grant; `photos`, optional
+    (true), grants the Photos project (photos.tf). The retired
     `frappe` and `frappe_access` fields are ignored.
     This repository is public, so personal data never appears in it.
   EOT
@@ -110,6 +111,47 @@ variable "platform_admins" {
       )
     ]), false)
     error_message = "A github_login in Vault secret/platform/zitadel/admins is not a GitHub login (1-39 letters, digits and single inner hyphens)."
+  }
+}
+
+variable "family_users" {
+  description = <<-EOT
+    The Vault secret secret/platform/zitadel/family as JSON: one field per
+    family member, keyed by an opaque handle (p1, p2, ...), each a
+    JSON-encoded {email, first_name, last_name, preferred_language, photos}
+    (photos.tf). The handle shows up in this public repository (allowedDeletes)
+    and in plan logs, so it is never a name. The e-mail address is the login
+    name. `preferred_language` is optional ("en", the default, or "ru");
+    `photos` (true or false) decides whether the person holds the Photos grant.
+  EOT
+  type        = string
+  sensitive   = true
+
+  # An empty or malformed object is a failed read, not "nobody": planning it
+  # would remove every family account. Retiring the last one is a reviewed
+  # change to this rule. An @mctl.ai address is refused: those belong to the
+  # customers organization and the platform's own accounts, and Immich links
+  # an OAuth sign-in to an existing account by e-mail address. Lower case and
+  # distinct, since ZITADEL login names are not case-sensitive. The error
+  # message carries no value from the secret.
+  validation {
+    condition = try(
+      length(keys(jsondecode(var.family_users))) > 0 && alltrue([
+        for handle, attrs in jsondecode(var.family_users) :
+        can(regex("^p[0-9]+$", handle)) &&
+        can(regex("^[^@[:space:]]+@[^@[:space:]]+\\.[^@[:space:]]+$", jsondecode(attrs).email)) &&
+        jsondecode(attrs).email == lower(jsondecode(attrs).email) &&
+        !endswith(jsondecode(attrs).email, "@mctl.ai") &&
+        length(trimspace(jsondecode(attrs).first_name)) > 0 &&
+        length(trimspace(jsondecode(attrs).last_name)) > 0 &&
+        contains(["en", "ru"], try(jsondecode(attrs).preferred_language, "en")) &&
+        # == is false across types, so this admits booleans only.
+        (jsondecode(attrs).photos == true || jsondecode(attrs).photos == false)
+      ]) &&
+      length(distinct([for handle, attrs in jsondecode(var.family_users) : jsondecode(attrs).email])) == length(keys(jsondecode(var.family_users))),
+      false,
+    )
+    error_message = "family_users must be a non-empty JSON object of handle (p1, p2, ...) => JSON {email, first_name, last_name, optional preferred_language en|ru, photos true|false}, with unique lowercase e-mail addresses outside @mctl.ai; zitadel-iac-family resolved none from Vault secret/platform/zitadel/family, or an entry is malformed."
   }
 }
 
