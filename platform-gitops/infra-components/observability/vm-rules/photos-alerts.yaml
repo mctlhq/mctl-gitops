@@ -50,11 +50,13 @@ spec:
         # default). A claim that no pod mounts has no series:
         # PhotosVolumeStatsAbsent reports that as unknown, and a space alert
         # resolving while it fires is not a recovery.
+        # "<= 1" inside the subquery drops NaN and +Inf (size reported as 0), so
+        # such a sample cannot replace the last real ratio and resolve an alert.
         - alert: PhotosVolumeSpaceLow
           expr: |
             min by (namespace, persistentvolumeclaim) (
-              last_over_time((kubelet_volume_stats_available_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim=~"photos-media|data-photos-db-0"}
-                / kubelet_volume_stats_capacity_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim=~"photos-media|data-photos-db-0"})[35m:1m])
+              last_over_time(((kubelet_volume_stats_available_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim=~"photos-media|data-photos-db-0"}
+                / kubelet_volume_stats_capacity_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim=~"photos-media|data-photos-db-0"}) <= 1)[35m:1m])
             ) < 0.25
           for: 10m
           labels:
@@ -69,8 +71,8 @@ spec:
         - alert: PhotosBoxSpaceLow
           expr: |
             min by (namespace, persistentvolumeclaim) (
-              last_over_time((kubelet_volume_stats_available_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-upload"}
-                / kubelet_volume_stats_capacity_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-upload"})[35m:1m])
+              last_over_time(((kubelet_volume_stats_available_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-upload"}
+                / kubelet_volume_stats_capacity_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-upload"}) <= 1)[35m:1m])
             ) < 0.30
           for: 30m
           labels:
@@ -85,8 +87,8 @@ spec:
         - alert: PhotosBoxSpaceCritical
           expr: |
             min by (namespace, persistentvolumeclaim) (
-              last_over_time((kubelet_volume_stats_available_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-upload"}
-                / kubelet_volume_stats_capacity_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-upload"})[35m:1m])
+              last_over_time(((kubelet_volume_stats_available_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-upload"}
+                / kubelet_volume_stats_capacity_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-upload"}) <= 1)[35m:1m])
             ) < 0.10
           for: 10m
           labels:
