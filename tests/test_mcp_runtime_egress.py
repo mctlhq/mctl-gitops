@@ -149,12 +149,12 @@ def check(objects):
     v6 = load_balancer_ipv6()
     assert any(n.version == 6 and v6.subnet_of(n) for n in refuse), f"the proxy does not refuse {v6}"
     assert config["keys"] and all(len(base64.b64decode(k, validate=True)) == 32 for k in config["keys"]), "bad public key"
-    # Network targets stay off until the bypass proof is green on the live
-    # namespace; that is a separate change, with these lines in it.
+    # Every host that the runtime can reach is named here as well, so that a new
+    # one is a decision and not a side effect.
     assert config["targets"] == [
         {"tenant": tenant, "endpoint": "probe", "target": target, "host": host} for tenant, target, host in (
             ("proof-a", "one", "example.com"), ("proof-a", "two", "www.example.com"), ("proof-b", "one", "www.example.org"))
-    ], "a target that the bypass proof does not need"
+    ] + [{"tenant": "admins", "endpoint": "assistants", "target": "mctl-api", "host": "api.mctl.ai"}], "another target"
 
     pod = objects[PROXY, "Deployment", "mcp-egress-proxy"]["spec"]["template"]
     assert pod["metadata"]["labels"]["app.kubernetes.io/name"] == "mcp-egress-proxy"
@@ -194,6 +194,55 @@ def check(objects):
                 "conversionStrategy": "Default", "decodingStrategy": "None", "metadataPolicy": "None"}}]}, f"{k}: wrong spec"
     for ns in (RUNTIME, PROXY):
         assert "mcp-runtime/" not in json.dumps(objects[ns, "ExternalSecret", "ghcr-credentials"]["spec"])
+    check_runtime(objects)
+
+
+SERVER = {"app.kubernetes.io/name": "mcp-runtime", "app.kubernetes.io/component": "server"}
+
+
+def check_runtime(objects):
+    assert [k[2] for k in objects if k[0] == RUNTIME and k[1] == "Deployment"] == ["mcp-runtime"], "another workload"
+    ((config_map_name, config_map),) = [(k[2], o) for k, o in objects.items() if k[:2] == (RUNTIME, "ConfigMap")]
+    raw = config_map["data"]["config.json"]
+    want = "mcp-runtime-" + digest(raw)
+    assert config_map_name == want, f"name the ConfigMap {want}"
+    assert config_map.get("immutable") is True, "the config can change under a running runtime"
+    config = json.loads(raw)
+    digests = [e.pop("digest") for e in config["endpoints"]]
+    assert all(re.fullmatch(r"sha256:[0-9a-f]{64}", d) for d in digests), "an endpoint without a pinned revision"
+    assert config == {"proxy": f"http://mcp-egress-proxy.{PROXY}.svc.cluster.local:3128", "keyFile": "/egress/key.pem",
+                      "mustBeClosed": ["10.43.0.10:9153"],
+                      "endpoints": [{"tenant": "admins", "endpoint": "assistants"}]}, "another proxy, key or endpoint"
+
+    deployment = spec(objects, RUNTIME, "Deployment", "mcp-runtime")
+    # The probe pods carry the name too. Without the second label the Service
+    # would send requests to them.
+    assert deployment["selector"] == {"matchLabels": SERVER} and deployment["template"]["metadata"]["labels"] == SERVER
+    assert spec(objects, RUNTIME, "Service", "mcp-runtime")["selector"] == SERVER, "the Service selects other pods"
+    assert spec(objects, RUNTIME, "PodDisruptionBudget", "mcp-runtime")["selector"] == {"matchLabels": SERVER}
+    pod = deployment["template"]["spec"]
+    # The guard dials the address in KUBERNETES_SERVICE_HOST, so nothing may set
+    # it, and a pod on the host's network has no policy.
+    assert set(pod) == {"serviceAccountName", "automountServiceAccountToken", "enableServiceLinks", "imagePullSecrets",
+                        "terminationGracePeriodSeconds", "topologySpreadConstraints", "securityContext", "containers",
+                        "volumes"}, "unexpected field in the runtime's pod"
+    assert pod["serviceAccountName"] == "mcp-runtime" and pod["automountServiceAccountToken"] is False
+    assert pod["terminationGracePeriodSeconds"] > 40
+    assert len(pod["containers"]) == 1, "another container"
+    container = pod["containers"][0]
+    assert set(container) == {"name", "image", "env", "ports", "securityContext", "readinessProbe", "livenessProbe",
+                              "resources", "volumeMounts"}, "unexpected field in the runtime's container"
+    assert re.fullmatch(r"ghcr\.io/mctlhq/mctl-mcp-runtime:runtime-[0-9a-f]{12}@sha256:[0-9a-f]{64}",
+                        container["image"]), container["image"]
+    assert container["env"] == [{"name": "RUNTIME_CONFIG", "value": "/config/config.json"},
+                                {"name": "GOMEMLIMIT", "value": "200MiB"}], "the runtime has other settings"
+    assert container["readinessProbe"]["httpGet"]["path"] == "/readyz", "a pod with a way out stays in the Service"
+    assert container["volumeMounts"] == [{"name": "config", "mountPath": "/config", "readOnly": True},
+                                         {"name": "signer", "mountPath": "/egress", "readOnly": True}]
+    secret = pod["volumes"][1].get("secret", {}).get("secretName")
+    assert pod["volumes"] == [{"name": "config", "configMap": {"name": want}},
+                              {"name": "signer", "secret": {"secretName": secret, "defaultMode": 0o440}}], "other volumes"
+    assert (RUNTIME, "ExternalSecret", secret) in objects and secret.startswith("egress-signer-"), "no such signing key"
 
 
 def spec(objects, ns, kind, n):
@@ -213,6 +262,21 @@ def edit_config(objects, change):
     name_ = "mcp-egress-proxy-" + digest(raw)
     objects[PROXY, "ConfigMap", name_] = config_map
     spec(objects, PROXY, "Deployment", "mcp-egress-proxy")["template"]["spec"]["volumes"][0]["configMap"]["name"] = name_
+
+
+def edit_runtime(objects, change):
+    (key,) = [k for k in objects if k[:2] == (RUNTIME, "ConfigMap")]
+    config_map = objects.pop(key)
+    config = json.loads(config_map["data"]["config.json"])
+    change(config)
+    raw = config_map["data"]["config.json"] = json.dumps(config)
+    name_ = "mcp-runtime-" + digest(raw)
+    objects[RUNTIME, "ConfigMap", name_] = config_map
+    runtime_pod(objects)["volumes"][0]["configMap"]["name"] = name_
+
+
+def runtime_pod(objects):
+    return spec(objects, RUNTIME, "Deployment", "mcp-runtime")["template"]["spec"]
 
 
 def signer(objects):
@@ -260,6 +324,28 @@ MUTANTS = {
     "store with another account": lambda o: kubernetes_auth(o)["serviceAccountRef"].update(name="mcp-runtime"),
     "another store": lambda o: o.update({(RUNTIME, "SecretStore", "x"): {"spec": {}}}),
     "proxy with other arguments": lambda o: spec(o, PROXY, "Deployment", "mcp-egress-proxy")["template"]["spec"]["containers"][0].update(args=["x"]),
+    "another endpoint": lambda o: edit_runtime(o, lambda c: c["endpoints"].append(dict(c["endpoints"][0], endpoint="x"))),
+    "endpoint without a digest": lambda o: edit_runtime(o, lambda c: c["endpoints"][0].update(digest="")),
+    "one address for the guard": lambda o: edit_runtime(o, lambda c: c.pop("mustBeClosed")),
+    "another proxy": lambda o: edit_runtime(o, lambda c: c.update(proxy="http://example.com:3128")),
+    "runtime config not immutable": lambda o: [v for k, v in o.items() if k[:2] == (RUNTIME, "ConfigMap")][0].pop("immutable"),
+    "runtime with another config": lambda o: runtime_pod(o)["volumes"][0]["configMap"].update(name="x"),
+    "runtime with a key that does not exist": lambda o: runtime_pod(o)["volumes"][1]["secret"].update(secretName="egress-signer-99"),
+    "runtime with the registry's credentials as key": lambda o: runtime_pod(o)["volumes"][1]["secret"].update(
+        secretName="ghcr-credentials"),
+    "runtime on the host's network": lambda o: runtime_pod(o).update(hostNetwork=True),
+    "runtime with another account": lambda o: runtime_pod(o).update(serviceAccountName="egress-signer-eso"),
+    "guard looks elsewhere": lambda o: runtime_pod(o)["containers"][0]["env"].append(
+        {"name": "KUBERNETES_SERVICE_HOST", "value": "192.0.2.1"}),
+    "guard looks elsewhere, from a Secret": lambda o: runtime_pod(o)["containers"][0].update(envFrom=[{}]),
+    "second container": lambda o: runtime_pod(o)["containers"].append({}),
+    "runtime with other arguments": lambda o: runtime_pod(o)["containers"][0].update(args=["x"]),
+    "runtime image without digest": lambda o: runtime_pod(o)["containers"][0].update(
+        image="ghcr.io/mctlhq/mctl-mcp-runtime:latest"),
+    "always ready": lambda o: runtime_pod(o)["containers"][0]["readinessProbe"]["httpGet"].update(path="/healthz"),
+    "Service selects the probe pods": lambda o: spec(o, RUNTIME, "Service", "mcp-runtime")["selector"].pop(
+        "app.kubernetes.io/component"),
+    "second workload": lambda o: o.update({(RUNTIME, "Deployment", "x"): {"spec": {}}}),
     "image without digest": lambda o: spec(o, PROXY, "Deployment", "mcp-egress-proxy")["template"]["spec"]["containers"][0].update(
         image="ghcr.io/mctlhq/mctl-mcp-runtime:latest"),
 }

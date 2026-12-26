@@ -1,6 +1,6 @@
-# Network boundary of the shared MCP runtime (mctlhq/.github#450, "Controlled
-# egress"): its namespace, default-deny in both directions, and the egress
-# proxy as the only way out. The runtime itself is not deployed yet.
+# The shared MCP runtime and its network boundary (mctlhq/.github#450,
+# "Controlled egress"): its namespace, default-deny in both directions, and the
+# egress proxy as the only way out.
 # Runbook: docs/runbooks/mcp-runtime-egress.md
 #
 # Only the Namespaces and the Applications are rendered here. Everything

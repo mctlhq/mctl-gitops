@@ -1,17 +1,19 @@
 # Egress boundary of the MCP runtime
 
 The shared MCP runtime calls hosts that tenants choose. This boundary makes its
-egress proxy the only way out (mctlhq/.github#450, "Controlled egress"). The
-runtime itself is not deployed yet, and no tenant target is enabled.
+egress proxy the only way out (mctlhq/.github#450, "Controlled egress").
+The runtime serves one endpoint of our own, `admins/assistants`, and has no
+public route yet.
 
 | What | Where |
 |---|---|
 | Namespaces and Applications | `platform-gitops/bootstrap/templates/mctl-platform/mctl-mcp-runtime-egress.yaml` |
 | Runtime side: policies, ServiceAccount, signing key | `platform-gitops/infra-components/mctl-platform/mctl-mcp-runtime/` |
+| Runtime: config, Deployment, Service | `platform-gitops/infra-components/mctl-platform/mctl-mcp-runtime/runtime.yaml` |
 | Proxy side: policies, config, Deployment | `platform-gitops/infra-components/mctl-platform/mctl-mcp-egress/` |
 | Vault policy | `vault-config/vault-policy-mcp-runtime-egress-signer.hcl` |
 | Test | `tests/test_mcp_runtime_egress.py` |
-| Proxy source | `cmd/egress-proxy` in mctlhq/mctl-mcp-runtime (private) |
+| Source | `cmd/runtime`, `endpoints/` and `cmd/egress-proxy` in mctlhq/mctl-mcp-runtime (private) |
 
 A runtime pod reaches cluster DNS and the proxy on port 3128. Every request to
 the proxy carries an assertion, signed with the runtime's Ed25519 key, that
@@ -49,7 +51,11 @@ minutes. Run it again after any change to the policies, the proxy, the CNI or
 the nodes. It compares the cluster with this checkout first, so run it from an
 up-to-date main after Argo CD has synced. The script's header describes its four phases. A `note` line in the
 output says how long an address was still open after a pod started: kube-router
-applies policies to a new pod late. The runtime must not serve before that.
+applies policies to a new pod late. The runtime does not serve before that: it
+dials the Kubernetes API and the metrics port of CoreDNS itself and answers 503
+until both are closed. It goes on checking, so without its policies it leaves the
+Service (`/readyz` is 503, and the log says `mcpdecl.direct_egress_open`, or
+`_unknown` if the proxy does not answer).
 
 If the script was killed, its namespace `mctl-mcp-egress-control` and, in
 `mctl-mcp-runtime`, the pods and ConfigMaps with the label
@@ -59,7 +65,12 @@ If the script was killed, its namespace `mctl-mcp-egress-control` and, in
 
 - **Config.** The proxy reads it at start. The ConfigMap is immutable and
   named after the hash of its content. After an edit, change its name in both
-  places in `proxy.yaml`; the test prints it.
+  places in `proxy.yaml`; the test prints it. The same holds for the runtime's
+  ConfigMap in `runtime.yaml`.
+- **An endpoint.** Its definition is in the runtime's image and its digest in
+  `runtime.yaml`. Each host it calls is one entry of `targets` in `proxy.yaml`.
+  The test holds the list of both. Enable the target before the endpoint, or its
+  tools fail until the proxy has rolled out.
 - **A new node or load balancer.** Add its public address to
   `networkpolicy.yaml` and to `refuse` in `proxy.yaml`. The test compares both
   with the node list of the tenant chart.
@@ -80,6 +91,7 @@ If the script was killed, its namespace `mctl-mcp-egress-control` and, in
 
 ## Rollback
 
-Disable network targets first, and wait until no replica reports them enabled
-and no call is in flight. Only then remove or relax the policies. Deleting the
+Scale the runtime to zero in `runtime.yaml` first (and remove its
+PodDisruptionBudget), and wait until its pods are gone. Only then remove or
+relax the policies. Deleting the
 Applications does not delete their resources.

@@ -8,7 +8,7 @@ metadata:
   # Named after the hash of its content: the proxy reads it only at start, and
   # this way a pod cannot start with another config than the one its spec names.
   # tests/test_mcp_runtime_egress.py prints the name after an edit.
-  name: mcp-egress-proxy-3d8c2e42709a
+  name: mcp-egress-proxy-1c31266cf245
   namespace: mctl-mcp-egress
   annotations:
     # The old pods need the old one until the rollout is over.
@@ -18,8 +18,10 @@ data:
   # keys: public halves of the runtime's signing key.
   # refuse: this cluster's own public addresses, the same as in
   # networkpolicy.yaml, and the load balancer's IPv6 network.
-  # targets: only the synthetic ones of the bypass proof
-  # (docs/runbooks/mcp-runtime-egress.md).
+  # targets: the synthetic ones of the bypass proof
+  # (docs/runbooks/mcp-runtime-egress.md), then those of the endpoints that
+  # mctl-mcp-runtime/runtime.yaml serves. api.mctl.ai is called like the API of
+  # any customer, over its public address: the proxy refuses private ones.
   config.json: |
     {
       "keys": ["uBBmzPmQJLcy6PpkYjGlzrNj4ra+pv95GpTaQMmQiBI="],
@@ -32,7 +34,8 @@ data:
       "targets": [
         {"tenant": "proof-a", "endpoint": "probe", "target": "one", "host": "example.com"},
         {"tenant": "proof-a", "endpoint": "probe", "target": "two", "host": "www.example.com"},
-        {"tenant": "proof-b", "endpoint": "probe", "target": "one", "host": "www.example.org"}
+        {"tenant": "proof-b", "endpoint": "probe", "target": "one", "host": "www.example.org"},
+        {"tenant": "admins", "endpoint": "assistants", "target": "mctl-api", "host": "api.mctl.ai"}
       ]
     }
 ---
@@ -112,7 +115,7 @@ spec:
       volumes:
         - name: config
           configMap:
-            name: mcp-egress-proxy-3d8c2e42709a
+            name: mcp-egress-proxy-1c31266cf245
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget
