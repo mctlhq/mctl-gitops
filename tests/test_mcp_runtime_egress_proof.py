@@ -357,6 +357,19 @@ class ProofTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "mustBeClosed"):
             self.prove(c)
 
+    def test_guard_config_that_is_not_a_list_of_addresses(self):
+        for value in ({"10.43.0.10:9153": False}, "10.43.0.10:9153", [], [["10.43.0.10:9153"]], None):
+            with self.subTest(value):
+                files = proof.manifests(proof.LIVE)
+                for (kind, name), o in files.items():
+                    if kind == "ConfigMap" and name.startswith("mcp-runtime-"):
+                        config = json.loads(o["data"]["config.json"]) | {"mustBeClosed": value}
+                        o["data"]["config.json"] = json.dumps(config)
+                c, real = Cluster(unreachable=(V6,)), proof.manifests
+                with unittest.mock.patch.object(proof, "manifests", lambda ns: files if ns == proof.LIVE else real(ns)):
+                    with self.assertRaisesRegex(RuntimeError, "mustBeClosed"):
+                        self.prove(c)
+
     def test_namespace_whose_creation_timed_out(self):
         c = Cluster(unreachable=(V6,))
         c.late_namespace = True
