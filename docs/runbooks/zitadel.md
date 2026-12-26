@@ -920,9 +920,9 @@ and `has_project_check`), the role `photos-user`, the confidential web client
 `immich`, the Secret `photos/photos-oidc-zitadel` (keys `client_id`,
 `client_secret`), and the organization `family` with a grant of the project.
 Never grant Photos to `customers`: anyone can create an account there. Immich
-accepts any grant on the project; the role is a label. Family members sign in
-with a passkey only (the instance default login policy), and their login name
-is their e-mail address.
+accepts any grant on the project; the role is a label. Family members inherit
+the instance default login policy: a passkey, or a password together with a
+security key, never a password alone. Their login name is their e-mail address.
 
 **Prerequisites.** The `photos` Application must have created the empty Secret
 `photos-oidc-zitadel` and the Role/RoleBinding that lets ServiceAccount

@@ -15,8 +15,9 @@
 # the e-mail address, so a later delete or replace of a user prints it in the
 # Job log (the provider does not mark login_names sensitive).
 #
-# No login policy of its own: the organization inherits the instance default,
-# passkey-only (login_policy.tf).
+# No login policy of its own: the organization inherits the instance default
+# (login_policy.tf): every sign-in needs a WebAuthn authenticator, so a
+# password alone never suffices.
 #
 # Platform admins hold Photos only if their Vault entry says "photos": true
 # (variable platform_admins).
