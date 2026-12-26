@@ -236,8 +236,8 @@ def services():
     # The guard has the address as a number, so it could go stale unnoticed.
     guarded = [json.loads(o["data"]["config.json"])["mustBeClosed"] for (kind, n), o in manifests(LIVE).items()
                if kind == "ConfigMap" and n.startswith("mcp-runtime-")]
-    known = [join(a, 9153) for a in found["kube-dns"]]
-    if len(guarded) != 1 or not isinstance(guarded[0], list) or not guarded[0] or any(a not in known for a in guarded[0]):
+    # All of them: a way out that is open over one IP family only is still one.
+    if guarded != [[join(a, 9153) for a in found["kube-dns"]]]:
         raise RuntimeError("the runtime's mustBeClosed is not the metrics port of CoreDNS")
     return found
 

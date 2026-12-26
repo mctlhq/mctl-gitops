@@ -353,9 +353,9 @@ class ProofTest(unittest.TestCase):
             self.prove(c)
 
     def test_dns_address_that_the_guard_does_not_know(self):
-        c = Cluster(unreachable=(V6,), dns=("10.43.0.11",))
-        with self.assertRaisesRegex(RuntimeError, "mustBeClosed"):
-            self.prove(c)
+        for dns in (("10.43.0.11",), ("10.43.0.10", "fd01::10")):
+            with self.subTest(dns), self.assertRaisesRegex(RuntimeError, "mustBeClosed"):
+                self.prove(Cluster(unreachable=(V6,), dns=dns))
 
     def test_guard_config_that_is_not_a_list_of_addresses(self):
         for value in ({"10.43.0.10:9153": False}, "10.43.0.10:9153", [], [["10.43.0.10:9153"]], None):

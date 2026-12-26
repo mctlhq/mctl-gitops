@@ -270,9 +270,10 @@ def check_routes(objects):
             "ingressClassName": "traefik", "tls": [{"hosts": [host]}],
             "rules": [{"host": host, "http": {"paths": [{"path": path, "pathType": "Exact", "backend": {
                 "service": {"name": "mcp-runtime", "port": {"name": "http"}}}}]}}]}, f"{n}: another address"
-        for kind in ("Ingress", "Middleware"):
-            wave = int(objects[RUNTIME, kind, n]["metadata"].get("annotations", {}).get("argocd.argoproj.io/sync-wave", 0))
-            assert (wave < 0) == (kind == "Middleware"), "the route is there before its middleware"
+        # The Ingress has no wave of its own (annotations above), so it is in 0.
+    for n in names | {"ratelimit"}:
+        annotations = objects[RUNTIME, "Middleware", n]["metadata"].get("annotations", {})
+        assert int(annotations.get("argocd.argoproj.io/sync-wave", 0)) < 0, "a route is there before its middleware"
 
 
 def route(objects):
@@ -372,6 +373,7 @@ MUTANTS = {
     "route without a middleware": lambda o: o[RUNTIME, "Ingress", "admins-assistants"]["metadata"].pop("annotations"),
     "binding gone": lambda o: o.pop((RUNTIME, "Middleware", "admins-assistants")),
     "binding after the route": lambda o: o[RUNTIME, "Middleware", "admins-assistants"]["metadata"].pop("annotations"),
+    "rate limit after the route": lambda o: o[RUNTIME, "Middleware", "ratelimit"]["metadata"].pop("annotations"),
     "no rate limit": lambda o: middleware(o, "ratelimit")["rateLimit"].update(average=0),
     "route for every path": lambda o: route(o)["rules"][0]["http"]["paths"][0].update(pathType="Prefix"),
     "route on another host": lambda o: route(o)["rules"][0].update(host="api.mctl.ai"),
