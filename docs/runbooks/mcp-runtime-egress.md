@@ -35,15 +35,25 @@ DNS stays a side channel: a pod can encode data in the names it looks up.
    ```
 
 2. The public key goes into `keys` in `mctl-mcp-egress/proxy.yaml`. Merge.
-3. Run the bypass proof. Only when it is green may a separate change enable
+3. Run the proof below. Only when it is green may a separate change enable
    network targets.
 
 ## Bypass proof
 
-Not in this repository yet: a script that tries every known way around the
-proxy on the live cluster follows in its own change. The policies and the
-unit test do not replace it. Until it is here and green, no network target may
-be enabled.
+```bash
+scripts/mcp-runtime-egress-proof.py
+```
+
+It needs a kubeconfig that may create namespaces and pods, and takes a few
+minutes. Run it again after any change to the policies, the proxy, the CNI or
+the nodes. It compares the cluster with this checkout first, so run it from an
+up-to-date main after Argo CD has synced. The script's header describes its four phases. A `note` line in the
+output says how long an address was still open after a pod started: kube-router
+applies policies to a new pod late. The runtime must not serve before that.
+
+If the script was killed, its namespace `mctl-mcp-egress-control` and the pods
+with the label `mctl.ai/purpose=egress-proof` in `mctl-mcp-runtime` are left
+over and can be deleted.
 
 ## Changes
 
@@ -56,8 +66,8 @@ be enabled.
 - **Key rotation.** `scripts/mcp-runtime-egress-key.sh <current version>` writes
   the next version. Add the new public key next to the old one and roll out the
   proxy. Then add an ExternalSecret `egress-signer-<version>` next to the old one
-  in `mctl-mcp-runtime/identity.yaml`, and run the proof with
-  it. Then let the runtime mount the new Secret. The Secrets are
+  in `mctl-mcp-runtime/identity.yaml`, and run the proof: it signs with the
+  newest version. Then let the runtime mount the new Secret. The Secrets are
   immutable, so a pod signs with the version that its spec names. Remove the old
   ExternalSecret and the old public key last, when no runtime pod names the old
   Secret.

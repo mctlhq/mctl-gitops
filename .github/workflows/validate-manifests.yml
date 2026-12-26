@@ -1160,6 +1160,7 @@ jobs:
         run: |
           python3 -m pip install --quiet pyyaml
           python3 tests/test_mcp_runtime_egress.py
+          python3 tests/test_mcp_runtime_egress_proof.py
 
       - name: Check the ADR rubric stays frozen and Stage A honest (issue-903)
         # T6/T7: weights sum to 100 and agree with the ADR's Markdown table,
