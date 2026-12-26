@@ -77,8 +77,9 @@ the network policies admit the address of a new pod. The same can follow a
 node reboot. It is a problem only if it does not settle within a few
 minutes.
 
-First-administrator setup is closed (`IMMICH_ALLOW_SETUP=false`), and so are
-passkey and OAuth sign-in: a password is the only way in. With setup closed
+First-administrator setup is closed (`IMMICH_ALLOW_SETUP=false`), and so is
+passkey sign-in. The ways in are the Immich password and the MCTL account
+(see "MCTL sign-in"). With setup closed
 the server reports itself as initialised even over an empty database. To
 start again on an empty database, remove that variable in a PR, register the
 administrator through a port-forward, then put it back.
@@ -273,11 +274,12 @@ origin mTLS, same Cloudflare allowlist, no DNS record and no certificate of
 its own.
 
 Test data only. The owner chose password sign-in for this stage on
-2026-12-24; MCTL sign-in (OIDC) is required before real photos.
+2026-12-24; MCTL sign-in (OIDC, see "MCTL sign-in") is required before real
+photos.
 
 **Before switching on**
 
-- First-administrator setup, passkeys and OAuth are off.
+- First-administrator setup, passkeys and OAuth auto-registration are off.
 - No API keys and no shared links exist: they would work from the internet.
 - The phone uses its own account: not an administrator, storage quota 0
   outside an upload test. A quota limits what is kept, not what is sent.
@@ -310,6 +312,46 @@ Do not remove the project, its `traefik.io` kinds or the reserved host in
 the same change: Argo CD skips live objects its project no longer permits.
 Closing the route does not end sessions. If an account may be compromised,
 also change its password and close its sessions through a port-forward.
+
+## MCTL sign-in
+
+"Sign in with MCTL" on the sign-in page is OpenID Connect against
+`https://auth.mctl.ai`. ZITADEL refuses a person without a grant on the Photos
+project. Immich registers nobody (`autoRegister: false`): a sign-in reaches an
+account only if that account is already linked, or if its e-mail equals the
+ZITADEL e-mail and it is not linked yet. Password sign-in stays on.
+
+**Before this configuration is applied**, the Secret `photos-oidc-zitadel`,
+the network rule to `auth.mctl.ai` and the ZITADEL objects must be in place.
+The zitadel-iac Job writes the Secret. This lists the names of its keys and no
+values; `client_id` and `client_secret` must both be there:
+
+```bash
+kubectl -n photos get secret photos-oidc-zitadel \
+  -o jsonpath='{.metadata.managedFields[*].fieldsV1}{"\n"}'
+kubectl -n photos get networkpolicy server-to-auth
+```
+
+With a key missing the new server pod does not start, and the old one is
+already gone (`Recreate`). The same holds after a rebuild of the namespace,
+until zitadel-iac has run. A rotated client secret needs a restart of the
+server through Git (`mctl.ai/restarted-at`).
+
+**Link every existing account first**, before any other person gets the grant:
+whoever can sign in with the e-mail of an unlinked account takes it over, and
+ZITADEL users can change their own e-mail without verifying it. Sign in with
+the password, open the user settings and use "Link to OAuth", one private
+window per account. The e-mail addresses need not match.
+
+After the first sign-in attempt, look for `Error in OAuth discovery` and
+`Invalid config` in the server log:
+
+```bash
+kubectl -n photos logs deploy/photos-server | grep -E 'OAuth discovery|Invalid config'
+```
+
+Deleting a user without "force" keeps their files for 30 days
+(`user.deleteDelay`).
 
 ## Restore drill
 

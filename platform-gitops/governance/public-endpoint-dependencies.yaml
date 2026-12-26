@@ -514,6 +514,21 @@ entries:
     owner: platform
     tracked_by: mctlhq/mctl-gitops#3279
     reason: 'Baseline: containers.server.env.GLOVO_LINK_RESOURCE points at public https://glovo.mctl.ai/link; owner to move it to an internal <DEP>_INTERNAL_URL under #3279, or reclassify with evidence (link generation, audience, issuer never fetched).'
+  - source: platform-gitops/bootstrap/values.yaml
+    workload: Application/photos
+    variable: values.immich.configuration.oauth.issuerUrl
+    destination: https://auth.mctl.ai
+    class: justified-exception
+    owner: platform
+    tracked_by: mctlhq/mctl-gitops#3282
+    reason: Immich takes only the issuer URL and fetches OIDC discovery from it, and discovery returns public endpoints, so no internal route applies. Sign-in with the Immich password does not depend on it.
+  - source: platform-gitops/bootstrap/values.yaml
+    workload: Application/photos
+    variable: values.immich.configuration.oauth.mobileRedirectUri
+    destination: https://photos.mctl.ai/api/oauth/mobile-redirect
+    class: oauth-redirect
+    owner: platform
+    reason: OAuth redirect URI registered with the identity provider; the browser on the phone follows it, the pod never fetches https://photos.mctl.ai/api/oauth/mobile-redirect.
   - source: platform-gitops/infra-components/observability/blackbox/access-login-probe-script.yaml
     workload: ConfigMap/access-login-probe-script
     variable: configmap.access-login-probe.py

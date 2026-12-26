@@ -69,11 +69,32 @@ spec:
               # services only (networkpolicy.yaml).
               newVersionCheck:
                 enabled: false
-              # The Immich password is the only way to sign in. Passkeys are
-              # on by default upstream, OAuth is off. With a config file the
-              # admin pages cannot change either.
+              # Sign in with the MCTL account (ZITADEL) or with the Immich
+              # password. Passkeys, on by default upstream, stay off. With a
+              # config file the admin pages cannot change any of this.
+              # Client id and secret are not here: they come from the
+              # environment of the server (below).
               oauth:
-                enabled: false
+                enabled: true
+                issuerUrl: https://auth.mctl.ai
+                tokenEndpointAuthMethod: client_secret_basic
+                scope: openid email profile
+                signingAlgorithm: RS256
+                # Must be set: the upstream default is true. A sign-in with no
+                # account to link to by sub or e-mail is refused.
+                autoRegister: false
+                autoLaunch: false
+                prompt: select_account
+                buttonText: Sign in with MCTL
+                # GiB. Applies only to accounts created at first sign-in.
+                defaultStorageQuota: 20
+                mobileOverrideEnabled: true
+                mobileRedirectUri: https://photos.mctl.ai/api/oauth/mobile-redirect
+              passwordLogin:
+                enabled: true
+              # Days between deleting a user and erasing their files.
+              user:
+                deleteDelay: 30
               passkey:
                 enabled: false
           server:
@@ -140,6 +161,20 @@ spec:
                           secretKeyRef:
                             name: photos-db
                             key: password
+                      # Written by the zitadel-iac Job. Both keys must exist
+                      # before this pod template is applied, or the new pod
+                      # does not start (runbook, "MCTL sign-in"). Read only at
+                      # start: restart the server after a rotation.
+                      IMMICH_CONFIG_OAUTH_CLIENT_ID:
+                        valueFrom:
+                          secretKeyRef:
+                            name: photos-oidc-zitadel
+                            key: client_id
+                      IMMICH_CONFIG_OAUTH_CLIENT_SECRET:
+                        valueFrom:
+                          secretKeyRef:
+                            name: photos-oidc-zitadel
+                            key: client_secret
                     securityContext: &containerSecurity
                       allowPrivilegeEscalation: false
                       capabilities:
