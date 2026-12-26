@@ -18,8 +18,8 @@ It started with synthetic data and holds real photos since 2026-12-26.
 - **Little outbound traffic from Immich.** Machine learning and the version
   check are off. Egress of the server is cluster DNS, the two in-namespace
   backends, and 443 to Cloudflare's IPv4 ranges for MCTL sign-in
-  (`server-to-auth`), which is not switched on yet. Apart from the server,
-  only the two jobs of the off-site copy reach the internet, on 443.
+  (`server-to-auth`). Apart from the server, only the two jobs of the off-site
+  copy reach the internet, on 443.
 
 ## What is deployed
 
@@ -260,7 +260,7 @@ snapshot carries. Go one snapshot back unless the last line is
 |---|---|---|
 | Database | `infra-components/data/photos/database.yaml` | that image, user and database `immich`, `--data-checksums`, empty |
 | Valkey | `bootstrap/templates/data/photos.yaml` | that image, no data |
-| Server | the same file | that image; `DB_HOSTNAME`, `DB_DATABASE_NAME`, `DB_USERNAME`, `DB_PASSWORD`, `REDIS_HOSTNAME`, `IMMICH_ALLOW_SETUP=false`, `IMMICH_CONFIG_FILE` |
+| Server | the same file | that image; `DB_HOSTNAME`, `DB_DATABASE_NAME`, `DB_USERNAME`, `DB_PASSWORD`, `REDIS_HOSTNAME`, `IMMICH_ALLOW_SETUP=false`, `IMMICH_CONFIG_FILE`, `IMMICH_CONFIG_OAUTH_CLIENT_ID` and `IMMICH_CONFIG_OAUTH_CLIENT_SECRET` (from Secret `photos-oidc-zitadel`) |
 | Config file | `immich.configuration` in the same file | without it, settings fall back to upstream defaults, which turn on passkeys, machine learning and the version check |
 
 The database password is a new one; it is not in the copy.
@@ -388,10 +388,21 @@ project. Immich registers nobody (`autoRegister: false`): a sign-in reaches an
 account only if that account is already linked, or if its e-mail equals the
 ZITADEL e-mail and it is not linked yet. Password sign-in stays on.
 
+**The verified e-mail gate.** Immich does not check `email_verified`, and a
+ZITADEL user can change their own e-mail without verifying it. ZITADEL must
+therefore refuse the `immich` client a token or userinfo while the address is
+unverified (`helm-charts/zitadel-iac/iac/photos-verified-email.tf`).
+`tests/test_photos_oauth_gate.py` fails while OAuth is on and that file does
+not declare the gate. It reads the files, not ZITADEL: the zitadel-iac Job
+must also have applied it. Without the gate, a holder of the Photos grant who
+sets the address of an unlinked account takes that account over, an
+administrator's included. Not yet tried against a real sign-in.
+
 **Before this configuration is applied**, the Secret `photos-oidc-zitadel`,
 the network rule to `auth.mctl.ai` and the ZITADEL objects must be in place.
 The zitadel-iac Job writes the Secret. This lists the names of its keys and no
-values; `client_id` and `client_secret` must both be there:
+values; `client_id` and `client_secret` must both be there. Stop on empty or
+incomplete output. Do not read `.data` instead:
 
 ```bash
 kubectl -n photos get secret photos-oidc-zitadel \
@@ -404,17 +415,25 @@ already gone (`Recreate`). The same holds after a rebuild of the namespace,
 until zitadel-iac has run. A rotated client secret needs a restart of the
 server through Git (`mctl.ai/restarted-at`).
 
-**Link every existing account first**, before any other person gets the grant:
-whoever can sign in with the e-mail of an unlinked account takes it over, and
-ZITADEL users can change their own e-mail without verifying it. Sign in with
-the password, open the user settings and use "Link to OAuth", one private
-window per account. The e-mail addresses need not match.
+**Link every existing account first**, before any other person gets the grant,
+so that the gate is not the only protection. Sign in with the password, open
+the user settings and use "Link to OAuth", one private window per account. The
+e-mail addresses need not match. An account an administrator creates later is
+unlinked until its first MCTL sign-in, and only the gate protects it until
+then.
+
+Nobody should act on a verification e-mail they did not ask for: whoever
+requested it can choose where its link leads.
 
 After the first sign-in attempt, look for `Error in OAuth discovery` and
 `Invalid config` in the server log:
 
 ```bash
-kubectl -n photos logs deploy/photos-server | grep -E 'OAuth discovery|Invalid config'
+if log=$(kubectl -n photos logs deploy/photos-server); then
+  grep -E 'OAuth discovery|Invalid config' <<<"$log" || echo 'log read, no such line'
+else
+  echo 'log not read'
+fi
 ```
 
 Deleting a user without "force" keeps their files for 30 days
