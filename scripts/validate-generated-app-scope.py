@@ -8,6 +8,9 @@ Helm, where a generated Application's project, namespace and name are still
 templates. This script expands those templates over the real directories and
 checks the result, offline:
 
+  0. shape: the render holds no ApplicationSet but `apps` and `tenants`, each
+     exactly as APPSET_SHAPES in validate-argocd-project-scope.py spells it,
+     and no other file under platform-gitops/ declares one.
   1. expansion: both ApplicationSet shapes are expanded over the real paths.
      A generator or template field that cannot be resolved is an error, never
      an empty expansion; zero matched directories is an error.
@@ -138,30 +141,13 @@ def substitute(value, path: str):
 
 def directories(root: pathlib.Path, appset: dict) -> list[str]:
     name = appset["metadata"]["name"]
-    gens = (appset.get("spec") or {}).get("generators") or []
-    if not gens:
-        raise CheckError(f"ApplicationSet {name}: no generators")
-    # templatePatch and a generator's own template can replace the destination
-    # that is expanded here, so neither is accepted.
-    if (appset.get("spec") or {}).get("templatePatch"):
-        raise CheckError(f"ApplicationSet {name}: templatePatch is not supported")
-    include: set[str] = set()
-    exclude: set[str] = set()
-    for g in gens:
-        git = g.get("git")
-        # Argo CD runs every generator type set on one entry, so `git` beside
-        # `list` would add Applications this function never sees.
-        if set(g) != {"git"} or "template" in (git or {}):
-            raise CheckError(f"ApplicationSet {name}: only git directory generators are supported")
-        if git is None or "directories" not in git:
-            raise CheckError(f"ApplicationSet {name}: only git directory generators are supported")
-        for d in git["directories"]:
-            pat = d["path"]
-            if pat.startswith("/") or ".." in pat.split("/"):
-                raise CheckError(f"ApplicationSet {name}: unsupported generator path {pat!r}")
-            hits = {str(p.relative_to(root)) for p in root.glob(pat) if p.is_dir()}
-            (exclude if d.get("exclude") else include).update(hits)
-    found = sorted(include - exclude)
+    # The shape check is what makes one glob equal to what Argo CD generates:
+    # a single generator, one pattern, no exclusion, no override.
+    bad = scope.appset_violations([appset])
+    if bad:
+        raise CheckError("; ".join(bad))
+    pattern = scope.APPSET_SHAPES[name][0]
+    found = sorted(str(p.relative_to(root)) for p in root.glob(pattern) if p.is_dir())
     if not found:
         raise CheckError(f"ApplicationSet {name}: generators matched no directory under {root}")
     return found
@@ -483,6 +469,35 @@ def load_patterns(root: pathlib.Path) -> dict[str, int]:
     return _load_inventory(root)["patterns"]
 
 
+# ------------------------------------------------------------- appset files
+
+# The only files that may declare an ApplicationSet, one each. The render does
+# not show a manifest that is synced by path or sits behind a disabled flag.
+APPSET_FILES = tuple(f"platform-gitops/bootstrap/templates/bootstrap/applicationset-{n}.yaml"
+                     for n in scope.APPSET_SHAPES)
+_APPSET_KIND = re.compile(r"""\bkind["']?\s*:\s*["']?ApplicationSet\b""")
+
+
+def check_appset_files(root: pathlib.Path) -> list[str]:
+    found = []
+    for p in sorted((root / "platform-gitops").rglob("*")):
+        rel = p.relative_to(root).as_posix()
+        # Every extension: Helm renders any file under templates/.
+        if p.suffix == ".md" or rel.startswith("platform-gitops/agents-state/") \
+                or not p.is_file():
+            continue
+        try:
+            text = p.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            raise CheckError(f"cannot read {rel}: {exc}") from exc
+        n = sum(1 for line in text.splitlines()
+                if not line.lstrip().startswith("#") and _APPSET_KIND.search(line))
+        allowed = 1 if rel in APPSET_FILES else 0
+        if n > allowed:
+            found.append(f"{rel}: declares {n} ApplicationSet(s), {allowed} allowed here")
+    return found
+
+
 # ----------------------------------------------------------------- rendering
 
 def helm_render(root: pathlib.Path, app: Generated) -> list[dict]:
@@ -502,6 +517,11 @@ def run_all(root: pathlib.Path, docs: list[dict], strict_prefix: str, render=hel
             allow: dict[str, int] | None = None, consumers: bool = True,
             generated_names: set[str] | None = None,
             patterns: dict[str, int] | None = None) -> list[str]:
+    # An ApplicationSet outside the accepted shapes cannot be expanded, so
+    # nothing below would be about what Argo CD generates.
+    found = scope.appset_violations(docs) + check_appset_files(root)
+    if found:
+        return found
     projects = project_specs(docs)
     appsets = {d["metadata"]["name"]: d for d in docs if d.get("kind") == "ApplicationSet"}
     apps: list[Generated] = []
@@ -509,7 +529,7 @@ def run_all(root: pathlib.Path, docs: list[dict], strict_prefix: str, render=hel
         if n not in appsets:
             raise CheckError(f"ApplicationSet {n} is not in the render")
         apps.extend(expand(root, appsets[n]))
-    found = check_scope(projects, apps)
+    found += check_scope(projects, apps)
     found += check_handwritten_prefix(docs, strict_prefix, set(generated_names or ()))
     found += check_strict_generated(projects, apps, strict_prefix)
     found += check_unique_names(apps, docs)
