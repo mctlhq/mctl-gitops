@@ -1,16 +1,16 @@
-# Design: mcp-go-v1-upgrade-v2
+# Design: mcp-go-v1-upgrade
 
 ## Current state
-mcp-go 0.31, 24 tools, Streamable HTTP, OAuth PKCE (see `context/architecture.md`, ADR 0001).
+mcp-go 0.31, 24 tools, Streamable HTTP, OAuth PKCE (context/architecture.md, ADR 0001).
 
 ## Proposed solution
-Bump to v1.10.0, fix API changes across the 0.31→1.x jump (read release notes per minor), keep handler signatures and tool schemas stable, run race tests and MCP Inspector over all 24 tools, and set explicit server/proxy timeouts now that the 30s cut-off is gone.
+Upgrade in a dedicated PR, adapt to API changes across 0.31 -> 1.10 (handler/tool registration, options), re-run MCP Inspector over all tools, verify Claude.ai connector in staging.
 
 ## Alternatives
-- Stepwise bumps through each minor: safer but slower; use only if the direct jump has many breaks.
-- Stay on 0.31: keeps known concurrency/timeouts issues.
+- Intermediate upgrade steps: safer but more rollouts; used only if the direct jump breaks.
+- Stay on 0.31: keeps known concurrency and timeout limitations.
 
 ## Platform impact
-- Migrations: none. Backward compatibility: tool names/schemas preserved; verify with Inspector and Claude.ai connector.
-- Resource impact: neutral or slightly lower; `labs` unaffected.
-- Risks: removed 30s cut-off may let hung handlers linger; mitigate with per-tool context timeouts.
+- Migrations: none. Compatibility: possible Go API changes; MCP spec behavior must be verified.
+- Resource impact: expected neutral for `labs`; check memory after rollout.
+- Risks: connector regression (mitigate: staging, Inspector, rollback).

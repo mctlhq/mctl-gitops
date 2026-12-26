@@ -1,15 +1,14 @@
-# Tasks: mcp-go-v1-upgrade-v2
+# Tasks: mcp-go-v1-upgrade
 
-- [ ] 1. Review release notes 0.31→1.10 and list breaking changes — DoD: notes in PR.
-- [ ] 2. Bump dependency and fix compile errors (depends on 1) — DoD: build and tests green.
-- [ ] 3. Add per-tool context timeouts (depends 2) — DoD: hung tool returns error after limit.
-- [ ] 4. Validate 24 tools with MCP Inspector and Claude.ai connector (depends 2) — DoD: checklist complete.
-- [ ] 5. Deploy via ArgoCD (depends 3, 4) — DoD: healthy pods, MCP smoke test OK.
+- [ ] 1. Read changelog 0.31 -> 1.10, list breaking changes — DoD: notes in PR.
+- [ ] 2. Bump dependency and fix compile errors (depends on 1) — DoD: build green.
+- [ ] 3. Validate all 24 tools in MCP Inspector (depends on 2) — DoD: checklist complete.
+- [ ] 4. Test a >30s tool call and the Claude.ai connector in staging (depends on 3) — DoD: succeeds.
+- [ ] 5. Roll out to admins, monitor memory and errors (depends on 4) — DoD: stable 24h.
 
 ## Tests
-- [ ] T1. `go test -race ./...`
-- [ ] T2. Long-running tool call >30s completes.
-- [ ] T3. Tool list snapshot equals pre-upgrade snapshot.
+- [ ] T1. Unit tests for tool handlers.
+- [ ] T2. Org-membership check on each write tool.
 
 ## Rollback
-Revert go.mod and gitops image tag to the previous version.
+Revert go.mod and the image tag.
