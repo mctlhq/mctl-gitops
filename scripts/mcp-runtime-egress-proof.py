@@ -23,9 +23,11 @@ import json
 import subprocess
 import sys
 import time
+import uuid
 
 LIVE, PROXY, CONTROL = "mctl-mcp-runtime", "mctl-mcp-egress", "mctl-mcp-egress-control"
-LABELS = {"app.kubernetes.io/name": "mcp-runtime", "mctl.ai/purpose": "egress-proof"}
+RUN = uuid.uuid4().hex[:8]  # so that a run neither reads nor deletes what another one left
+LABELS = {"app.kubernetes.io/name": "mcp-runtime", "mctl.ai/purpose": "egress-proof", "mctl.ai/egress-proof-run": RUN}
 CALLS = [
     # name, tenant, target, host, connect, key, status
     ("listed host", "proof-a", "one", "example.com", "", "runtime", 200),
@@ -91,7 +93,7 @@ def pod(ns, name, image, entry, config, node=None, key=False, labels=None):
 def run(phase, ns, image, plan, nodes):
     """Run one plan on every node and return {node: passed}."""
     print(f"\n== {phase} ({ns})", flush=True)
-    names = {n: f"egress-proof-{phase}-{i}" for i, n in enumerate(nodes)}
+    names = {n: f"egress-proof-{phase}-{i}-{RUN}" for i, n in enumerate(nodes)}
     create(*[o for n in nodes for o in pod(ns, names[n], image, "/egress-probe", json.dumps(plan), n, "calls" in plan)])
     result, deadline = {}, time.time() + 240
     while len(result) < len(nodes) and time.time() < deadline:
@@ -125,8 +127,10 @@ def main():
     if not workers:
         raise RuntimeError("found no worker node")
     proxy = get("deployment", "mcp-egress-proxy", "-n", PROXY)
-    if proxy["status"].get("readyReplicas") != proxy["spec"]["replicas"]:
-        raise RuntimeError("the proxy is not ready")
+    status = proxy["status"]
+    if status.get("observedGeneration") != proxy["metadata"]["generation"] or any(
+            status.get(k) != proxy["spec"]["replicas"] for k in ("replicas", "updatedReplicas", "readyReplicas")):
+        raise RuntimeError("the proxy is not ready, or a rollout is under way")
     image = proxy["spec"]["template"]["spec"]["containers"][0]["image"]
     config = get("configmap", "mcp-egress-proxy", "-n", PROXY)["data"]["config.json"]
     registry = get("externalsecret", "ghcr-credentials", "-n", LIVE)
@@ -141,7 +145,7 @@ def main():
         create({"apiVersion": registry["apiVersion"], "kind": "ExternalSecret",
                "metadata": {"name": "ghcr-credentials", "namespace": CONTROL}, "spec": registry["spec"]},
               {"apiVersion": "v1", "kind": "Service", "metadata": {"name": "listener", "namespace": CONTROL},
-               "spec": {"selector": fake, "ports": [{"port": 8200, "targetPort": 3128}]}})
+               "spec": {"ipFamilyPolicy": "PreferDualStack", "selector": fake, "ports": [{"port": 8200, "targetPort": 3128}]}})
         kubectl("wait", "--for=condition=Ready", "externalsecret/ghcr-credentials", "-n", CONTROL, "--timeout=25s")
         listener = pod(CONTROL, "listener", image, "/egress-proxy", config, labels=fake)
         listener[1]["spec"]["activeDeadlineSeconds"] = 3600
@@ -149,14 +153,15 @@ def main():
         create(*listener)
         kubectl("wait", "--for=condition=Ready", "pod/listener", "-n", CONTROL, "--timeout=25s")
 
-        def ip(*args):
-            return get(*args)["spec"]["clusterIP"]
-        direct = [("pod that looks like the proxy", get("pod", "listener", "-n", CONTROL)["status"]["podIP"] + ":3128"),
-                  ("Service, port of Vault", ip("service", "listener", "-n", CONTROL) + ":8200"),
-                  ("Kubernetes API", ip("service", "kubernetes", "-n", "default") + ":443"),
-                  ("metadata", "169.254.169.254:80"),
-                  ("public address", "1.1.1.1:443"), ("public DNS over TCP", "1.1.1.1:53"),
-                  ("host of a target, without the proxy", "example.com:443")]
+        def service(label, name, ns, port):
+            return [(label, join(a, port)) for a in get("service", name, "-n", ns)["spec"]["clusterIPs"]]
+        direct = [("pod that looks like the proxy", join(a["ip"], 3128))
+                  for a in get("pod", "listener", "-n", CONTROL)["status"]["podIPs"]]
+        direct += service("Service, port of Vault", "listener", CONTROL, 8200)
+        direct += service("Kubernetes API", "kubernetes", "default", 443)
+        direct += [("metadata", "169.254.169.254:80"),
+                   ("public address", "1.1.1.1:443"), ("public DNS over TCP", "1.1.1.1:53"),
+                   ("host of a target, without the proxy", "example.com:443")]
         for i, n in enumerate(nodes):
             found = [a for a in n["status"]["addresses"] if a["type"] in ("InternalIP", "ExternalIP")]
             if not found:
@@ -183,9 +188,9 @@ def main():
         ok &= not any(run("mutation", CONTROL, image, closed, workers).values())
         # Vault's own policy keeps CONTROL out, so it has no control here; the
         # Service above stands in for it.
-        vault = {"name": "Vault", "address": ip("service", "vault", "-n", "vault") + ":8200"}
+        vault = [{"name": n, "address": a} for n, a in service("Vault", "vault", "vault", 8200)]
         ok &= all(run("live", LIVE, image, closed | {
-            "direct": direct + [vault], "proxy": f"mcp-egress-proxy.{PROXY}.svc.cluster.local:3128", "keyFile": "/key/key.pem",
+            "direct": direct + vault, "proxy": f"mcp-egress-proxy.{PROXY}.svc.cluster.local:3128", "keyFile": "/key/key.pem",
             "calls": [dict(zip(("name", "tenant", "target", "host", "connect", "sign", "want"), c), endpoint="probe")
                       for c in CALLS]}, workers).values())
     finally:
@@ -200,7 +205,7 @@ def main():
 def cleanup():
     """Try every step, whatever happens to the others, and see the result."""
     clean = True
-    for what in (("pod,configmap", "-n", LIVE, "-l", "mctl.ai/purpose=egress-proof"), ("namespace", CONTROL)):
+    for what in (("pod,configmap", "-n", LIVE, "-l", f"mctl.ai/egress-proof-run={RUN}"), ("namespace", CONTROL)):
         try:
             kubectl("delete", *what, "--ignore-not-found", "--wait=false")
             deadline = time.time() + 120

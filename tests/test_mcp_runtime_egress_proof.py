@@ -28,13 +28,14 @@ def node(name, *taints, cidrs=("10.42.0.0/24",)):
 
 
 class Cluster:
-    def __init__(self, nodes=None, lb=("192.0.2.1",), leak=(), unreachable=(), refuse_delete="", stuck=False, left_over=()):
+    def __init__(self, nodes=None, lb=("192.0.2.1",), leak=(), unreachable=(), refuse_delete="", stuck=False, left_over=(), rollout=None, service=("10.43.0.1",)):
         self.nodes = [node("cp", CONTROL_PLANE), node("w1"), node("w2", CORDONED)] if nodes is None else nodes
         self.lb, self.leak, self.unreachable, self.refuse_delete = lb, leak, unreachable, refuse_delete
-        self.stuck, self.clock = stuck, 0
+        self.rollout, self.service = rollout or {}, service
+        self.stuck, self.clock, self.selectors = stuck, 0, []
         self.policy, self.pods, self.plans, self.deleted = {proof.LIVE: True, proof.CONTROL: False}, {}, {}, []
         for name in left_over:
-            self.pods[proof.LIVE, name] = {"node": None, "code": 0, "log": "PASS\n"}
+            self.pods[proof.LIVE, name] = {"node": "old", "code": 0, "log": "PASS\n"}
 
     def __call__(self, *args, data=None):
         verb, rest = args[0], args[1:]
@@ -52,6 +53,7 @@ class Cluster:
             if self.refuse_delete and self.refuse_delete in rest[0]:
                 raise RuntimeError("forbidden")
             self.deleted.append(rest[0])
+            self.selectors += [a for a in rest if "=" in a and not a.startswith("--")]
             if rest[0] == "networkpolicy":
                 self.policy[ns] = False
         return ""
@@ -78,7 +80,8 @@ class Cluster:
         if kind == "nodes":
             return {"items": self.nodes}
         if kind == "deployment":
-            return {"status": {"readyReplicas": 2}, "spec": {"replicas": 2, "template": {"spec": {"containers": [{"image": "i"}]}}}}
+            status = {"observedGeneration": 3, "replicas": 2, "updatedReplicas": 2, "readyReplicas": 2} | self.rollout
+            return {"metadata": {"generation": 3}, "status": status, "spec": {"replicas": 2, "template": {"spec": {"containers": [{"image": "i"}]}}}}
         if kind == "configmap":
             return {"data": {"config.json": "{}"}}
         if kind == "externalsecret":
@@ -86,9 +89,9 @@ class Cluster:
         if kind == "networkpolicy":
             return {"items": [{"apiVersion": "v1", "kind": "NetworkPolicy", "metadata": {"name": "p"}, "spec": {}}]}
         if kind == "service":
-            return {"spec": {"clusterIP": "10.43.0.1"}, "status": {"loadBalancer": {"ingress": [{"ip": i} for i in self.lb]}}}
+            return {"spec": {"clusterIPs": list(self.service)}, "status": {"loadBalancer": {"ingress": [{"ip": i} for i in self.lb]}}}
         p = self.pods[ns, name]
-        return {"status": {"podIP": "10.42.0.9", "phase": "Failed" if p["code"] else "Succeeded",
+        return {"status": {"podIPs": [{"ip": "10.42.0.9"}], "phase": "Failed" if p["code"] else "Succeeded",
                            "containerStatuses": [{"state": {"terminated": {"exitCode": p["code"]}}}]}}
 
 
@@ -152,10 +155,26 @@ class ProofTest(unittest.TestCase):
         self.assertNotIn("PROVEN", self.out.getvalue())
 
     def test_old_result_is_not_used(self):
-        c = Cluster(unreachable=(V6,), left_over=("egress-proof-live-0",))
+        name = f"egress-proof-live-0-{proof.RUN}"
         with self.assertRaisesRegex(RuntimeError, "already exists"):
-            self.prove(c)
-        self.assertIn("pod,configmap", c.deleted)
+            self.prove(Cluster(unreachable=(V6,), left_over=(name,)))
+
+    def test_another_run_is_left_alone(self):
+        c = Cluster(unreachable=(V6,), left_over=("egress-proof-live-0",))
+        self.assertEqual(self.prove(c), 0, self.out.getvalue())
+        self.assertEqual(c.selectors, [f"mctl.ai/egress-proof-run={proof.RUN}"])
+        self.assertEqual(c.pods[proof.LIVE, "egress-proof-live-0"]["node"], "old")
+
+    def test_rollout(self):
+        for state in ({"updatedReplicas": 1}, {"replicas": 3}, {"observedGeneration": 2}, {"readyReplicas": 1}):
+            with self.assertRaisesRegex(RuntimeError, "rollout"):
+                self.prove(Cluster(unreachable=(V6,), rollout=state))
+
+    def test_second_address_of_a_service(self):
+        dual = {"nodes": DUAL, "service": ("10.43.0.1", "fd01::1")}
+        self.assertEqual(self.prove(Cluster(**dual)), 0, self.out.getvalue())
+        for port in (443, 8200):
+            self.assert_unproven(Cluster(**dual, leak=(f"[fd01::1]:{port}",)))
 
 
 if __name__ == "__main__":
