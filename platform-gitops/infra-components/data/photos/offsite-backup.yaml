@@ -1,0 +1,404 @@
+# The encrypted copy outside Hetzner: Backblaze B2, EU Central, with restic.
+# One snapshot a day holds the database dump and every original.
+#
+# Nothing in the cluster can destroy an old copy. The B2 key of the backup job
+# has no deleteFiles capability: a delete only hides a file, and the hidden
+# version stays. So there is no `forget` or `prune` here, on purpose, and the
+# bucket must have no rule that deletes hidden versions, except for restic's
+# own lock files. The owner cleans up by hand (docs/runbooks/photos-pilot.md).
+#
+# The credentials are in Vault at secret/backups/photos-offsite, outside
+# platform/*, which every namespace can read. The policy and the role come
+# first: infrastructure/k3s-preview/cluster-bootstrap/vault-config/
+# vault-policy-photos-offsite.hcl.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: photos-offsite
+  namespace: photos
+automountServiceAccountToken: false
+---
+apiVersion: external-secrets.io/v1beta1
+kind: SecretStore
+metadata:
+  name: photos-offsite
+  namespace: photos
+spec:
+  provider:
+    vault:
+      server: http://vault.vault.svc.cluster.local:8200
+      path: secret
+      version: v2
+      auth:
+        kubernetes:
+          mountPath: kubernetes
+          role: photos-offsite
+          serviceAccountRef:
+            name: photos-offsite
+---
+apiVersion: external-secrets.io/v1beta1
+kind: ExternalSecret
+metadata:
+  name: photos-offsite-backup
+  namespace: photos
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: SecretStore
+    name: photos-offsite
+  target:
+    name: photos-offsite-backup
+    creationPolicy: Owner
+  data:
+    - secretKey: AWS_ACCESS_KEY_ID
+      remoteRef:
+        key: backups/photos-offsite
+        property: backup-key-id
+        conversionStrategy: Default
+        decodingStrategy: None
+        metadataPolicy: None
+    - secretKey: AWS_SECRET_ACCESS_KEY
+      remoteRef:
+        key: backups/photos-offsite
+        property: backup-key
+        conversionStrategy: Default
+        decodingStrategy: None
+        metadataPolicy: None
+    - secretKey: AWS_DEFAULT_REGION
+      remoteRef:
+        key: backups/photos-offsite
+        property: region
+        conversionStrategy: Default
+        decodingStrategy: None
+        metadataPolicy: None
+    - secretKey: RESTIC_REPOSITORY
+      remoteRef:
+        key: backups/photos-offsite
+        property: repository
+        conversionStrategy: Default
+        decodingStrategy: None
+        metadataPolicy: None
+    - secretKey: RESTIC_PASSWORD
+      remoteRef:
+        key: backups/photos-offsite
+        property: password
+        conversionStrategy: Default
+        decodingStrategy: None
+        metadataPolicy: None
+---
+apiVersion: external-secrets.io/v1beta1
+kind: ExternalSecret
+metadata:
+  name: photos-offsite-reader
+  namespace: photos
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: SecretStore
+    name: photos-offsite
+  target:
+    name: photos-offsite-reader
+    creationPolicy: Owner
+  data:
+    - secretKey: AWS_ACCESS_KEY_ID
+      remoteRef:
+        key: backups/photos-offsite
+        property: reader-key-id
+        conversionStrategy: Default
+        decodingStrategy: None
+        metadataPolicy: None
+    - secretKey: AWS_SECRET_ACCESS_KEY
+      remoteRef:
+        key: backups/photos-offsite
+        property: reader-key
+        conversionStrategy: Default
+        decodingStrategy: None
+        metadataPolicy: None
+    - secretKey: AWS_DEFAULT_REGION
+      remoteRef:
+        key: backups/photos-offsite
+        property: region
+        conversionStrategy: Default
+        decodingStrategy: None
+        metadataPolicy: None
+    - secretKey: RESTIC_REPOSITORY
+      remoteRef:
+        key: backups/photos-offsite
+        property: repository
+        conversionStrategy: Default
+        decodingStrategy: None
+        metadataPolicy: None
+    - secretKey: RESTIC_PASSWORD
+      remoteRef:
+        key: backups/photos-offsite
+        property: password
+        conversionStrategy: Default
+        decodingStrategy: None
+        metadataPolicy: None
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: photos-offsite-scripts
+  namespace: photos
+data:
+  dump.sh: |
+    #!/bin/sh
+    # Database first, files second: a photo that arrives in between is an extra
+    # file in the copy, never a database row without a file.
+    set -eu
+    umask 077
+    fail() { echo "DUMP_FAILED $1"; exit 1; }
+    # A new pod is refused until its network policy is programmed.
+    i=0
+    until pg_isready -q -t 5; do
+      i=$((i + 1))
+      [ "$i" -lt "${DB_TRIES:-24}" ] || fail "the database does not answer"
+      sleep "${DB_WAIT:-5}"
+    done
+    pg_dump --clean --if-exists --file=/dump/immich.sql.tmp || fail "pg_dump"
+    tail -n 5 /dump/immich.sql.tmp | grep -q 'PostgreSQL database dump complete' ||
+      fail "the dump is not complete"
+    # The files that the copy must hold. Read after the dump, so it can only name
+    # more files than the dump does.
+    psql -X -v ON_ERROR_STOP=1 -At -o /dump/originals.txt \
+      -c 'SELECT "originalPath" FROM asset WHERE NOT "isExternal" ORDER BY 1' ||
+      fail "the list of originals"
+    mv /dump/immich.sql.tmp /dump/immich.sql
+    echo "DUMP_OK bytes=$(wc -c < /dump/immich.sql) originals=$(wc -l < /dump/originals.txt)"
+  backup.sh: |
+    #!/bin/sh
+    set -eu
+    umask 077
+    fail() { echo "BACKUP_FAILED $1"; exit 1; }
+    # An empty mount point must not become a good copy.
+    [ -s /data/upload/.immich ] || fail "the share is not mounted"
+    [ -s /dump/immich.sql ] || fail "there is no database dump"
+    # Exit code 3 means that some files could not be read: also a failure.
+    rc=0
+    restic backup --host photos --ignore-inode --no-scan --quiet --json \
+      /dump /data/upload > /work/summary.json || rc=$?
+    cat /work/summary.json
+    [ "$rc" = 0 ] || fail "restic exit code $rc"
+    # Every original that the database knows must be in the copy just made.
+    id=$(sed -n 's/.*"message_type":"summary".*"snapshot_id":"\([0-9a-f]*\)".*/\1/p' /work/summary.json)
+    [ -n "$id" ] || fail "restic reported no snapshot"
+    restic ls --quiet "$id" /data/upload --recursive > /work/list || fail "the copy cannot be listed"
+    sort /work/list > /work/have
+    sort /dump/originals.txt > /work/want
+    awk 'NR == FNR { have[$0]; next } !($0 in have) { n++ } END { print n + 0 }' \
+      /work/have /work/want > /work/missing
+    [ "$(cat /work/missing)" = 0 ] ||
+      fail "$(cat /work/missing) originals in the database are not in the copy"
+    echo "BACKUP_OK snapshot=$id originals=$(wc -l < /work/want)"
+  check.sh: |
+    #!/bin/sh
+    # Reads back 1/26 of the repository each week, all of it twice a year. Read
+    # only: no lock file, a key that cannot write.
+    set -eu
+    fail() { echo "CHECK_FAILED $1"; exit 1; }
+    week=$(date +%V)
+    part=$((${week#0} % 26 + 1))
+    restic check --no-lock --read-data-subset="$part/26" || fail "restic check, part $part/26"
+    echo "CHECK_OK part=$part/26"
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: photos-offsite-backup
+  namespace: photos
+spec:
+  # After Immich's own nightly jobs (00:00 to 03:00) and the platform backups.
+  schedule: "40 4 * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      # Room for a first upload of hundreds of gigabytes. Finite, because a
+      # share that is down can hang a reader.
+      activeDeadlineSeconds: 64800
+      ttlSecondsAfterFinished: 172800
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: photos-offsite-backup
+        spec:
+          restartPolicy: Never
+          serviceAccountName: photos-offsite
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            # The share is mounted for uid 1000 only.
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+            - name: dump
+              # The image of the database itself: pg_dump must not be older
+              # than the server. Change both together.
+              image: ghcr.io/immich-app/postgres:19-vectorchord1.5.0@sha256:a1c18549fff597b92a7b7dbe25aac3f0a284195b2ca49d89a5fb15a1a226e0c3
+              command: ["sh", "/scripts/dump.sh"]
+              env:
+                - name: PGHOST
+                  value: photos-db
+                - name: PGUSER
+                  value: immich
+                - name: PGDATABASE
+                  value: immich
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: photos-db
+                      key: password
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  cpu: 800m
+                  memory: 512Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: scripts
+                  mountPath: /scripts
+                  readOnly: true
+                - name: dump
+                  mountPath: /dump
+          containers:
+            - name: backup
+              image: docker.io/restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a
+              command: ["sh", "/scripts/backup.sh"]
+              envFrom:
+                - secretRef:
+                    name: photos-offsite-backup
+              env:
+                - name: RESTIC_CACHE_DIR
+                  value: /work/cache
+                - name: TMPDIR
+                  value: /work
+                - name: GOMEMLIMIT
+                  value: 800MiB
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 384Mi
+                limits:
+                  cpu: 800m
+                  memory: 1Gi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: scripts
+                  mountPath: /scripts
+                  readOnly: true
+                - name: dump
+                  mountPath: /dump
+                  readOnly: true
+                # The path is the one that the database stores.
+                - name: originals
+                  mountPath: /data/upload
+                  readOnly: true
+                - name: work
+                  mountPath: /work
+          volumes:
+            - name: scripts
+              configMap:
+                name: photos-offsite-scripts
+            - name: dump
+              emptyDir:
+                sizeLimit: 5Gi
+            - name: work
+              emptyDir:
+                sizeLimit: 5Gi
+            # A second pod may mount this claim while the server runs: it is an
+            # SMB share, which the runtime does not relabel. Never do this with
+            # photos-media or data-photos-db-0 (runbook).
+            - name: originals
+              persistentVolumeClaim:
+                claimName: photos-upload
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: photos-offsite-check
+  namespace: photos
+spec:
+  schedule: "10 12 * * 0"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 21600
+      ttlSecondsAfterFinished: 172800
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: photos-offsite-check
+        spec:
+          restartPolicy: Never
+          serviceAccountName: photos-offsite
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            # The share is mounted for uid 1000 only.
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: check
+              image: docker.io/restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a
+              command: ["sh", "/scripts/check.sh"]
+              envFrom:
+                - secretRef:
+                    name: photos-offsite-reader
+              env:
+                - name: RESTIC_CACHE_DIR
+                  value: /work/cache
+                - name: TMPDIR
+                  value: /work
+                - name: GOMEMLIMIT
+                  value: 800MiB
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 384Mi
+                limits:
+                  cpu: 800m
+                  memory: 1Gi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: scripts
+                  mountPath: /scripts
+                  readOnly: true
+                - name: work
+                  mountPath: /work
+          volumes:
+            - name: scripts
+              configMap:
+                name: photos-offsite-scripts
+            - name: work
+              emptyDir:
+                sizeLimit: 5Gi

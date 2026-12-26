@@ -201,6 +201,120 @@ spec:
               CronJob was removed or is not scraped, and every other Forgejo
               backup alert is blind while this lasts.
               Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/forgejo.md
+        # Off-site copy of the photos pilot (data/photos/offsite-backup.yaml).
+        # 28h is one daily run plus time for a larger upload.
+        - alert: PhotosBackupStale
+          expr: |
+            time() - kube_cronjob_status_last_successful_time{namespace="photos", cronjob="photos-offsite-backup"} > 100800
+          for: 10m
+          labels:
+            severity: warning
+            service: photos
+          annotations:
+            summary: "Off-site copy of the photos has not succeeded in over 28 hours"
+            description: >-
+              photos/photos-offsite-backup has no successful run in 28 hours.
+              The log of the failed Job names the reason in a line DUMP_FAILED
+              or BACKUP_FAILED. If the Storage Box is down, fix that first.
+              Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#copy-outside-hetzner
+        - alert: PhotosBackupNeverSucceeded
+          expr: |
+            (time() - kube_cronjob_created{namespace="photos", cronjob="photos-offsite-backup"} > 100800)
+            unless on(namespace, cronjob)
+            kube_cronjob_status_last_successful_time{namespace="photos", cronjob="photos-offsite-backup"}
+          for: 10m
+          labels:
+            severity: warning
+            service: photos
+          annotations:
+            summary: "Off-site copy of the photos has never succeeded"
+            description: >-
+              photos/photos-offsite-backup has existed for over 28 hours without
+              one successful run, so PhotosBackupStale cannot fire for it.
+              Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#copy-outside-hetzner
+        - alert: PhotosBackupMetricAbsent
+          expr: |
+            absent(kube_cronjob_created{namespace="photos", cronjob="photos-offsite-backup"})
+          for: 30m
+          labels:
+            severity: warning
+            service: photos
+          annotations:
+            summary: "photos-offsite-backup CronJob is not visible to kube-state-metrics"
+            description: >-
+              No kube_cronjob_created series for photos/photos-offsite-backup.
+              The CronJob was removed or is not scraped, and the other
+              PhotosBackup alerts are blind while this lasts.
+              Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#copy-outside-hetzner
+        - alert: PhotosBackupSuspended
+          expr: |
+            kube_cronjob_spec_suspend{namespace="photos", cronjob="photos-offsite-backup"} == 1
+          for: 1h
+          labels:
+            severity: warning
+            service: photos
+          annotations:
+            summary: "photos-offsite-backup CronJob is suspended"
+            description: >-
+              photos/photos-offsite-backup has been suspended for over an hour.
+              No run starts until it is resumed.
+              Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#copy-outside-hetzner
+        - alert: PhotosBackupCheckStale
+          expr: |
+            time() - kube_cronjob_status_last_successful_time{namespace="photos", cronjob="photos-offsite-check"} > 691200
+          for: 10m
+          labels:
+            severity: warning
+            service: photos
+          annotations:
+            summary: "Read-back check of the photos copy has not succeeded in over 8 days"
+            description: >-
+              photos/photos-offsite-check has no successful run in 8 days. It
+              reads the copy back every Sunday. Until it passes, treat the copy
+              as unproven.
+              Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#copy-outside-hetzner
+        - alert: PhotosBackupCheckNeverSucceeded
+          expr: |
+            (time() - kube_cronjob_created{namespace="photos", cronjob="photos-offsite-check"} > 691200)
+            unless on(namespace, cronjob)
+            kube_cronjob_status_last_successful_time{namespace="photos", cronjob="photos-offsite-check"}
+          for: 10m
+          labels:
+            severity: warning
+            service: photos
+          annotations:
+            summary: "Read-back check of the photos copy has never succeeded"
+            description: >-
+              photos/photos-offsite-check has existed for over 8 days without
+              one successful run, so PhotosBackupCheckStale cannot fire for it.
+              Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#copy-outside-hetzner
+        - alert: PhotosBackupCheckMetricAbsent
+          expr: |
+            absent(kube_cronjob_created{namespace="photos", cronjob="photos-offsite-check"})
+          for: 30m
+          labels:
+            severity: warning
+            service: photos
+          annotations:
+            summary: "photos-offsite-check CronJob is not visible to kube-state-metrics"
+            description: >-
+              No kube_cronjob_created series for photos/photos-offsite-check.
+              The CronJob was removed or is not scraped, and the other
+              PhotosBackupCheck alerts are blind while this lasts.
+              Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#copy-outside-hetzner
+        - alert: PhotosBackupCheckSuspended
+          expr: |
+            kube_cronjob_spec_suspend{namespace="photos", cronjob="photos-offsite-check"} == 1
+          for: 1h
+          labels:
+            severity: warning
+            service: photos
+          annotations:
+            summary: "photos-offsite-check CronJob is suspended"
+            description: >-
+              photos/photos-offsite-check has been suspended for over an hour.
+              No run starts until it is resumed.
+              Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#copy-outside-hetzner
         # Daily restore drill of the Forgejo archive (data/forgejo/restore-drill.yaml).
         # One failed run is enough to alert on: it means the newest archive
         # does not restore, or does not match the database.

@@ -534,3 +534,360 @@ tests:
       - eval_time: 2h
         alertname: SharedPgBackupMetricAbsent
         exp_alerts: []
+
+  # ---------------------------------------------------------------------
+  # Off-site copy of the photos pilot (photos/photos-offsite-*)
+  # ---------------------------------------------------------------------
+  - interval: 1m
+    name: a recent photos-offsite-backup run stays quiet
+    input_series:
+      - series: 'kube_cronjob_created{namespace="photos",cronjob="photos-offsite-backup"}'
+        values: '-302400x120'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="photos",cronjob="photos-offsite-backup"}'
+        values: '-93600x120'
+      - series: 'kube_cronjob_spec_suspend{namespace="photos",cronjob="photos-offsite-backup"}'
+        values: '0x120'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: PhotosBackupStale
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PhotosBackupNeverSucceeded
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PhotosBackupMetricAbsent
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PhotosBackupSuspended
+        exp_alerts: []
+
+  - interval: 1m
+    name: an old photos-offsite-backup run fires
+    input_series:
+      - series: 'kube_cronjob_created{namespace="photos",cronjob="photos-offsite-backup"}'
+        values: '-302400x120'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="photos",cronjob="photos-offsite-backup"}'
+        values: '-100800x120'
+      - series: 'kube_cronjob_spec_suspend{namespace="photos",cronjob="photos-offsite-backup"}'
+        values: '0x120'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: PhotosBackupStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: photos
+              namespace: photos
+              cronjob: photos-offsite-backup
+            exp_annotations:
+              summary: "Off-site copy of the photos has not succeeded in over 28 hours"
+              description: >-
+                photos/photos-offsite-backup has no successful run in 28 hours.
+                The log of the failed Job names the reason in a line DUMP_FAILED
+                or BACKUP_FAILED. If the Storage Box is down, fix that first.
+                Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#copy-outside-hetzner
+      - eval_time: 90m
+        alertname: PhotosBackupNeverSucceeded
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PhotosBackupMetricAbsent
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PhotosBackupSuspended
+        exp_alerts: []
+
+  - interval: 1m
+    name: a new photos-offsite-backup without a success stays quiet
+    input_series:
+      - series: 'kube_cronjob_created{namespace="photos",cronjob="photos-offsite-backup"}'
+        values: '-36000x120'
+      - series: 'kube_cronjob_spec_suspend{namespace="photos",cronjob="photos-offsite-backup"}'
+        values: '0x120'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: PhotosBackupStale
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PhotosBackupNeverSucceeded
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PhotosBackupMetricAbsent
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PhotosBackupSuspended
+        exp_alerts: []
+
+  - interval: 1m
+    name: photos-offsite-backup without any success fires
+    input_series:
+      - series: 'kube_cronjob_created{namespace="photos",cronjob="photos-offsite-backup"}'
+        values: '-100800x120'
+      - series: 'kube_cronjob_spec_suspend{namespace="photos",cronjob="photos-offsite-backup"}'
+        values: '0x120'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: PhotosBackupStale
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PhotosBackupNeverSucceeded
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: photos
+              namespace: photos
+              cronjob: photos-offsite-backup
+            exp_annotations:
+              summary: "Off-site copy of the photos has never succeeded"
+              description: >-
+                photos/photos-offsite-backup has existed for over 28 hours
+                without one successful run, so PhotosBackupStale cannot fire for
+                it.
+                Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#copy-outside-hetzner
+      - eval_time: 90m
+        alertname: PhotosBackupMetricAbsent
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PhotosBackupSuspended
+        exp_alerts: []
+
+  - interval: 1m
+    name: a missing photos-offsite-backup fires
+    input_series:
+      - series: 'up{job="irrelevant"}'
+        values: '1x120'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: PhotosBackupStale
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PhotosBackupNeverSucceeded
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PhotosBackupMetricAbsent
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: photos
+              namespace: photos
+              cronjob: photos-offsite-backup
+            exp_annotations:
+              summary: "photos-offsite-backup CronJob is not visible to kube-state-metrics"
+              description: >-
+                No kube_cronjob_created series for photos/photos-offsite-backup.
+                The CronJob was removed or is not scraped, and the other
+                PhotosBackup alerts are blind while this lasts.
+                Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#copy-outside-hetzner
+      - eval_time: 90m
+        alertname: PhotosBackupSuspended
+        exp_alerts: []
+
+  - interval: 1m
+    name: a suspended photos-offsite-backup fires
+    input_series:
+      - series: 'kube_cronjob_created{namespace="photos",cronjob="photos-offsite-backup"}'
+        values: '-302400x120'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="photos",cronjob="photos-offsite-backup"}'
+        values: '0x120'
+      - series: 'kube_cronjob_spec_suspend{namespace="photos",cronjob="photos-offsite-backup"}'
+        values: '1x120'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: PhotosBackupStale
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PhotosBackupNeverSucceeded
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PhotosBackupMetricAbsent
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PhotosBackupSuspended
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: photos
+              namespace: photos
+              cronjob: photos-offsite-backup
+            exp_annotations:
+              summary: "photos-offsite-backup CronJob is suspended"
+              description: >-
+                photos/photos-offsite-backup has been suspended for over an
+                hour. No run starts until it is resumed.
+                Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#copy-outside-hetzner
+
+  - interval: 1m
+    name: a recent photos-offsite-check run stays quiet
+    input_series:
+      - series: 'kube_cronjob_created{namespace="photos",cronjob="photos-offsite-check"}'
+        values: '-2073600x120'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="photos",cronjob="photos-offsite-check"}'
+        values: '-684000x120'
+      - series: 'kube_cronjob_spec_suspend{namespace="photos",cronjob="photos-offsite-check"}'
+        values: '0x120'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: PhotosBackupCheckStale
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PhotosBackupCheckNeverSucceeded
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PhotosBackupCheckMetricAbsent
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PhotosBackupCheckSuspended
+        exp_alerts: []
+
+  - interval: 1m
+    name: an old photos-offsite-check run fires
+    input_series:
+      - series: 'kube_cronjob_created{namespace="photos",cronjob="photos-offsite-check"}'
+        values: '-2073600x120'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="photos",cronjob="photos-offsite-check"}'
+        values: '-691200x120'
+      - series: 'kube_cronjob_spec_suspend{namespace="photos",cronjob="photos-offsite-check"}'
+        values: '0x120'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: PhotosBackupCheckStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: photos
+              namespace: photos
+              cronjob: photos-offsite-check
+            exp_annotations:
+              summary: "Read-back check of the photos copy has not succeeded in over 8 days"
+              description: >-
+                photos/photos-offsite-check has no successful run in 8 days. It
+                reads the copy back every Sunday. Until it passes, treat the
+                copy as unproven.
+                Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#copy-outside-hetzner
+      - eval_time: 90m
+        alertname: PhotosBackupCheckNeverSucceeded
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PhotosBackupCheckMetricAbsent
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PhotosBackupCheckSuspended
+        exp_alerts: []
+
+  - interval: 1m
+    name: a new photos-offsite-check without a success stays quiet
+    input_series:
+      - series: 'kube_cronjob_created{namespace="photos",cronjob="photos-offsite-check"}'
+        values: '-36000x120'
+      - series: 'kube_cronjob_spec_suspend{namespace="photos",cronjob="photos-offsite-check"}'
+        values: '0x120'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: PhotosBackupCheckStale
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PhotosBackupCheckNeverSucceeded
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PhotosBackupCheckMetricAbsent
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PhotosBackupCheckSuspended
+        exp_alerts: []
+
+  - interval: 1m
+    name: photos-offsite-check without any success fires
+    input_series:
+      - series: 'kube_cronjob_created{namespace="photos",cronjob="photos-offsite-check"}'
+        values: '-691200x120'
+      - series: 'kube_cronjob_spec_suspend{namespace="photos",cronjob="photos-offsite-check"}'
+        values: '0x120'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: PhotosBackupCheckStale
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PhotosBackupCheckNeverSucceeded
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: photos
+              namespace: photos
+              cronjob: photos-offsite-check
+            exp_annotations:
+              summary: "Read-back check of the photos copy has never succeeded"
+              description: >-
+                photos/photos-offsite-check has existed for over 8 days without
+                one successful run, so PhotosBackupCheckStale cannot fire for
+                it.
+                Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#copy-outside-hetzner
+      - eval_time: 90m
+        alertname: PhotosBackupCheckMetricAbsent
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PhotosBackupCheckSuspended
+        exp_alerts: []
+
+  - interval: 1m
+    name: a missing photos-offsite-check fires
+    input_series:
+      - series: 'up{job="irrelevant"}'
+        values: '1x120'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: PhotosBackupCheckStale
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PhotosBackupCheckNeverSucceeded
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PhotosBackupCheckMetricAbsent
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: photos
+              namespace: photos
+              cronjob: photos-offsite-check
+            exp_annotations:
+              summary: "photos-offsite-check CronJob is not visible to kube-state-metrics"
+              description: >-
+                No kube_cronjob_created series for photos/photos-offsite-check.
+                The CronJob was removed or is not scraped, and the other
+                PhotosBackupCheck alerts are blind while this lasts.
+                Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#copy-outside-hetzner
+      - eval_time: 90m
+        alertname: PhotosBackupCheckSuspended
+        exp_alerts: []
+
+  - interval: 1m
+    name: a suspended photos-offsite-check fires
+    input_series:
+      - series: 'kube_cronjob_created{namespace="photos",cronjob="photos-offsite-check"}'
+        values: '-2073600x120'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="photos",cronjob="photos-offsite-check"}'
+        values: '0x120'
+      - series: 'kube_cronjob_spec_suspend{namespace="photos",cronjob="photos-offsite-check"}'
+        values: '1x120'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: PhotosBackupCheckStale
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PhotosBackupCheckNeverSucceeded
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PhotosBackupCheckMetricAbsent
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PhotosBackupCheckSuspended
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: photos
+              namespace: photos
+              cronjob: photos-offsite-check
+            exp_annotations:
+              summary: "photos-offsite-check CronJob is suspended"
+              description: >-
+                photos/photos-offsite-check has been suspended for over an hour.
+                No run starts until it is resumed.
+                Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#copy-outside-hetzner

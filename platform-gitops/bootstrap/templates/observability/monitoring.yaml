@@ -724,6 +724,11 @@ spec:
                   - receiver: telegram
                     matchers:
                       - alertname =~ "EtcdSnapshot.*"
+                  # The same for the off-site copy of the photos (PhotosBackup*):
+                  # the share, the B2 account and its keys are the operator's.
+                  - receiver: telegram
+                    matchers:
+                      - alertname =~ "PhotosBackup.*"
                   # The same for the audit trail (vm-rules/vault-audit-alerts.yaml):
                   # re-enabling an audit device or replacing a Vault pod that
                   # cannot write one is an operator's job.

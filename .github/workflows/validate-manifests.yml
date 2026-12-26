@@ -753,6 +753,7 @@ jobs:
           scripts/validate-argocd-project-scope.py --strict default \
             "$tmpdir/bootstrap-photos-public.yaml:root-app" "$tmpdir/argocd.yaml:argocd-self-managed"
           python3 tests/test_photos_public_route.py
+          python3 tests/test_photos_offsite_scripts.py
 
       # Argo CD 3.6.2 + ServerSideApply mis-predicts atomic-spec CRDs (CWFT,
       # CronWorkflow, ...) as Synced and applies nothing unless the app diffs

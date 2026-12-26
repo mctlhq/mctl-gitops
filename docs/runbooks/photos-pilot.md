@@ -14,8 +14,9 @@ including the two volumes below, the Storage Box (2026-12-25) and deployment thr
   same 404 from Traefik as any unknown host. The only way in is
   `kubectl port-forward`. Switching the route on needs its own approval
   (see "Public entry").
-- **No outbound traffic.** Machine learning and the version check are off.
-  Egress is cluster DNS plus the two in-namespace backends.
+- **No outbound traffic from Immich.** Machine learning and the version check
+  are off. Egress is cluster DNS plus the two in-namespace backends. Only the
+  two jobs of the off-site copy reach the internet, on 443.
 
 ## What is deployed
 
@@ -25,6 +26,7 @@ including the two volumes below, the Storage Box (2026-12-25) and deployment thr
 | AppProject `photos`: one namespace, no cluster-scoped kind | `bootstrap/templates/projects/project-photos.yaml` |
 | Application `photos`: chart `immich` 0.14.0 plus the manifests below | `bootstrap/templates/data/photos.yaml` |
 | NetworkPolicies, ResourceQuota, storage claims, database | `infra-components/data/photos/` |
+| Off-site copy: two CronJobs, scripts, credentials | `infra-components/data/photos/offsite-backup.yaml` |
 | Storage Box, its account, the volume `photos-upload` and its Secret | `infrastructure/k3s-preview/storage-box.tf` (OpenTofu) |
 | SMB driver | `bootstrap/templates/core-infra/csi-driver-smb.yaml` |
 | Application `photos-public`: the route, only while switched on | `bootstrap/templates/data/photos-public.yaml`, `infra-components/data/photos-public/` |
@@ -53,9 +55,8 @@ Storage Box BX11 (1 TB), EUR 3.20 a month. Prices without VAT.
   patching `data-photos-db-0` itself; leave the size in the StatefulSet
   template as it is, because Kubernetes refuses a change to
   `volumeClaimTemplates`.
-- **Backup.** None outside the cluster yet, and nothing copies the data off
-  the volumes or the box on a schedule. The box is the primary storage of
-  the originals, not a backup. The restore itself is proven (below).
+- **Backup.** Once a day to Backblaze B2, encrypted (see "Copy outside
+  Hetzner"). The box is the primary storage of the originals, not a backup.
 - **If a volume is deleted.** Test data is lost and has to be uploaded again.
 
 ## Verify
@@ -125,6 +126,104 @@ The free space that Immich shows is that of `photos-media`.
 originals. Copy them to `photos-media` first, with a checksum of every file. A
 plain revert of the switch starts a server that finds none of its photos.
 
+## Copy outside Hetzner
+
+Backblaze B2, EU Central, encrypted by restic before it leaves the cluster.
+
+| Job | When (UTC) | What it does | Key |
+|---|---|---|---|
+| `photos-offsite-backup` | daily 04:40 | dumps the database, then stores the dump and all originals as one snapshot, then checks that every original the database lists is in it | writes and hides, cannot delete |
+| `photos-offsite-check` | Sunday 12:10 | reads back 1/26 of the data, all of it twice a year | reads only |
+
+**Not in the copy:** thumbnails and transcoded video, which Immich makes
+again, and profile pictures. External libraries are not in it either.
+
+**Alerts.** `PhotosBackup*` and `PhotosBackupCheck*` go to the operator in
+Telegram. They come from this cluster, so they are silent when the whole
+cluster is down.
+
+```bash
+kubectl -n photos get cronjob,job
+kubectl -n photos logs job/<name> --all-containers   # DUMP_OK, BACKUP_OK, CHECK_OK
+```
+
+### Why the cluster cannot destroy the copy
+
+The backup key has no `deleteFiles` capability: a delete only hides a file.
+Object Lock keeps every version for 30 days, also from the account owner.
+After 30 days the missing capability is the only protection from this key.
+Nothing here runs `restic forget` or `prune`, so the copy only grows.
+
+### Setting it up
+
+The bucket, the keys and the Vault steps are the owner's.
+
+1. **Bucket:** private, Object Lock on, default retention *compliance*,
+   30 days.
+2. **Lifecycle:** one rule, for the prefix `photos/locks/` only: hide after
+   1 day, delete 1 day after hiding. Never a rule for the whole bucket: it
+   would delete the hidden versions that a recovery needs.
+3. **Backup key**, this bucket only: `listBuckets`, `readBuckets`,
+   `listFiles`, `readFiles`, `writeFiles`. Never `deleteFiles`,
+   `bypassGovernance`, `writeFileRetentions`, `writeBuckets` or `writeKeys`.
+4. **Reader key**, this bucket only: `listBuckets`, `readBuckets`,
+   `listFiles`, `readFiles`.
+5. **Repository:** `restic init` on a trusted machine with the owner's
+   password, then `restic key add` for the cluster's own password. The
+   owner's password never enters the cluster or Vault.
+6. **Vault:** the policy and the role from `vault-policy-photos-offsite.hcl`,
+   then `secret/backups/photos-offsite` with the fields `backup-key-id`,
+   `backup-key`, `reader-key-id`, `reader-key`, `region`, `repository`
+   (`s3:https://<endpoint>/<bucket>/photos`) and `password`.
+
+If the owner's password is lost and Vault is lost too, the copy cannot be
+read by anyone. Keep that password, a reader key and the repository address
+outside Hetzner, Vault and this repository.
+
+### Restore
+
+Set `RESTIC_REPOSITORY`, `RESTIC_PASSWORD` and the reader key, on a machine
+with enough space:
+
+```bash
+restic snapshots --no-lock
+restic restore latest --no-lock --target ./restore --verify
+```
+
+`restore/data/upload` is the share, `restore/dump/immich.sql` the database.
+Load the dump into an empty database before Immich starts. Upstream asks for
+this change of the search path:
+
+```bash
+sed "s/SELECT pg_catalog.set_config('search_path', '', false);/SELECT pg_catalog.set_config('search_path', 'public, pg_catalog', true);/g" \
+  restore/dump/immich.sql |
+  psql --dbname=immich --username=immich --single-transaction --set ON_ERROR_STOP=on
+```
+
+Immich also wants an empty file `.immich` in `thumbs`, `encoded-video`,
+`library`, `profile` and `backups` before its first start.
+
+### If the backup key leaks
+
+Somebody with that key can hide or overwrite everything, but not delete it.
+
+1. Revoke the key in Backblaze.
+2. Copy the repository as it was before, with the reader key:
+   `rclone copy --s3-version-at '<UTC time>' <remote>:<bucket>/photos ./repo`
+3. `restic -r ./repo check --read-data`, then restore from `./repo`.
+
+Rehearsed on 2026-12-26 with a local S3 server and synthetic files: 42 files
+came back byte for byte. Not yet done against B2 itself.
+
+### Cleaning up old versions
+
+By hand, on a trusted machine, with a key that never enters the cluster. The
+second step cannot be undone.
+
+1. `restic check`, then `restic forget --keep-within <period> --prune`. Over
+   S3 this only hides files.
+2. Delete the hidden versions: `rclone backend cleanup-hidden`.
+
 ## Public entry
 
 `photosPublic.enabled` in `bootstrap/values.yaml`. On since 2026-12-25 with
@@ -154,8 +253,7 @@ Test data only. The owner chose password sign-in for this stage on
 - Video through the proxy is for short tests, not for regular use.
 
 **On the phone.** Give the app access to selected test pictures only, leave
-Backup off, and never use "Free up space": nothing copies the pilot's data
-out of the cluster.
+Backup off, and never use "Free up space" while this is a pilot.
 
 **Switch off.** Set the value back to `false`. root-app removes the
 Application, and the Application's finalizer removes the route. `Synced` is
@@ -206,12 +304,11 @@ restore is mctl-gitops#3531.
   more. It also holds for this amount of data only: the copy of the media
   grows with the library.
 - **The RPO is not a property of the pilot.** It is the time this drill took
-  between its two PRs. With no scheduled copy, the real RPO is the age of
-  the last one taken by hand.
+  between its two PRs. The daily copy gives an RPO of about a day.
 - **Compared over the API with the live pilot:** the account, the API key,
   both assets with their checksums, both thumbnails, a video seek (206) and
   both originals by SHA-256. All equal.
-- **Not covered:** a copy outside the cluster, the loss of the cluster or of
+- **Not covered:** the copy outside Hetzner, the loss of the cluster or of
   Vault, and the restore of the Immich administrator's sign-in by password.
 
 **What a repeat has to account for**
