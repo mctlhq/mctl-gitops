@@ -170,7 +170,7 @@ for the B2 master key and prints no key and no password.
    back byte for byte. Then it removes the bucket.
 2. `photos-offsite-setup.sh prod` makes the real bucket, both keys, the restic
    repository, and the Vault policy, role and secret
-   (`secret/backups/photos-offsite`). It refuses to replace an existing secret.
+   (`secret/backups/photos-offsite`). It refuses to replace any of the three.
 
 If the owner's password is lost while Vault still works, run
 `photos-offsite-setup.sh owner-password`: it adds a new one and goes on only

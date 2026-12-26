@@ -23,12 +23,15 @@ esac
 for tool in b2 restic rclone python3; do
   command -v "$tool" > /dev/null || { echo "missing: $tool" >&2; exit 2; }
 done
+# Settings of the caller for another repository or account would win over the
+# ones below, and a check would then prove the wrong thing.
+unset "${!RESTIC_@}" "${!RCLONE_@}" "${!B2_@}" "${!AWS_@}"
 
 tmp=$(mktemp -d)
 # b2 keeps the authorisation in a file. Not in the home directory, and not
 # after this script.
 export B2_ACCOUNT_INFO="$tmp/b2-owner"
-bucket='' backup_id='' reader_id='' finished=''
+bucket='' backup_id='' reader_id='' in_vault='' finished=''
 cleanup() {
   rc=$?
   trap - EXIT
@@ -36,12 +39,13 @@ cleanup() {
     echo "Removing the test bucket and its keys"
     export B2_ACCOUNT_INFO="$tmp/b2-owner"
     b2 rm --versions --recursive --bypass-governance --no-progress "b2://$bucket" > /dev/null 2>&1 || true
-    b2 bucket delete "$bucket" > /dev/null 2>&1 || echo "LEFT BEHIND: test bucket $bucket" >&2
+    b2 bucket delete "$bucket" > "$tmp/out" 2>&1 || grep -qi 'bucket not found' "$tmp/out" ||
+      echo "LEFT BEHIND: test bucket $bucket" >&2
     for id in $backup_id $reader_id; do
       b2 key delete "$id" > /dev/null 2>&1 || echo "LEFT BEHIND: test key $id" >&2
     done
   elif [ -n "$bucket" ] && [ -z "$finished" ]; then
-    echo "NOT FINISHED. Left in Backblaze: bucket $bucket, keys: ${backup_id:-none} ${reader_id:-none}" >&2
+    echo "NOT FINISHED. Look for what is left. In Backblaze: bucket $bucket, keys: ${backup_id:-none} ${reader_id:-none}. In Vault: ${in_vault:-nothing}" >&2
   fi
   rm -rf "$tmp"
   exit "$rc"
@@ -172,11 +176,11 @@ else
 fi
 cluster_password=$(random 32)
 
-name="mctl-$mode-$(random 8)"
+# Set before the call: a bucket can exist although the answer got lost.
+bucket="mctl-$mode-$(random 8)"
 b2 bucket create --file-lock-enabled \
   --lifecycle-rule '{"daysFromHidingToDeleting": 1, "daysFromUploadingToHiding": 1, "fileNamePrefix": "photos/locks/"}' \
-  "$name" allPrivate > /dev/null
-bucket=$name
+  "$bucket" allPrivate > /dev/null
 if [ "$mode" = test ]; then
   # Two versions from before the retention, so no lock protects them: only the
   # missing permission can stop the backup key from deleting these.
@@ -227,6 +231,8 @@ RESTIC_PASSWORD=$owner_password as_backup restic init --quiet
 printf %s "$cluster_password" > "$tmp/cluster-password"
 RESTIC_PASSWORD=$owner_password as_backup restic key add --quiet \
   --user backup --host photos-cluster --new-password-file "$tmp/cluster-password" > /dev/null
+RESTIC_PASSWORD=$owner_password as_reader restic snapshots --no-lock --quiet > /dev/null ||
+  fail "your password does not open the repository"
 RESTIC_PASSWORD=$cluster_password as_reader restic snapshots --no-lock --quiet > /dev/null ||
   fail "the cluster password does not open the repository"
 ok "repository: opens with your password and with the one for the cluster"
@@ -235,6 +241,7 @@ if [ "$mode" = prod ]; then
   # The secret first: of two runs at once, -cas=0 lets only one go on. Vault has
   # no such option for a policy or a role, so look again right before writing.
   vault_free
+  in_vault=secret/backups/photos-offsite
   BI=$backup_id BK=$backup_key RI=$reader_id RK=$reader_key RG=$region \
     RP=$RESTIC_REPOSITORY PW=$cluster_password python3 -c '
 import json, os
@@ -243,6 +250,7 @@ names = {"backup-key-id": "BI", "backup-key": "BK", "reader-key-id": "RI",
 print(json.dumps({k: os.environ[v] for k, v in names.items()}))
 ' | vault kv put -cas=0 secret/backups/photos-offsite - > /dev/null
   vault_free
+  in_vault="$in_vault, policy and role photos-offsite"
   vault policy write photos-offsite "$policy" > /dev/null
   vault write auth/kubernetes/role/photos-offsite \
     bound_service_account_names=photos-offsite \

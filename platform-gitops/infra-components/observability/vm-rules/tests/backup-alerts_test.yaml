@@ -573,11 +573,11 @@ tests:
               namespace: photos
               cronjob: photos-offsite-backup
             exp_annotations:
-              summary: "Off-site copy of the photos has not succeeded in over 28 hours"
+              summary: "No successful off-site copy of the photos seen in over 28 hours"
               description: >-
-                photos/photos-offsite-backup has no successful run in 28 hours.
-                The log of the failed Job names the reason in a line DUMP_FAILED
-                or BACKUP_FAILED. If the Storage Box is down, fix that first.
+                photos/photos-offsite-backup shows no successful run in 28 hours.
+                If a Job failed, a line DUMP_FAILED or BACKUP_FAILED in its log
+                names the reason. If the Storage Box is down, fix that first.
                 Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#copy-outside-hetzner
 
   - interval: 1m
@@ -615,11 +615,71 @@ tests:
               namespace: photos
               cronjob: photos-offsite-check
             exp_annotations:
-              summary: "Read-back check of the photos copy has not succeeded in over 8 days"
+              summary: "No successful read-back check of the photos copy seen in over 8 days"
               description: >-
-                photos/photos-offsite-check has no successful run in 8 days. It
+                photos/photos-offsite-check shows no successful run in 8 days. It
                 reads the copy back every Sunday. Until it passes, treat the copy
                 as unproven.
+                Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#copy-outside-hetzner
+
+  - interval: 1m
+    name: a CronJob that is not scraped is unknown, not stale (photos-offsite-backup)
+    input_series:
+      - series: 'kube_cronjob_created{namespace="photos",cronjob="photos-offsite-backup"}'
+        values: '-900000x20 stale'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="photos",cronjob="photos-offsite-backup"}'
+        values: '-100800x20 stale'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: PhotosBackupStale
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PhotosBackupNoSuccessSeen
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PhotosBackupMetricAbsent
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: photos
+              namespace: photos
+              cronjob: photos-offsite-backup
+            exp_annotations:
+              summary: "photos-offsite-backup CronJob is not visible to kube-state-metrics"
+              description: >-
+                No kube_cronjob_created series for photos/photos-offsite-backup.
+                The CronJob was removed or is not scraped, and the other
+                PhotosBackup alerts are blind while this lasts.
+                Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#copy-outside-hetzner
+
+  - interval: 1m
+    name: a CronJob that is not scraped is unknown, not stale (photos-offsite-check)
+    input_series:
+      - series: 'kube_cronjob_created{namespace="photos",cronjob="photos-offsite-check"}'
+        values: '-900000x20 stale'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="photos",cronjob="photos-offsite-check"}'
+        values: '-691200x20 stale'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: PhotosBackupCheckStale
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PhotosBackupCheckNoSuccessSeen
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PhotosBackupCheckMetricAbsent
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: photos
+              namespace: photos
+              cronjob: photos-offsite-check
+            exp_annotations:
+              summary: "photos-offsite-check CronJob is not visible to kube-state-metrics"
+              description: >-
+                No kube_cronjob_created series for photos/photos-offsite-check.
+                The CronJob was removed or is not scraped, and the other
+                PhotosBackupCheck alerts are blind while this lasts.
                 Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#copy-outside-hetzner
 
   - interval: 1m
@@ -664,11 +724,11 @@ tests:
               namespace: photos
               cronjob: photos-offsite-backup
             exp_annotations:
-              summary: "Off-site copy of the photos has not succeeded in over 28 hours"
+              summary: "No successful off-site copy of the photos seen in over 28 hours"
               description: >-
-                photos/photos-offsite-backup has no successful run in 28 hours.
-                The log of the failed Job names the reason in a line DUMP_FAILED
-                or BACKUP_FAILED. If the Storage Box is down, fix that first.
+                photos/photos-offsite-backup shows no successful run in 28 hours.
+                If a Job failed, a line DUMP_FAILED or BACKUP_FAILED in its log
+                names the reason. If the Storage Box is down, fix that first.
                 Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#copy-outside-hetzner
       - eval_time: 90m
         alertname: PhotosBackupNoSuccessSeen
@@ -842,11 +902,11 @@ tests:
               namespace: photos
               cronjob: photos-offsite-check
             exp_annotations:
-              summary: "Read-back check of the photos copy has not succeeded in over 8 days"
+              summary: "No successful read-back check of the photos copy seen in over 8 days"
               description: >-
-                photos/photos-offsite-check has no successful run in 8 days. It
-                reads the copy back every Sunday. Until it passes, treat the
-                copy as unproven.
+                photos/photos-offsite-check shows no successful run in 8 days. It
+                reads the copy back every Sunday. Until it passes, treat the copy
+                as unproven.
                 Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#copy-outside-hetzner
       - eval_time: 90m
         alertname: PhotosBackupCheckNoSuccessSeen

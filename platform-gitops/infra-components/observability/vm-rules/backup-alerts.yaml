@@ -205,19 +205,22 @@ spec:
         # 28h is one daily run plus time for a larger upload.
         # The last success is looked up over 30 days: a scrape that loses this
         # series is not a job that never succeeded, and must not hide a stale one.
+        # While the CronJob itself is not scraped, only MetricAbsent speaks.
         - alert: PhotosBackupStale
           expr: |
             time() - max by (namespace, cronjob) (last_over_time(kube_cronjob_status_last_successful_time{namespace="photos", cronjob="photos-offsite-backup"}[30d])) > 100800
+            and on(namespace, cronjob)
+            kube_cronjob_created{namespace="photos", cronjob="photos-offsite-backup"}
           for: 10m
           labels:
             severity: warning
             service: photos
           annotations:
-            summary: "Off-site copy of the photos has not succeeded in over 28 hours"
+            summary: "No successful off-site copy of the photos seen in over 28 hours"
             description: >-
-              photos/photos-offsite-backup has no successful run in 28 hours.
-              The log of the failed Job names the reason in a line DUMP_FAILED
-              or BACKUP_FAILED. If the Storage Box is down, fix that first.
+              photos/photos-offsite-backup shows no successful run in 28 hours.
+              If a Job failed, a line DUMP_FAILED or BACKUP_FAILED in its log
+              names the reason. If the Storage Box is down, fix that first.
               Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#copy-outside-hetzner
         - alert: PhotosBackupNoSuccessSeen
           expr: |
@@ -266,14 +269,16 @@ spec:
         - alert: PhotosBackupCheckStale
           expr: |
             time() - max by (namespace, cronjob) (last_over_time(kube_cronjob_status_last_successful_time{namespace="photos", cronjob="photos-offsite-check"}[30d])) > 691200
+            and on(namespace, cronjob)
+            kube_cronjob_created{namespace="photos", cronjob="photos-offsite-check"}
           for: 10m
           labels:
             severity: warning
             service: photos
           annotations:
-            summary: "Read-back check of the photos copy has not succeeded in over 8 days"
+            summary: "No successful read-back check of the photos copy seen in over 8 days"
             description: >-
-              photos/photos-offsite-check has no successful run in 8 days. It
+              photos/photos-offsite-check shows no successful run in 8 days. It
               reads the copy back every Sunday. Until it passes, treat the copy
               as unproven.
               Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#copy-outside-hetzner
