@@ -34,8 +34,12 @@ spec:
       kind: Deployment
     - group: apps
       kind: StatefulSet
+    - group: batch
+      kind: CronJob
     - group: external-secrets.io
       kind: ExternalSecret
+    - group: external-secrets.io
+      kind: SecretStore
     - group: networking.k8s.io
       kind: NetworkPolicy
     # The public entry (data/photos-public.yaml). Never remove these in the

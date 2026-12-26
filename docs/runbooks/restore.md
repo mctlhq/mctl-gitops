@@ -16,6 +16,7 @@
 | Логи | Loki | хранение сразу в R2 | R2 | 7d | да |
 | Terraform state | R2 `mctl-terraform-state` | версионирование R2 | — | — | да |
 | Forgejo (git.mctl.ai): репозитории, app.ini с SECRET_KEY | PVC `forgejo-data` | CronJob `forgejo-backup` 03:30; **ежедневный автоматический restore drill 05:00** (`forgejo-restore-drill`) | R2 `s3://forgejo-backup/forgejo-backups/` | 14 копий | да (БД — как Postgres) |
+| Фото (пилот Immich): оригиналы и БД | Storage Box, PVC `data-photos-db-0` | CronJob `photos-offsite-backup` 04:40; чтение копии по воскресеньям | Backblaze B2, зашифровано restic | без удаления | да ([photos-pilot.md](photos-pilot.md#copy-outside-hetzner)) |
 | mctl-agent tickets/webhooks/metrics | Postgres `mctl-agent` DB в shared-pg (`DATABASE_URL`) | через CNPG | — | 14d | как Postgres |
 
 ## 1. CNPG / Postgres

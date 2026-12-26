@@ -14,8 +14,9 @@ including the two volumes below, the Storage Box (2026-12-25) and deployment thr
   same 404 from Traefik as any unknown host. The only way in is
   `kubectl port-forward`. Switching the route on needs its own approval
   (see "Public entry").
-- **No outbound traffic.** Machine learning and the version check are off.
-  Egress is cluster DNS plus the two in-namespace backends.
+- **No outbound traffic from Immich.** Machine learning and the version check
+  are off. Egress is cluster DNS plus the two in-namespace backends. Only the
+  two jobs of the off-site copy reach the internet, on 443.
 
 ## What is deployed
 
@@ -25,6 +26,7 @@ including the two volumes below, the Storage Box (2026-12-25) and deployment thr
 | AppProject `photos`: one namespace, no cluster-scoped kind | `bootstrap/templates/projects/project-photos.yaml` |
 | Application `photos`: chart `immich` 0.14.0 plus the manifests below | `bootstrap/templates/data/photos.yaml` |
 | NetworkPolicies, ResourceQuota, storage claims, database | `infra-components/data/photos/` |
+| Off-site copy: two CronJobs, scripts, credentials | `infra-components/data/photos/offsite-backup.yaml` |
 | Storage Box, its account, the volume `photos-upload` and its Secret | `infrastructure/k3s-preview/storage-box.tf` (OpenTofu) |
 | SMB driver | `bootstrap/templates/core-infra/csi-driver-smb.yaml` |
 | Application `photos-public`: the route, only while switched on | `bootstrap/templates/data/photos-public.yaml`, `infra-components/data/photos-public/` |
@@ -53,9 +55,8 @@ Storage Box BX11 (1 TB), EUR 3.20 a month. Prices without VAT.
   patching `data-photos-db-0` itself; leave the size in the StatefulSet
   template as it is, because Kubernetes refuses a change to
   `volumeClaimTemplates`.
-- **Backup.** None outside the cluster yet, and nothing copies the data off
-  the volumes or the box on a schedule. The box is the primary storage of
-  the originals, not a backup. The restore itself is proven (below).
+- **Backup.** Once a day to Backblaze B2, encrypted (see "Copy outside
+  Hetzner"). The box is the primary storage of the originals, not a backup.
 - **If a volume is deleted.** Test data is lost and has to be uploaded again.
 
 ## Verify
@@ -125,6 +126,144 @@ The free space that Immich shows is that of `photos-media`.
 originals. Copy them to `photos-media` first, with a checksum of every file. A
 plain revert of the switch starts a server that finds none of its photos.
 
+## Copy outside Hetzner
+
+Backblaze B2, EU Central, encrypted by restic before it leaves the cluster.
+
+| Job | When (UTC) | What it does | Key |
+|---|---|---|---|
+| `photos-offsite-backup` | daily 04:40 | dumps the database, then stores the dump and all originals as one snapshot, then checks that every original the database lists is in it | writes and hides, cannot delete |
+| `photos-offsite-check` | Sunday 12:10 | reads back 1/26 of the data, all of it twice a year | reads only |
+
+**Not in the copy:** thumbnails and transcoded video, which Immich makes
+again, and profile pictures. The video part of Android motion photos is not
+stored apart, only inside the photo: run "Extract metadata" for all assets
+after a restore to get it back. External libraries are not in it either.
+
+**Alerts.** `PhotosBackup*` and `PhotosBackupCheck*` go to the operator in
+Telegram. They come from this cluster, so they are silent when the whole
+cluster is down.
+
+```bash
+kubectl -n photos get cronjob,job
+kubectl -n photos logs job/<name> --all-containers   # DUMP_OK, BACKUP_OK, CHECK_OK
+```
+
+### Why the cluster cannot destroy the copy
+
+The backup key has no `deleteFiles` capability: a delete only hides a file.
+Object Lock keeps every version for 30 days, also from ordinary deletes by
+the account owner. Closing the Backblaze account removes the copy all the same,
+so that login needs two-factor sign-in and must not be kept in the cluster or
+Vault.
+After 30 days the missing capability is the only protection from this key.
+Nothing here runs `restic forget` or `prune`, so the copy only grows.
+
+### Setting it up
+
+The owner runs `scripts/photos-offsite-setup.sh` on a trusted machine. It asks
+for the B2 master key and prints no key and no password.
+
+1. `photos-offsite-setup.sh test` makes a throwaway bucket and proves on B2
+   itself what this section claims: backup and read-back work, the backup key
+   can delete neither locked nor unlocked versions, and everything it hid comes
+   back byte for byte. Then it removes the bucket.
+2. `photos-offsite-setup.sh prod` makes the real bucket, both keys, the restic
+   repository, and the Vault policy, role and secret
+   (`secret/backups/photos-offsite`). It refuses to replace any of the three.
+
+If the owner's password is lost while Vault still works, run
+`photos-offsite-setup.sh owner-password`: it adds a new one and goes on only
+after the password came back out of the password manager.
+
+What it orders, for a review or a repair by hand:
+
+- **Bucket:** private, Object Lock on, default retention *compliance*, 30 days.
+- **Lifecycle:** one rule, for the prefix `photos/locks/` only. Never a rule for
+  the whole bucket: it would delete the hidden versions that a recovery needs.
+- **Backup key**, this bucket only: `listBuckets`, `readBuckets`, `listFiles`,
+  `readFiles`, `writeFiles`. Never `deleteFiles`, `bypassGovernance`,
+  `writeFileRetentions`, `writeBuckets` or `writeKeys`. The web console cannot
+  make this key: it offers only read, write, or both. Use `b2 key create`.
+- **Reader key**, this bucket only: the same without `writeFiles`.
+- **Two restic passwords:** the owner's, which never enters the cluster or
+  Vault, and one for the cluster.
+
+If the owner's password is lost and Vault is lost too, the copy cannot be
+read by anyone. Keep that password, a reader key and the repository address
+outside Hetzner, Vault and this repository.
+
+### Restore
+
+Set `RESTIC_REPOSITORY`, `RESTIC_PASSWORD` and the reader key, on a machine
+with enough space:
+
+```bash
+restic snapshots --no-lock
+restic restore <id> --no-lock --target ./restore --verify
+```
+
+**Do not take `latest` on trust.** A run that found files missing or unreadable
+fails, but its snapshot stays, and `--verify` does not notice. Take the id from
+the last `BACKUP_OK snapshot=` line. Without that log, check the restored files
+against the list that every snapshot carries. Go one snapshot back unless the
+last line is `ALL <number> ORIGINALS PRESENT`:
+
+```bash
+(
+  list=restore/dump/originals.txt read=0 found=0
+  total=$(wc -l < "$list") || exit
+  while IFS= read -r f; do
+    read=$((read + 1))
+    if [ -f "restore$f" ]; then found=$((found + 1)); else echo "missing: $f"; fi
+  done < "$list"
+  [ "$total" -gt 0 ] && [ "$read" -eq "$total" ] && [ "$found" -eq "$total" ] &&
+    echo "ALL $found ORIGINALS PRESENT"
+)
+```
+
+`restore/data/upload` is the share, `restore/dump/immich.sql` the database.
+Load the dump into an empty database before Immich starts. Upstream asks for
+this change of the search path:
+
+```bash
+sed "s/SELECT pg_catalog.set_config('search_path', '', false);/SELECT pg_catalog.set_config('search_path', 'public, pg_catalog', true);/g" \
+  restore/dump/immich.sql |
+  psql --dbname=immich --username=immich --single-transaction --set ON_ERROR_STOP=on
+```
+
+Immich also wants an empty file `.immich` in `thumbs`, `encoded-video`,
+`library`, `profile` and `backups` before its first start.
+
+### If the backup key leaks
+
+Somebody with that key can hide or overwrite everything, but not delete it.
+
+1. Revoke the key in Backblaze.
+2. Copy the repository as it was before, with the reader key:
+   `rclone copy --s3-version-at '2026-12-26T04:00:00Z' <remote>:<bucket>/photos ./repo`.
+   Keep the `Z`: without it rclone reads the time as local.
+3. `restic -r ./repo check --read-data`, then restore from `./repo`.
+
+Rehearsed on 2026-12-26 with a local S3 server and synthetic files: 42 files
+came back byte for byte. Not yet done against B2 itself.
+
+### Cleaning up old versions
+
+By hand, on a trusted machine, with a key that never enters the cluster. The
+last step cannot be undone.
+
+1. **Look for damage first.** `restic snapshots` must show at least one
+   snapshot for every day since the last cleanup. `restic check` does not
+   notice a hidden snapshot: it reports no errors, and the prune then drops the
+   photos that only that snapshot held. If a day is missing without a failed
+   run to explain it, stop and follow "If the backup key leaks".
+2. `restic check`, then `restic forget --keep-within <period> --prune`. Over
+   S3 this only hides files.
+3. Restore one snapshot and check it as above. Wait a week.
+4. `rclone backend cleanup-hidden <remote>:<bucket>/photos --dry-run`, read the
+   list, then the same without `--dry-run`.
+
 ## Public entry
 
 `photosPublic.enabled` in `bootstrap/values.yaml`. On since 2026-12-25 with
@@ -154,8 +293,7 @@ Test data only. The owner chose password sign-in for this stage on
 - Video through the proxy is for short tests, not for regular use.
 
 **On the phone.** Give the app access to selected test pictures only, leave
-Backup off, and never use "Free up space": nothing copies the pilot's data
-out of the cluster.
+Backup off, and never use "Free up space" while this is a pilot.
 
 **Switch off.** Set the value back to `false`. root-app removes the
 Application, and the Application's finalizer removes the route. `Synced` is
@@ -206,12 +344,11 @@ restore is mctl-gitops#3531.
   more. It also holds for this amount of data only: the copy of the media
   grows with the library.
 - **The RPO is not a property of the pilot.** It is the time this drill took
-  between its two PRs. With no scheduled copy, the real RPO is the age of
-  the last one taken by hand.
+  between its two PRs. The daily copy gives an RPO of about a day.
 - **Compared over the API with the live pilot:** the account, the API key,
   both assets with their checksums, both thumbnails, a video seek (206) and
   both originals by SHA-256. All equal.
-- **Not covered:** a copy outside the cluster, the loss of the cluster or of
+- **Not covered:** the copy outside Hetzner, the loss of the cluster or of
   Vault, and the restore of the Immich administrator's sign-in by password.
 
 **What a repeat has to account for**
@@ -222,9 +359,9 @@ restore is mctl-gitops#3531.
   which locks the running pod out of its own data (this happened to
   Forgejo, see `forgejo.md`). Stop the consumer first, or give both pods
   the same `securityContext.seLinuxOptions.level`.
-- **Quota.** The ResourceQuota admits the pilot and nothing next to it:
-  three claims (two at the time of the drill), and compute sized for its
-  three pods (memory requests are 66% used, limits 75%). Extra claims and
+- **Quota.** The ResourceQuota admits the pilot and the two jobs of the
+  off-site copy, nothing else: three claims (two at the time of the drill),
+  and compute sized for those five pods. Extra claims and
   extra pods need `persistentvolumeclaims`, `requests.storage` and the cpu
   and memory requests and limits raised in the same PR.
 - **Network.** The policies name exactly one server and one database. Any
@@ -265,7 +402,8 @@ To change it later, in this order:
 
 ## Known gaps
 
-- Alerts from this namespace follow the default route. Most pod alerts
+- Except for `PhotosBackup*`, alerts from this namespace follow the default
+  route. That includes `KubeJobFailed` of the two backup jobs. Most pod alerts
   need 15 minutes of failure. An OOM kill alerts at once:
   `ContainerOOMKilled` has no delay.
 - Argo CD alerts for an Application in project `photos` reach the agent
@@ -284,7 +422,9 @@ To change it later, in this order:
 
 - **Stop, keep the data.** Set `replicas: 0` for `server` and `valkey` in
   the Application values and for the `photos-db` StatefulSet. Both volumes
-  stay and keep costing.
+  stay and keep costing. Set `suspend: true` on both CronJobs in the same PR:
+  without the database the backup fails every day. `PhotosBackupSuspended` and
+  `PhotosBackupCheckSuspended` then fire until the jobs run again.
 - **The Storage Box** has two deletion locks and costs money until it is
   cancelled: see the comments in `storage-box.tf`.
 - **Remove.** Delete the Application, the project and
@@ -294,7 +434,12 @@ To change it later, in this order:
   The namespace stays (`Prune=false`) and does not keep root-app OutOfSync
   (`IgnoreExtraneous`). Deleting the namespace by hand then deletes the
   workloads and both volumes (`reclaimPolicy: Delete`) and ends the cost.
-  That step destroys data and needs the owner's decision.
+  That step destroys data and needs the owner's decision. Remove the
+  `PhotosBackup*` rules, their tests and their Telegram route in the same PR
+  as the manifests, or they report the missing jobs.
+- **The off-site copy** outlives all of this and keeps costing. Its files can
+  be deleted only 30 days after the last run. What is left to remove by hand:
+  the bucket, both keys, the Vault secret, policy and role.
 - Do not delete the Application from the Argo CD UI with the default
   cascade option. That deletes the workloads at once. The two volumes
   survive it: `photos-media` through `Delete=false`, and the database claim

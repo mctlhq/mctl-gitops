@@ -515,7 +515,7 @@ changes nothing; what it already declared stays as it is.
 
 ## ESO tenant isolation
 
-ESO reads Vault through three distinct identities. The split exists because a
+ESO reads Vault through separate identities. The split exists because a
 `ClusterSecretStore` is usable from every namespace and authenticates as the ESO
 controller's own ServiceAccount — so any path it can read is readable by every
 tenant, regardless of which namespace the `ExternalSecret` lives in. A tenant
@@ -527,6 +527,7 @@ naming another tenant's `remoteRef.key` is enough to read it.
 | `tenant-store` (per tenant ns) | SecretStore | `eso-tenant-{name}` | `secret/data/teams/{name}/*` |
 | `cnpg-db-creds` (platform-db) | SecretStore | `cnpg-db-creds` | `secret/data/teams/+/+/database` |
 | `cnpg-postgres-backup` (platform-db) | SecretStore | `cnpg-postgres-backup` | `secret/data/backups/postgres-backup` |
+| `photos-offsite` (photos) | SecretStore | `photos-offsite` | `secret/data/backups/photos-offsite` |
 | `glovo-db-creds` (platform-db) | SecretStore | `glovo-db-creds` | `secret/data/platform/mctl-glovo/database-*` |
 | `egress-signer` (mctl-mcp-runtime) | SecretStore | `mcp-runtime-egress-signer` | `secret/data/mcp-runtime/egress-signer` |
 

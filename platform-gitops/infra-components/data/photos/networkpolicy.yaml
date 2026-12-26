@@ -1,6 +1,7 @@
 # Nothing outside the namespace reaches the pilot and it reaches nothing
-# outside but cluster DNS. The one exception, Traefik to the server, comes
-# with the public entry (../photos-public) and goes with it.
+# outside but cluster DNS. Two exceptions: Traefik to the server, which comes
+# with the public entry (../photos-public) and goes with it, and the off-site
+# copy (offsite-backup.yaml), whose two jobs reach the internet on 443.
 # `kubectl port-forward` enters the pod's network namespace and is not
 # subject to these policies.
 # Sync wave -1: the policies exist before any workload of the Application
@@ -40,7 +41,8 @@ spec:
         - protocol: TCP
           port: 53
 ---
-# The server is the only client of the database and of valkey.
+# The server is the only client of valkey. The database has one more, the dump
+# of the off-site copy (below).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -118,3 +120,84 @@ spec:
       ports:
         - protocol: TCP
           port: 6379
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: database-from-offsite-backup
+  namespace: photos
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: photos-db
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: photos-offsite-backup
+      ports:
+        - protocol: TCP
+          port: 5432
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: offsite-backup-to-database
+  namespace: photos
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: photos-offsite-backup
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: photos-db
+      ports:
+        - protocol: TCP
+          port: 5432
+---
+# A NetworkPolicy cannot name a host, so this is 443 to any public address.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: offsite-to-internet
+  namespace: photos
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values:
+          - photos-offsite-backup
+          - photos-offsite-check
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 100.64.0.0/10
+              - 169.254.0.0/16
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              # Node public addresses, as in the tenant policy.
+              - 78.47.58.237/32
+              - 91.99.127.137/32
+              - 91.99.152.207/32
+              - 91.99.112.66/32
+      ports:
+        - protocol: TCP
+          port: 443
