@@ -25,7 +25,7 @@ for tool in b2 restic rclone python3; do
 done
 # Settings of the caller for another repository or account would win over the
 # ones below, and a check would then prove the wrong thing.
-unset "${!RESTIC_@}" "${!RCLONE_@}" "${!B2_@}" "${!AWS_@}"
+unset "${!RESTIC_@}" "${!RCLONE_@}" "${!B2_@}" "${!AWS_@}" "${!PYTHON@}" VAULT_FORMAT CDPATH
 
 tmp=$(mktemp -d)
 # b2 keeps the authorisation in a file. Not in the home directory, and not
@@ -206,14 +206,15 @@ b2 bucket update --default-retention-mode "$retention_mode" \
   --default-retention-period "$retention" "$bucket" > /dev/null
 b2 bucket get "$bucket" | python3 -c '
 import json, sys
+def need(good, why): good or sys.exit(str(why))
 b, mode = json.load(sys.stdin), sys.argv[1]
 days = {"compliance": 30, "governance": 1}[mode]
 r = b["defaultRetention"]
-assert b["bucketType"] == "allPrivate", "the bucket is not private"
-assert b["isFileLockEnabled"] is True, "Object Lock is off"
-assert r["mode"] == mode and r["period"] == {"duration": days, "unit": "days"}, r
+need(b["bucketType"] == "allPrivate", "the bucket is not private")
+need(b["isFileLockEnabled"] is True, "Object Lock is off")
+need(r["mode"] == mode and r["period"] == {"duration": days, "unit": "days"}, r)
 rules = b["lifecycleRules"]
-assert [x["fileNamePrefix"] for x in rules] == ["photos/locks/"], rules
+need([x["fileNamePrefix"] for x in rules] == ["photos/locks/"], rules)
 ' "$retention_mode" || fail "the bucket is not as ordered"
 ok "bucket: private, Object Lock, $retention_mode, $retention"
 
@@ -228,15 +229,16 @@ read -r reader_id reader_key < "$tmp/reader"
 pending=''
 b2 key list --long | python3 -c '
 import sys
+def need(good, why): good or sys.exit(str(why))
 want = {sys.argv[1]: {"listBuckets", "readBuckets", "listFiles", "readFiles", "writeFiles"},
         sys.argv[2]: {"listBuckets", "readBuckets", "listFiles", "readFiles"}}
 for line in sys.stdin:
     f = line.split()
     if f and f[0] in want:
         got = set(f[-1].split(","))
-        assert f[2] == sys.argv[3], "the key is not limited to the bucket"
-        assert got == want.pop(f[0]), got
-assert not want, "a key is not listed"
+        need(f[2] == sys.argv[3], "the key is not limited to the bucket")
+        need(got == want.pop(f[0]), got)
+need(not want, "a key is not listed")
 ' "$backup_id" "$reader_id" "$bucket" || fail "the keys do not have the ordered permissions"
 ok "keys: the backup key and the reader key cannot delete"
 
@@ -308,7 +310,10 @@ as_reader restic check --no-lock --quiet --read-data > /dev/null || fail "the ch
 ok "two backups, read back in full with the reader key"
 as_reader remote lsf -R --files-only "B:$bucket/photos" > "$tmp/visible" || fail "the bucket cannot be listed"
 grep -qx config "$tmp/visible" || fail "the listing does not show the repository"
-if grep -q '^locks/' "$tmp/visible"; then fail "restic could not remove its lock files"; fi
+rc=0
+grep -q '^locks/' "$tmp/visible" || rc=$?
+# 1 is "no such line", anything above is a listing that could not be read.
+[ "$rc" = 1 ] || fail "restic could not remove its lock files, or the listing cannot be read"
 ok "no lock file is left visible"
 refused "a write with the reader key" as_reader restic backup --quiet "$tmp/files/f8"
 
@@ -335,7 +340,9 @@ for path in unlocked photos; do
 done
 [ "$(versions unlocked)" = 2 ] || fail "the backup key can delete an unlocked version, S3 API"
 ok "refused: deleting an unlocked version, S3 API"
-if as_reader restic snapshots --no-lock > /dev/null 2>&1; then fail "the attack changed nothing, so it proves nothing"; fi
+# Seen in a listing that worked: an error of restic could also be a timeout.
+as_reader remote lsf -R --files-only "B:$bucket/photos" > "$tmp/visible" || fail "the bucket cannot be listed"
+[ "$(cat "$tmp/visible")" = config ] || fail "the attack did not hide everything, so it proves nothing"
 [ "$(versions photos/data)" = "$before" ] || fail "stored data is gone"
 ok "everything hidden with the backup key, no stored version lost"
 refused "deleting a locked version as the account owner" b2 rm --versions --recursive --no-progress --fail-fast "b2://$bucket/photos/data"
