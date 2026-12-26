@@ -148,12 +148,13 @@ spec:
                           cmp -s "$f" "$NEW/$f" || keep "a file is missing or different on the share"
                           same+=("$f")
                         done < <(find . -mindepth 1 ! -type d -print0)
+                        wait "$!" || keep "cannot read the whole old copy again"
                         [ "${#same[@]}" -eq "${#all}" ] || keep "compared ${#same[@]} of ${#all} files"
                         # Only the files compared above, then the folders they leave empty.
                         # The top folder stays: the share is mounted over it.
                         rm -f -- "${same[@]}" || failed "while deleting files"
                         find . -mindepth 1 -depth -type d -empty -delete || failed "while deleting folders"
-                        sync
+                        sync || failed "cannot write the deletion to the disk"
                         rest=$(find . -mindepth 1 -printf x) || failed "cannot check what is left"
                         [ -z "$rest" ] || failed "something is left in the old copy"
                         echo "CLEAR_OK files=${#same[@]}"
