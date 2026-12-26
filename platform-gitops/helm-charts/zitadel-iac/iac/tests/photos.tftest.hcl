@@ -67,6 +67,35 @@ run "only_the_family_organization_holds_the_project" {
   }
 }
 
+# An organization login policy replaces the instance one as a whole. The loop
+# runs over every attribute the provider has, so one added later is compared too.
+run "the_family_login_policy_differs_only_in_the_redirect" {
+  command = plan
+  variables {
+    import_default_login_policy = false
+  }
+  plan_options {
+    target = [zitadel_login_policy.family]
+  }
+  override_resource {
+    target = zitadel_org.family
+    values = { id = "family-org" }
+  }
+
+  assert {
+    condition = alltrue([
+      for name, value in zitadel_login_policy.family :
+      value == zitadel_default_login_policy.default[name]
+      if !contains(["id", "org_id", "default_redirect_uri"], name)
+    ])
+    error_message = "The family login policy must equal the instance default in every attribute but default_redirect_uri: anything else changes how family signs in."
+  }
+  assert {
+    condition     = zitadel_login_policy.family.org_id == "family-org" && zitadel_login_policy.family.default_redirect_uri == "https://photos.mctl.ai"
+    error_message = "Only the family organization is sent to Photos after a sign-in without an application."
+  }
+}
+
 run "every_member_gets_an_account_under_an_opaque_address" {
   command = plan
   plan_options {
