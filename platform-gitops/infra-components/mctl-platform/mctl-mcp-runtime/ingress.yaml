@@ -17,7 +17,10 @@ spec:
     customRequestHeaders:
       Mctl-Mcp-Endpoint: admins/assistants
 ---
-# Per Cloudflare visitor and Traefik replica. This header is not an identity.
+# Per Cloudflare visitor and Traefik replica. This header is not an identity,
+# but a client cannot choose it: HTTPS needs Cloudflare's client certificate
+# (bootstrap/templates/core-infra/traefik-origin-pull.yaml), and plain HTTP is
+# only redirected.
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
 metadata:
