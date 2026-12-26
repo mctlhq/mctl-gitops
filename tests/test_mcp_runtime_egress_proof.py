@@ -28,7 +28,10 @@ def node(name, *taints, cidrs=("10.42.0.0/24",)):
 
 
 class Cluster:
-    def __init__(self, nodes=None, lb=("192.0.2.1",), leak=(), unreachable=(), refuse_delete="", stuck=False, left_over=(), rollout=None, service=("10.43.0.1",)):
+    def __init__(self, nodes=None, lb=("192.0.2.1",), leak=(), unreachable=(), refuse_delete="", stuck=False, left_over=(), rollout=None, service=("10.43.0.1",),
+                 config="{}", revision=proof.hashlib.sha256(b"{}").hexdigest()[:12]):
+        self.live_spec = self.next_spec = {}
+        self.config, self.revision = config, revision
         self.nodes = [node("cp", CONTROL_PLANE), node("w1"), node("w2", CORDONED)] if nodes is None else nodes
         self.lb, self.leak, self.unreachable, self.refuse_delete = lb, leak, unreachable, refuse_delete
         self.rollout, self.service = rollout or {}, service
@@ -53,6 +56,8 @@ class Cluster:
             if self.refuse_delete and self.refuse_delete in rest[0]:
                 raise RuntimeError("forbidden")
             self.deleted.append(rest[0])
+            if rest[0] == "networkpolicy":
+                self.live_spec = self.next_spec
             self.selectors += [a for a in rest if "=" in a and not a.startswith("--")]
             if rest[0] == "networkpolicy":
                 self.policy[ns] = False
@@ -81,13 +86,14 @@ class Cluster:
             return {"items": self.nodes}
         if kind == "deployment":
             status = {"observedGeneration": 3, "replicas": 2, "updatedReplicas": 2, "readyReplicas": 2} | self.rollout
-            return {"metadata": {"generation": 3}, "status": status, "spec": {"replicas": 2, "template": {"spec": {"containers": [{"image": "i"}]}}}}
+            return {"metadata": {"generation": 3}, "status": status, "spec": {"replicas": 2, "template": {
+                "metadata": {"annotations": {"mctl.ai/config-revision": self.revision}}, "spec": {"containers": [{"image": "i"}]}}}}
         if kind == "configmap":
-            return {"data": {"config.json": "{}"}}
+            return {"data": {"config.json": self.config}}
         if kind == "externalsecret":
             return {"apiVersion": "v1", "spec": {}}
         if kind == "networkpolicy":
-            return {"items": [{"apiVersion": "v1", "kind": "NetworkPolicy", "metadata": {"name": "p"}, "spec": {}}]}
+            return {"items": [{"apiVersion": "v1", "kind": "NetworkPolicy", "metadata": {"name": "p"}, "spec": self.live_spec}]}
         if kind == "service":
             return {"spec": {"clusterIPs": list(self.service)}, "status": {"loadBalancer": {"ingress": [{"ip": i} for i in self.lb]}}}
         p = self.pods[ns, name]
@@ -169,6 +175,23 @@ class ProofTest(unittest.TestCase):
         for state in ({"updatedReplicas": 1}, {"replicas": 3}, {"observedGeneration": 2}, {"readyReplicas": 1}):
             with self.assertRaisesRegex(RuntimeError, "rollout"):
                 self.prove(Cluster(unreachable=(V6,), rollout=state))
+
+    def test_config_the_proxy_has_not_read(self):
+        with self.assertRaisesRegex(RuntimeError, "current config"):
+            self.prove(Cluster(unreachable=(V6,), config='{"new": 1}'))
+
+    def test_change_during_the_proof(self):
+        c = Cluster(unreachable=(V6,))
+        c.next_spec = {"podSelector": {}}
+        with self.assertRaisesRegex(RuntimeError, "changed during"):
+            self.prove(c)
+        self.assertIn("namespace", c.deleted)
+
+    def test_control_plane_that_takes_pods(self):
+        soft = CONTROL_PLANE | {"effect": "PreferNoSchedule"}
+        c = Cluster(nodes=[node("cp", CONTROL_PLANE), node("soft", soft), node("w1")], unreachable=(V6,))
+        self.assertEqual(self.prove(c), 0, self.out.getvalue())
+        self.assertEqual({p["node"] for (_, n), p in c.pods.items() if n != "listener"}, {"soft", "w1"})
 
     def test_second_address_of_a_service(self):
         dual = {"nodes": DUAL, "service": ("10.43.0.1", "fd01::1")}

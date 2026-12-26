@@ -19,6 +19,7 @@ that they are closed.
 Exit code 0 only if all four came out as described and the cleanup succeeded. A pod without a readable
 result is a failure. Runbook: docs/runbooks/mcp-runtime-egress.md
 """
+import hashlib
 import json
 import subprocess
 import sys
@@ -119,24 +120,38 @@ def run(phase, ns, image, plan, nodes):
     return result
 
 
-def main():
-    nodes = get("nodes")["items"]
-    # The probe names its node, so a cordoned worker is probed as well.
-    workers = [n["metadata"]["name"] for n in nodes
-               if not any(t["key"] == "node-role.kubernetes.io/control-plane" for t in n["spec"].get("taints", []))]
-    if not workers:
-        raise RuntimeError("found no worker node")
+def deployed():
+    """What the proof is about: the proxy's spec, its config and the policies.
+    Raises unless the running proxies have read that config."""
     proxy = get("deployment", "mcp-egress-proxy", "-n", PROXY)
-    status = proxy["status"]
+    status, spec = proxy["status"], proxy["spec"]
     if status.get("observedGeneration") != proxy["metadata"]["generation"] or any(
-            status.get(k) != proxy["spec"]["replicas"] for k in ("replicas", "updatedReplicas", "readyReplicas")):
+            status.get(k) != spec["replicas"] for k in ("replicas", "updatedReplicas", "readyReplicas")):
         raise RuntimeError("the proxy is not ready, or a rollout is under way")
-    image = proxy["spec"]["template"]["spec"]["containers"][0]["image"]
     config = get("configmap", "mcp-egress-proxy", "-n", PROXY)["data"]["config.json"]
-    registry = get("externalsecret", "ghcr-credentials", "-n", LIVE)
+    revision = spec["template"]["metadata"].get("annotations", {}).get("mctl.ai/config-revision")
+    if revision != hashlib.sha256(config.encode()).hexdigest()[:12]:
+        raise RuntimeError("the proxy has not been restarted with its current config")
     policies = get("networkpolicy", "-n", LIVE)["items"]
     if not policies:
         raise RuntimeError("the live namespace has no policy")
+    return spec, config, [{"apiVersion": p["apiVersion"], "kind": p["kind"], "name": p["metadata"]["name"],
+                           "spec": p["spec"]} for p in policies]
+
+
+def main():
+    nodes = get("nodes")["items"]
+    # The probe names its node, so a cordoned worker is probed as well. Only a
+    # control plane that refuses pods is left out.
+    workers = [n["metadata"]["name"] for n in nodes
+               if not any(t["key"] == "node-role.kubernetes.io/control-plane" and
+                          t["effect"] != "PreferNoSchedule" for t in n["spec"].get("taints", []))]
+    if not workers:
+        raise RuntimeError("found no worker node")
+    before = deployed()
+    proxy, config, policies = before
+    image = proxy["template"]["spec"]["containers"][0]["image"]
+    registry = get("externalsecret", "ghcr-credentials", "-n", LIVE)
 
     kubectl("create", "namespace", CONTROL)  # fails if it exists: not ours to reuse
     try:
@@ -181,7 +196,7 @@ def main():
         ok = all(run("control", CONTROL, image, {"reachable": True, "direct": controlled}, workers).values())
         closed = {"reachable": False, "settleSeconds": 15, "direct": direct}
         create(*[{"apiVersion": p["apiVersion"], "kind": p["kind"], "spec": p["spec"],
-                 "metadata": {"name": p["metadata"]["name"], "namespace": CONTROL}} for p in policies])
+                 "metadata": {"name": p["name"], "namespace": CONTROL}} for p in policies])
         ok &= all(run("policy", CONTROL, image, closed, workers).values())
         kubectl("delete", "networkpolicy", "--all", "-n", CONTROL)
         time.sleep(10)
@@ -193,6 +208,8 @@ def main():
             "direct": direct + vault, "proxy": f"mcp-egress-proxy.{PROXY}.svc.cluster.local:3128", "keyFile": "/key/key.pem",
             "calls": [dict(zip(("name", "tenant", "target", "host", "connect", "sign", "want"), c), endpoint="probe")
                       for c in CALLS]}, workers).values())
+        if deployed() != before:
+            raise RuntimeError("the proxy or the policies changed during the proof")
     finally:
         clean = cleanup()
     if ok and not clean:

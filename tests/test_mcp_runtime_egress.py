@@ -94,22 +94,24 @@ def check(objects):
         spec_ = policies[ns, "NetworkPolicy", n]
         assert spec_["podSelector"] == {"matchLabels": {"app.kubernetes.io/name": app}}, f"{n} applies to other pods"
         assert spec_["policyTypes"] == types, f"{n}: wrong policyTypes"
+        assert set(spec_) == {"podSelector", "policyTypes"} | {t.lower() for t in types}, f"{n}: unexpected field"
     egress = policies[RUNTIME, "NetworkPolicy", "runtime-egress"]
     assert egress["egress"] == [DNS, TO_PROXY], "the runtime has another way out"
     ingress = policies[RUNTIME, "NetworkPolicy", "runtime-ingress"]
     assert ingress["ingress"] == [{"from": [peer("traefik", **name("traefik"))],
                                    "ports": [{"port": 8080, "protocol": "TCP"}]}], "another way into the runtime"
-    assert "egress" not in ingress and "ingress" not in egress
 
     proxy = policies[PROXY, "NetworkPolicy", "proxy"]
     assert proxy["ingress"] == [{"from": [peer(RUNTIME, **name("mcp-runtime"))],
                                  "ports": [{"port": 3128, "protocol": "TCP"}]}], "another client of the proxy"
     assert proxy["egress"][0] == DNS and len(proxy["egress"]) == 2
     public = proxy["egress"][1]
-    assert public.get("ports") == [{"port": 443, "protocol": "TCP"}]
-    assert len(public["to"]) == 1 and public["to"][0]["ipBlock"]["cidr"] == "0.0.0.0/0"
+    # The whole rule, so that nothing can stand next to the address block.
+    excepted = public["to"][0]["ipBlock"]["except"]
+    assert public == {"to": [{"ipBlock": {"cidr": "0.0.0.0/0", "except": excepted}}],
+                      "ports": [{"port": 443, "protocol": "TCP"}]}, "another way out of the proxy"
     own = nodes() + [load_balancer()]
-    closed = [ipaddress.ip_network(c) for c in public["to"][0]["ipBlock"]["except"]]
+    closed = [ipaddress.ip_network(c) for c in excepted]
     for c in own + ["0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
                     "192.168.0.0/16", "224.0.0.0/4", "240.0.0.0/4"]:
         assert any(ipaddress.ip_network(c).subnet_of(n) for n in closed), f"the policy lets the proxy reach {c}"
@@ -169,6 +171,8 @@ MUTANTS = {
     "anyone into the runtime": lambda o: spec(o, RUNTIME, "NetworkPolicy", "runtime-ingress")["ingress"][0]["from"].append(ANY),
     "anyone into the proxy": lambda o: spec(o, PROXY, "NetworkPolicy", "proxy")["ingress"][0]["from"].append(ANY),
     "proxy to every port": lambda o: spec(o, PROXY, "NetworkPolicy", "proxy")["egress"][1].pop("ports"),
+    "selector next to the address block": lambda o: spec(o, PROXY, "NetworkPolicy", "proxy")["egress"][1]["to"][0].update(podSelector={}),
+    "unknown field in a policy": lambda o: spec(o, RUNTIME, "NetworkPolicy", "runtime-egress").update(ingress=[{}]),
     "config edited without a restart": lambda o: o[PROXY, "ConfigMap", "mcp-egress-proxy"]["data"].update(
         {"config.json": o[PROXY, "ConfigMap", "mcp-egress-proxy"]["data"]["config.json"] + " "}),
     "target of a tenant": lambda o: edit_config(o, lambda c: c["targets"].append({"tenant": "labs"})),
