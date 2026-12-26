@@ -16,6 +16,11 @@ spec:
   destinations:
     - server: {{ .Values.spec.destination.server }}
       namespace: "*"
+    # Deny: namespace `photos` belongs to AppProject `photos` only. Keep the
+    # concrete server. This entry also allows every other namespace on the
+    # server it names, so `server: "*"` would admit any registered cluster.
+    - server: {{ .Values.spec.destination.server }}
+      namespace: "!photos"
 
   clusterResourceWhitelist:
     - group: ""

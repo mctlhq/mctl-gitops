@@ -65,8 +65,8 @@ spec:
             configuration:
               machineLearning:
                 enabled: false
-              # No outbound calls: egress is DNS and the two in-namespace
-              # services only (networkpolicy.yaml).
+              # No version check: Immich has no reason to call out for it.
+              # Egress is listed in networkpolicy.yaml.
               newVersionCheck:
                 enabled: false
               # Sign in with the MCTL account (ZITADEL) or with the Immich
@@ -240,6 +240,11 @@ spec:
         - .metadata.annotations
         - .spec.target.deletionPolicy
         - .status
+    # Written by the zitadel-iac Job, not by Argo CD (oidc-zitadel.yaml).
+    - kind: Secret
+      name: photos-oidc-zitadel
+      jsonPointers:
+        - /data
   syncPolicy:
     automated:
       prune: false
