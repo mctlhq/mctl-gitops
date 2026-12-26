@@ -86,11 +86,16 @@ echo "public key, version $key_version: $public"
 proxy=../../../../platform-gitops/infra-components/mctl-platform/mctl-mcp-egress/proxy.yaml
 checked=0
 python3 -I - "$proxy" "$public" <<'PY' || checked=$?
-import re, sys
-grants = re.findall(r'"grants"\s*:\s*\{[^{}]*?"keys"\s*:\s*\[([^\]]*)\]', open(sys.argv[1]).read())
-if len(grants) != 1:
-    sys.exit("expected one grants.keys, found %d" % len(grants))
-sys.exit(0 if sys.argv[2] in re.findall(r'"([^"]*)"', grants[0]) else 3)
+import json, sys
+# The proxy's config is the one block scalar "config.json: |" of its ConfigMap.
+lines = open(sys.argv[1]).read().split("\n")
+(start,) = [i for i, line in enumerate(lines) if line == "  config.json: |"]
+block = []
+for line in lines[start + 1:]:
+    if line.strip() and not line.startswith("    "):
+        break
+    block.append(line)
+sys.exit(0 if sys.argv[2] in json.loads("\n".join(block))["grants"]["keys"] else 3)
 PY
 case $checked in
   0) ;;
