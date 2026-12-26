@@ -63,18 +63,24 @@ def nodes():
     return found
 
 
+def origin_ip(terraform):
+    """The assigned value, not one in a comment."""
+    code = re.sub(r"/\*.*?\*/", "", terraform, flags=re.S)
+    found = re.findall(r'^\s*origin_ip\s*=\s*"([0-9.]+)"', code, re.M)
+    assert len(found) == 1, f"{len(found)} assignments of origin_ip"
+    return found[0]
+
+
 def load_balancer():
-    m = re.search(r'origin_ip\s*=\s*"([0-9.]+)"', (ROOT / "infrastructure/cloudflare/zones/mctl-ai/dns.tf").read_text())
-    assert m, "no origin_ip"
-    return m.group(1) + "/32"
+    return origin_ip((ROOT / "infrastructure/cloudflare/zones/mctl-ai/dns.tf").read_text()) + "/32"
 
 
 def load_balancer_ipv6():
     """The whole /64: the provider assigns that to one machine."""
     f = ROOT / "infrastructure/k3s-preview/extra-manifests/cloudflare-origin-allowlist.yaml.tpl"
-    m = re.search(r"public IPv6 \(([0-9a-f:]+)\)", f.read_text())
-    assert m, "no IPv6 address of the load balancer"
-    return ipaddress.ip_network(m.group(1) + "/64", strict=False)
+    found = set(re.findall(r"public IPv6 \(([0-9a-f:]+)\)", f.read_text()))
+    assert len(found) == 1, f"{len(found)} IPv6 addresses of the load balancer"
+    return ipaddress.ip_network(found.pop() + "/64", strict=False)
 
 
 def digest(text):
@@ -255,6 +261,9 @@ def main():
         mutants[f"{n} without policyTypes"] = lambda o, ns=ns, n=n: spec(o, ns, "NetworkPolicy", n).update(policyTypes=[])
     for own in nodes() + [load_balancer()]:
         mutants[f"proxy does not refuse {own}"] = lambda o, own=own: edit_config(o, lambda c: c["refuse"].remove(own))
+    old, new = 'origin_ip = "192.0.2.1"', 'origin_ip = "192.0.2.2"'
+    for comment in (f"# {old}", f"// {old}", f"/*\n{old}\n*/"):
+        assert origin_ip(f"{comment}\n  {new}\n") == "192.0.2.2", f"read from a comment: {comment}"
     for label, change in mutants.items():
         mutant = copy.deepcopy(objects)
         change(mutant)
