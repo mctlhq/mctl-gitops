@@ -195,7 +195,15 @@ env:
   # surface (verified on tg-preview), so never admit a path without its profile.
   # Rollback: drop the entry and the profile record; removing the entry also
   # cuts off that client's refreshes.
-  OAUTH_CIMD_ALLOWED_HOSTS: "agentspodium.com/oauth/mcp/clients/standard-hermes-4f9957/,antigravity.google,chatgpt.com,claude.ai,vscode.dev,www.town.com"
+  # mcp.mctl.ai: our Cloudflare MCP portal, which signs in to `tg` with a CIMD
+  # client_id (seen 2026-12-26, refused until listed here). Admission is
+  # path-scoped to the portal's metadata documents. Its document names two
+  # callbacks: servers-callback takes the redirect_uri ceiling in
+  # MCP_CLIENT_PROFILES below, admin scopes included; the
+  # oauth-callbacks.cloudflareaccess.com one has no record, so it keeps the
+  # #1414 default (membership scopes stripped). Rollback: drop the entry; this
+  # also cuts off the refreshes of tokens issued to that client_id.
+  OAUTH_CIMD_ALLOWED_HOSTS: "agentspodium.com/oauth/mcp/clients/standard-hermes-4f9957/,antigravity.google,chatgpt.com,claude.ai,mcp.mctl.ai/oauth/client-metadata/,vscode.dev,www.town.com"
   # Client tool profiles (mctl-telegram 0.87.0, docs/design/core-profiles.md,
   # runbook "Client tool profiles"): a token minted for a listed client sees
   # only that profile's tools, re-resolved at every refresh. Town is bound by
@@ -215,17 +223,24 @@ env:
   # safe because a CIMD client_id is the URL the server itself fetched the
   # document from. An image older than 0.148.0 refuses the client_id_prefix
   # key and does not start: roll the record back before the image.
-  # The two OAUTH_DCR_REDIRECT_URIS callbacks carry a ceiling as well, so the
-  # pinned portal client (tgdcr_*) is the one dynamically registered client
-  # whose tokens may hold admin scopes, and says so here. The ceiling lists
-  # every scope membership can grant, so it removes no scope from anyone; it
-  # drops the groups label and turns scope_ceiling_applied on for the portal.
-  # Other dynamically registered clients (tgmcp_*) still have no ceiling.
+  # The two OAUTH_DCR_REDIRECT_URIS callbacks carry a ceiling as well. It is
+  # keyed by redirect_uri, so it covers both ways the portal identifies itself:
+  # its CIMD client_id (mcp.mctl.ai above, servers-callback only) and the
+  # pinned DCR client (tgdcr_*). These are how the portal's tokens may hold
+  # admin scopes. The ceiling lists every scope membership can grant, so it
+  # removes no scope from anyone; it drops the groups label and turns
+  # scope_ceiling_applied on for the portal. An exact client_id or
+  # client_id_prefix ceiling wins over a redirect_uri one, and a CIMD client
+  # gets here only from a host listed above, whose document names that
+  # callback. Other dynamically registered clients (tgmcp_*) still have no
+  # ceiling and keep no admin scopes (#1414).
   MCP_CLIENT_PROFILES: '[{"client_id":"pa-prod","profile":"core-readonly","scope_ceiling":["telegram:dialogs:read","telegram:messages:read"]},{"client_id":"https://www.town.com/.well-known/oauth-client-id","profile":"core-reply"},{"client_id":"https://agentspodium.com/oauth/mcp/clients/standard-hermes-4f9957/tgprod.json","profile":"core-readonly","scope_ceiling":["telegram:dialogs:read","telegram:messages:read"]},{"client_id":"https://antigravity.google/oauth/client-metadata.json","scope_ceiling":["telegram:dialogs:read","telegram:messages:read","telegram:messages:send","telegram:messages:pin","account:manage"]},{"redirect_uri":"https://claude.ai/api/mcp/auth_callback","scope_ceiling":["telegram:dialogs:read","telegram:messages:read","telegram:messages:send","telegram:messages:pin","account:manage"]},{"client_id_prefix":"https://chatgpt.com/oauth/","scope_ceiling":["telegram:dialogs:read","telegram:messages:read","telegram:messages:send","telegram:messages:pin","account:manage"]},{"client_id":"https://vscode.dev/oauth/client-metadata.json","scope_ceiling":["telegram:dialogs:read","telegram:messages:read","telegram:messages:send","telegram:messages:pin","account:manage"]},{"redirect_uri":"https://mcp.mctl.ai/servers-callback","scope_ceiling":["telegram:dialogs:read","telegram:messages:read","telegram:messages:send","telegram:messages:pin","account:manage","admin:users","admin:users:read","admin:broadcast"]},{"redirect_uri":"https://dash.cloudflare.com/6a09f637d20e1f66a8e9d45ebe778058/one/access-controls/ai-controls/mcp-server/oauth-callback/tg","scope_ceiling":["telegram:dialogs:read","telegram:messages:read","telegram:messages:send","telegram:messages:pin","account:manage","admin:users","admin:users:read","admin:broadcast"]}]'
   # The portal's static client `cloudflare-portal-mcp` (0.63.0) was retired
-  # on 2026-09-26 after the `tg` upstream moved to automatic (DCR) mode; the
-  # portal now holds a pinned DCR client from OAUTH_DCR_REDIRECT_URIS below
-  # (mctlhq/mctl-gitops#1363). The one preregistered client is the PA's: a
+  # on 2026-09-26 after the `tg` upstream moved to automatic (DCR) mode
+  # (mctlhq/mctl-gitops#1363). In that mode the portal prefers its CIMD
+  # client_id (mcp.mctl.ai in OAUTH_CIMD_ALLOWED_HOSTS) since discovery
+  # advertises CIMD; pinned DCR clients (tgdcr_*) from
+  # OAUTH_DCR_REDIRECT_URIS below stay accepted. The one preregistered client is the PA's: a
   # public PKCE client with one exact callback on the PA route, bound in
   # MCP_CLIENT_PROFILES above to core-readonly with a read-only ceiling.
   OAUTH_PREREGISTERED_CLIENTS: '[{"client_id":"pa-prod","client_name":"Personal Assistant","redirect_uris":["https://tg.mctl.ai/pa/oauth/callback/tg"]}]'
