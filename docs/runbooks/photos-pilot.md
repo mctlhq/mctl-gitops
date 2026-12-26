@@ -15,9 +15,11 @@ It started with synthetic data and holds real photos since 2026-12-26.
   same 404 from Traefik as any unknown host. The only way in is
   `kubectl port-forward`. Switching the route on needs its own approval
   (see "Public entry").
-- **No outbound traffic from Immich.** Machine learning and the version check
-  are off. Egress is cluster DNS plus the two in-namespace backends. Only the
-  two jobs of the off-site copy reach the internet, on 443.
+- **Little outbound traffic from Immich.** Machine learning and the version
+  check are off. Egress of the server is cluster DNS, the two in-namespace
+  backends, and 443 to Cloudflare's IPv4 ranges for MCTL sign-in
+  (`server-to-auth`), which is not switched on yet. Apart from the server,
+  only the two jobs of the off-site copy reach the internet, on 443.
 
 ## What is deployed
 
@@ -27,6 +29,7 @@ It started with synthetic data and holds real photos since 2026-12-26.
 | AppProject `photos`: one namespace, no cluster-scoped kind | `bootstrap/templates/projects/project-photos.yaml` |
 | Application `photos`: chart `immich` 0.14.0 plus the manifests below | `bootstrap/templates/data/photos.yaml` |
 | NetworkPolicies, ResourceQuota, storage claims, database | `infra-components/data/photos/` |
+| Empty Secret `photos-oidc-zitadel` for the OIDC client, and the grant that lets the `zitadel-iac` Job fill it | `infra-components/data/photos/oidc-zitadel.yaml` |
 | Off-site copy: two CronJobs, scripts, credentials | `infra-components/data/photos/offsite-backup.yaml` |
 | Storage Box, its account, the volume `photos-upload` and its Secret | `infrastructure/k3s-preview/storage-box.tf` (OpenTofu) |
 | SMB driver | `bootstrap/templates/core-infra/csi-driver-smb.yaml` |

@@ -1,7 +1,8 @@
 # Nothing outside the namespace reaches the pilot and it reaches nothing
-# outside but cluster DNS. Two exceptions: Traefik to the server, which comes
-# with the public entry (../photos-public) and goes with it, and the off-site
-# copy (offsite-backup.yaml), whose two jobs reach the internet on 443.
+# outside but cluster DNS. Three exceptions: Traefik to the server, which comes
+# with the public entry (../photos-public) and goes with it; the off-site
+# copy (offsite-backup.yaml), whose two jobs reach the internet on 443; and
+# the server to Cloudflare on 443, for MCTL sign-in (server-to-auth).
 # `kubectl port-forward` enters the pod's network namespace and is not
 # subject to these policies.
 # Sync wave -1: the policies exist before any workload of the Application
@@ -73,6 +74,61 @@ spec:
       ports:
         - protocol: TCP
           port: 6379
+---
+# MCTL sign-in (OIDC): Immich fetches discovery, exchanges the code and reads
+# the keys at https://auth.mctl.ai, which is only reachable through Cloudflare.
+# So 443 to Cloudflare's published IPv4 ranges, the same list as
+# allow-forgejo-oidc-egress (../forgejo/networkpolicy.yaml), not the whole
+# internet. It admits any host behind Cloudflare. OAuth is still off.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: server-to-auth
+  namespace: photos
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: photos
+      app.kubernetes.io/name: server
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 173.245.48.0/20
+        - ipBlock:
+            cidr: 103.21.244.0/22
+        - ipBlock:
+            cidr: 103.22.200.0/22
+        - ipBlock:
+            cidr: 103.31.4.0/22
+        - ipBlock:
+            cidr: 141.101.64.0/18
+        - ipBlock:
+            cidr: 108.162.192.0/18
+        - ipBlock:
+            cidr: 190.93.240.0/20
+        - ipBlock:
+            cidr: 188.114.96.0/20
+        - ipBlock:
+            cidr: 197.234.240.0/22
+        - ipBlock:
+            cidr: 198.41.128.0/17
+        - ipBlock:
+            cidr: 162.158.0.0/15
+        - ipBlock:
+            cidr: 104.16.0.0/13
+        - ipBlock:
+            cidr: 104.24.0.0/14
+        - ipBlock:
+            cidr: 172.64.0.0/13
+        - ipBlock:
+            cidr: 131.0.72.0/22
+      ports:
+        - protocol: TCP
+          port: 443
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
