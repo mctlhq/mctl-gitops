@@ -1,3 +1,31 @@
+# Used only by ESO, which mints its token through the TokenRequest API.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mcp-store-eso
+  namespace: mctl-mcp-runtime
+automountServiceAccountToken: false
+---
+# Its own store and Vault role: these passwords are not for the shared store,
+# which every namespace can use.
+apiVersion: external-secrets.io/v1beta1
+kind: SecretStore
+metadata:
+  name: mcp-store
+  namespace: mctl-mcp-runtime
+spec:
+  provider:
+    vault:
+      server: http://vault.vault.svc.cluster.local:8200
+      path: secret
+      version: v2
+      auth:
+        kubernetes:
+          mountPath: kubernetes
+          role: mcp-runtime-store
+          serviceAccountRef:
+            name: mcp-store-eso
+---
 # The connection strings of the revision store. The passwords are hex, so they
 # need no escaping.
 apiVersion: external-secrets.io/v1beta1
@@ -8,8 +36,8 @@ metadata:
 spec:
   refreshInterval: 1h
   secretStoreRef:
-    kind: ClusterSecretStore
-    name: vault-backend
+    kind: SecretStore
+    name: mcp-store
   target:
     name: mcp-store-runtime
     creationPolicy: Owner
@@ -19,7 +47,7 @@ spec:
   data:
     - secretKey: password
       remoteRef:
-        key: platform/mcp-runtime/database
+        key: mcp-runtime/database
         property: runtime-password
 ---
 apiVersion: external-secrets.io/v1beta1
@@ -30,8 +58,8 @@ metadata:
 spec:
   refreshInterval: 1h
   secretStoreRef:
-    kind: ClusterSecretStore
-    name: vault-backend
+    kind: SecretStore
+    name: mcp-store
   target:
     name: mcp-store-publisher
     creationPolicy: Owner
@@ -41,7 +69,7 @@ spec:
   data:
     - secretKey: password
       remoteRef:
-        key: platform/mcp-runtime/database
+        key: mcp-runtime/database
         property: publisher-password
 ---
 # Only the init container that creates the schema reads it.
@@ -53,8 +81,8 @@ metadata:
 spec:
   refreshInterval: 1h
   secretStoreRef:
-    kind: ClusterSecretStore
-    name: vault-backend
+    kind: SecretStore
+    name: mcp-store
   target:
     name: mcp-store-owner
     creationPolicy: Owner
@@ -64,7 +92,7 @@ spec:
   data:
     - secretKey: password
       remoteRef:
-        key: platform/mcp-runtime/database
+        key: mcp-runtime/database
         property: owner-password
 ---
 # Used only by ESO, which mints its token through the TokenRequest API.

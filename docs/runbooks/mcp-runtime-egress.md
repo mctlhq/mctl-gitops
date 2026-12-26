@@ -14,7 +14,7 @@ The runtime serves one endpoint of our own, `admins/assistants`, at
 | Proxy side: policies, config, Deployment | `platform-gitops/infra-components/mctl-platform/mctl-mcp-egress/` |
 | Publisher, store access and its secrets | `mctl-mcp-runtime/publisher.yaml` and `store.yaml` |
 | Store database and roles | `platform-gitops/infra-components/data/cnpg/shared/`, database `mcpdecl` |
-| Vault policies | `vault-config/vault-policy-mcp-runtime-egress-signer.hcl`, `vault-policy-mcp-runtime-grant-signer.hcl` |
+| Vault policies | `vault-config/vault-policy-mcp-runtime-egress-signer.hcl`, `vault-policy-mcp-runtime-grant-signer.hcl`, `vault-policy-mcp-runtime-store.hcl` |
 | Test | `tests/test_mcp_runtime_egress.py` |
 | Source | `cmd/runtime`, `cmd/publisher`, `endpoints/` and `cmd/egress-proxy` in mctlhq/mctl-mcp-runtime (private) |
 
@@ -91,9 +91,11 @@ VAULT_ADDR=https://secrets.mctl.ai scripts/mcp-runtime-self-service-secrets.sh
 To take a published endpoint offline, withdraw it with
 `DELETE /endpoints/<tenant>/<endpoint>`. A grant does not expire: a runtime that
 is taken over can still reach every host that was ever granted. To end all
-grants, replace the grant key in Vault, add an ExternalSecret `grant-signer-2`
-in `store.yaml`, replace the key in `grants.keys` of `proxy.yaml`, and publish
-each endpoint again.
+grants, write the next version of the grant key in Vault, add an ExternalSecret
+`grant-signer-2` in `store.yaml`, point the volume of `publisher.yaml` at it,
+and replace the key in `grants.keys` of `proxy.yaml`. The script prints the
+public key of the version given as its argument. Then publish each endpoint
+again.
 
 ## Changes
 

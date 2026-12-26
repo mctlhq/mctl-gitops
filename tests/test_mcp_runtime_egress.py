@@ -21,6 +21,7 @@ import yaml
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BASE = ROOT / "platform-gitops/infra-components/mctl-platform"
 RUNTIME, PROXY = "mctl-mcp-runtime", "mctl-mcp-egress"
+DB_SECRETS = ROOT / "platform-gitops/infra-components/data/cnpg/shared/secrets.yaml"
 
 
 KINDS = {"ConfigMap", "Deployment", "ExternalSecret", "Ingress", "Middleware", "NetworkPolicy", "PodDisruptionBudget", "SecretStore", "Service",
@@ -41,6 +42,10 @@ def load():
                 assert key not in objects, f"duplicate {key}"
                 assert o["kind"] in KINDS, f"{f}: this test knows nothing about a {o['kind']}"
                 objects[key] = o
+    # The store's side in the database's namespace, which holds much else.
+    for o in yaml.safe_load_all(DB_SECRETS.read_text()):
+        if o and o["metadata"]["name"].startswith(("mcp-", "mcpdecl-")):
+            objects["platform-db", o["kind"], o["metadata"]["name"]] = o
     return objects
 
 
@@ -185,7 +190,8 @@ def check(objects):
         "auth": {"kubernetes": {"mountPath": "kubernetes", "role": "mcp-runtime-egress-signer",
                                 "serviceAccountRef": {"name": "egress-signer-eso"}}}}}}, "the key's store has another identity"
     assert sorted(k for k in objects if k[1] in ("SecretStore", "ClusterSecretStore")) == [
-        (RUNTIME, "SecretStore", "egress-signer"), (RUNTIME, "SecretStore", "grant-signer")]
+        (RUNTIME, "SecretStore", "egress-signer"), (RUNTIME, "SecretStore", "grant-signer"),
+        (RUNTIME, "SecretStore", "mcp-store"), ("platform-db", "SecretStore", "mcp-store")]
     # The same identity in Vault: the role's name, account and namespace, and
     # a policy for this one path.
     script = (ROOT / "scripts/mcp-runtime-egress-key.sh").read_text()
@@ -194,7 +200,7 @@ def check(objects):
         assert part in script, f"the key script does not set {part}"
     for account in ("mcp-runtime", "egress-signer-eso"):
         assert objects[RUNTIME, "ServiceAccount", account]["automountServiceAccountToken"] is False
-    signers = [k for k in objects if k[1] == "ExternalSecret" and k[2] != "ghcr-credentials"
+    signers = [k for k in objects if k[0] != "platform-db" and k[1] == "ExternalSecret" and k[2] != "ghcr-credentials"
                and k[2] not in STORE_SECRETS and k[2] != "grant-signer-1"]
     assert signers, "no signing key"
     for k in signers:
@@ -220,6 +226,14 @@ SERVER = {"app.kubernetes.io/name": "mcp-runtime", "app.kubernetes.io/component"
 STORE_SECRETS = {"mcp-store-runtime": ("mcp-runtime", "runtime-password"),
                  "mcp-store-publisher": ("mcp-publisher", "publisher-password"),
                  "mcp-store-owner": ("mcpdecl-owner", "owner-password")}
+# The same passwords, for CloudNativePG.
+DB_CREDS = {"mcp-runtime-db-creds": "runtime-password", "mcp-publisher-db-creds": "publisher-password",
+            "mcpdecl-owner-db-creds": "owner-password"}
+OWN_STORE = {"kind": "SecretStore", "name": "mcp-store"}
+
+
+def password(prop):
+    return [{"secretKey": "password", "remoteRef": {"key": "mcp-runtime/database", "property": prop}}]
 
 
 def secret_env(n, **more):
@@ -230,17 +244,27 @@ def check_store(objects):
     """The database users, the grant key and the publisher that holds it."""
     for n, (user, prop) in STORE_SECRETS.items():
         s = spec(objects, RUNTIME, "ExternalSecret", n)
-        assert s["secretStoreRef"] == {"kind": "ClusterSecretStore", "name": "vault-backend"}
-        assert s["data"] == [{"secretKey": "password", "remoteRef": {"key": "platform/mcp-runtime/database", "property": prop}}]
+        assert s["secretStoreRef"] == OWN_STORE, "every namespace can read the shared store"
+        assert s["data"] == password(prop)
         assert s["target"]["template"]["data"]["dsn"].startswith(
             f"postgres://{user}:{{{{ .password }}}}@shared-pg-rw.platform-db.svc.cluster.local:5432/mcpdecl?sslmode=require")
+    for n, prop in DB_CREDS.items():
+        s = spec(objects, "platform-db", "ExternalSecret", n)
+        assert s["secretStoreRef"] == OWN_STORE, "every namespace can read the shared store"
+        assert s["data"] == password(prop)
+    for ns in (RUNTIME, "platform-db"):
+        assert spec(objects, ns, "SecretStore", "mcp-store")["provider"]["vault"]["auth"] == {"kubernetes": {
+            "mountPath": "kubernetes", "role": "mcp-runtime-store", "serviceAccountRef": {"name": "mcp-store-eso"}}}
+        assert objects[ns, "ServiceAccount", "mcp-store-eso"]["automountServiceAccountToken"] is False
     assert spec(objects, RUNTIME, "SecretStore", "grant-signer")["provider"]["vault"]["auth"] == {"kubernetes": {
         "mountPath": "kubernetes", "role": "mcp-runtime-grant-signer", "serviceAccountRef": {"name": "grant-signer-eso"}}}
     assert spec(objects, RUNTIME, "ExternalSecret", "grant-signer-1")["secretStoreRef"] == {"kind": "SecretStore", "name": "grant-signer"}
     assert spec(objects, RUNTIME, "ExternalSecret", "grant-signer-1")["data"][0]["remoteRef"]["key"] == "mcp-runtime/grant-signer"
     script = (ROOT / "scripts/mcp-runtime-self-service-secrets.sh").read_text()
     for part in ("auth/kubernetes/role/mcp-runtime-grant-signer ", "bound_service_account_names=grant-signer-eso ",
-                 f"bound_service_account_namespaces={RUNTIME} ", "policies=mcp-runtime-grant-signer "):
+                 f"bound_service_account_namespaces={RUNTIME} ", "policies=mcp-runtime-grant-signer ",
+                 "auth/kubernetes/role/mcp-runtime-store ", "bound_service_account_names=mcp-store-eso ",
+                 f"bound_service_account_namespaces={RUNTIME},platform-db ", "policies=mcp-runtime-store "):
         assert part in script, f"the secrets script does not set {part}"
     for account in ("mcp-publisher", "grant-signer-eso"):
         assert objects[RUNTIME, "ServiceAccount", account]["automountServiceAccountToken"] is False
@@ -302,7 +326,7 @@ def check_runtime(objects):
                         container["image"]), container["image"]
     assert container["env"] == [{"name": "RUNTIME_CONFIG", "value": "/config/config.json"},
                                 {"name": "GOMEMLIMIT", "value": "300MiB"},
-                                secret_env("mcp-store-runtime", optional=True)], "the runtime has other settings"
+                                secret_env("mcp-store-runtime")], "the runtime has other settings"
     assert container["readinessProbe"]["httpGet"]["path"] == "/readyz", "a pod with a way out stays in the Service"
     assert container["volumeMounts"] == [{"name": "config", "mountPath": "/config", "readOnly": True},
                                          {"name": "signer", "mountPath": "/egress", "readOnly": True}]
@@ -419,6 +443,12 @@ MUTANTS = {
         kind="ClusterSecretStore", name="vault-backend"),
     "owner of the database in the publisher": lambda o: publisher_pod(o)["containers"][0]["env"][0]["valueFrom"]["secretKeyRef"].update(
         name="mcp-store-owner"),
+    "database password from the shared store": lambda o: spec(o, "platform-db", "ExternalSecret", "mcp-publisher-db-creds")[
+        "secretStoreRef"].update(kind="ClusterSecretStore", name="vault-backend"),
+    "connection string from the shared store": lambda o: spec(o, RUNTIME, "ExternalSecret", "mcp-store-owner")[
+        "secretStoreRef"].update(kind="ClusterSecretStore", name="vault-backend"),
+    "a runtime may start without its store": lambda o: runtime_pod(o)["containers"][0]["env"][2]["valueFrom"][
+        "secretKeyRef"].update(optional=True),
     "published paths elsewhere": lambda o: spec(o, RUNTIME, "Ingress", "published")["rules"][0]["http"]["paths"][0].update(path="/"),
     "runtime default-deny gone": lambda o: o.pop((RUNTIME, "NetworkPolicy", "default-deny")),
     "runtime default-deny without egress": lambda o: spec(o, RUNTIME, "NetworkPolicy", "default-deny").update(policyTypes=["Ingress"]),

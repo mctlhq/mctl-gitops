@@ -81,13 +81,13 @@ spec:
             - name: GOMEMLIMIT
               value: 300MiB
             # The endpoints that are published under /servers/. Without the
-            # store the pinned ones are served all the same.
+            # store the pinned ones are served all the same. The
+            # Secret is required: a pod started without it would never see it.
             - name: STORE_DSN
               valueFrom:
                 secretKeyRef:
                   name: mcp-store-runtime
                   key: dsn
-                  optional: true
           ports:
             - name: http
               containerPort: 8080
