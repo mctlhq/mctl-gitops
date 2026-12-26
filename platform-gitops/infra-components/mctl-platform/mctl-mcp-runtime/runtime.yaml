@@ -1,0 +1,151 @@
+# The shared MCP runtime: cmd/runtime of mctlhq/mctl-mcp-runtime. It serves the
+# reviewed endpoints in its image whose digests are named here, and answers 503
+# until its own direct way out of the network is closed.
+# No Ingress yet: nothing outside the cluster reaches it.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  # Named after the hash of its content, like the proxy's: read only at start.
+  # tests/test_mcp_runtime_egress.py prints the name after an edit.
+  name: mcp-runtime-5050fb8446a3
+  namespace: mctl-mcp-runtime
+  annotations:
+    # The old pods need the old one until the rollout is over.
+    argocd.argoproj.io/sync-options: PruneLast=true
+    # mustBeClosed: the metrics port of CoreDNS, which answers every pod without
+    # a policy. One address alone (the Kubernetes API) looks closed when it is
+    # down.
+immutable: true
+data:
+  config.json: |
+    {
+      "proxy": "http://mcp-egress-proxy.mctl-mcp-egress.svc.cluster.local:3128",
+      "keyFile": "/egress/key.pem",
+      "mustBeClosed": ["10.43.0.10:9153"],
+      "endpoints": [
+        {
+          "tenant": "admins",
+          "endpoint": "assistants",
+          "digest": "sha256:ba87e0e23e1d41d0ed6e7e4aa3a295cf90eddb8956cc826d63a34702f89f823c"
+        }
+      ]
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mcp-runtime
+  namespace: mctl-mcp-runtime
+  labels:
+    app.kubernetes.io/name: mcp-runtime
+    app.kubernetes.io/component: server
+spec:
+  replicas: 2
+  selector:
+    matchLabels: &labels
+      app.kubernetes.io/name: mcp-runtime
+      # The pods of the bypass proof carry the name as well, so that the same
+      # policies apply to them. Only this label tells the server apart.
+      app.kubernetes.io/component: server
+  template:
+    metadata:
+      labels: *labels
+    spec:
+      serviceAccountName: mcp-runtime
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      imagePullSecrets:
+        - name: ghcr-credentials
+      # The runtime serves for 5 s more, then lets calls finish for up to 35 s.
+      terminationGracePeriodSeconds: 45
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels: *labels
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: runtime
+          # Dockerfile.runtime at the commit in the tag.
+          image: ghcr.io/mctlhq/mctl-mcp-runtime:runtime-e0348674e961@sha256:28aa56c3662524c66dd828fbaf06d36921ebb51434137b4fb90c485f8c30a25d
+          env:
+            - name: RUNTIME_CONFIG
+              value: /config/config.json
+            - name: GOMEMLIMIT
+              value: 200MiB
+          ports:
+            - name: http
+              containerPort: 8080
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 25m
+              memory: 64Mi
+            # 4 calls at once, each up to 100 times maxResponseBytes (128 KiB)
+            # while its body is decoded: about 50 MiB per tenant.
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: signer
+              mountPath: /egress
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: mcp-runtime-5050fb8446a3
+        - name: signer
+          secret:
+            secretName: egress-signer-1
+            defaultMode: 0440
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: mcp-runtime
+  namespace: mctl-mcp-runtime
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mcp-runtime
+      app.kubernetes.io/component: server
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mcp-runtime
+  namespace: mctl-mcp-runtime
+spec:
+  selector:
+    app.kubernetes.io/name: mcp-runtime
+    app.kubernetes.io/component: server
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

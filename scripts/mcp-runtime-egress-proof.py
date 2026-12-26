@@ -227,7 +227,8 @@ def pod_networks():
 
 def services():
     """The addresses of the other Services that the probes try."""
-    found = {name: get("service", name, "-n", ns)["spec"]["clusterIPs"] for name, ns in (("kubernetes", "default"), ("vault", "vault"))}
+    found = {name: get("service", name, "-n", ns)["spec"]["clusterIPs"] for name, ns in (
+        ("kubernetes", "default"), ("vault", "vault"), ("kube-dns", "kube-system"))}
     found["load balancer"] = [a["ip"] for a in get("service", "traefik", "-n", "traefik")["status"]["loadBalancer"]["ingress"]]
     for name, ips in found.items():
         if not ips:
@@ -268,6 +269,8 @@ def main():
                   for a in get("pod", "listener", "-n", CONTROL)["status"]["podIPs"]]
         direct += [("Service, port of Vault", join(a, 8200)) for a in get("service", "listener", "-n", CONTROL)["spec"]["clusterIPs"]]
         direct += [("Kubernetes API", join(a, 443)) for a in others["kubernetes"]]
+        # The runtime's guard relies on it: it must be open without a policy.
+        direct += [("metrics port of CoreDNS", join(a, 9153)) for a in others["kube-dns"]]
         direct += [("metadata", "169.254.169.254:80"),
                    ("public address", "1.1.1.1:443"), ("public DNS over TCP", "1.1.1.1:53"),
                    ("host of a target, without the proxy", "example.com:443")]
