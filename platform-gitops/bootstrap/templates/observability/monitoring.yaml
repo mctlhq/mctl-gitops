@@ -732,6 +732,12 @@ spec:
                   - receiver: telegram
                     matchers:
                       - alertname =~ "Photos.*"
+                  # The certificate alert (vm-rules/blackbox-alerts.yaml) has no
+                  # job filter, so it covers the photos.mctl.ai probe too.
+                  - receiver: telegram
+                    matchers:
+                      - alertname = "PublicEndpointCertificateExpiringSoon"
+                      - job = "photos-public"
                   # The share canary replaces its Job every 10 minutes, so its
                   # KubeJobFailed would flap with each one while the box is
                   # down. PhotosShareProbeStale is the signal. Keep this above

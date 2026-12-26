@@ -7,7 +7,14 @@
 # iflag=direct is load-bearing: the share is mounted cache=strict and the node
 # keeps the mount and its page cache between pods, so a plain read could be
 # answered without the box. With cache=strict an O_DIRECT open reads from the
-# server. busybox dd drops the flag only if the read is rejected (EINVAL).
+# server. The pinned image's BusyBox 1.37.0 dd opens with O_DIRECT and clears
+# it only when a read returns EINVAL (coreutils/dd.c, clear_O_DIRECT), then
+# retries buffered. An unanswered read does not end that way, and Linux v6.18
+# sends every O_DIRECT read of a cache=strict file to the server
+# (fs/smb/client/file.c, cifs_strict_readv).
+#
+# dd exits 0 on an empty file without having read a byte, so success is the
+# bytes that come out of it (grep), not its exit status.
 #
 # A failed Job of this CronJob is muted in Alertmanager on purpose
 # (bootstrap/templates/observability/monitoring.yaml).
@@ -49,8 +56,8 @@ spec:
               # Only its busybox is used.
               image: docker.io/restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a
               # Immich keeps the file .immich on the share. It is missing on an
-              # empty mount point, so that fails too.
-              command: ["timeout", "60", "dd", "if=/data/upload/.immich", "of=/dev/null", "bs=4096", "count=1", "iflag=direct"]
+              # empty mount point, so that fails too, as does an empty file.
+              command: ["sh", "-c", "timeout 60 dd if=/data/upload/.immich bs=4096 count=1 iflag=direct | grep -q ."]
               resources:
                 requests:
                   cpu: 10m
