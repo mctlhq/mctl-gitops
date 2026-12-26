@@ -31,6 +31,7 @@ exit "${STUB_DUMP:-0}"
     "psql": """while [ $# -gt 0 ]; do [ "$1" = -f ] && f=$2; shift; done
 sed -n 's/^\\\\! //p' "$f" | sh
 printf '%s\\n' "$ORIG/a b.jpg" "$ORIG/c.jpg" > "$(sed -n 's/^\\\\o \\(.*\\)/\\1/p' "$f")"
+echo "${STUB_ROWS:-2}"
 exit "${STUB_PSQL:-0}"
 """,
     "restic": """case "$1" in
@@ -108,6 +109,7 @@ class Scripts(unittest.TestCase):
             "pg_dump": {"STUB_DUMP": "1"},
             "not complete": {"STUB_CUT": "1"},
             "psql": {"STUB_PSQL": "1"},
+            "list of originals is not complete": {"STUB_ROWS": "3"},
         }.items():
             with self.subTest(marker):
                 self.bad("dump.sh", marker, **env)
@@ -128,6 +130,16 @@ class Scripts(unittest.TestCase):
         }.items():
             with self.subTest(marker):
                 self.bad("backup.sh", marker, **env)
+
+    def test_backup_with_a_listing_read_in_part(self):
+        stub = self.dir / "bin/sed"
+        stub.write_text(
+            '#!/bin/sh\n/usr/bin/env -i /usr/bin/sed "$@" || exit\n'
+            'case "$*" in */list) exit 4;; esac\n'
+        )
+        stub.chmod(0o755)
+        self.good("dump.sh", "DUMP_OK")
+        self.bad("backup.sh", "the listing cannot be read")
 
     def test_backup_without_a_known_original(self):
         self.good("dump.sh", "DUMP_OK")

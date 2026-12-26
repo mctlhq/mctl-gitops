@@ -31,19 +31,28 @@ tmp=$(mktemp -d)
 # b2 keeps the authorisation in a file. Not in the home directory, and not
 # after this script.
 export B2_ACCOUNT_INFO="$tmp/b2-owner"
-bucket='' backup_id='' reader_id='' in_vault='' finished=''
+bucket='' pending='' backup_id='' reader_id='' in_vault='' finished=''
 cleanup() {
   rc=$?
   trap - EXIT
+  # A call that failed can still have done its work. Name it, but never delete
+  # what this script does not know to be its own.
+  [ -z "$pending" ] || echo "MAY BE LEFT BEHIND in Backblaze: $pending" >&2
   if [ "$mode" = test ] && [ -n "$bucket" ]; then
     echo "Removing the test bucket and its keys"
     export B2_ACCOUNT_INFO="$tmp/b2-owner"
     b2 rm --versions --recursive --bypass-governance --no-progress "b2://$bucket" > /dev/null 2>&1 || true
-    b2 bucket delete "$bucket" > "$tmp/out" 2>&1 || grep -qi 'bucket not found' "$tmp/out" ||
-      echo "LEFT BEHIND: test bucket $bucket" >&2
+    left=''
+    b2 bucket delete "$bucket" > /dev/null 2>&1 || left=" bucket $bucket"
     for id in $backup_id $reader_id; do
-      b2 key delete "$id" > /dev/null 2>&1 || echo "LEFT BEHIND: test key $id" >&2
+      b2 key delete "$id" > /dev/null 2>&1 || left="$left key $id"
     done
+    if [ -n "$left" ]; then
+      echo "FAILED: LEFT BEHIND in Backblaze:$left" >&2
+      [ "$rc" != 0 ] || rc=1
+    elif [ "$rc" = 0 ]; then
+      echo "TEST_OK"
+    fi
   elif [ -n "$bucket" ] && [ -z "$finished" ]; then
     echo "NOT FINISHED. Look for what is left. In Backblaze: bucket $bucket, keys: ${backup_id:-none} ${reader_id:-none}. In Vault: ${in_vault:-nothing}" >&2
   fi
@@ -86,9 +95,11 @@ restore_kit() {
 random() { python3 -c 'import secrets; print(secrets.token_hex(int(__import__("sys").argv[1])))' "$1"; }
 
 # A policy or a role that somebody made for something else stays as it is.
-vault_free() {
+policy_free() {
   if vault policy read photos-offsite > "$tmp/vault" 2>&1; then fail "the Vault policy photos-offsite exists already"; fi
   grep -qi 'no policy named' "$tmp/vault" || { cat "$tmp/vault" >&2; fail "cannot tell whether the policy exists"; }
+}
+role_free() {
   if vault read auth/kubernetes/role/photos-offsite > "$tmp/vault" 2>&1; then fail "the Vault role photos-offsite exists already"; fi
   grep -qi 'no value found' "$tmp/vault" || { cat "$tmp/vault" >&2; fail "cannot tell whether the role exists"; }
 }
@@ -107,7 +118,8 @@ if [ "$mode" = prod ]; then
     fail "secret/backups/photos-offsite exists already"
   fi
   grep -qi 'no value found' "$tmp/vault" || { cat "$tmp/vault" >&2; fail "cannot tell whether the secret exists"; }
-  vault_free
+  policy_free
+  role_free
   policy=$(cd "$(dirname "$0")/.." && pwd)/infrastructure/k3s-preview/cluster-bootstrap/vault-config/vault-policy-photos-offsite.hcl
   [ -f "$policy" ] || fail "missing: $policy"
 fi
@@ -176,11 +188,12 @@ else
 fi
 cluster_password=$(random 32)
 
-# Set before the call: a bucket can exist although the answer got lost.
-bucket="mctl-$mode-$(random 8)"
+name="mctl-$mode-$(random 8)"
+pending="bucket $name"
 b2 bucket create --file-lock-enabled \
   --lifecycle-rule '{"daysFromHidingToDeleting": 1, "daysFromUploadingToHiding": 1, "fileNamePrefix": "photos/locks/"}' \
-  "$bucket" allPrivate > /dev/null
+  "$name" allPrivate > /dev/null
+bucket=$name pending=''
 if [ "$mode" = test ]; then
   # Two versions from before the retention, so no lock protects them: only the
   # missing permission can stop the backup key from deleting these.
@@ -204,12 +217,15 @@ assert [x["fileNamePrefix"] for x in rules] == ["photos/locks/"], rules
 ' "$retention_mode" || fail "the bucket is not as ordered"
 ok "bucket: private, Object Lock, $retention_mode, $retention"
 
+pending="key photos-$mode-backup"
 b2 key create --bucket "$bucket" "photos-$mode-backup" \
   listBuckets,readBuckets,listFiles,readFiles,writeFiles > "$tmp/backup"
 read -r backup_id backup_key < "$tmp/backup"
+pending="key photos-$mode-reader"
 b2 key create --bucket "$bucket" "photos-$mode-reader" \
   listBuckets,readBuckets,listFiles,readFiles > "$tmp/reader"
 read -r reader_id reader_key < "$tmp/reader"
+pending=''
 b2 key list --long | python3 -c '
 import sys
 want = {sys.argv[1]: {"listBuckets", "readBuckets", "listFiles", "readFiles", "writeFiles"},
@@ -240,7 +256,8 @@ ok "repository: opens with your password and with the one for the cluster"
 if [ "$mode" = prod ]; then
   # The secret first: of two runs at once, -cas=0 lets only one go on. Vault has
   # no such option for a policy or a role, so look again right before writing.
-  vault_free
+  policy_free
+  role_free
   in_vault=secret/backups/photos-offsite
   BI=$backup_id BK=$backup_key RI=$reader_id RK=$reader_key RG=$region \
     RP=$RESTIC_REPOSITORY PW=$cluster_password python3 -c '
@@ -249,9 +266,11 @@ names = {"backup-key-id": "BI", "backup-key": "BK", "reader-key-id": "RI",
          "reader-key": "RK", "region": "RG", "repository": "RP", "password": "PW"}
 print(json.dumps({k: os.environ[v] for k, v in names.items()}))
 ' | vault kv put -cas=0 secret/backups/photos-offsite - > /dev/null
-  vault_free
-  in_vault="$in_vault, policy and role photos-offsite"
+  policy_free
+  in_vault="$in_vault, policy photos-offsite"
   vault policy write photos-offsite "$policy" > /dev/null
+  role_free
+  in_vault="$in_vault, role photos-offsite"
   vault write auth/kubernetes/role/photos-offsite \
     bound_service_account_names=photos-offsite \
     bound_service_account_namespaces=photos \
@@ -327,4 +346,4 @@ restic check --quiet --read-data > /dev/null || fail "the recovered repository"
 restic restore latest --quiet --target "$tmp/restore" --verify > /dev/null
 diff -r "$tmp/files" "$tmp/restore/files" || fail "the restored files differ"
 ok "recovered as of $moment and restored, byte for byte"
-echo "TEST_OK"
+# cleanup prints TEST_OK once the test bucket and its keys are gone.
