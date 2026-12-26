@@ -5,9 +5,11 @@
 # (info), as it already does for the labs namespace; that is the intended
 # state. requests.storage leaves 4Gi to grow a volume: the media claim through
 # media-pvc.yaml, the database claim by patching data-photos-db-0 itself,
-# because a StatefulSet's volumeClaimTemplates cannot be changed. The compute
-# limits have room for both jobs of the off-site copy at once and keep usage
-# under 90%, the threshold of KubeQuotaAlmostFull.
+# because a StatefulSet's volumeClaimTemplates cannot be changed. With 51Gi of
+# 55Gi claimed it is over 90%, so KubeQuotaAlmostFull (info) fires for it. The
+# compute limits have room for both jobs of the off-site copy at once and keep
+# usage under that 90%. limits.cpu is 8 only while the server has 4 CPUs for
+# the import: it goes back to 6 with it (runbook).
 apiVersion: v1
 kind: ResourceQuota
 metadata:
@@ -21,9 +23,9 @@ spec:
     pods: "6"
     requests.cpu: "1"
     requests.memory: 2560Mi
-    limits.cpu: "6"
-    limits.memory: 9Gi
+    limits.cpu: "8"
+    limits.memory: 10Gi
     persistentvolumeclaims: "3"
-    requests.storage: 25Gi
+    requests.storage: 55Gi
     services.loadbalancers: "0"
     services.nodeports: "0"
