@@ -296,7 +296,9 @@ def check_store(objects):
     newest = newest_grant_key(objects)
     # The proxy must hold the public half of the key that the publisher signs with.
     proxy = json.loads(objects[config_name(objects)]["data"]["config.json"])
-    assert proxy["grants"]["keys"] == [GRANT_KEYS.get(int(newest.rsplit("-", 1)[1]))], "the proxy expects another grant key"
+    version = int(newest.rsplit("-", 1)[1])
+    assert version in GRANT_KEYS, f"add the public key of {newest} to GRANT_KEYS"
+    assert proxy["grants"]["keys"] == [GRANT_KEYS[version]], "the proxy expects another grant key"
     script = (ROOT / "scripts/mcp-runtime-self-service-secrets.sh").read_text()
     for part in ("auth/kubernetes/role/mcp-runtime-grant-signer ", "bound_service_account_names=grant-signer-eso ",
                  f"bound_service_account_namespaces={RUNTIME} ", "policies=mcp-runtime-grant-signer ",
@@ -495,6 +497,9 @@ MUTANTS = {
     "publisher still on the old grant key": lambda o: publisher_on(o, newest_grant_key(o), rotate=True),
     "proxy still on the old grant key": lambda o: edit_config(
         rotated_grant_key(o), lambda c: c["grants"].update(keys=[GRANT_KEYS[1]])),
+    "grant key of an unrecorded version": lambda o: (publisher_on(o, "grant-signer-9", rotate=True), o.update(
+        {(RUNTIME, "ExternalSecret", "grant-signer-9"): {"spec": signing_key("grant-signer-9", "grant-signer", "9")}}),
+        edit_config(o, lambda c: c["grants"].update(keys=[None]))),
     "grant key version not pinned": lambda o: spec(o, RUNTIME, "ExternalSecret", newest_grant_key(o))["data"][0][
         "remoteRef"].pop("version"),
     "published paths elsewhere": lambda o: spec(o, RUNTIME, "Ingress", "published")["rules"][0]["http"]["paths"][0].update(path="/"),
