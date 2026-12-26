@@ -296,6 +296,14 @@ entries:
   - source: platform-gitops/bootstrap/values.yaml
     workload: Application/admins-mctl-api
     variable: values.env.OAUTH_CIMD_ALLOWED_HOSTS
+    destination: mcp.mctl.ai
+    class: justified-exception
+    owner: platform
+    tracked_by: mctlhq/mctl-gitops#3279
+    reason: 'CIMD host allowlist entry for the MCP portal: the server fetches the portal client metadata document from mcp.mctl.ai, which Cloudflare serves (not this cluster), so there is no internal Service URL.'
+  - source: platform-gitops/bootstrap/values.yaml
+    workload: Application/admins-mctl-api
+    variable: values.env.OAUTH_CIMD_ALLOWED_HOSTS
     destination: glovo.mctl.ai
     class: pending-migration
     owner: platform
