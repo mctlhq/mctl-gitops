@@ -2,6 +2,8 @@
 # cluster DNS and the egress proxy, nothing else. No route to Vault or to the
 # Kubernetes API. The revision store, the authorization server and the OTel
 # collector are added with the release that needs them.
+# Kubernetes lets a CNI exempt traffic to the pod's own node. This cluster's
+# kube-router does not: measured on every node on 2026-12-26 (#3558).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
