@@ -25,8 +25,10 @@ RUNTIME, PROXY = "mctl-mcp-runtime", "mctl-mcp-egress"
 def load():
     objects = {}
     for ns in (RUNTIME, PROXY):
-        files = sorted((BASE / ns).glob("*.yaml"))
+        files = sorted((BASE / ns).iterdir())
         assert files, f"no manifests for {ns}"
+        # Argo CD also deploys .yml and .json, which nothing here would read.
+        assert all(f.is_file() and f.suffix == ".yaml" for f in files), f"{ns}: something else than .yaml files"
         for f in files:
             for o in yaml.safe_load_all(f.read_text()):
                 assert o["metadata"]["namespace"] == ns, f"{f}: wrong namespace"
@@ -66,7 +68,7 @@ def nodes():
 def origin_ip(terraform):
     """The assigned value, not one in a comment."""
     code = re.sub(r"/\*.*?\*/", "", terraform, flags=re.S)
-    found = re.findall(r'^\s*origin_ip\s*=\s*"([0-9.]+)"', code, re.M)
+    found = re.findall(r'^\s*origin_ip\s*=\s*"([0-9.]+)"[ \t]*$', code, re.M)
     assert len(found) == 1, f"{len(found)} assignments of origin_ip"
     return found[0]
 
@@ -260,10 +262,17 @@ def main():
         mutants[f"{n} for every pod"] = lambda o, ns=ns, n=n: spec(o, ns, "NetworkPolicy", n).update(podSelector={})
         mutants[f"{n} without policyTypes"] = lambda o, ns=ns, n=n: spec(o, ns, "NetworkPolicy", n).update(policyTypes=[])
     for own in nodes() + [load_balancer()]:
-        mutants[f"proxy does not refuse {own}"] = lambda o, own=own: edit_config(o, lambda c: c["refuse"].remove(own))
+        mutants[f"proxy does not refuse {own}"] = lambda o, own=own: edit_config(o, lambda c: c.update(
+            refuse=[r for r in c["refuse"] if ":" in r or not ipaddress.ip_network(own).subnet_of(ipaddress.ip_network(r))]))
     old, new = 'origin_ip = "192.0.2.1"', 'origin_ip = "192.0.2.2"'
     for comment in (f"# {old}", f"// {old}", f"/*\n{old}\n*/"):
         assert origin_ip(f"{comment}\n  {new}\n") == "192.0.2.2", f"read from a comment: {comment}"
+    try:
+        origin_ip(f'{old} == "" ? "192.0.2.2" : "192.0.2.1"\n')
+    except AssertionError:
+        pass
+    else:
+        raise SystemExit("read an address from an expression")
     for label, change in mutants.items():
         mutant = copy.deepcopy(objects)
         change(mutant)
