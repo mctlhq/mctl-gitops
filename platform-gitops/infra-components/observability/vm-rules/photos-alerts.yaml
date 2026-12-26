@@ -43,15 +43,18 @@ spec:
               blackbox-exporter and the VMProbe.
               Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#alerts
         # Space. min by claim: two pods mounting one share report it twice.
-        # The last sample of each half bridges short gaps, which would otherwise
-        # restart "for" for ever. A claim that no pod mounts has no series:
+        # Free space and size are divided at one instant and only the ratio is
+        # bridged over short gaps (subquery), which would otherwise restart
+        # "for" for ever. Bridging each half on its own pairs an old sample
+        # with a new one. This relies on vmagent's staleness markers (on by
+        # default). A claim that no pod mounts has no series:
         # PhotosVolumeStatsAbsent reports that as unknown, and a space alert
         # resolving while it fires is not a recovery.
         - alert: PhotosVolumeSpaceLow
           expr: |
             min by (namespace, persistentvolumeclaim) (
-              last_over_time(kubelet_volume_stats_available_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim=~"photos-media|data-photos-db-0"}[35m])
-              / last_over_time(kubelet_volume_stats_capacity_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim=~"photos-media|data-photos-db-0"}[35m])
+              last_over_time((kubelet_volume_stats_available_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim=~"photos-media|data-photos-db-0"}
+                / kubelet_volume_stats_capacity_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim=~"photos-media|data-photos-db-0"})[35m:1m])
             ) < 0.25
           for: 10m
           labels:
@@ -66,8 +69,8 @@ spec:
         - alert: PhotosBoxSpaceLow
           expr: |
             min by (namespace, persistentvolumeclaim) (
-              last_over_time(kubelet_volume_stats_available_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-upload"}[35m])
-              / last_over_time(kubelet_volume_stats_capacity_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-upload"}[35m])
+              last_over_time((kubelet_volume_stats_available_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-upload"}
+                / kubelet_volume_stats_capacity_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-upload"})[35m:1m])
             ) < 0.30
           for: 30m
           labels:
@@ -82,8 +85,8 @@ spec:
         - alert: PhotosBoxSpaceCritical
           expr: |
             min by (namespace, persistentvolumeclaim) (
-              last_over_time(kubelet_volume_stats_available_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-upload"}[35m])
-              / last_over_time(kubelet_volume_stats_capacity_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-upload"}[35m])
+              last_over_time((kubelet_volume_stats_available_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-upload"}
+                / kubelet_volume_stats_capacity_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-upload"})[35m:1m])
             ) < 0.10
           for: 10m
           labels:
@@ -103,20 +106,20 @@ spec:
           # input resolves.
           expr: |
             label_replace(label_replace(absent(
-              (last_over_time(kubelet_volume_stats_available_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-upload"}[20m])
-              / last_over_time(kubelet_volume_stats_capacity_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-upload"}[20m])
+              (last_over_time((kubelet_volume_stats_available_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-upload"}
+                / kubelet_volume_stats_capacity_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-upload"})[20m:1m])
               >= 0) <= 1
             ), "namespace", "photos", "", ""), "persistentvolumeclaim", "photos-upload", "", "")
             or
             label_replace(label_replace(absent(
-              (last_over_time(kubelet_volume_stats_available_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-media"}[20m])
-              / last_over_time(kubelet_volume_stats_capacity_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-media"}[20m])
+              (last_over_time((kubelet_volume_stats_available_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-media"}
+                / kubelet_volume_stats_capacity_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-media"})[20m:1m])
               >= 0) <= 1
             ), "namespace", "photos", "", ""), "persistentvolumeclaim", "photos-media", "", "")
             or
             label_replace(label_replace(absent(
-              (last_over_time(kubelet_volume_stats_available_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="data-photos-db-0"}[20m])
-              / last_over_time(kubelet_volume_stats_capacity_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="data-photos-db-0"}[20m])
+              (last_over_time((kubelet_volume_stats_available_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="data-photos-db-0"}
+                / kubelet_volume_stats_capacity_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="data-photos-db-0"})[20m:1m])
               >= 0) <= 1
             ), "namespace", "photos", "", ""), "persistentvolumeclaim", "data-photos-db-0", "", "")
           for: 10m

@@ -792,3 +792,113 @@ tests:
             exp_annotations:
               summary: 'Free space of photos claim photos-upload is unknown'
               description: 'No kubelet has reported a usable pair of free space and size for this claim: no pod mounts it, the share does not answer, or the kubelet is not scraped. This does not say whether the volume is full. A space alert that resolves now has not recovered. Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#alerts'
+
+  # Free space and size must come from one instant.
+  - interval: 1m
+    name: an old free space is not divided by the new size of a grown box
+    input_series:
+      - series: 'kubelet_volume_stats_available_bytes{job="kubelet",metrics_path="/metrics",namespace="photos",persistentvolumeclaim="photos-media",instance="a"}'
+        values: '60x90'
+      - series: 'kubelet_volume_stats_capacity_bytes{job="kubelet",metrics_path="/metrics",namespace="photos",persistentvolumeclaim="photos-media",instance="a"}'
+        values: '100x90'
+      - series: 'kubelet_volume_stats_available_bytes{job="kubelet",metrics_path="/metrics",namespace="photos",persistentvolumeclaim="data-photos-db-0",instance="a"}'
+        values: '60x90'
+      - series: 'kubelet_volume_stats_capacity_bytes{job="kubelet",metrics_path="/metrics",namespace="photos",persistentvolumeclaim="data-photos-db-0",instance="a"}'
+        values: '100x90'
+      - series: 'kubelet_volume_stats_available_bytes{job="kubelet",metrics_path="/metrics",namespace="photos",persistentvolumeclaim="photos-upload",instance="a"}'
+        values: '9x20 stale'
+      - series: 'kubelet_volume_stats_capacity_bytes{job="kubelet",metrics_path="/metrics",namespace="photos",persistentvolumeclaim="photos-upload",instance="a"}'
+        values: '100x20 200x69'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: PhotosBoxSpaceCritical
+        exp_alerts:
+          - exp_labels:
+              severity: 'critical'
+              service: 'photos'
+              namespace: 'photos'
+              persistentvolumeclaim: 'photos-upload'
+            exp_annotations:
+              summary: 'Storage Box (claim photos-upload) has less than 10% free'
+              description: 'Free share: 9%. Uploads fail once it is full. Stop uploading and enlarge the box. Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#alerts'
+      - eval_time: 70m
+        alertname: PhotosBoxSpaceCritical
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: PhotosVolumeStatsAbsent
+        exp_alerts:
+          - exp_labels:
+              severity: 'warning'
+              service: 'photos'
+              namespace: 'photos'
+              persistentvolumeclaim: 'photos-upload'
+            exp_annotations:
+              summary: 'Free space of photos claim photos-upload is unknown'
+              description: 'No kubelet has reported a usable pair of free space and size for this claim: no pod mounts it, the share does not answer, or the kubelet is not scraped. This does not say whether the volume is full. A space alert that resolves now has not recovered. Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#alerts'
+
+  - interval: 1m
+    name: a grown size without free space raises no space alert
+    input_series:
+      - series: 'kubelet_volume_stats_available_bytes{job="kubelet",metrics_path="/metrics",namespace="photos",persistentvolumeclaim="photos-media",instance="a"}'
+        values: '40x20 stale'
+      - series: 'kubelet_volume_stats_capacity_bytes{job="kubelet",metrics_path="/metrics",namespace="photos",persistentvolumeclaim="photos-media",instance="a"}'
+        values: '100x20 200x69'
+      - series: 'kubelet_volume_stats_available_bytes{job="kubelet",metrics_path="/metrics",namespace="photos",persistentvolumeclaim="data-photos-db-0",instance="a"}'
+        values: '60x90'
+      - series: 'kubelet_volume_stats_capacity_bytes{job="kubelet",metrics_path="/metrics",namespace="photos",persistentvolumeclaim="data-photos-db-0",instance="a"}'
+        values: '100x90'
+      - series: 'kubelet_volume_stats_available_bytes{job="kubelet",metrics_path="/metrics",namespace="photos",persistentvolumeclaim="photos-upload",instance="a"}'
+        values: '40x20 stale'
+      - series: 'kubelet_volume_stats_capacity_bytes{job="kubelet",metrics_path="/metrics",namespace="photos",persistentvolumeclaim="photos-upload",instance="a"}'
+        values: '100x20 200x69'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: PhotosVolumeSpaceLow
+        exp_alerts: []
+      - eval_time: 53m
+        alertname: PhotosBoxSpaceLow
+        exp_alerts: []
+
+  - interval: 1m
+    name: free space and size never seen together are unknown
+    input_series:
+      - series: 'kubelet_volume_stats_available_bytes{job="kubelet",metrics_path="/metrics",namespace="photos",persistentvolumeclaim="photos-media",instance="a"}'
+        values: '_x12 50x40'
+      - series: 'kubelet_volume_stats_capacity_bytes{job="kubelet",metrics_path="/metrics",namespace="photos",persistentvolumeclaim="photos-media",instance="a"}'
+        values: '100x10 stale'
+      - series: 'kubelet_volume_stats_available_bytes{job="kubelet",metrics_path="/metrics",namespace="photos",persistentvolumeclaim="data-photos-db-0",instance="a"}'
+        values: '_x12 50x40'
+      - series: 'kubelet_volume_stats_capacity_bytes{job="kubelet",metrics_path="/metrics",namespace="photos",persistentvolumeclaim="data-photos-db-0",instance="a"}'
+        values: '100x10 stale'
+      - series: 'kubelet_volume_stats_available_bytes{job="kubelet",metrics_path="/metrics",namespace="photos",persistentvolumeclaim="photos-upload",instance="a"}'
+        values: '_x12 50x40'
+      - series: 'kubelet_volume_stats_capacity_bytes{job="kubelet",metrics_path="/metrics",namespace="photos",persistentvolumeclaim="photos-upload",instance="a"}'
+        values: '100x10 stale'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: PhotosVolumeStatsAbsent
+        exp_alerts:
+          - exp_labels:
+              severity: 'warning'
+              service: 'photos'
+              namespace: 'photos'
+              persistentvolumeclaim: 'photos-media'
+            exp_annotations:
+              summary: 'Free space of photos claim photos-media is unknown'
+              description: 'No kubelet has reported a usable pair of free space and size for this claim: no pod mounts it, the share does not answer, or the kubelet is not scraped. This does not say whether the volume is full. A space alert that resolves now has not recovered. Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#alerts'
+          - exp_labels:
+              severity: 'warning'
+              service: 'photos'
+              namespace: 'photos'
+              persistentvolumeclaim: 'data-photos-db-0'
+            exp_annotations:
+              summary: 'Free space of photos claim data-photos-db-0 is unknown'
+              description: 'No kubelet has reported a usable pair of free space and size for this claim: no pod mounts it, the share does not answer, or the kubelet is not scraped. This does not say whether the volume is full. A space alert that resolves now has not recovered. Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#alerts'
+          - exp_labels:
+              severity: 'warning'
+              service: 'photos'
+              namespace: 'photos'
+              persistentvolumeclaim: 'photos-upload'
+            exp_annotations:
+              summary: 'Free space of photos claim photos-upload is unknown'
+              description: 'No kubelet has reported a usable pair of free space and size for this claim: no pod mounts it, the share does not answer, or the kubelet is not scraped. This does not say whether the volume is full. A space alert that resolves now has not recovered. Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#alerts'
