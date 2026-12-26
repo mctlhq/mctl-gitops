@@ -201,22 +201,36 @@ def check(objects):
     for account in ("mcp-runtime", "egress-signer-eso"):
         assert objects[RUNTIME, "ServiceAccount", account]["automountServiceAccountToken"] is False
     signers = [k for k in objects if k[0] != "platform-db" and k[1] == "ExternalSecret" and k[2] != "ghcr-credentials"
-               and k[2] not in STORE_SECRETS and k[2] != "grant-signer-1"]
+               and k[2] not in STORE_SECRETS and not k[2].startswith("grant-signer-")]
     assert signers, "no signing key"
     for k in signers:
         version = k[2].removeprefix("egress-signer-")
         assert k[0] == RUNTIME and version.isdigit() and int(version) > 0, f"{k}: not a version of the key"
-        assert objects[k]["spec"] == {
-            "refreshInterval": "1h", "secretStoreRef": {"kind": "SecretStore", "name": "egress-signer"},
-            "target": {"name": k[2], "immutable": True, "creationPolicy": "Owner", "deletionPolicy": "Retain"},
-            "data": [{"secretKey": "key.pem", "remoteRef": {
-                "key": "mcp-runtime/egress-signer", "property": "private_key", "version": version,
-                "conversionStrategy": "Default", "decodingStrategy": "None", "metadataPolicy": "None"}}]}, f"{k}: wrong spec"
+        assert objects[k]["spec"] == signing_key(k[2], "egress-signer", version), f"{k}: wrong spec"
     for ns in (RUNTIME, PROXY):
         assert "mcp-runtime/" not in json.dumps(objects[ns, "ExternalSecret", "ghcr-credentials"]["spec"])
     check_store(objects)
     check_runtime(objects)
     check_routes(objects)
+
+
+def signing_key(target, store, version):
+    """The ExternalSecret of one version of a signing key."""
+    return {"refreshInterval": "1h", "secretStoreRef": {"kind": "SecretStore", "name": store},
+            "target": {"name": target, "immutable": True, "creationPolicy": "Owner", "deletionPolicy": "Retain"},
+            "data": [{"secretKey": "key.pem", "remoteRef": {
+                "key": f"mcp-runtime/{store}", "property": "private_key", "version": version,
+                "conversionStrategy": "Default", "decodingStrategy": "None", "metadataPolicy": "None"}}]}
+
+
+def rotated_grant_key(objects):
+    """What the runbook makes of the objects to rotate the grant key."""
+    new = copy.deepcopy(objects[RUNTIME, "ExternalSecret", "grant-signer-1"])
+    new["metadata"]["name"] = new["spec"]["target"]["name"] = "grant-signer-2"
+    new["spec"]["data"][0]["remoteRef"]["version"] = "2"
+    objects[RUNTIME, "ExternalSecret", "grant-signer-2"] = new
+    publisher_pod(objects)["volumes"][0]["secret"]["secretName"] = "grant-signer-2"
+    return objects
 
 
 SERVER = {"app.kubernetes.io/name": "mcp-runtime", "app.kubernetes.io/component": "server"}
@@ -258,8 +272,13 @@ def check_store(objects):
         assert objects[ns, "ServiceAccount", "mcp-store-eso"]["automountServiceAccountToken"] is False
     assert spec(objects, RUNTIME, "SecretStore", "grant-signer")["provider"]["vault"]["auth"] == {"kubernetes": {
         "mountPath": "kubernetes", "role": "mcp-runtime-grant-signer", "serviceAccountRef": {"name": "grant-signer-eso"}}}
-    assert spec(objects, RUNTIME, "ExternalSecret", "grant-signer-1")["secretStoreRef"] == {"kind": "SecretStore", "name": "grant-signer"}
-    assert spec(objects, RUNTIME, "ExternalSecret", "grant-signer-1")["data"][0]["remoteRef"]["key"] == "mcp-runtime/grant-signer"
+    grant_keys = [k[2] for k in objects if k[:2] == (RUNTIME, "ExternalSecret") and k[2].startswith("grant-signer-")]
+    assert grant_keys, "no grant key"
+    for n in grant_keys:
+        version = n.removeprefix("grant-signer-")
+        assert version.isdigit() and int(version) > 0, f"{n}: not a version of the key"
+        assert spec(objects, RUNTIME, "ExternalSecret", n) == signing_key(n, "grant-signer", version), f"{n}: wrong spec"
+    newest = max(grant_keys, key=lambda n: int(n.rsplit("-", 1)[1]))
     script = (ROOT / "scripts/mcp-runtime-self-service-secrets.sh").read_text()
     for part in ("auth/kubernetes/role/mcp-runtime-grant-signer ", "bound_service_account_names=grant-signer-eso ",
                  f"bound_service_account_namespaces={RUNTIME} ", "policies=mcp-runtime-grant-signer ",
@@ -286,7 +305,7 @@ def check_store(objects):
         secret_env("mcp-store-publisher"), {"name": "GRANT_KEY_FILE", "value": "/grant/key.pem"},
         {"name": "PUBLIC_BASE_URL", "value": "https://mctl.ai/servers"}, {"name": "TENANTS", "value": "admins"}], \
         "the publisher has other settings"
-    assert pod["volumes"] == [{"name": "grant-signer", "secret": {"secretName": "grant-signer-1", "defaultMode": 0o440}}]
+    assert pod["volumes"] == [{"name": "grant-signer", "secret": {"secretName": newest, "defaultMode": 0o440}}]
 
 
 def check_runtime(objects):
@@ -449,6 +468,10 @@ MUTANTS = {
         "secretStoreRef"].update(kind="ClusterSecretStore", name="vault-backend"),
     "a runtime may start without its store": lambda o: runtime_pod(o)["containers"][0]["env"][2]["valueFrom"][
         "secretKeyRef"].update(optional=True),
+    "publisher still on the old grant key": lambda o: publisher_pod(rotated_grant_key(o))["volumes"][0]["secret"].update(
+        secretName="grant-signer-1"),
+    "grant key version not pinned": lambda o: spec(o, RUNTIME, "ExternalSecret", "grant-signer-1")["data"][0]["remoteRef"].pop(
+        "version"),
     "published paths elsewhere": lambda o: spec(o, RUNTIME, "Ingress", "published")["rules"][0]["http"]["paths"][0].update(path="/"),
     "runtime default-deny gone": lambda o: o.pop((RUNTIME, "NetworkPolicy", "default-deny")),
     "runtime default-deny without egress": lambda o: spec(o, RUNTIME, "NetworkPolicy", "default-deny").update(policyTypes=["Ingress"]),
@@ -530,6 +553,8 @@ def without(i):
 def main():
     objects = load()
     check(objects)
+    # A rotation as the runbook describes it must pass.
+    check(rotated_grant_key(copy.deepcopy(objects)))
     mutants = dict(MUTANTS)
     for i, c in enumerate(spec(objects, PROXY, "NetworkPolicy", "proxy")["egress"][1]["to"][0]["ipBlock"]["except"]):
         mutants[f"proxy may reach {c}"] = without(i)

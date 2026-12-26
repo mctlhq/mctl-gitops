@@ -37,13 +37,16 @@ for user in owner runtime publisher; do
 done
 create mcp-runtime/database \
   owner-password=@"$dir/owner" runtime-password=@"$dir/runtime" publisher-password=@"$dir/publisher"
-# A secret that was already there may hold only some of them, or empty ones.
+# A secret that was already there may hold anything. A password goes into a
+# connection string as it is, so only what this script would write is accepted.
 for user in owner runtime publisher; do
-  value=$(vault kv get -mount=secret -field="$user-password" mcp-runtime/database) \
+  vault kv get -mount=secret -field="$user-password" mcp-runtime/database >"$dir/stored" \
     || { echo "could not read $user-password of secret/mcp-runtime/database" >&2; exit 1; }
-  [ -n "$value" ] || { echo "$user-password of secret/mcp-runtime/database is empty" >&2; exit 1; }
+  if [ "$(wc -c <"$dir/stored")" -ne 64 ] || LC_ALL=C tr -d '0-9a-f' <"$dir/stored" | grep -q .; then
+    echo "$user-password of secret/mcp-runtime/database is not 64 hex characters" >&2
+    exit 1
+  fi
 done
-unset value
 
 vault policy write mcp-runtime-store vault-policy-mcp-runtime-store.hcl >/dev/null
 vault write auth/kubernetes/role/mcp-runtime-store \
@@ -66,6 +69,11 @@ create mcp-runtime/grant-signer private_key=@"$dir/key.pem"
 vault kv get -mount=secret -version="$key_version" -field=private_key mcp-runtime/grant-signer \
   | openssl pkey -pubout -outform DER -out "$dir/pub.der" \
   || { echo "version $key_version of secret/mcp-runtime/grant-signer has no usable private_key" >&2; exit 1; }
-[ "$(wc -c <"$dir/pub.der")" -eq 44 ] || { echo "the stored key is not an Ed25519 key" >&2; exit 1; }
+# The header of an Ed25519 public key. An X25519 key has the same length.
+header=$(head -c 12 "$dir/pub.der" | od -An -tx1 | tr -d ' \n')
+if [ "$(wc -c <"$dir/pub.der")" -ne 44 ] || [ "$header" != 302a300506032b6570032100 ]; then
+  echo "version $key_version of secret/mcp-runtime/grant-signer is not an Ed25519 key" >&2
+  exit 1
+fi
 public=$(tail -c 32 "$dir/pub.der" | base64)
 echo "public key, version $key_version: $public"
