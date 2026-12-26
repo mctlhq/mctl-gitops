@@ -24,6 +24,7 @@ including the two volumes below, the Storage Box (2026-12-25) and deployment thr
 | --- | --- |
 | Namespace `photos`, Pod Security `restricted` | `bootstrap/templates/data/photos.yaml`, rendered by root-app |
 | AppProject `photos`: one namespace, no cluster-scoped kind | `bootstrap/templates/projects/project-photos.yaml` |
+| Deny entry `!photos` in AppProjects `apps` and `platform`, so their Applications cannot deploy namespaced resources here | `bootstrap/templates/projects/` |
 | Application `photos`: chart `immich` 0.14.0 plus the manifests below | `bootstrap/templates/data/photos.yaml` |
 | NetworkPolicies, ResourceQuota, storage claims, database | `infra-components/data/photos/` |
 | Off-site copy: two CronJobs, scripts, credentials | `infra-components/data/photos/offsite-backup.yaml` |
