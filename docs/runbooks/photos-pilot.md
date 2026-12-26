@@ -273,7 +273,7 @@ Alertmanager is down. Rules: `vm-rules/photos-alerts.yaml` and, for the copy,
 | --- | --- | --- |
 | `PhotosPublicDown` | the public ping fails for 5 minutes | check the box, then the server pod and Traefik |
 | `PhotosPublicProbeAbsent` | no probe result for 15 minutes: unknown | blackbox-exporter, VMProbe `photos-public` |
-| `PhotosShareProbeStale`, `PhotosShareProbeNoSuccessSeen` | the canary has not read the share for 40 minutes | check the box; do not restart the server |
+| `PhotosShareProbeStale`, `PhotosShareProbeNoSuccessSeen` | no successful read for 40 minutes, held 10 more | check the box; do not restart the server |
 | `PhotosShareProbeMetricAbsent`, `PhotosShareProbeSuspended` | nothing is watching the share | the CronJob and kube-state-metrics |
 | `PhotosVolumeSpaceLow` | `photos-media` or the database volume under 25% free | grow the claim and `requests.storage` |
 | `PhotosBoxSpaceLow`, `PhotosBoxSpaceCritical` | the box under 30% or 10% free | enlarge the box (`storage-box.tf`, costs money) |
@@ -300,6 +300,10 @@ namespace, and a Degraded, OutOfSync or Unknown Application of project
 `ArgoCDApplicationDegraded` and `PhotosBackupStale`, each repeated every 4
 hours. The failed Job is kept for 2 days, so `KubeJobFailed` repeats that long
 even after a later run succeeded.
+
+"No ticket" is about these alerts only. A Degraded photos Application can
+turn `root-app` Degraded too, and the alert for `root-app` goes to Telegram
+and to mctl-agent.
 
 ## Public entry
 

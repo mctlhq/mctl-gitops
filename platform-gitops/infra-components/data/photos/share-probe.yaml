@@ -1,7 +1,8 @@
 # Canary for the originals on the Storage Box. While nobody uploads, a box that
 # stops answering is otherwise noticed only when the last backup is 28 hours
 # old. Every 10 minutes a new pod reads one file through the share; no success
-# for 40 minutes fires PhotosShareProbeStale (vm-rules/photos-alerts.yaml).
+# for 40 minutes, held for 10 more, fires PhotosShareProbeStale
+# (vm-rules/photos-alerts.yaml).
 #
 # iflag=direct is load-bearing: the share is mounted cache=strict and the node
 # keeps the mount and its page cache between pods, so a plain read could be
