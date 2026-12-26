@@ -40,6 +40,29 @@ def block(text, kind, name):
     return found.group(1) if found else ""
 
 
+FAMILY_TRIGGER = [
+    'org_id = zitadel_org.family.id',
+    'flow_type = "FLOW_TYPE_CUSTOMISE_TOKEN"',
+    'trigger_type = "TRIGGER_TYPE_PRE_USERINFO_CREATION"',
+    'action_ids = [zitadel_action.photos_verified_email["family"].id]',
+]
+MCTL_TRIGGER = [
+    'for_each = local.argocd_claim_orgs',
+    'org_id = each.value',
+    'flow_type = "FLOW_TYPE_CUSTOMISE_TOKEN"',
+    'trigger_type = "TRIGGER_TYPE_PRE_USERINFO_CREATION"',
+    'action_ids = concat(',
+    '[zitadel_action.argocd_groups[each.key].id],',
+    '[zitadel_action.github_login[each.key].id],',
+    'each.key == "MCTL" ? [zitadel_action.photos_verified_email["MCTL"].id] : [],',
+    ')',
+]
+
+
+def lines(body):
+    return [" ".join(line.split()) for line in body.split("\n") if line.strip()]
+
+
 def uncommented(text):
     """HCL without comments, so a commented-out reference does not count."""
     text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
@@ -71,13 +94,14 @@ def problems(gate, argocd):
             re.search(rf"^\s*{org}\s*=\s*{ref}\s*$", gate, re.M)
             for org, ref in (("family", r"zitadel_org\.family\.id"), ("MCTL", r"local\.mctl_org_id"))):
         found.append("the Action is not declared in both organizations that hold Photos")
-    family = block(gate, "zitadel_trigger_actions", "photos_verified_email_family")
-    if ('"TRIGGER_TYPE_PRE_USERINFO_CREATION"' not in family
-            or 'zitadel_action.photos_verified_email["family"].id' not in family):
-        found.append("the family organization does not run the Action on userinfo")
-    mctl = r'^\s*each\.key == "MCTL" \? \[zitadel_action\.photos_verified_email\["MCTL"\]\.id\] : \[\],\s*$'
-    if not re.search(mctl, block(argocd, "zitadel_trigger_actions", "argocd_groups"), re.M):
-        found.append("the MCTL organization does not run the Action on userinfo")
+    # The triggers are compared whole: count, for_each, lifecycle or any other
+    # argument could switch one off while every expected line is still there.
+    if lines(block(gate, "zitadel_trigger_actions", "photos_verified_email_family")) != FAMILY_TRIGGER:
+        found.append("the family trigger is not exactly the expected one")
+    if lines(block(argocd, "zitadel_trigger_actions", "argocd_groups")) != MCTL_TRIGGER:
+        found.append("the MCTL trigger is not exactly the expected one")
+    if re.search(r"^\s*count\s*=", action, re.M):
+        found.append("the Action has a count")
     script = re.search(r"<<-EOT\n(.*?)^\s*EOT$", action, re.M | re.S)
     if not script or CLIENT_ID not in script.group(1):
         return found + ["the Action script is not scoped to the immich client"]
@@ -113,6 +137,10 @@ def main():
         "MCTL ID in a block comment": (gate, argocd.replace('[zitadel_action.photos_verified_email["MCTL"].id]',
                                                            '[/* zitadel_action.photos_verified_email["MCTL"].id */]')),
         "gated on another organization": (gate, argocd.replace('each.key == "MCTL" ?', 'each.key == "none" ?')),
+        "family trigger with count 0": (gate.replace('  org_id       = zitadel_org.family.id',
+                                                     '  count        = 0\n  org_id       = zitadel_org.family.id'), argocd),
+        "MCTL dropped from for_each": (gate, argocd.replace('for_each = local.argocd_claim_orgs\n\n  org_id       = each.value\n  flow_type',
+                                                            'for_each = {}\n\n  org_id       = each.value\n  flow_type')),
         "family ID commented out": (gate.replace('[zitadel_action.photos_verified_email["family"].id]',
                                                  '[] # zitadel_action.photos_verified_email["family"].id'), argocd),
     }
