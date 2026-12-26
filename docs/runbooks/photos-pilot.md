@@ -123,9 +123,10 @@ upload.
 
 The free space that Immich shows is that of `photos-media`.
 
-**Going back to the volume.** The share holds the only copy of the originals.
-Copy them to `photos-media` first, with a checksum of every file. A plain
-revert of the switch starts a server that finds none of its photos.
+**Going back to the volume.** After `CLEAR_OK` the share holds the
+only copy of the originals. Copy them to `photos-media` first, with a checksum
+of every file. A plain revert of the switch starts a server that finds none of
+its photos.
 
 ## Public entry
 
