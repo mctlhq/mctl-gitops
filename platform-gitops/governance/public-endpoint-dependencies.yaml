@@ -555,6 +555,13 @@ entries:
     tracked_by: mctlhq/mctl-gitops#3279
     reason: 'Baseline: configmap.access-login-probe.py points at public https://media.mctl.ai; owner to move it to an internal <DEP>_INTERNAL_URL under #3279, or reclassify with evidence (link generation, audience, issuer never fetched).'
   - source: platform-gitops/infra-components/observability/blackbox/vmprobes.yaml
+    workload: VMProbe/photos-public
+    variable: probe.targets[0]
+    destination: https://photos.mctl.ai/api/server/ping
+    class: outside-in-probe
+    owner: platform
+    reason: Blackbox probe on purpose measures photos.mctl.ai from outside through the public edge; it is an outside-in check, not a service dependency.
+  - source: platform-gitops/infra-components/observability/blackbox/vmprobes.yaml
     workload: VMProbe/academy-mcp
     variable: probe.targets[0]
     destination: https://academy.mctl.ai/mcp
