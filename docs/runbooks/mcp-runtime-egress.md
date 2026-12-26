@@ -71,9 +71,12 @@ over and can be deleted.
   immutable, so a pod signs with the version that its spec names. Remove the old
   ExternalSecret and the old public key last, when no runtime pod names the old
   Secret.
-- **Leaked key.** Remove its public key from `keys` first: the proxy then
-  refuses every assertion made with it, and the runtime loses its egress until
-  the rotation is complete.
+- **Leaked key.** Write the next version of the key and *replace* the old public
+  key in `keys` with the new one, in one change. Do not empty the list: the
+  proxy refuses to start without a key, so the old pods would stay and accept
+  the leaked one. An old pod accepts it until the rollout has replaced it; check
+  that with `kubectl rollout status deployment/mcp-egress-proxy -n mctl-mcp-egress`.
+  The runtime has no egress until it signs with the new version.
 
 ## Rollback
 
