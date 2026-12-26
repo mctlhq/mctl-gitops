@@ -91,15 +91,12 @@ assets; the database dump and the media tree restore into fresh volumes.
 `/data/upload` is an SMB share on the Hetzner Storage Box, mounted by the
 node. Everything else under `/data` is on `photos-media`.
 
-**The first start copies.** The init container `copy-originals` copies
-`/data/upload` from `photos-media` to the share and compares the SHA-256 of
-every file. It never deletes or replaces a file, and on any error the server
-does not start. Once done, it leaves `.copied-from-volume` at the root of the
-share and skips the copy on later starts.
+**The move from the volume** ran on 2026-12-25: every file was copied and its
+SHA-256 compared. The old copy was deleted from `photos-media` on 2026-12-26,
+after comparing each file with the one on the share.
 
 ```bash
-kubectl -n photos logs deploy/photos-server -c copy-originals  # COPY_OK or COPY_SKIPPED
-kubectl -n photos describe pod -l app.kubernetes.io/name=server # mount errors
+kubectl -n photos describe pod -l app.kubernetes.io/name=server    # mount errors
 ```
 
 **When the box is unreachable.** Measured on 2026-12-26 on a local copy: same
@@ -117,21 +114,16 @@ No stored file was lost or damaged in any case. An upload that fails has to be
 repeated. So do not restart the server to fix this: check the box first.
 
 Two settings come from this test. `UV_THREADPOOL_SIZE` keeps thumbnails
-working while originals hang. The liveness probe waits 10 minutes, so that a
+working while originals hang, as long as fewer than 64 file operations hang at
+once. The liveness probe waits 10 minutes, so that a
 short outage does not turn into a restart. Neither prevents the freeze on
 upload.
 
 The free space that Immich shows is that of `photos-media`.
 
-**Going back to the volume.** The old copy is still on `photos-media`, hidden
-under the mount. It lacks every photo uploaded since the switch.
-
-- Nothing uploaded since: revert the PR that made the switch.
-- Otherwise copy the new files back first. A plain revert starts a server
-  whose database lists photos it cannot find.
-
-**After acceptance**, in a separate PR: remove `copy-originals`, and clear
-the old copy off `photos-media`.
+**Going back to the volume.** The share holds the only copy of the
+originals. Copy them to `photos-media` first, with a checksum of every file. A
+plain revert of the switch starts a server that finds none of its photos.
 
 ## Public entry
 

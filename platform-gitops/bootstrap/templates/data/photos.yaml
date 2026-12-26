@@ -88,9 +88,6 @@ spec:
                   main:
                     main:
                       - path: /data
-                    copy-originals:
-                      - path: /old
-                        readOnly: true
               upload:
                 type: persistentVolumeClaim
                 existingClaim: photos-upload
@@ -98,8 +95,6 @@ spec:
                   main:
                     main:
                       - path: /data/upload
-                    copy-originals:
-                      - path: /new
               config:
                 type: configMap
                 name: photos-immich-config
@@ -115,68 +110,6 @@ spec:
                       - path: /cache
             controllers:
               main:
-                # Copies the originals from the media volume to the Storage Box
-                # once, before the server starts. It never deletes or replaces a
-                # file. On any error the server does not start: without its
-                # originals it would run, and fail on every photo. Temporary,
-                # removed once the copy is accepted (runbook).
-                initContainers:
-                  copy-originals:
-                    image:
-                      repository: ghcr.io/immich-app/immich-server
-                      tag: v4.0.1@sha256:f77527b0defb6cb2a031913d654664096258383d80888cae77c15661b9593907
-                    command: ["/bin/bash", "-c"]
-                    args:
-                      - |
-                        # copy-originals: start
-                        set -euo pipefail
-                        OLD=${COPY_OLD:-/old/upload}; NEW=${COPY_NEW:-/new}
-                        DONE=$NEW/.copied-from-volume; PART=$NEW/.copying
-                        fail() { echo "COPY_FAILED $*"; exit 1; }
-                        if [ -s "$DONE" ]; then
-                          echo "COPY_SKIPPED done before, files=$(wc -l < "$DONE")"; exit 0
-                        fi
-                        # Immich keeps this file in every folder it owns. Without
-                        # it this is not the folder we think it is.
-                        [ -f "$OLD/.immich" ] || fail "no .immich in the source"
-                        SUMS=$(mktemp)
-                        cd "$OLD"
-                        find . -type f -print0 | sort -z | xargs -0 sha256sum > "$SUMS"
-                        want=$(find . -type f -printf x | wc -c)
-                        [ "$(wc -l < "$SUMS")" -eq "$want" ] || fail "hashed fewer files than the source has"
-                        while IFS= read -r -d '' f; do
-                          if [ -e "$NEW/$f" ]; then
-                            cmp -s "$f" "$NEW/$f" || fail "a different file is already on the share"
-                            continue
-                          fi
-                          mkdir -p "$NEW/$(dirname "$f")"
-                          cp --preserve=timestamps "$f" "$PART"
-                          mv -n "$PART" "$NEW/$f"
-                        done < <(find . -type f -print0)
-                        rm -f "$PART"
-                        sync
-                        cd "$NEW"
-                        # Drop the cached pages, so that the check reads the box.
-                        find . -type f -exec dd if={} iflag=nocache count=0 status=none \; || true
-                        sha256sum -c --quiet "$SUMS" || fail "checksums differ"
-                        have=$(find . -type f -printf x | wc -c)
-                        [ "$have" -eq "$want" ] || fail "share has $have files, source has $want"
-                        cp "$SUMS" "$PART"
-                        mv -n "$PART" "$DONE"
-                        sync
-                        echo "COPY_OK files=$want bytes=$(du -sb "$OLD" | cut -f1)"
-                        # copy-originals: end
-                    securityContext:
-                      allowPrivilegeEscalation: false
-                      capabilities:
-                        drop: ["ALL"]
-                    resources:
-                      requests:
-                        cpu: 300m
-                        memory: 1Gi
-                      limits:
-                        cpu: "2"
-                        memory: 3Gi
                 # Changing this value restarts the server through Git.
                 # Set for the restart check of the pilot acceptance.
                 pod:
@@ -212,9 +145,9 @@ spec:
                       capabilities:
                         drop: ["ALL"]
                     # The chart's probes time out after 1s. A ping can take
-                    # longer while ffmpeg runs against the CPU limit, and
-                    # three misses restart the server. Forgejo raised its
-                    # timeout on this cluster for the same reason.
+                    # longer while ffmpeg runs against the CPU limit.
+                    # Forgejo raised its timeout on this cluster for the same
+                    # reason.
                     probes:
                       # 10 minutes, not 30 seconds. An upload freezes the whole
                       # server while the Storage Box does not answer. Left alone,
