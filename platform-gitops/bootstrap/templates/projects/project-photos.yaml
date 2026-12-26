@@ -3,8 +3,12 @@
 # is rendered by root-app in data/photos.yaml, so this project never needs
 # a cluster resource. The kinds below are exactly what the sources of its
 # Applications render; a new kind is a deliberate edit here, reviewed in a PR.
-# Pod, ReplicaSet and Secret are not on the list, so Argo CD does not show
-# them under the Application: look at pods and logs with kubectl.
+# Pod and ReplicaSet are not on the list, so Argo CD does not show them
+# under the Application: look at pods and logs with kubectl.
+# Secret, Role and RoleBinding are there for one empty Secret that the
+# zitadel-iac Job fills, and the grant for it
+# (infra-components/data/photos/oidc-zitadel.yaml). Never put secret values
+# in Git: the other Secrets of the namespace come from ExternalSecrets.
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
 metadata:
@@ -27,6 +31,8 @@ spec:
     - group: ""
       kind: ResourceQuota
     - group: ""
+      kind: Secret
+    - group: ""
       kind: Service
     - group: ""
       kind: ServiceAccount
@@ -42,6 +48,10 @@ spec:
       kind: SecretStore
     - group: networking.k8s.io
       kind: NetworkPolicy
+    - group: rbac.authorization.k8s.io
+      kind: Role
+    - group: rbac.authorization.k8s.io
+      kind: RoleBinding
     # The public entry (data/photos-public.yaml). Never remove these in the
     # change that switches it off: Argo CD skips live objects of a kind the
     # project no longer permits, and the route would stay up unnoticed.

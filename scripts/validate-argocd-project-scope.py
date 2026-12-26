@@ -275,7 +275,8 @@ def violations(projects: dict[str, Project], apps: list[App], strict: list[str])
             if entry not in used_repo[proj.name]:
                 found.append(f"AppProject {proj.name}: sourceRepos entry {entry} is used by no Application")
         for dest in proj.destinations:
-            if is_glob(dest[0]) or is_glob(dest[1]):
+            # A `!` deny entry is never "used", like a `!` sourceRepos entry.
+            if dest[1].startswith("!") or is_glob(dest[0]) or is_glob(dest[1]):
                 continue
             if dest not in used_ns[proj.name]:
                 found.append(f"AppProject {proj.name}: destination {dest[0]} / {dest[1]} is used by no Application")
