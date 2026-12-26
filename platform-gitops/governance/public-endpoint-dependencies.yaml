@@ -1122,6 +1122,14 @@ entries:
     reason: 'Baseline: containers.base-service.env.MCP_K8S_SA_AUDIENCE points at public tg.mctl.ai; owner to move it to an internal <DEP>_INTERNAL_URL under #3279, or reclassify with evidence (link generation, audience, issuer never fetched).'
   - source: platform-gitops/services/labs/mctl-telegram/values.yaml
     workload: Deployment/labs-mctl-telegram-base-service
+    variable: containers.base-service.env.OAUTH_CIMD_ALLOWED_HOSTS
+    destination: mcp.mctl.ai
+    class: justified-exception
+    owner: platform
+    tracked_by: mctlhq/mctl-gitops#3279
+    reason: 'CIMD host allowlist entry for the MCP portal: the server fetches the portal client metadata document from mcp.mctl.ai, which Cloudflare serves (not this cluster), so there is no internal Service URL.'
+  - source: platform-gitops/services/labs/mctl-telegram/values.yaml
+    workload: Deployment/labs-mctl-telegram-base-service
     variable: containers.base-service.env.OAUTH_DCR_REDIRECT_URIS
     destination: https://mcp.mctl.ai/servers-callback
     class: oauth-redirect
