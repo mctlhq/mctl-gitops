@@ -134,8 +134,8 @@ spec:
                         OLD=${CLEAR_OLD:-/old/upload}; NEW=${CLEAR_NEW:-/new}
                         keep() { echo "CLEAR_KEPT nothing deleted: $*"; exit 0; }
                         failed() { echo "CLEAR_FAILED $*"; exit 0; }
-                        [ -d "$OLD" ] && [ ! -L "$OLD" ] || keep "no old folder, or it is a link"
-                        cd "$OLD" || keep "cannot open the old folder"
+                        [ -d "$OLD" ] && [ ! -L "$OLD" ] || keep "the old folder is missing, a link or unreadable"
+                        cd "$OLD" || keep "the old folder is missing, a link or unreadable"
                         [ ! . -ef "$NEW" ] || keep "both paths are the same folder"
                         # One x for each entry that is not a folder.
                         all=$(find . -mindepth 1 ! -type d -printf x) || keep "cannot read the whole old copy"
