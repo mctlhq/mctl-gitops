@@ -1,0 +1,81 @@
+# Network boundary of the shared MCP runtime (mctlhq/.github#450, "Controlled
+# egress"): its namespace, default-deny in both directions, and the egress
+# proxy as the only way out. The runtime itself is not deployed yet.
+# Runbook: docs/runbooks/mcp-runtime-egress.md
+#
+# Only the Namespaces and the Applications are rendered here. Everything
+# namespaced lives in the Applications' own paths, or the root-app sync that
+# also adds the namespaces to project `default` would never be valid
+# (gitops#1925).
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: mctl-mcp-runtime
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: mctl-mcp-runtime
+  namespace: argocd
+  # No resources finalizer: deleting the Application must not remove the
+  # policies while a pod still runs.
+spec:
+  project: default
+  source:
+    repoURL: {{ .Values.spec.source.repoURL }}
+    targetRevision: main
+    path: platform-gitops/infra-components/mctl-platform/mctl-mcp-runtime
+  destination:
+    server: {{ .Values.spec.destination.server }}
+    namespace: mctl-mcp-runtime
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=false
+    retry:
+      limit: 10
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 5m
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: mctl-mcp-egress
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: mctl-mcp-egress
+  namespace: argocd
+  # No resources finalizer: deleting the Application must not remove the
+  # policies while a pod still runs.
+spec:
+  project: default
+  source:
+    repoURL: {{ .Values.spec.source.repoURL }}
+    targetRevision: main
+    path: platform-gitops/infra-components/mctl-platform/mctl-mcp-egress
+  destination:
+    server: {{ .Values.spec.destination.server }}
+    namespace: mctl-mcp-egress
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=false
+    retry:
+      limit: 10
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 5m

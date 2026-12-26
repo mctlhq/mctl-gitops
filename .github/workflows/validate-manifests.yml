@@ -1155,6 +1155,13 @@ jobs:
           python3 -m pip install --quiet pyyaml
           python3 tests/test_agent_egress_proxy_allowlist.py
 
+      - name: Unit-test the MCP runtime egress boundary (mctlhq/.github#450)
+        # The runtime may reach DNS and its egress proxy, and nothing else.
+        # Every check also runs against mutated manifests and must fail there.
+        run: |
+          python3 -m pip install --quiet pyyaml
+          python3 tests/test_mcp_runtime_egress.py
+
       - name: Check the ADR rubric stays frozen and Stage A honest (issue-903)
         # T6/T7: weights sum to 100 and agree with the ADR's Markdown table,
         # every score cell is null before any candidate is deployed, and no

@@ -81,6 +81,8 @@
       "mctl-agents-egress"
       "mctl-api"
       "mctl-glovo"
+      "mctl-mcp-egress"
+      "mctl-mcp-runtime"
       "monitoring"
       "platform-db"
       "platform-events"
