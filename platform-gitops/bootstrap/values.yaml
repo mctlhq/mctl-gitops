@@ -576,7 +576,8 @@ externalManifestNamespaces: {}
 # --admit on a dump of the live routes (docs/runbooks/reserved-hosts.md): a
 # wrong owner here refuses that component's next sync.
 reservedPlatformHosts:
-  # mctl-mcp-runtime serves only the exact paths of its MCP endpoints
+  # mctl-mcp-runtime serves only the exact paths of its pinned MCP endpoints and
+  # everything under /servers/, where published endpoints are
   # (infra-components/mctl-platform/mctl-mcp-runtime/ingress.yaml).
   mctl.ai: [admins, mctl-mcp-runtime]
   www.mctl.ai: [admins]
