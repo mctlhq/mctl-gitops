@@ -223,13 +223,20 @@ def signing_key(target, store, version):
                 "conversionStrategy": "Default", "decodingStrategy": "None", "metadataPolicy": "None"}}]}
 
 
+def newest_grant_key(objects):
+    return max((k[2] for k in objects if k[:2] == (RUNTIME, "ExternalSecret") and k[2].startswith("grant-signer-")),
+               key=lambda n: int(n.rsplit("-", 1)[1]))
+
+
 def rotated_grant_key(objects):
     """What the runbook makes of the objects to rotate the grant key."""
-    new = copy.deepcopy(objects[RUNTIME, "ExternalSecret", "grant-signer-1"])
-    new["metadata"]["name"] = new["spec"]["target"]["name"] = "grant-signer-2"
-    new["spec"]["data"][0]["remoteRef"]["version"] = "2"
-    objects[RUNTIME, "ExternalSecret", "grant-signer-2"] = new
-    publisher_pod(objects)["volumes"][0]["secret"]["secretName"] = "grant-signer-2"
+    old = newest_grant_key(objects)
+    version = str(int(old.rsplit("-", 1)[1]) + 1)
+    new = copy.deepcopy(objects[RUNTIME, "ExternalSecret", old])
+    new["metadata"]["name"] = new["spec"]["target"]["name"] = f"grant-signer-{version}"
+    new["spec"]["data"][0]["remoteRef"]["version"] = version
+    objects[RUNTIME, "ExternalSecret", f"grant-signer-{version}"] = new
+    publisher_pod(objects)["volumes"][0]["secret"]["secretName"] = f"grant-signer-{version}"
     return objects
 
 
@@ -448,6 +455,12 @@ def publisher_pod(objects):
     return spec(objects, RUNTIME, "Deployment", "mcp-publisher")["template"]["spec"]
 
 
+def publisher_on(objects, secret, rotate=False):
+    if rotate:
+        rotated_grant_key(objects)
+    publisher_pod(objects)["volumes"][0]["secret"]["secretName"] = secret
+
+
 ANY = {"namespaceSelector": {}}
 MUTANTS = {
     "publisher with a port": lambda o: publisher_pod(o)["containers"][0].update(ports=[{"containerPort": 8080}]),
@@ -458,7 +471,7 @@ MUTANTS = {
     "any database": lambda o: spec(o, RUNTIME, "NetworkPolicy", "runtime-egress")["egress"][2]["to"][0].pop("podSelector"),
     "another may grant": lambda o: edit_config(o, lambda c: c["grants"]["keys"].append(c["keys"][0])),
     "grants for every tenant": lambda o: edit_config(o, lambda c: c["grants"]["tenants"].append("labs")),
-    "grant key from the shared store": lambda o: spec(o, RUNTIME, "ExternalSecret", "grant-signer-1")["secretStoreRef"].update(
+    "grant key from the shared store": lambda o: spec(o, RUNTIME, "ExternalSecret", newest_grant_key(o))["secretStoreRef"].update(
         kind="ClusterSecretStore", name="vault-backend"),
     "owner of the database in the publisher": lambda o: publisher_pod(o)["containers"][0]["env"][0]["valueFrom"]["secretKeyRef"].update(
         name="mcp-store-owner"),
@@ -468,10 +481,9 @@ MUTANTS = {
         "secretStoreRef"].update(kind="ClusterSecretStore", name="vault-backend"),
     "a runtime may start without its store": lambda o: runtime_pod(o)["containers"][0]["env"][2]["valueFrom"][
         "secretKeyRef"].update(optional=True),
-    "publisher still on the old grant key": lambda o: publisher_pod(rotated_grant_key(o))["volumes"][0]["secret"].update(
-        secretName="grant-signer-1"),
-    "grant key version not pinned": lambda o: spec(o, RUNTIME, "ExternalSecret", "grant-signer-1")["data"][0]["remoteRef"].pop(
-        "version"),
+    "publisher still on the old grant key": lambda o: publisher_on(o, newest_grant_key(o), rotate=True),
+    "grant key version not pinned": lambda o: spec(o, RUNTIME, "ExternalSecret", newest_grant_key(o))["data"][0][
+        "remoteRef"].pop("version"),
     "published paths elsewhere": lambda o: spec(o, RUNTIME, "Ingress", "published")["rules"][0]["http"]["paths"][0].update(path="/"),
     "runtime default-deny gone": lambda o: o.pop((RUNTIME, "NetworkPolicy", "default-deny")),
     "runtime default-deny without egress": lambda o: spec(o, RUNTIME, "NetworkPolicy", "default-deny").update(policyTypes=["Ingress"]),
@@ -553,8 +565,10 @@ def without(i):
 def main():
     objects = load()
     check(objects)
-    # A rotation as the runbook describes it must pass.
-    check(rotated_grant_key(copy.deepcopy(objects)))
+    # A rotation as the runbook describes it must pass, and the one after it.
+    rotated = rotated_grant_key(copy.deepcopy(objects))
+    check(rotated)
+    check(rotated_grant_key(rotated))
     mutants = dict(MUTANTS)
     for i, c in enumerate(spec(objects, PROXY, "NetworkPolicy", "proxy")["egress"][1]["to"][0]["ipBlock"]["except"]):
         mutants[f"proxy may reach {c}"] = without(i)

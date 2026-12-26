@@ -42,7 +42,10 @@ create mcp-runtime/database \
 for user in owner runtime publisher; do
   vault kv get -mount=secret -field="$user-password" mcp-runtime/database >"$dir/stored" \
     || { echo "could not read $user-password of secret/mcp-runtime/database" >&2; exit 1; }
-  if [ "$(wc -c <"$dir/stored")" -ne 64 ] || LC_ALL=C tr -d '0-9a-f' <"$dir/stored" | grep -q .; then
+  # 64 bytes, all of them hex. A check that could not run counts as failed.
+  size=$(wc -c <"$dir/stored")
+  hex=$(LC_ALL=C tr -cd '0-9a-f' <"$dir/stored" | wc -c)
+  if [ "$size" -ne 64 ] || [ "$hex" -ne 64 ]; then
     echo "$user-password of secret/mcp-runtime/database is not 64 hex characters" >&2
     exit 1
   fi
