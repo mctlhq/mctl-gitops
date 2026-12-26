@@ -116,9 +116,13 @@ def check(objects):
                     "192.168.0.0/16", "224.0.0.0/4", "240.0.0.0/4"]:
         assert any(ipaddress.ip_network(c).subnet_of(n) for n in closed), f"the policy lets the proxy reach {c}"
 
-    raw = objects[PROXY, "ConfigMap", "mcp-egress-proxy"]["data"]["config.json"]
-    revision = objects[PROXY, "Deployment", "mcp-egress-proxy"]["spec"]["template"]["metadata"]["annotations"]
-    assert revision["mctl.ai/config-revision"] == digest(raw), f"set mctl.ai/config-revision to {digest(raw)}"
+    (config_map_name,) = [k[2] for k in objects if k[:2] == (PROXY, "ConfigMap")]
+    config_map = objects[PROXY, "ConfigMap", config_map_name]
+    volumes = objects[PROXY, "Deployment", "mcp-egress-proxy"]["spec"]["template"]["spec"]["volumes"]
+    want = "mcp-egress-proxy-" + digest(config_map["data"]["config.json"])
+    assert config_map_name == want and volumes == [{"name": "config", "configMap": {"name": want}}], f"name the ConfigMap {want}"
+    assert config_map.get("immutable") is True, "the config can change under a running proxy"
+    raw = objects[PROXY, "ConfigMap", config_map_name]["data"]["config.json"]
     config = json.loads(raw)
     refuse = [ipaddress.ip_network(c) for c in config["refuse"]]
     for c in own:
@@ -127,8 +131,11 @@ def check(objects):
     assert any(n.version == 6 and v6.subnet_of(n) for n in refuse), f"the proxy does not refuse {v6}"
     assert config["keys"] and all(len(base64.b64decode(k, validate=True)) == 32 for k in config["keys"]), "bad public key"
     # Network targets stay off until the bypass proof is green on the live
-    # namespace; that is a separate change, with this line in it.
-    assert all(t["tenant"].startswith("proof-") for t in config["targets"]), "a target that is not synthetic"
+    # namespace; that is a separate change, with these lines in it.
+    assert config["targets"] == [
+        {"tenant": tenant, "endpoint": "probe", "target": target, "host": host} for tenant, target, host in (
+            ("proof-a", "one", "example.com"), ("proof-a", "two", "www.example.com"), ("proof-b", "one", "www.example.org"))
+    ], "a target that the bypass proof does not need"
 
     pod = objects[PROXY, "Deployment", "mcp-egress-proxy"]["spec"]["template"]
     assert pod["metadata"]["labels"]["app.kubernetes.io/name"] == "mcp-egress-proxy"
@@ -149,14 +156,19 @@ def spec(objects, ns, kind, n):
     return objects[ns, kind, n]["spec"]
 
 
+def config_name(objects):
+    return next(k for k in objects if k[:2] == (PROXY, "ConfigMap"))
+
+
 def edit_config(objects, change):
-    data = objects[PROXY, "ConfigMap", "mcp-egress-proxy"]["data"]
-    config = json.loads(data["config.json"])
+    config_map = objects.pop(config_name(objects))
+    config = json.loads(config_map["data"]["config.json"])
     change(config)
-    data["config.json"] = json.dumps(config)
-    # Keep the hash right, or it would hide what the mutant is about.
-    objects[PROXY, "Deployment", "mcp-egress-proxy"]["spec"]["template"]["metadata"]["annotations"][
-        "mctl.ai/config-revision"] = digest(data["config.json"])
+    raw = config_map["data"]["config.json"] = json.dumps(config)
+    # Keep the name right, or it would hide what the mutant is about.
+    name_ = "mcp-egress-proxy-" + digest(raw)
+    objects[PROXY, "ConfigMap", name_] = config_map
+    spec(objects, PROXY, "Deployment", "mcp-egress-proxy")["template"]["spec"]["volumes"][0]["configMap"]["name"] = name_
 
 
 ANY = {"namespaceSelector": {}}
@@ -173,8 +185,13 @@ MUTANTS = {
     "proxy to every port": lambda o: spec(o, PROXY, "NetworkPolicy", "proxy")["egress"][1].pop("ports"),
     "selector next to the address block": lambda o: spec(o, PROXY, "NetworkPolicy", "proxy")["egress"][1]["to"][0].update(podSelector={}),
     "unknown field in a policy": lambda o: spec(o, RUNTIME, "NetworkPolicy", "runtime-egress").update(ingress=[{}]),
-    "config edited without a restart": lambda o: o[PROXY, "ConfigMap", "mcp-egress-proxy"]["data"].update(
-        {"config.json": o[PROXY, "ConfigMap", "mcp-egress-proxy"]["data"]["config.json"] + " "}),
+    "config edited under its old name": lambda o: o[config_name(o)]["data"].update(
+        {"config.json": o[config_name(o)]["data"]["config.json"] + " "}),
+    "config not immutable": lambda o: o[config_name(o)].pop("immutable"),
+    "proxy with another config": lambda o: spec(o, PROXY, "Deployment", "mcp-egress-proxy")["template"]["spec"][
+        "volumes"][0]["configMap"].update(name="mcp-egress-proxy"),
+    "another target of a synthetic tenant": lambda o: edit_config(o, lambda c: c["targets"].append(
+        {"tenant": "proof-a", "endpoint": "probe", "target": "three", "host": "example.net"})),
     "target of a tenant": lambda o: edit_config(o, lambda c: c["targets"].append({"tenant": "labs"})),
     "no key": lambda o: edit_config(o, lambda c: c.update(keys=[])),
     "refuse without IPv6": lambda o: edit_config(o, lambda c: c.update(refuse=[r for r in c["refuse"] if ":" not in r])),

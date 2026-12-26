@@ -5,17 +5,21 @@
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: mcp-egress-proxy
+  # Named after the hash of its content: the proxy reads it only at start, and
+  # this way a pod cannot start with another config than the one its spec names.
+  # tests/test_mcp_runtime_egress.py prints the name after an edit.
+  name: mcp-egress-proxy-3d8c2e42709a
   namespace: mctl-mcp-egress
+  annotations:
+    # The old pods need the old one until the rollout is over.
+    argocd.argoproj.io/sync-options: PruneLast=true
+immutable: true
 data:
   # keys: public halves of the runtime's signing key.
   # refuse: this cluster's own public addresses, the same as in
   # networkpolicy.yaml, and the load balancer's IPv6 network.
   # targets: only the synthetic ones of the bypass proof
   # (docs/runbooks/mcp-runtime-egress.md).
-  # The proxy reads this at start, so mctl.ai/config-revision below holds its
-  # hash and an edit restarts it. tests/test_mcp_runtime_egress.py prints the
-  # new value.
   config.json: |
     {
       "keys": ["uBBmzPmQJLcy6PpkYjGlzrNj4ra+pv95GpTaQMmQiBI="],
@@ -48,8 +52,6 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: mcp-egress-proxy
-      annotations:
-        mctl.ai/config-revision: "3d8c2e42709a"
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -110,7 +112,7 @@ spec:
       volumes:
         - name: config
           configMap:
-            name: mcp-egress-proxy
+            name: mcp-egress-proxy-3d8c2e42709a
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget

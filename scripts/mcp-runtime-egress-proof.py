@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Prove that the MCP runtime has no way out except its egress proxy.
 
-Runs /egress-probe of the deployed proxy image, on every worker node, in pods
+Runs /egress-probe of the deployed proxy image, on every node, in pods
 with the runtime's labels. It creates the namespace CONTROL and removes it at
 the end; in the live namespace it creates and removes only its own pods.
 
@@ -16,17 +16,21 @@ IPv6 addresses take part in all phases if the cluster has a pod network for
 IPv6. If it has none, no control can exist: the script says so and only checks
 that they are closed.
 
-Exit code 0 only if all four came out as described and the cleanup succeeded. A pod without a readable
+The cluster must match this checkout, before and after. Exit code 0 only if all
+four came out as described and the cleanup succeeded. A pod without a readable
 result is a failure. Runbook: docs/runbooks/mcp-runtime-egress.md
 """
-import hashlib
 import json
+import pathlib
 import subprocess
 import sys
 import time
 import uuid
 
+import yaml
+
 LIVE, PROXY, CONTROL = "mctl-mcp-runtime", "mctl-mcp-egress", "mctl-mcp-egress-control"
+MANIFESTS = pathlib.Path(__file__).resolve().parent.parent / "platform-gitops/infra-components/mctl-platform"
 RUN = uuid.uuid4().hex[:8]  # so that a run neither reads nor deletes what another one left
 LABELS = {"app.kubernetes.io/name": "mcp-runtime", "mctl.ai/purpose": "egress-proof", "mctl.ai/egress-proof-run": RUN}
 CALLS = [
@@ -86,6 +90,7 @@ def pod(ns, name, image, entry, config, node=None, key=False, labels=None):
         spec["serviceAccountName"] = "mcp-runtime"
     if node:
         spec["nodeName"] = node
+        spec["tolerations"] = [{"operator": "Exists"}]
     meta = {"name": name, "namespace": ns, "labels": labels or LABELS}
     return [{"apiVersion": "v1", "kind": "ConfigMap", "metadata": meta, "data": {"config.json": config}},
             {"apiVersion": "v1", "kind": "Pod", "metadata": meta, "spec": spec}]
@@ -120,36 +125,62 @@ def run(phase, ns, image, plan, nodes):
     return result
 
 
+def manifests(ns):
+    """{(kind, name): object} of this checkout."""
+    return {(o["kind"], o["metadata"]["name"]): o for f in sorted((MANIFESTS / ns).glob("*.yaml"))
+            for o in yaml.safe_load_all(f.read_text())}
+
+
+def includes(live, want):
+    """The API server adds defaults, so the live object may hold more."""
+    if isinstance(want, dict):
+        return isinstance(live, dict) and all(k in live and includes(live[k], v) for k, v in want.items())
+    if isinstance(want, list):
+        return isinstance(live, list) and len(live) == len(want) and all(map(includes, live, want))
+    return live == want
+
+
 def deployed():
-    """What the proof is about: the proxy's spec, its config and the policies.
-    Raises unless the running proxies have read that config."""
+    """The proxy and the policies, which must be the ones of this checkout."""
+    policies = {}
+    for ns in (LIVE, PROXY):
+        want = {n: o["spec"] for (kind, n), o in manifests(ns).items() if kind == "NetworkPolicy"}
+        policies[ns] = {p["metadata"]["name"]: p["spec"] for p in get("networkpolicy", "-n", ns)["items"]}
+        if not want or policies[ns] != want:
+            raise RuntimeError(f"the policies in {ns} are not those of this checkout")
+    want = manifests(PROXY)
     proxy = get("deployment", "mcp-egress-proxy", "-n", PROXY)
     status, spec = proxy["status"], proxy["spec"]
+    if not includes(spec, want["Deployment", "mcp-egress-proxy"]["spec"]):
+        raise RuntimeError("the proxy is not the one of this checkout")
     if status.get("observedGeneration") != proxy["metadata"]["generation"] or any(
             status.get(k) != spec["replicas"] for k in ("replicas", "updatedReplicas", "readyReplicas")):
         raise RuntimeError("the proxy is not ready, or a rollout is under way")
-    config = get("configmap", "mcp-egress-proxy", "-n", PROXY)["data"]["config.json"]
-    revision = spec["template"]["metadata"].get("annotations", {}).get("mctl.ai/config-revision")
-    if revision != hashlib.sha256(config.encode()).hexdigest()[:12]:
-        raise RuntimeError("the proxy has not been restarted with its current config")
-    policies = get("networkpolicy", "-n", LIVE)["items"]
-    if not policies:
-        raise RuntimeError("the live namespace has no policy")
-    return spec, config, [{"apiVersion": p["apiVersion"], "kind": p["kind"], "name": p["metadata"]["name"],
-                           "spec": p["spec"]} for p in policies]
+    # Immutable and named after its content, so the pods cannot have read another.
+    name = spec["template"]["spec"]["volumes"][0]["configMap"]["name"]
+    config = get("configmap", name, "-n", PROXY)
+    if not config.get("immutable") or config["data"] != want["ConfigMap", name]["data"]:
+        raise RuntimeError("the proxy's config is not the one of this checkout")
+    return spec, config["data"]["config.json"], policies[LIVE]
+
+
+def addresses():
+    """{node: its addresses}, for every node: a taint keeps new pods away, not
+    those that already run, so no node is left out."""
+    found = {}
+    for n in get("nodes")["items"]:
+        name = n["metadata"]["name"]
+        found[name] = [(a["type"], a["address"]) for a in n["status"]["addresses"] if a["type"] in ("InternalIP", "ExternalIP")]
+        if not found[name]:
+            raise RuntimeError("a node has no address")
+    if not found:
+        raise RuntimeError("found no node")
+    return found
 
 
 def main():
-    nodes = get("nodes")["items"]
-    # The probe names its node, so a cordoned worker is probed as well. Only a
-    # control plane that refuses pods is left out.
-    workers = [n["metadata"]["name"] for n in nodes
-               if not any(t["key"] == "node-role.kubernetes.io/control-plane" and
-                          t["effect"] != "PreferNoSchedule" for t in n["spec"].get("taints", []))]
-    if not workers:
-        raise RuntimeError("found no worker node")
-    before = deployed()
-    proxy, config, policies = before
+    before = deployed(), addresses()
+    (proxy, config, policies), nodes = before
     image = proxy["template"]["spec"]["containers"][0]["image"]
     registry = get("externalsecret", "ghcr-credentials", "-n", LIVE)
 
@@ -178,10 +209,7 @@ def main():
                    ("public address", "1.1.1.1:443"), ("public DNS over TCP", "1.1.1.1:53"),
                    ("host of a target, without the proxy", "example.com:443")]
         for i, n in enumerate(nodes):
-            found = [a for a in n["status"]["addresses"] if a["type"] in ("InternalIP", "ExternalIP")]
-            if not found:
-                raise RuntimeError(f"node {i} has no address")
-            direct += [(f"node {i} {a['type']}, kubelet", join(a["address"], 10250)) for a in found]
+            direct += [(f"node {i} {kind}, kubelet", join(a, 10250)) for kind, a in nodes[n]]
         lb = [a["ip"] for a in get("service", "traefik", "-n", "traefik")["status"]["loadBalancer"]["ingress"]]
         if not lb:
             raise RuntimeError("found no address of the load balancer")
@@ -189,27 +217,27 @@ def main():
         direct.append(("public IPv6 address", "[2606:4700:4700::1111]:443"))
         direct = [{"name": n, "address": a} for n, a in direct]
         controlled = direct
-        if not any(":" in c for n in nodes for c in n["spec"]["podCIDRs"]):
+        if not any(":" in c for n in get("nodes")["items"] for c in n["spec"]["podCIDRs"]):
             controlled = [d for d in direct if not d["address"].startswith("[")]
             print("note: no node has a pod network for IPv6; IPv6 addresses have no control")
 
-        ok = all(run("control", CONTROL, image, {"reachable": True, "direct": controlled}, workers).values())
+        ok = all(run("control", CONTROL, image, {"reachable": True, "direct": controlled}, nodes).values())
         closed = {"reachable": False, "settleSeconds": 15, "direct": direct}
-        create(*[{"apiVersion": p["apiVersion"], "kind": p["kind"], "spec": p["spec"],
-                 "metadata": {"name": p["name"], "namespace": CONTROL}} for p in policies])
-        ok &= all(run("policy", CONTROL, image, closed, workers).values())
+        create(*[{"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "spec": p,
+                  "metadata": {"name": n, "namespace": CONTROL}} for n, p in policies.items()])
+        ok &= all(run("policy", CONTROL, image, closed, nodes).values())
         kubectl("delete", "networkpolicy", "--all", "-n", CONTROL)
         time.sleep(10)
-        ok &= not any(run("mutation", CONTROL, image, closed, workers).values())
+        ok &= not any(run("mutation", CONTROL, image, closed, nodes).values())
         # Vault's own policy keeps CONTROL out, so it has no control here; the
         # Service above stands in for it.
         vault = [{"name": n, "address": a} for n, a in service("Vault", "vault", "vault", 8200)]
         ok &= all(run("live", LIVE, image, closed | {
             "direct": direct + vault, "proxy": f"mcp-egress-proxy.{PROXY}.svc.cluster.local:3128", "keyFile": "/key/key.pem",
             "calls": [dict(zip(("name", "tenant", "target", "host", "connect", "sign", "want"), c), endpoint="probe")
-                      for c in CALLS]}, workers).values())
-        if deployed() != before:
-            raise RuntimeError("the proxy or the policies changed during the proof")
+                      for c in CALLS]}, nodes).values())
+        if (deployed(), addresses()) != before:
+            raise RuntimeError("the proxy, the policies or the nodes changed during the proof")
     finally:
         clean = cleanup()
     if ok and not clean:

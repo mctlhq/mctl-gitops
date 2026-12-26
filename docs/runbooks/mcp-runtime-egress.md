@@ -46,7 +46,8 @@ scripts/mcp-runtime-egress-proof.py
 
 It needs a kubeconfig that may create namespaces and pods, and takes a few
 minutes. Run it again after any change to the policies, the proxy, the CNI or
-the nodes. The script's header describes its four phases. A `note` line in the
+the nodes. It compares the cluster with this checkout first, so run it from an
+up-to-date main after Argo CD has synced. The script's header describes its four phases. A `note` line in the
 output says how long an address was still open after a pod started: kube-router
 applies policies to a new pod late. The runtime must not serve before that.
 
@@ -56,16 +57,20 @@ over and can be deleted.
 
 ## Changes
 
-- **Config.** The proxy reads it at start. `mctl.ai/config-revision` holds the
-  hash of the config, so that an edit restarts the proxy. The test fails on an
-  old hash and prints the new one.
+- **Config.** The proxy reads it at start. The ConfigMap is immutable and
+  named after the hash of its content. After an edit, change its name in both
+  places in `proxy.yaml`; the test prints it.
 - **A new node or load balancer.** Add its public address to
   `networkpolicy.yaml` and to `refuse` in `proxy.yaml`. The test compares both
   with the node list of the tenant chart.
 - **Key rotation.** `scripts/mcp-runtime-egress-key.sh <current version>` writes
   the next version. Add the new public key next to the old one and roll out the
-  proxy. Then raise `version` in `mctl-mcp-runtime/identity.yaml` and restart
-  the runtime. Remove the old public key last.
+  proxy. Then raise `version` in `mctl-mcp-runtime/identity.yaml` and wait for
+  the Secret: `kubectl get externalsecret egress-signer -n mctl-mcp-runtime`
+  must be Ready, with a `status.syncedResourceVersion` that starts with the new
+  `metadata.generation`. Restart the runtime only after that, or it loads the
+  old key. Remove the old public key last, when every runtime pod is younger
+  than `status.refreshTime` and the proof is green.
 - **Leaked key.** Remove its public key from `keys` first: the proxy then
   refuses every assertion made with it, and the runtime loses its egress until
   the rotation is complete.
