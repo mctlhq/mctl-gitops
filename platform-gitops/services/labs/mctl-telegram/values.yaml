@@ -237,10 +237,14 @@ env:
   MCP_CLIENT_PROFILES: '[{"client_id":"pa-prod","profile":"core-readonly","scope_ceiling":["telegram:dialogs:read","telegram:messages:read"]},{"client_id":"https://www.town.com/.well-known/oauth-client-id","profile":"core-reply"},{"client_id":"https://agentspodium.com/oauth/mcp/clients/standard-hermes-4f9957/tgprod.json","profile":"core-readonly","scope_ceiling":["telegram:dialogs:read","telegram:messages:read"]},{"client_id":"https://antigravity.google/oauth/client-metadata.json","scope_ceiling":["telegram:dialogs:read","telegram:messages:read","telegram:messages:send","telegram:messages:pin","account:manage"]},{"redirect_uri":"https://claude.ai/api/mcp/auth_callback","scope_ceiling":["telegram:dialogs:read","telegram:messages:read","telegram:messages:send","telegram:messages:pin","account:manage"]},{"client_id_prefix":"https://chatgpt.com/oauth/","scope_ceiling":["telegram:dialogs:read","telegram:messages:read","telegram:messages:send","telegram:messages:pin","account:manage"]},{"client_id":"https://vscode.dev/oauth/client-metadata.json","scope_ceiling":["telegram:dialogs:read","telegram:messages:read","telegram:messages:send","telegram:messages:pin","account:manage"]},{"redirect_uri":"https://mcp.mctl.ai/servers-callback","scope_ceiling":["telegram:dialogs:read","telegram:messages:read","telegram:messages:send","telegram:messages:pin","account:manage","admin:users","admin:users:read","admin:broadcast"]},{"redirect_uri":"https://dash.cloudflare.com/6a09f637d20e1f66a8e9d45ebe778058/one/access-controls/ai-controls/mcp-server/oauth-callback/tg","scope_ceiling":["telegram:dialogs:read","telegram:messages:read","telegram:messages:send","telegram:messages:pin","account:manage","admin:users","admin:users:read","admin:broadcast"]}]'
   # The portal's static client `cloudflare-portal-mcp` (0.63.0) was retired
   # on 2026-09-26 after the `tg` upstream moved to automatic (DCR) mode
-  # (mctlhq/mctl-gitops#1363). In that mode the portal prefers its CIMD
-  # client_id (mcp.mctl.ai in OAUTH_CIMD_ALLOWED_HOSTS) since discovery
-  # advertises CIMD; pinned DCR clients (tgdcr_*) from
-  # OAUTH_DCR_REDIRECT_URIS below stay accepted. The one preregistered client is the PA's: a
+  # (mctlhq/mctl-gitops#1363). The `tg` server registration made then is a
+  # pinned DCR client (tgdcr_*, from OAUTH_DCR_REDIRECT_URIS below; still the
+  # one on the portal on 2026-12-26). Sign-ins from the portal also arrive with
+  # its CIMD client_id (mcp.mctl.ai in OAUTH_CIMD_ALLOWED_HOSTS; Cloudflare
+  # added CIMD on 2026-12-15). Do not re-register `tg` in CIMD mode as it
+  # stands: admin authorization would then use Cloudflare's shared callback,
+  # which has no record here, so it would get no admin scopes. The one
+  # preregistered client is the PA's: a
   # public PKCE client with one exact callback on the PA route, bound in
   # MCP_CLIENT_PROFILES above to core-readonly with a read-only ceiling.
   OAUTH_PREREGISTERED_CLIENTS: '[{"client_id":"pa-prod","client_name":"Personal Assistant","redirect_uris":["https://tg.mctl.ai/pa/oauth/callback/tg"]}]'
