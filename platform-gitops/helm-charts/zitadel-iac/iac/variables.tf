@@ -28,22 +28,67 @@ variable "tenant_users" {
     error_message = "tenant_users must be a non-empty JSON object; zitadel-iac-users resolved no tenants from Vault secret/platform/zitadel/users/*."
   }
 
-  # github_login, when present, must be a GitHub login: 1-39 letters, digits
-  # and single inner hyphens. Anything else (an empty string, an e-mail, null
-  # or another type) is malformed, not "unset", and stops the run. No type
-  # check is needed: length() refuses a number, a boolean and null, and
-  # regex() a list or an object (each a test in tests/github_login).
+  # A tenant is one with users: an empty object, a list or any other shape
+  # would pass the per-user checks below as "no users".
+  validation {
+    condition = try(alltrue([
+      for tenant, fields in jsondecode(var.tenant_users) : length(keys(jsondecode(fields))) > 0
+    ]), false)
+    error_message = "Every tenant in Vault secret/platform/zitadel/users/* must be a JSON object with at least one user."
+  }
+
+  # Every string field is a real JSON string: trimspace() and regex() would
+  # take a boolean or a number as one. Only a string's JSON encoding starts
+  # with a quote. A record that is not an object fails here too: it has no
+  # fields to read. A null or empty string is malformed, not "unset": ZITADEL
+  # would get an empty attribute, or the provider its default language.
   validation {
     condition = try(alltrue(flatten([
       for tenant, fields in jsondecode(var.tenant_users) : [
-        for user_name, attrs in jsondecode(fields) :
-        !contains(keys(jsondecode(attrs)), "github_login") || (
-          length(jsondecode(attrs).github_login) <= 39 &&
-          can(regex("^[A-Za-z0-9]+(-[A-Za-z0-9]+)*$", jsondecode(attrs).github_login))
+        for user_name, attrs in jsondecode(fields) : concat(
+          [
+            for name in ["email", "first_name", "last_name"] :
+            can(regex("^\"", jsonencode(jsondecode(attrs)[name]))) && length(trimspace(jsondecode(attrs)[name])) > 0
+          ],
+          [contains(keys(jsondecode(attrs)), "preferred_language") ? (
+            can(regex("^\"", jsonencode(jsondecode(attrs).preferred_language))) && length(trimspace(jsondecode(attrs).preferred_language)) > 0
+          ) : true],
         )
       ]
     ])), false)
+    error_message = "An entry in Vault secret/platform/zitadel/users/* is not a JSON object, lacks a non-empty string email, first_name or last_name, or has a preferred_language that is not a non-empty string."
+  }
+
+  # github_login, when present, must be a GitHub login: 1-39 letters, digits
+  # and single inner hyphens. Anything else (an empty string, an e-mail, null
+  # or another type) is malformed, not "unset", and stops the run.
+  validation {
+    condition = try(alltrue(flatten([
+      for tenant, fields in jsondecode(var.tenant_users) : [
+        for user_name, attrs in jsondecode(fields) : contains(keys(jsondecode(attrs)), "github_login") ? (
+          can(regex("^\"", jsonencode(jsondecode(attrs).github_login))) &&
+          length(jsondecode(attrs).github_login) <= 39 &&
+          can(regex("^[A-Za-z0-9]+(-[A-Za-z0-9]+)*$", jsondecode(attrs).github_login))
+        ) : true
+      ]
+    ])), false)
     error_message = "A github_login in Vault secret/platform/zitadel/users/* is not a GitHub login (1-39 letters, digits and single inner hyphens)."
+  }
+
+  # An opt-in, when present, is a JSON boolean. Anything else ("true", 1,
+  # null) is malformed, not "no": read as "no" it would withhold the grant
+  # silently, or plan the deletion of one already held.
+  validation {
+    condition = try(alltrue(flatten([
+      for tenant, fields in jsondecode(var.tenant_users) : [
+        for user_name, attrs in jsondecode(fields) : [
+          for flag in ["argocd", "vault", "workflows", "kubectl", "anthropic"] :
+          # == is false across types, so this admits booleans only.
+          try(jsondecode(attrs)[flag], false) == true || try(jsondecode(attrs)[flag], false) == false
+        ]
+      ]
+    ])), false)
+    error_message = "An argocd, vault, workflows, kubectl or anthropic field in Vault secret/platform/zitadel/users/* is not a JSON boolean (true or false)."
   }
 }
 
@@ -58,7 +103,8 @@ variable "platform_admins" {
     login, as for tenant users (github-login.tf); `kubectl`, optional
     (true), grants cluster-admin through kubectl sign-in (kubernetes.tf).
     `kubectl_tenants`, optional (list of existing tenant names), adds those
-    tenant roles to an opted-in admin's Kubernetes grant. The retired
+    tenant roles to an opted-in admin's Kubernetes grant; `photos`, optional
+    (true), grants the Photos project (photos.tf). The retired
     `frappe` and `frappe_access` fields are ignored.
     This repository is public, so personal data never appears in it.
   EOT
@@ -77,19 +123,16 @@ variable "platform_admins" {
       length(keys(jsondecode(var.platform_admins))) > 0 && alltrue([
         for key, attrs in jsondecode(var.platform_admins) :
         can(regex("^[a-z0-9][a-z0-9._-]*$", key)) && key != "mctl-admin" &&
-        length(trimspace(jsondecode(attrs).email)) > 0 &&
-        length(trimspace(jsondecode(attrs).first_name)) > 0 &&
-        length(trimspace(jsondecode(attrs).last_name)) > 0 &&
-        (
-          !contains(keys(jsondecode(attrs)), "username") ||
-          (
-            # A JSON number would pass the regex once converted; == is false
-            # across types, so this admits strings only.
-            jsondecode(attrs).username == tostring(jsondecode(attrs).username) &&
-            can(regex("^[a-z0-9][a-z0-9._-]*$", jsondecode(attrs).username)) &&
-            jsondecode(attrs).username != "mctl-admin"
-          )
-        )
+        # As for tenant users: only a JSON string's encoding starts with a quote.
+        alltrue([
+          for name in ["email", "first_name", "last_name"] :
+          can(regex("^\"", jsonencode(jsondecode(attrs)[name]))) && length(trimspace(jsondecode(attrs)[name])) > 0
+        ]) &&
+        (contains(keys(jsondecode(attrs)), "username") ? (
+          can(regex("^\"", jsonencode(jsondecode(attrs).username))) &&
+          can(regex("^[a-z0-9][a-z0-9._-]*$", jsondecode(attrs).username)) &&
+          jsondecode(attrs).username != "mctl-admin"
+        ) : true)
       ]) &&
       length(distinct([
         for key, attrs in jsondecode(var.platform_admins) :
@@ -97,19 +140,97 @@ variable "platform_admins" {
       ])) == length(keys(jsondecode(var.platform_admins))),
       false,
     )
-    error_message = "platform_admins must be a non-empty JSON object of key => JSON {email, first_name, last_name, optional username}, with lowercase [a-z0-9._-] keys and usernames that are unique and not mctl-admin; zitadel-iac-admins resolved none from Vault secret/platform/zitadel/admins, or an entry is malformed."
+    error_message = "platform_admins must be a non-empty JSON object of key => JSON object {email, first_name, last_name, optional username}, all non-empty strings, with lowercase [a-z0-9._-] keys and usernames that are unique and not mctl-admin; zitadel-iac-admins resolved none from Vault secret/platform/zitadel/admins, or an entry is malformed."
   }
 
   # As for tenant users (tenant_users above).
   validation {
     condition = try(alltrue([
-      for key, attrs in jsondecode(var.platform_admins) :
-      !contains(keys(jsondecode(attrs)), "github_login") || (
+      for key, attrs in jsondecode(var.platform_admins) : contains(keys(jsondecode(attrs)), "github_login") ? (
+        can(regex("^\"", jsonencode(jsondecode(attrs).github_login))) &&
         length(jsondecode(attrs).github_login) <= 39 &&
         can(regex("^[A-Za-z0-9]+(-[A-Za-z0-9]+)*$", jsondecode(attrs).github_login))
-      )
+      ) : true
     ]), false)
     error_message = "A github_login in Vault secret/platform/zitadel/admins is not a GitHub login (1-39 letters, digits and single inner hyphens)."
+  }
+
+  # As for tenant users: the language is optional, a non-empty string if present.
+  validation {
+    condition = try(alltrue([
+      for key, attrs in jsondecode(var.platform_admins) : contains(keys(jsondecode(attrs)), "preferred_language") ? (
+        can(regex("^\"", jsonencode(jsondecode(attrs).preferred_language))) && length(trimspace(jsondecode(attrs).preferred_language)) > 0
+      ) : true
+    ]), false)
+    error_message = "A preferred_language in Vault secret/platform/zitadel/admins is not a non-empty string."
+  }
+
+  # As for tenant users. kubectl_tenants, when present, is a list of strings:
+  # read as "none" it would silently drop tenant roles from the grant.
+  validation {
+    condition = try(alltrue(flatten([
+      for key, attrs in jsondecode(var.platform_admins) : concat(
+        [
+          for flag in ["photos", "kubectl"] :
+          try(jsondecode(attrs)[flag], false) == true || try(jsondecode(attrs)[flag], false) == false
+        ],
+        [
+          # concat() admits a list only; the fallback admits an absent field.
+          try(
+            alltrue([for t in concat(jsondecode(attrs).kubectl_tenants, []) : can(regex("^\"", jsonencode(t)))]),
+            !contains(keys(jsondecode(attrs)), "kubectl_tenants"),
+          ),
+        ],
+      )
+    ])), false)
+    error_message = "An entry in Vault secret/platform/zitadel/admins has a photos or kubectl field that is not a JSON boolean, or a kubectl_tenants field that is not a list of strings."
+  }
+}
+
+variable "family_users" {
+  description = <<-EOT
+    The Vault secret secret/platform/zitadel/family as JSON: one field per
+    family member, keyed by an opaque handle (p1, p2, ...), each a
+    JSON-encoded {email, first_name, last_name, preferred_language, photos}
+    (photos.tf). The handle shows up in this public repository (allowedDeletes)
+    and in plan logs, so it is never a name. The e-mail address is the login
+    name. `preferred_language` is optional ("en", the default, or "ru");
+    `photos` (true or false) decides whether the person holds the Photos grant.
+  EOT
+  type        = string
+  sensitive   = true
+
+  # An empty or malformed object is a failed read, not "nobody": planning it
+  # would remove every family account. Retiring the last one is a reviewed
+  # change to this rule. An @mctl.ai address is refused: those belong to the
+  # customers organization and the platform's own accounts, and Immich links
+  # an OAuth sign-in to an existing account by e-mail address. Lower case and
+  # distinct, since ZITADEL login names are not case-sensitive. The error
+  # message carries no value from the secret.
+  validation {
+    condition = try(
+      length(keys(jsondecode(var.family_users))) > 0 && alltrue([
+        for handle, attrs in jsondecode(var.family_users) :
+        can(regex("^p[0-9]+$", handle)) &&
+        # As for tenant users: only a JSON string's encoding starts with a quote.
+        alltrue([
+          for name in ["email", "first_name", "last_name"] :
+          can(regex("^\"", jsonencode(jsondecode(attrs)[name])))
+        ]) &&
+        can(regex("^[^@[:space:]]+@[^@[:space:]]+\\.[^@[:space:]]+$", jsondecode(attrs).email)) &&
+        jsondecode(attrs).email == lower(jsondecode(attrs).email) &&
+        !endswith(jsondecode(attrs).email, "@mctl.ai") &&
+        length(trimspace(jsondecode(attrs).first_name)) > 0 &&
+        length(trimspace(jsondecode(attrs).last_name)) > 0 &&
+        # Compared in encoded form, so only the two strings themselves pass.
+        (contains(keys(jsondecode(attrs)), "preferred_language") ? contains(["\"en\"", "\"ru\""], jsonencode(jsondecode(attrs).preferred_language)) : true) &&
+        # == is false across types, so this admits booleans only.
+        (jsondecode(attrs).photos == true || jsondecode(attrs).photos == false)
+      ]) &&
+      length(distinct([for handle, attrs in jsondecode(var.family_users) : jsondecode(attrs).email])) == length(keys(jsondecode(var.family_users))),
+      false,
+    )
+    error_message = "family_users must be a non-empty JSON object of handle (p1, p2, ...) => JSON {email, first_name, last_name, optional preferred_language en|ru, photos true|false}, with unique lowercase e-mail addresses outside @mctl.ai; zitadel-iac-family resolved none from Vault secret/platform/zitadel/family, or an entry is malformed."
   }
 }
 
@@ -151,8 +272,10 @@ variable "customers_github_idp" {
   # sign-in.
   validation {
     condition = try(
-      length(trimspace(jsondecode(var.customers_github_idp).client_id)) > 0 &&
-      length(trimspace(jsondecode(var.customers_github_idp).client_secret)) > 0,
+      alltrue([
+        for name in ["client_id", "client_secret"] :
+        can(regex("^\"", jsonencode(jsondecode(var.customers_github_idp)[name]))) && length(trimspace(jsondecode(var.customers_github_idp)[name])) > 0
+      ]),
       false
     )
     error_message = "customers_github_idp must be JSON {client_id, client_secret} with both non-empty; zitadel-iac-github-idp resolved nothing usable from Vault secret/platform/zitadel/github-idp."
@@ -190,8 +313,10 @@ variable "customers_google_idp" {
   # see customers_google_idp_enabled.
   validation {
     condition = var.customers_google_idp == "" || try(
-      length(trimspace(jsondecode(var.customers_google_idp).client_id)) > 0 &&
-      length(trimspace(jsondecode(var.customers_google_idp).client_secret)) > 0,
+      alltrue([
+        for name in ["client_id", "client_secret"] :
+        can(regex("^\"", jsonencode(jsondecode(var.customers_google_idp)[name]))) && length(trimspace(jsondecode(var.customers_google_idp)[name])) > 0
+      ]),
       false
     )
     error_message = "customers_google_idp must be empty or JSON {client_id, client_secret} with both non-empty (zitadel-iac-google-idp, Vault secret/platform/zitadel/google-idp)."

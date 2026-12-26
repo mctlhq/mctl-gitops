@@ -1822,6 +1822,11 @@ jobs:
         working-directory: platform-gitops/helm-charts/zitadel-iac/iac
         run: tofu test -no-color
 
+      # The pod applies family accounts only from a Secret ESO synced after
+      # the run started; ESO keeps the old one when it cannot read Vault.
+      - name: zitadel-iac waits for family data read after the run started
+        run: python3 tests/test_zitadel_iac_family_wait.py
+
       # The values mctl-api refuses to boot on (MCTL_OIDC_PROVIDERS, the
       # ZITADEL_HOOK_* cross-checks), run through the DEPLOYED image's own
       # validator (`mctl-api --check-config`), not a copy of its rules.

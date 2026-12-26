@@ -182,6 +182,8 @@ resource "zitadel_trigger_actions" "argocd_groups" {
   action_ids = concat(
     [zitadel_action.argocd_groups[each.key].id],
     [zitadel_action.github_login[each.key].id],
+    # photos-verified-email.tf: only the MCTL organization of these holds Photos.
+    each.key == "MCTL" ? [zitadel_action.photos_verified_email["MCTL"].id] : [],
   )
 }
 

@@ -145,6 +145,13 @@ image:
 #   (docs/runbooks/zitadel.md). Flipping a target's interrupt_on_error renames
 #   it, which plans a replace that allowedDeletes refuses until the address is
 #   listed.
+#   Photos sign-in and family accounts (photos.tf: the Photos project and
+#   role, the immich web client, the data of photos/photos-oidc-zitadel, the
+#   family organization, its project grant, users, user grants and mail texts,
+#   and grants for personal admins whose Vault entry declares "photos": true):
+#   no new action; all creates. Removing a family member, or their "photos"
+#   flag, plans destroys, which allowedDeletes refuses until the addresses are
+#   listed.
 # Widen deliberately, in the PR that needs it. "delete" is never an action
 # class here; deletes are allowed per address in allowedDeletes below.
 allowedActions: "no-op read update create"
