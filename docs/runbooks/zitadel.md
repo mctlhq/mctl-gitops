@@ -946,6 +946,23 @@ remain. Add a field with `vault kv patch`, not `kv put`, which drops the other
 fields. Platform admins hold Photos only with `"photos": true` in their entry
 in `secret/platform/zitadel/admins`; the break-glass `mctl-admin` gets no grant.
 
+**Opt-ins are JSON booleans.** `photos` and `kubectl` of an admin, and
+`argocd`, `vault`, `workflows`, `kubectl` and `anthropic` of a tenant user,
+are `true`, `false` or absent; `kubectl_tenants` is a list of strings. Anything
+else, `"true"` in quotes included, fails the whole plan.
+
+**One Photos account per person.** A family e-mail address may already belong
+to another ZITADEL account. Self-registered `customers` accounts are named
+`<login>@mctl.ai` or `google.<sub>@mctl.ai`, so they do not collide: the family
+user is a second, separate account, and typing the address on the sign-in page
+finds it (the login name is matched before e-mail addresses). A browser already
+signed in with the other account is refused for Photos and offered the account
+list; choose "add another account". An admin opted in with `"photos": true`
+must not also have a family entry with the same address (the plan refuses it):
+Immich would refuse the second account. An account whose login name is that
+address (only a hand-made one can be) makes ZITADEL refuse the family user on
+every run until one of them is renamed or removed.
+
 **Adding a person sends mail at once** (ESO refreshes in 15 minutes, then the
 hourly run). Its code is an e-mail verification code, valid for 1 hour by
 ZITADEL's default, so agree the time with the person. A new one can be

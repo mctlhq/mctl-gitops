@@ -205,4 +205,16 @@ resource "zitadel_user_grant" "photos_admin" {
   user_id    = each.value
   project_id = zitadel_project.photos.id
   role_keys  = [zitadel_project_role.photos_user.role_key]
+
+  # One person, one Photos account: Immich binds an account to the first
+  # OAuth subject seen for its e-mail address and refuses any other.
+  lifecycle {
+    precondition {
+      condition = nonsensitive(!contains(
+        [for handle in local.family_photos_handles : local.family_users[handle].email],
+        lower(trimspace(local.platform_admins[each.key].email)),
+      ))
+      error_message = "Admin ${each.key} has \"photos\": true and so has a family entry with the same e-mail address; keep one of the two."
+    }
+  }
 }

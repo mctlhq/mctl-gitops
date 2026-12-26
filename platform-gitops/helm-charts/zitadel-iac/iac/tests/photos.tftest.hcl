@@ -298,3 +298,16 @@ run "rejects_a_photos_flag_that_is_a_string" {
   }
   expect_failures = [var.family_users]
 }
+
+run "an_opted_in_admin_cannot_also_be_a_family_member" {
+  command = plan
+  plan_options {
+    target = [zitadel_user_grant.photos_admin]
+  }
+  variables {
+    platform_admins = jsonencode({
+      padmin = jsonencode({ email = "One@example.com", first_name = "Q", last_name = "A", photos = true })
+    })
+  }
+  expect_failures = [zitadel_user_grant.photos_admin]
+}

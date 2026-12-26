@@ -45,6 +45,22 @@ variable "tenant_users" {
     ])), false)
     error_message = "A github_login in Vault secret/platform/zitadel/users/* is not a GitHub login (1-39 letters, digits and single inner hyphens)."
   }
+
+  # An opt-in, when present, is a JSON boolean. Anything else ("true", 1,
+  # null) is malformed, not "no": read as "no" it would withhold the grant
+  # silently, or plan the deletion of one already held.
+  validation {
+    condition = try(alltrue(flatten([
+      for tenant, fields in jsondecode(var.tenant_users) : [
+        for user_name, attrs in jsondecode(fields) : [
+          for flag in ["argocd", "vault", "workflows", "kubectl", "anthropic"] :
+          # == is false across types, so this admits booleans only.
+          try(jsondecode(attrs)[flag], false) == true || try(jsondecode(attrs)[flag], false) == false
+        ]
+      ]
+    ])), false)
+    error_message = "An argocd, vault, workflows, kubectl or anthropic field in Vault secret/platform/zitadel/users/* is not a JSON boolean (true or false)."
+  }
 }
 
 variable "platform_admins" {
@@ -111,6 +127,27 @@ variable "platform_admins" {
       )
     ]), false)
     error_message = "A github_login in Vault secret/platform/zitadel/admins is not a GitHub login (1-39 letters, digits and single inner hyphens)."
+  }
+
+  # As for tenant users. kubectl_tenants, when present, is a list of strings:
+  # read as "none" it would silently drop tenant roles from the grant.
+  validation {
+    condition = try(alltrue(flatten([
+      for key, attrs in jsondecode(var.platform_admins) : concat(
+        [
+          for flag in ["photos", "kubectl"] :
+          try(jsondecode(attrs)[flag], false) == true || try(jsondecode(attrs)[flag], false) == false
+        ],
+        [
+          # concat() admits a list only; the fallback admits an absent field.
+          try(
+            alltrue([for t in concat(jsondecode(attrs).kubectl_tenants, []) : t == tostring(t)]),
+            !contains(keys(jsondecode(attrs)), "kubectl_tenants"),
+          ),
+        ],
+      )
+    ])), false)
+    error_message = "An entry in Vault secret/platform/zitadel/admins has a photos or kubectl field that is not a JSON boolean, or a kubectl_tenants field that is not a list of strings."
   }
 }
 
