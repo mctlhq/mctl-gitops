@@ -37,11 +37,13 @@ for user in owner runtime publisher; do
 done
 create mcp-runtime/database \
   owner-password=@"$dir/owner" runtime-password=@"$dir/runtime" publisher-password=@"$dir/publisher"
-# A secret that was already there may hold only some of them.
+# A secret that was already there may hold only some of them, or empty ones.
 for user in owner runtime publisher; do
-  vault kv get -mount=secret -field="$user-password" mcp-runtime/database >/dev/null \
-    || { echo "secret/mcp-runtime/database has no $user-password" >&2; exit 1; }
+  value=$(vault kv get -mount=secret -field="$user-password" mcp-runtime/database) \
+    || { echo "could not read $user-password of secret/mcp-runtime/database" >&2; exit 1; }
+  [ -n "$value" ] || { echo "$user-password of secret/mcp-runtime/database is empty" >&2; exit 1; }
 done
+unset value
 
 vault policy write mcp-runtime-store vault-policy-mcp-runtime-store.hcl >/dev/null
 vault write auth/kubernetes/role/mcp-runtime-store \
@@ -51,18 +53,19 @@ vault write auth/kubernetes/role/mcp-runtime-store \
 
 openssl genpkey -algorithm ed25519 -out "$dir/key.pem" 2>/dev/null \
   || { echo "this openssl has no Ed25519" >&2; exit 1; }
-openssl pkey -in "$dir/key.pem" -pubout -outform DER -out "$dir/pub.der"
-[ "$(wc -c <"$dir/pub.der")" -eq 44 ] || { echo "unexpected public key" >&2; exit 1; }
-tail -c 32 "$dir/pub.der" | base64 | tr -d '\n' >"$dir/public"
 
 vault policy write mcp-runtime-grant-signer vault-policy-mcp-runtime-grant-signer.hcl >/dev/null
 vault write auth/kubernetes/role/mcp-runtime-grant-signer \
   bound_service_account_names=grant-signer-eso \
   bound_service_account_namespaces=mctl-mcp-runtime \
   policies=mcp-runtime-grant-signer ttl=1h >/dev/null
-# The public half is stored beside the key, so that a second run can show it.
-create mcp-runtime/grant-signer private_key=@"$dir/key.pem" public_key=@"$dir/public"
+create mcp-runtime/grant-signer private_key=@"$dir/key.pem"
 
-public=$(vault kv get -mount=secret -version="$key_version" -field=public_key mcp-runtime/grant-signer)
-[ "${#public}" -eq 44 ] || { echo "the stored public key is not one" >&2; exit 1; }
+# Derived from the stored private key, which only passes through the pipe, so
+# that the printed key belongs to what the publisher will sign with.
+vault kv get -mount=secret -version="$key_version" -field=private_key mcp-runtime/grant-signer \
+  | openssl pkey -pubout -outform DER -out "$dir/pub.der" \
+  || { echo "version $key_version of secret/mcp-runtime/grant-signer has no usable private_key" >&2; exit 1; }
+[ "$(wc -c <"$dir/pub.der")" -eq 44 ] || { echo "the stored key is not an Ed25519 key" >&2; exit 1; }
+public=$(tail -c 32 "$dir/pub.der" | base64)
 echo "public key, version $key_version: $public"
