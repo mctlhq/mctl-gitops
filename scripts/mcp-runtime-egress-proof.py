@@ -233,6 +233,11 @@ def services():
     for name, ips in found.items():
         if not ips:
             raise RuntimeError(f"found no address of {name}")
+    # The guard has the address as a number, so it could go stale unnoticed.
+    guarded = [json.loads(o["data"]["config.json"])["mustBeClosed"] for (kind, n), o in manifests(LIVE).items()
+               if kind == "ConfigMap" and n.startswith("mcp-runtime-")]
+    if len(guarded) != 1 or not guarded[0] or not set(guarded[0]) <= {join(a, 9153) for a in found["kube-dns"]}:
+        raise RuntimeError("the runtime's mustBeClosed is not the metrics port of CoreDNS")
     return found
 
 

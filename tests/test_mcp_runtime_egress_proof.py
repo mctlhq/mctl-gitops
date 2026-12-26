@@ -51,7 +51,8 @@ def proxy_pod(i, image, owner="r"):
 
 
 class Cluster:
-    def __init__(self, nodes=None, lb=("192.0.2.1",), leak=(), unreachable=(), refuse_delete="", stuck=False, left_over=(), rollout=None, service=("10.43.0.1",)):
+    def __init__(self, nodes=None, lb=("192.0.2.1",), leak=(), unreachable=(), refuse_delete="", stuck=False, left_over=(), rollout=None, service=("10.43.0.1",), dns=("10.43.0.10",)):
+        self.dns = dns
         self.live = {ns: proof.manifests(ns) for ns in (proof.LIVE, proof.PROXY)}
         for o in self.live[proof.PROXY].values():
             if o["kind"] == "Deployment":
@@ -147,7 +148,7 @@ class Cluster:
         if (kind, name) == ("service", "mcp-egress-proxy"):
             return {"spec": self.live[ns]["Service", name]["spec"] | {"clusterIP": "10.43.0.5"}}
         if kind == "service":
-            return {"spec": {"clusterIPs": list(self.service)}, "status": {"loadBalancer": {"ingress": [{"ip": i} for i in self.lb]}}}
+            return {"spec": {"clusterIPs": list(self.dns if name == "kube-dns" else self.service)}, "status": {"loadBalancer": {"ingress": [{"ip": i} for i in self.lb]}}}
         p = self.pods[ns, name]
         return {"status": {"podIPs": [{"ip": "10.42.0.9"}], "phase": "Failed" if p["code"] else "Succeeded",
                            "containerStatuses": [{"state": {"terminated": {"exitCode": p["code"]}}}]}}
@@ -349,6 +350,11 @@ class ProofTest(unittest.TestCase):
         c = Cluster(unreachable=(V6,))
         c.during = lambda: c.nodes[1]["spec"]["podCIDRs"].append("fd00::/64")
         with self.assertRaisesRegex(RuntimeError, "changed during"):
+            self.prove(c)
+
+    def test_dns_address_that_the_guard_does_not_know(self):
+        c = Cluster(unreachable=(V6,), dns=("10.43.0.11",))
+        with self.assertRaisesRegex(RuntimeError, "mustBeClosed"):
             self.prove(c)
 
     def test_namespace_whose_creation_timed_out(self):

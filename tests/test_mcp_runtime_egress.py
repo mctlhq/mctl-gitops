@@ -22,7 +22,7 @@ BASE = ROOT / "platform-gitops/infra-components/mctl-platform"
 RUNTIME, PROXY = "mctl-mcp-runtime", "mctl-mcp-egress"
 
 
-KINDS = {"ConfigMap", "Deployment", "ExternalSecret", "NetworkPolicy", "PodDisruptionBudget", "SecretStore", "Service",
+KINDS = {"ConfigMap", "Deployment", "ExternalSecret", "Ingress", "Middleware", "NetworkPolicy", "PodDisruptionBudget", "SecretStore", "Service",
          "ServiceAccount"}
 
 
@@ -195,6 +195,7 @@ def check(objects):
     for ns in (RUNTIME, PROXY):
         assert "mcp-runtime/" not in json.dumps(objects[ns, "ExternalSecret", "ghcr-credentials"]["spec"])
     check_runtime(objects)
+    check_routes(objects)
 
 
 SERVER = {"app.kubernetes.io/name": "mcp-runtime", "app.kubernetes.io/component": "server"}
@@ -243,6 +244,43 @@ def check_runtime(objects):
     assert pod["volumes"] == [{"name": "config", "configMap": {"name": want}},
                               {"name": "signer", "secret": {"secretName": secret, "defaultMode": 0o440}}], "other volumes"
     assert (RUNTIME, "ExternalSecret", secret) in objects and secret.startswith("egress-signer-"), "no such signing key"
+
+
+# Public address of each endpoint: tenant, endpoint, host, path.
+ROUTES = [("admins", "assistants", "mctl.ai", "/assistants/mcp")]
+
+
+def check_routes(objects):
+    """The runtime trusts the header, so each address must bind to its own endpoint."""
+    names = {f"{tenant}-{endpoint}" for tenant, endpoint, _, _ in ROUTES}
+    assert {k for k in objects if k[1] in ("Ingress", "Middleware")} == {
+        (RUNTIME, "Ingress", n) for n in names} | {(RUNTIME, "Middleware", n) for n in names | {"ratelimit"}}, "another route"
+    assert spec(objects, RUNTIME, "Middleware", "ratelimit") == {"rateLimit": {
+        "average": 10, "period": "1s", "burst": 20,
+        "sourceCriterion": {"requestHeaderName": "CF-Connecting-IP"}}}, "another rate limit"
+    for tenant, endpoint, host, path in ROUTES:
+        n = f"{tenant}-{endpoint}"
+        assert spec(objects, RUNTIME, "Middleware", n) == {"headers": {"customRequestHeaders": {
+            "Mctl-Mcp-Endpoint": f"{tenant}/{endpoint}"}}}, f"{n}: bound to another endpoint"
+        # A missing middleware would let the client name the endpoint.
+        assert objects[RUNTIME, "Ingress", n]["metadata"].get("annotations") == {
+            "traefik.ingress.kubernetes.io/router.middlewares":
+                f"{RUNTIME}-ratelimit@kubernetescrd,{RUNTIME}-{n}@kubernetescrd"}, f"{n}: other middlewares"
+        assert spec(objects, RUNTIME, "Ingress", n) == {
+            "ingressClassName": "traefik", "tls": [{"hosts": [host]}],
+            "rules": [{"host": host, "http": {"paths": [{"path": path, "pathType": "Exact", "backend": {
+                "service": {"name": "mcp-runtime", "port": {"name": "http"}}}}]}}]}, f"{n}: another address"
+        for kind in ("Ingress", "Middleware"):
+            wave = int(objects[RUNTIME, kind, n]["metadata"].get("annotations", {}).get("argocd.argoproj.io/sync-wave", 0))
+            assert (wave < 0) == (kind == "Middleware"), "the route is there before its middleware"
+
+
+def route(objects):
+    return spec(objects, RUNTIME, "Ingress", "admins-assistants")
+
+
+def middleware(objects, n="admins-assistants"):
+    return spec(objects, RUNTIME, "Middleware", n)
 
 
 def spec(objects, ns, kind, n):
@@ -327,6 +365,18 @@ MUTANTS = {
     "another endpoint": lambda o: edit_runtime(o, lambda c: c["endpoints"].append(dict(c["endpoints"][0], endpoint="x"))),
     "endpoint without a digest": lambda o: edit_runtime(o, lambda c: c["endpoints"][0].update(digest="")),
     "one address for the guard": lambda o: edit_runtime(o, lambda c: c.pop("mustBeClosed")),
+    "route bound to another endpoint": lambda o: middleware(o)["headers"]["customRequestHeaders"].update(
+        {"Mctl-Mcp-Endpoint": "admins/x"}),
+    "route without the binding": lambda o: o[RUNTIME, "Ingress", "admins-assistants"]["metadata"]["annotations"].update(
+        {"traefik.ingress.kubernetes.io/router.middlewares": f"{RUNTIME}-ratelimit@kubernetescrd"}),
+    "route without a middleware": lambda o: o[RUNTIME, "Ingress", "admins-assistants"]["metadata"].pop("annotations"),
+    "binding gone": lambda o: o.pop((RUNTIME, "Middleware", "admins-assistants")),
+    "binding after the route": lambda o: o[RUNTIME, "Middleware", "admins-assistants"]["metadata"].pop("annotations"),
+    "no rate limit": lambda o: middleware(o, "ratelimit")["rateLimit"].update(average=0),
+    "route for every path": lambda o: route(o)["rules"][0]["http"]["paths"][0].update(pathType="Prefix"),
+    "route on another host": lambda o: route(o)["rules"][0].update(host="api.mctl.ai"),
+    "route for every host": lambda o: route(o).update(defaultBackend={"service": {"name": "mcp-runtime", "port": {"name": "http"}}}),
+    "second route": lambda o: o.update({(RUNTIME, "Ingress", "x"): copy.deepcopy(o[RUNTIME, "Ingress", "admins-assistants"])}),
     "another proxy": lambda o: edit_runtime(o, lambda c: c.update(proxy="http://example.com:3128")),
     "runtime config not immutable": lambda o: [v for k, v in o.items() if k[:2] == (RUNTIME, "ConfigMap")][0].pop("immutable"),
     "runtime with another config": lambda o: runtime_pod(o)["volumes"][0]["configMap"].update(name="x"),
