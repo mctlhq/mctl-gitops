@@ -296,6 +296,14 @@ entries:
   - source: platform-gitops/bootstrap/values.yaml
     workload: Application/admins-mctl-api
     variable: values.env.OAUTH_CIMD_ALLOWED_HOSTS
+    destination: mcp.mctl.ai
+    class: justified-exception
+    owner: platform
+    tracked_by: mctlhq/mctl-gitops#3279
+    reason: 'CIMD host allowlist entry for the MCP portal: the server fetches the portal client metadata document from mcp.mctl.ai, which Cloudflare serves (not this cluster), so there is no internal Service URL.'
+  - source: platform-gitops/bootstrap/values.yaml
+    workload: Application/admins-mctl-api
+    variable: values.env.OAUTH_CIMD_ALLOWED_HOSTS
     destination: glovo.mctl.ai
     class: pending-migration
     owner: platform
@@ -554,6 +562,13 @@ entries:
     owner: platform
     tracked_by: mctlhq/mctl-gitops#3279
     reason: 'Baseline: configmap.access-login-probe.py points at public https://media.mctl.ai; owner to move it to an internal <DEP>_INTERNAL_URL under #3279, or reclassify with evidence (link generation, audience, issuer never fetched).'
+  - source: platform-gitops/infra-components/observability/blackbox/vmprobes.yaml
+    workload: VMProbe/photos-public
+    variable: probe.targets[0]
+    destination: https://photos.mctl.ai/api/server/ping
+    class: outside-in-probe
+    owner: platform
+    reason: Blackbox probe on purpose measures photos.mctl.ai from outside through the public edge; it is an outside-in check, not a service dependency.
   - source: platform-gitops/infra-components/observability/blackbox/vmprobes.yaml
     workload: VMProbe/academy-mcp
     variable: probe.targets[0]
@@ -1120,6 +1135,14 @@ entries:
     owner: labs/mctl-telegram
     tracked_by: mctlhq/mctl-gitops#3279
     reason: 'Baseline: containers.base-service.env.MCP_K8S_SA_AUDIENCE points at public tg.mctl.ai; owner to move it to an internal <DEP>_INTERNAL_URL under #3279, or reclassify with evidence (link generation, audience, issuer never fetched).'
+  - source: platform-gitops/services/labs/mctl-telegram/values.yaml
+    workload: Deployment/labs-mctl-telegram-base-service
+    variable: containers.base-service.env.OAUTH_CIMD_ALLOWED_HOSTS
+    destination: mcp.mctl.ai
+    class: justified-exception
+    owner: platform
+    tracked_by: mctlhq/mctl-gitops#3279
+    reason: 'CIMD host allowlist entry for the MCP portal: the server fetches the portal client metadata document from mcp.mctl.ai, which Cloudflare serves (not this cluster), so there is no internal Service URL.'
   - source: platform-gitops/services/labs/mctl-telegram/values.yaml
     workload: Deployment/labs-mctl-telegram-base-service
     variable: containers.base-service.env.OAUTH_DCR_REDIRECT_URIS

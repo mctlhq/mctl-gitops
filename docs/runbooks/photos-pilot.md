@@ -150,9 +150,7 @@ again (see "Restore"), and profile pictures. The video part of Android motion
 photos is not stored apart, only inside the photo. External libraries are not
 in it either.
 
-**Alerts.** `PhotosBackup*` and `PhotosBackupCheck*` go to the operator in
-Telegram. They come from this cluster, so they are silent when the whole
-cluster is down.
+**Alerts.** `PhotosBackup*` and `PhotosBackupCheck*`, see "Alerts".
 
 ```bash
 kubectl -n photos get cronjob,job
@@ -331,6 +329,58 @@ last step cannot be undone.
 4. `rclone backend cleanup-hidden <remote>:<bucket>/photos --dry-run`, read the
    list, then the same without `--dry-run`.
 
+## Alerts
+
+All of these go to the operator in Telegram only; mctl-agent gets no ticket.
+They come from this cluster, so they are silent when the whole cluster or
+Alertmanager is down. Rules: `vm-rules/photos-alerts.yaml` and, for the copy,
+`vm-rules/backup-alerts.yaml`.
+
+| Alert | Fires when | First step |
+| --- | --- | --- |
+| `PhotosPublicDown` | the public ping fails for 5 minutes | check the box, then the server pod and Traefik |
+| `PhotosPublicProbeAbsent` | no probe result for 15 minutes: unknown | blackbox-exporter, VMProbe `photos-public` |
+| `PublicEndpointCertificateExpiringSoon` (job `photos-public`) | the edge certificate expires within 14 days | the certificate of the zone in Cloudflare |
+| `PhotosShareProbeStale`, `PhotosShareProbeNoSuccessSeen` | no successful read for 40 minutes, held 10 more | check the box; do not restart the server |
+| `PhotosShareProbeMetricAbsent`, `PhotosShareProbeSuspended` | nothing is watching the share | the CronJob and kube-state-metrics |
+| `PhotosVolumeSpaceLow` | `photos-media` or the database volume under 25% free | grow the claim and `requests.storage` |
+| `PhotosBoxSpaceLow`, `PhotosBoxSpaceCritical` | the box under 30% or 10% free | enlarge the box (`storage-box.tf`, costs money) |
+| `PhotosVolumeStatsAbsent` | a claim has no usable free-space ratio for 20 minutes, or more than 5 of the last 60 minutes lack a fresh one; held 10 more: unknown | is a pod mounting it, does the share answer |
+| `PhotosBackup*` | see "Copy outside Hetzner" | the log of the Job |
+
+Losing a metric does not resolve an alert at once: `PhotosPublicDown` holds for
+20 more minutes, the space alerts and `PhotosShareProbeStale`,
+`NoSuccessSeen` and `Suspended` for 35, which is longer than the matching
+"unknown" alert takes to start. The same delay applies to a real recovery. A
+space alert that resolves while `PhotosVolumeStatsAbsent` fires has not
+recovered. Limits: a gap in the metric while an alert is still pending restarts
+its wait (gaps frequent enough to do that for good raise
+`PhotosVolumeStatsAbsent`), and a restart of vmalert drops an alert that is only being held.
+
+A full import is expected to fill `photos-media` past its threshold.
+
+`photos-share-probe` runs every 10 minutes and reads `.immich` from the share
+with `dd iflag=direct`, so the read is not answered from the node's cache. An
+empty `.immich` counts as a failure:
+
+```bash
+kubectl -n photos get cronjob photos-share-probe
+kubectl -n photos describe pod -l app.kubernetes.io/name=photos-share-probe  # mount errors
+kubectl -n photos logs -l app.kubernetes.io/name=photos-share-probe
+```
+
+Also in Telegram: failed Jobs (not the canary's), crash loops, pods not ready,
+replica mismatches, containers waiting, OOM kills and filling volumes of the
+namespace, and a Degraded, OutOfSync or Unknown Application of project
+`photos`. One failed backup therefore gives `KubeJobFailed`, later
+`ArgoCDApplicationDegraded` and `PhotosBackupStale`, each repeated every 4
+hours. The failed Job is kept for 2 days, so `KubeJobFailed` repeats that long
+even after a later run succeeded.
+
+"No ticket" is about these alerts only. A Degraded photos Application can
+turn `root-app` Degraded too, and the alert for `root-app` goes to Telegram
+and to mctl-agent.
+
 ## Public entry
 
 `photosPublic.enabled` in `bootstrap/values.yaml`. On since 2026-12-25 with
@@ -362,7 +412,13 @@ a password is still the only way in.
 
 **On the phone.** Never use "Free up space" while this is a pilot.
 
-**Switch off.** Set the value back to `false`. root-app removes the
+**Switch off.** First silence `alertname=~"PhotosPublic.*"` in Alertmanager:
+the probe keeps running and `PhotosPublicDown` would fire. A silence expires,
+so for a long switch-off remove the VMProbe `photos-public`, its two rules,
+their tests and route case, and its entry in
+`governance/public-endpoint-dependencies.yaml` in the same PR.
+
+Then set the value back to `false`. root-app removes the
 Application, and the Application's finalizer removes the route. `Synced` is
 not proof, so check:
 
@@ -517,10 +573,11 @@ started on the result.
   Forgejo, see `forgejo.md`). Stop the consumer first, or give both pods
   the same `securityContext.seLinuxOptions.level`.
 - **Quota.** The ResourceQuota admits the pilot and the two jobs of the
-  off-site copy, nothing else: three claims (two at the time of the drill),
-  and compute sized for those five pods. Extra claims and
-  extra pods need `persistentvolumeclaims`, `requests.storage` and the cpu
-  and memory requests and limits raised in the same PR.
+  off-site copy and the share canary: three claims (two at the time of the
+  drill), seven pods, and compute sized for the six that can run at once.
+  Extra claims and extra pods need `persistentvolumeclaims`,
+  `requests.storage` and the cpu and memory requests and limits raised in the
+  same PR.
 - **Network.** The policies name exactly one server and one database. Any
   other pod is denied in both directions until a rule admits it.
 - **Removal.** `prune` is off and self-heal is on. A PR that removes
@@ -559,13 +616,12 @@ To change it later, in this order:
 
 ## Known gaps
 
-- Except for `PhotosBackup*`, alerts from this namespace follow the default
-  route. That includes `KubeJobFailed` of the two backup jobs. Most pod alerts
-  need 15 minutes of failure. An OOM kill alerts at once:
-  `ContainerOOMKilled` has no delay.
-- Argo CD alerts for an Application in project `photos` reach the agent
-  webhook only. The route that also notifies the operator matches the
-  projects `default` and `platform`.
+- There is no dead-man switch: nothing outside the cluster notices that
+  alerting itself has stopped.
+- The growth of the restic repository has no metric.
+- Stock alerts of this namespace that are not listed under "Alerts", such as
+  quota ones, still go to mctl-agent only. Most pod alerts need 15 minutes of
+  failure; `ContainerOOMKilled` has no delay.
 - The claim-count quota is fully used by design, so `KubeQuotaFullyUsed`
   (info) fires for this namespace, as it does for `labs`.
 - The memory limits are estimates. The server limit (3Gi) is not measured:
@@ -579,9 +635,11 @@ To change it later, in this order:
 
 - **Stop, keep the data.** Set `replicas: 0` for `server` and `valkey` in
   the Application values and for the `photos-db` StatefulSet. Both volumes
-  stay and keep costing. Set `suspend: true` on both CronJobs in the same PR:
-  without the database the backup fails every day. `PhotosBackupSuspended` and
-  `PhotosBackupCheckSuspended` then fire until the jobs run again.
+  stay and keep costing. `PhotosPublicDown` and `PhotosVolumeStatsAbsent` then
+  fire: silence them. Set `suspend: true` on both CronJobs of the copy in the
+  same PR: without the database the backup fails every day.
+  `PhotosBackupSuspended` and `PhotosBackupCheckSuspended` then fire until the
+  jobs run again.
 - **The Storage Box** has two deletion locks and costs money until it is
   cancelled: see the comments in `storage-box.tf`.
 - **Remove.** Delete the Application, the project and
@@ -591,9 +649,10 @@ To change it later, in this order:
   The namespace stays (`Prune=false`) and does not keep root-app OutOfSync
   (`IgnoreExtraneous`). Deleting the namespace by hand then deletes the
   workloads and both volumes (`reclaimPolicy: Delete`) and ends the cost.
-  That step destroys data and needs the owner's decision. Remove the
-  `PhotosBackup*` rules, their tests and their Telegram route in the same PR
-  as the manifests, or they report the missing jobs.
+  That step destroys data and needs the owner's decision. In the same PR as
+  the manifests, remove the `Photos*` rules, their tests, the VMProbe
+  `photos-public` with its allowlist entry, and the photos routes and route
+  cases, or the rules report what is missing.
 - **The off-site copy** outlives all of this and keeps costing. Its files can
   be deleted only 30 days after the last run. What is left to remove by hand:
   the bucket, both keys, the Vault secret, policy and role.
