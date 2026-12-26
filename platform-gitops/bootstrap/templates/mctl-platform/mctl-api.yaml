@@ -333,7 +333,15 @@ spec:
             # path, so only that one document can be fetched from it). Added
             # for the C2 link step so the helper needs no registration of its
             # own; see the C2 cutover runbook, step 9.
-            OAUTH_CIMD_ALLOWED_HOSTS: "antigravity.google,chatgpt.com,claude.ai,vscode.dev,glovo.mctl.ai"
+            # mcp.mctl.ai: our Cloudflare MCP portal, which signs users in with
+            # a CIMD client_id since discovery advertises CIMD. The server
+            # takes host entries only, so this admits any document on the
+            # portal host. The document alone decides the redirect_uri, so
+            # its oauth-callbacks.cloudflareaccess.com callback is accepted
+            # too although OAUTH_ALLOWED_REDIRECT_URIS does not list it; that
+            # callback is shared by all Cloudflare accounts, and the consent
+            # page is what the user sees before a code is sent there.
+            OAUTH_CIMD_ALLOWED_HOSTS: "antigravity.google,chatgpt.com,claude.ai,mcp.mctl.ai,vscode.dev,glovo.mctl.ai"
             # Access-token audience, step B of mctlhq/mctl-api#805 (runbook
             # docs/access-token-signing.md). Since 4.125.0 every minted token
             # carries `aud` and a foreign `aud` is refused; aud-less HS256
