@@ -40,6 +40,13 @@ def block(text, kind, name):
     return found.group(1) if found else ""
 
 
+def uncommented(text):
+    """HCL without comments, so a commented-out reference does not count."""
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    return "\n".join(re.sub(r'("(?:\\.|[^"\\])*")|(?:#|//).*', lambda m: m.group(1) or "", line)
+                     for line in text.split("\n"))
+
+
 def refuses(script, client, user):
     """True if the Action throws for this client and user."""
     js = (f"{script}\nconst user = {json.dumps(user)};\n"
@@ -53,6 +60,7 @@ def refuses(script, client, user):
 
 
 def problems(gate, argocd):
+    gate, argocd = uncommented(gate), uncommented(argocd)
     action = block(gate, "zitadel_action", "photos_verified_email")
     if not action:
         return ["photos-verified-email.tf declares no zitadel_action photos_verified_email"]
@@ -67,7 +75,8 @@ def problems(gate, argocd):
     if ('"TRIGGER_TYPE_PRE_USERINFO_CREATION"' not in family
             or 'zitadel_action.photos_verified_email["family"].id' not in family):
         found.append("the family organization does not run the Action on userinfo")
-    if 'zitadel_action.photos_verified_email["MCTL"].id' not in block(argocd, "zitadel_trigger_actions", "argocd_groups"):
+    mctl = r'^\s*each\.key == "MCTL" \? \[zitadel_action\.photos_verified_email\["MCTL"\]\.id\] : \[\],\s*$'
+    if not re.search(mctl, block(argocd, "zitadel_trigger_actions", "argocd_groups"), re.M):
         found.append("the MCTL organization does not run the Action on userinfo")
     script = re.search(r"<<-EOT\n(.*?)^\s*EOT$", action, re.M | re.S)
     if not script or CLIENT_ID not in script.group(1):
@@ -100,6 +109,12 @@ def main():
         "flag not checked": (gate.replace("isEmailVerified !== true", "isEmailVerified === null"), argocd),
         "no family trigger": (gate.replace('resource "zitadel_trigger_actions"', 'resource "removed"'), argocd),
         "not in the MCTL trigger": (gate, argocd.replace('zitadel_action.photos_verified_email["MCTL"].id', "")),
+        "MCTL line commented out": (gate, argocd.replace('each.key == "MCTL" ?', '# each.key == "MCTL" ?')),
+        "MCTL ID in a block comment": (gate, argocd.replace('[zitadel_action.photos_verified_email["MCTL"].id]',
+                                                           '[/* zitadel_action.photos_verified_email["MCTL"].id */]')),
+        "gated on another organization": (gate, argocd.replace('each.key == "MCTL" ?', 'each.key == "none" ?')),
+        "family ID commented out": (gate.replace('[zitadel_action.photos_verified_email["family"].id]',
+                                                 '[] # zitadel_action.photos_verified_email["family"].id'), argocd),
     }
     for name, (mutated_gate, mutated_argocd) in mutations.items():
         if (mutated_gate, mutated_argocd) == (gate, argocd) or not problems(mutated_gate, mutated_argocd):
