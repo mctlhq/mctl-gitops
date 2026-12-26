@@ -66,6 +66,12 @@ random() { python3 -c 'import secrets; print(secrets.token_hex(int(__import__("s
 if [ "$mode" = prod ]; then
   command -v vault > /dev/null || fail "missing: vault"
   vault token lookup > /dev/null 2>&1 || fail "no Vault session"
+  # Find a missing right now, not after a bucket exists that nobody can shorten.
+  for path in sys/policies/acl/photos-offsite auth/kubernetes/role/photos-offsite \
+    secret/data/backups/photos-offsite; do
+    vault token capabilities "$path" | grep -qE 'root|create' ||
+      fail "this Vault session may not write $path"
+  done
   # Never replace the credentials of an existing copy.
   if vault kv metadata get secret/backups/photos-offsite > "$tmp/vault" 2>&1; then
     fail "secret/backups/photos-offsite exists already"
@@ -206,9 +212,9 @@ for i in range(8):
     open(f"{sys.argv[1]}/f{i}", "wb").write(os.urandom(3_000_000))
 ' "$tmp/files"
 export RESTIC_PASSWORD=$cluster_password
-as_backup restic backup --quiet --host photos "$tmp/files"
+(cd "$tmp" && as_backup restic backup --quiet --host photos files)
 echo second > "$tmp/files/f8"
-as_backup restic backup --quiet --host photos "$tmp/files"
+(cd "$tmp" && as_backup restic backup --quiet --host photos files)
 as_reader restic check --no-lock --quiet --read-data > /dev/null || fail "the check with the reader key"
 ok "two backups, read back in full with the reader key"
 as_reader remote lsf -R "B:$bucket/photos/locks" > "$tmp/locks" 2> /dev/null || true
@@ -246,6 +252,6 @@ as_reader remote copy --s3-version-at "$moment" "B:$bucket/photos" "$tmp/repo"
 export RESTIC_REPOSITORY="$tmp/repo" RESTIC_PASSWORD=$owner_password
 restic check --quiet --read-data > /dev/null || fail "the recovered repository"
 restic restore latest --quiet --target "$tmp/restore" --verify > /dev/null
-diff -r "$tmp/files" "$tmp/restore$tmp/files" || fail "the restored files differ"
+diff -r "$tmp/files" "$tmp/restore/files" || fail "the restored files differ"
 ok "recovered as of $moment and restored, byte for byte"
 echo "TEST_OK"
