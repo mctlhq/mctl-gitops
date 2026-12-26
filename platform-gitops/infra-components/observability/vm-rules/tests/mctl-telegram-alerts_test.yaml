@@ -542,6 +542,85 @@ tests:
         alertname: HighToolLatency
         exp_alerts: []
 
+  - interval: 1m
+    name: HighToolLatency matches send_message flood waits to send_message:sent
+    input_series:
+      - series: 'up{job="labs-mctl-telegram-base-service",namespace="labs",pod="a"}'
+        values: '1x90'
+      - series: 'mctl_tool_invocation_duration_seconds_count{job="labs-mctl-telegram-base-service",namespace="labs",pod="a",tool="send_message:sent"}'
+        values: '0+1x90'
+      - series: 'mctl_tool_invocation_duration_seconds_bucket{job="labs-mctl-telegram-base-service",namespace="labs",pod="a",tool="send_message:sent",le="5"}'
+        values: '0+0.8x90'
+      - series: 'mctl_telegram_flood_wait_events_total{job="labs-mctl-telegram-base-service",namespace="labs",pod="a",tool="send_message",waited="true"}'
+        values: '0+0.2x90'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: HighToolLatency
+        exp_alerts: []
+
+  - interval: 1m
+    name: HighToolLatency matches send_reply flood waits to send_reply:sent
+    input_series:
+      - series: 'up{job="labs-mctl-telegram-base-service",namespace="labs",pod="a"}'
+        values: '1x90'
+      - series: 'mctl_tool_invocation_duration_seconds_count{job="labs-mctl-telegram-base-service",namespace="labs",pod="a",tool="send_reply:sent"}'
+        values: '0+1x90'
+      - series: 'mctl_tool_invocation_duration_seconds_bucket{job="labs-mctl-telegram-base-service",namespace="labs",pod="a",tool="send_reply:sent",le="5"}'
+        values: '0+0.8x90'
+      - series: 'mctl_telegram_flood_wait_events_total{job="labs-mctl-telegram-base-service",namespace="labs",pod="a",tool="send_reply"}'
+        values: '0+0.2x90'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: HighToolLatency
+        exp_alerts: []
+
+  - interval: 1m
+    name: HighToolLatency matches send_media flood waits to send_media:sent
+    input_series:
+      - series: 'up{job="labs-mctl-telegram-base-service",namespace="labs",pod="a"}'
+        values: '1x90'
+      - series: 'mctl_tool_invocation_duration_seconds_count{job="labs-mctl-telegram-base-service",namespace="labs",pod="a",tool="send_media:sent"}'
+        values: '0+1x90'
+      - series: 'mctl_tool_invocation_duration_seconds_bucket{job="labs-mctl-telegram-base-service",namespace="labs",pod="a",tool="send_media:sent",le="5"}'
+        values: '0+0.8x90'
+      - series: 'mctl_telegram_flood_wait_events_total{job="labs-mctl-telegram-base-service",namespace="labs",pod="a",tool="send_media",waited="true"}'
+        values: '0+0.2x90'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: HighToolLatency
+        exp_alerts: []
+
+  - interval: 1m
+    name: HighToolLatency does not let a refused flood wait explain a slow call
+    input_series:
+      - series: 'up{job="labs-mctl-telegram-base-service",namespace="labs",pod="a"}'
+        values: '1x90'
+      - series: 'mctl_tool_invocation_duration_seconds_count{job="labs-mctl-telegram-base-service",namespace="labs",pod="a",tool="send_message:sent"}'
+        values: '0+1x90'
+      - series: 'mctl_tool_invocation_duration_seconds_bucket{job="labs-mctl-telegram-base-service",namespace="labs",pod="a",tool="send_message:sent",le="5"}'
+        values: '0+0.8x90'
+      - series: 'mctl_telegram_flood_wait_events_total{job="labs-mctl-telegram-base-service",namespace="labs",pod="a",tool="send_message",waited="false"}'
+        values: '0+0.2x90'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: HighToolLatency
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: labs-mctl-telegram-base-service
+              namespace: labs
+              tool: send_message:sent
+            exp_annotations:
+              summary: "mctl-telegram: send_message:sent calls are slow without a flood wait"
+              description: >-
+                Over the last hour, 20% of send_message:sent calls took longer
+                than 5 seconds, after subtracting the calls explained by
+                Telegram FLOOD_WAIT. This holds over at least 20 calls.
+                Slowdowns that flood waits do not explain point at MTProto
+                round-trips, DC migration or reconnects, or the server
+                itself. Compare with mctl_telegram_flood_wait_seconds and the
+                "telegram flood wait" log line.
+
   # The flood counter has no series until its first increment. Without the
   # "or 0 * count" fallback the subtraction matches nothing, and the rule
   # could never fire for a tool that had never flood-waited.

@@ -1,8 +1,9 @@
 """Egress boundary of the shared MCP runtime (mctlhq/.github#450).
 
-The runtime may reach cluster DNS and its egress proxy; the proxy may reach DNS
-and public port 443, never this cluster's own addresses. The runtime's signing
-key is read through its own Vault role. Each check also runs against the
+The runtime may reach cluster DNS, its egress proxy and the database; the proxy
+may reach DNS and public port 443, never this cluster's own addresses. The keys
+that sign for the proxy are read through their own Vault roles, and nothing can
+connect to the publisher. Each check also runs against the
 MUTANTS below and must fail on every one.
 
 Run: python3 tests/test_mcp_runtime_egress.py
@@ -20,6 +21,7 @@ import yaml
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BASE = ROOT / "platform-gitops/infra-components/mctl-platform"
 RUNTIME, PROXY = "mctl-mcp-runtime", "mctl-mcp-egress"
+DB_SECRETS = ROOT / "platform-gitops/infra-components/data/cnpg/shared/secrets.yaml"
 
 
 KINDS = {"ConfigMap", "Deployment", "ExternalSecret", "Ingress", "Middleware", "NetworkPolicy", "PodDisruptionBudget", "SecretStore", "Service",
@@ -40,6 +42,13 @@ def load():
                 assert key not in objects, f"duplicate {key}"
                 assert o["kind"] in KINDS, f"{f}: this test knows nothing about a {o['kind']}"
                 objects[key] = o
+    # The store's side in the database's namespace, which holds much else.
+    for o in yaml.safe_load_all(DB_SECRETS.read_text()):
+        if o and o["metadata"]["name"].startswith(("mcp-", "mcpdecl-")):
+            assert o["metadata"].get("namespace", "platform-db") == "platform-db", f"{DB_SECRETS}: wrong namespace"
+            key = ("platform-db", o["kind"], o["metadata"]["name"])
+            assert key not in objects, f"duplicate {key}"
+            objects[key] = o
     return objects
 
 
@@ -55,6 +64,11 @@ def name(value):
 DNS = {"to": [peer("kube-system", **{"k8s-app": "kube-dns"})],
        "ports": [{"port": 53, "protocol": "UDP"}, {"port": 53, "protocol": "TCP"}]}
 TO_PROXY = {"to": [peer(PROXY, **name("mcp-egress-proxy"))], "ports": [{"port": 3128, "protocol": "TCP"}]}
+
+
+TO_STORE = {"to": [peer("platform-db", **{"cnpg.io__cluster": "shared-pg"})], "ports": [{"port": 5432, "protocol": "TCP"}]}
+# The public key of each version of secret/mcp-runtime/grant-signer.
+GRANT_KEYS = {1: "UttjnWY2tQyz/drg2vQB8WBC0Kx/1jfBsyAEtH7xZaA="}
 
 
 def nodes(values=None):
@@ -102,20 +116,22 @@ def digest(text):
 
 def check(objects):
     policies = {k: o["spec"] for k, o in objects.items() if k[1] == "NetworkPolicy"}
-    assert set(policies) == {(RUNTIME, "NetworkPolicy", n) for n in ("default-deny", "runtime-ingress", "runtime-egress")} | {
+    assert set(policies) == {(RUNTIME, "NetworkPolicy", n) for n in ("default-deny", "runtime-ingress", "runtime-egress", "publisher-egress")} | {
         (PROXY, "NetworkPolicy", n) for n in ("default-deny", "proxy")}, "unexpected set of policies"
     for ns in (RUNTIME, PROXY):
         assert policies[ns, "NetworkPolicy", "default-deny"] == {
             "podSelector": {}, "policyTypes": ["Ingress", "Egress"]}, f"{ns}: no default-deny"
     for ns, n, app, types in ((RUNTIME, "runtime-ingress", "mcp-runtime", ["Ingress"]),
                               (RUNTIME, "runtime-egress", "mcp-runtime", ["Egress"]),
+                              (RUNTIME, "publisher-egress", "mcp-publisher", ["Egress"]),
                               (PROXY, "proxy", "mcp-egress-proxy", ["Ingress", "Egress"])):
         spec_ = policies[ns, "NetworkPolicy", n]
         assert spec_["podSelector"] == {"matchLabels": {"app.kubernetes.io/name": app}}, f"{n} applies to other pods"
         assert spec_["policyTypes"] == types, f"{n}: wrong policyTypes"
         assert set(spec_) == {"podSelector", "policyTypes"} | {t.lower() for t in types}, f"{n}: unexpected field"
     egress = policies[RUNTIME, "NetworkPolicy", "runtime-egress"]
-    assert egress["egress"] == [DNS, TO_PROXY], "the runtime has another way out"
+    assert egress["egress"] == [DNS, TO_PROXY, TO_STORE], "the runtime has another way out"
+    assert policies[RUNTIME, "NetworkPolicy", "publisher-egress"]["egress"] == [DNS, TO_STORE], "another way out of the publisher"
     ingress = policies[RUNTIME, "NetworkPolicy", "runtime-ingress"]
     assert ingress["ingress"] == [{"from": [peer("traefik", **name("traefik"))],
                                    "ports": [{"port": 8080, "protocol": "TCP"}]}], "another way into the runtime"
@@ -156,6 +172,12 @@ def check(objects):
             ("proof-a", "one", "example.com"), ("proof-a", "two", "www.example.com"), ("proof-b", "one", "www.example.org"))
     ] + [{"tenant": "admins", "endpoint": "assistants", "target": "mctl-api", "host": "api.mctl.ai"}], "another target"
 
+    # A granted host needs no entry above, so who can grant is as much the policy.
+    assert set(config["grants"]) == {"keys", "tenants"} and config["grants"]["tenants"] == ["admins"], \
+        "others can grant a host"
+    assert not set(config["grants"]["keys"]) & set(config["keys"]), "the runtime can grant"
+    assert set(config) == {"keys", "refuse", "maxPending", "maxPerTenant", "targets", "grants"}
+
     pod = objects[PROXY, "Deployment", "mcp-egress-proxy"]["spec"]["template"]
     assert pod["metadata"]["labels"]["app.kubernetes.io/name"] == "mcp-egress-proxy"
     image = pod["spec"]["containers"][0]["image"]
@@ -172,7 +194,9 @@ def check(objects):
         "server": "http://vault.vault.svc.cluster.local:8200", "path": "secret", "version": "v2",
         "auth": {"kubernetes": {"mountPath": "kubernetes", "role": "mcp-runtime-egress-signer",
                                 "serviceAccountRef": {"name": "egress-signer-eso"}}}}}}, "the key's store has another identity"
-    assert [k for k in objects if k[1] in ("SecretStore", "ClusterSecretStore")] == [(RUNTIME, "SecretStore", "egress-signer")]
+    assert sorted(k for k in objects if k[1] in ("SecretStore", "ClusterSecretStore")) == [
+        (RUNTIME, "SecretStore", "egress-signer"), (RUNTIME, "SecretStore", "grant-signer"),
+        (RUNTIME, "SecretStore", "mcp-store"), ("platform-db", "SecretStore", "mcp-store")]
     # The same identity in Vault: the role's name, account and namespace, and
     # a policy for this one path.
     script = (ROOT / "scripts/mcp-runtime-egress-key.sh").read_text()
@@ -181,28 +205,132 @@ def check(objects):
         assert part in script, f"the key script does not set {part}"
     for account in ("mcp-runtime", "egress-signer-eso"):
         assert objects[RUNTIME, "ServiceAccount", account]["automountServiceAccountToken"] is False
-    signers = [k for k in objects if k[1] == "ExternalSecret" and k[2] != "ghcr-credentials"]
+    signers = [k for k in objects if k[0] != "platform-db" and k[1] == "ExternalSecret" and k[2] != "ghcr-credentials"
+               and k[2] not in STORE_SECRETS and not k[2].startswith("grant-signer-")]
     assert signers, "no signing key"
     for k in signers:
         version = k[2].removeprefix("egress-signer-")
         assert k[0] == RUNTIME and version.isdigit() and int(version) > 0, f"{k}: not a version of the key"
-        assert objects[k]["spec"] == {
-            "refreshInterval": "1h", "secretStoreRef": {"kind": "SecretStore", "name": "egress-signer"},
-            "target": {"name": k[2], "immutable": True, "creationPolicy": "Owner", "deletionPolicy": "Retain"},
-            "data": [{"secretKey": "key.pem", "remoteRef": {
-                "key": "mcp-runtime/egress-signer", "property": "private_key", "version": version,
-                "conversionStrategy": "Default", "decodingStrategy": "None", "metadataPolicy": "None"}}]}, f"{k}: wrong spec"
+        assert objects[k]["spec"] == signing_key(k[2], "egress-signer", version), f"{k}: wrong spec"
     for ns in (RUNTIME, PROXY):
         assert "mcp-runtime/" not in json.dumps(objects[ns, "ExternalSecret", "ghcr-credentials"]["spec"])
+    check_store(objects)
     check_runtime(objects)
     check_routes(objects)
+
+
+def signing_key(target, store, version):
+    """The ExternalSecret of one version of a signing key."""
+    return {"refreshInterval": "1h", "secretStoreRef": {"kind": "SecretStore", "name": store},
+            "target": {"name": target, "immutable": True, "creationPolicy": "Owner", "deletionPolicy": "Retain"},
+            "data": [{"secretKey": "key.pem", "remoteRef": {
+                "key": f"mcp-runtime/{store}", "property": "private_key", "version": version,
+                "conversionStrategy": "Default", "decodingStrategy": "None", "metadataPolicy": "None"}}]}
+
+
+def newest_grant_key(objects):
+    return max((k[2] for k in objects if k[:2] == (RUNTIME, "ExternalSecret") and k[2].startswith("grant-signer-")),
+               key=lambda n: int(n.rsplit("-", 1)[1]))
+
+
+def rotated_grant_key(objects):
+    """What the runbook makes of the objects to rotate the grant key."""
+    old = newest_grant_key(objects)
+    version = str(int(old.rsplit("-", 1)[1]) + 1)
+    new = copy.deepcopy(objects[RUNTIME, "ExternalSecret", old])
+    new["metadata"]["name"] = new["spec"]["target"]["name"] = f"grant-signer-{version}"
+    new["spec"]["data"][0]["remoteRef"]["version"] = version
+    objects[RUNTIME, "ExternalSecret", f"grant-signer-{version}"] = new
+    publisher_pod(objects)["volumes"][0]["secret"]["secretName"] = f"grant-signer-{version}"
+    # A stand-in where the key of that version is not known yet.
+    key = GRANT_KEYS.setdefault(int(version), base64.b64encode(bytes([int(version)]) * 32).decode())
+    edit_config(objects, lambda c: c["grants"].update(keys=[key]))
+    return objects
 
 
 SERVER = {"app.kubernetes.io/name": "mcp-runtime", "app.kubernetes.io/component": "server"}
 
 
+# name: (database user, property in Vault)
+STORE_SECRETS = {"mcp-store-runtime": ("mcp-runtime", "runtime-password"),
+                 "mcp-store-publisher": ("mcp-publisher", "publisher-password"),
+                 "mcp-store-owner": ("mcpdecl-owner", "owner-password")}
+# The same passwords, for CloudNativePG.
+DB_CREDS = {"mcp-runtime-db-creds": "runtime-password", "mcp-publisher-db-creds": "publisher-password",
+            "mcpdecl-owner-db-creds": "owner-password"}
+OWN_STORE = {"kind": "SecretStore", "name": "mcp-store"}
+
+
+def password(prop):
+    return [{"secretKey": "password", "remoteRef": {"key": "mcp-runtime/database", "property": prop}}]
+
+
+def secret_env(n, **more):
+    return {"name": "STORE_DSN", "valueFrom": {"secretKeyRef": {"name": n, "key": "dsn"} | more}}
+
+
+def check_store(objects):
+    """The database users, the grant key and the publisher that holds it."""
+    for n, (user, prop) in STORE_SECRETS.items():
+        s = spec(objects, RUNTIME, "ExternalSecret", n)
+        assert s["secretStoreRef"] == OWN_STORE, "every namespace can read the shared store"
+        assert s["data"] == password(prop)
+        assert s["target"]["template"]["data"]["dsn"].startswith(
+            f"postgres://{user}:{{{{ .password }}}}@shared-pg-rw.platform-db.svc.cluster.local:5432/mcpdecl?sslmode=require")
+    for n, prop in DB_CREDS.items():
+        s = spec(objects, "platform-db", "ExternalSecret", n)
+        assert s["secretStoreRef"] == OWN_STORE, "every namespace can read the shared store"
+        assert s["data"] == password(prop)
+    for ns in (RUNTIME, "platform-db"):
+        assert spec(objects, ns, "SecretStore", "mcp-store")["provider"]["vault"]["auth"] == {"kubernetes": {
+            "mountPath": "kubernetes", "role": "mcp-runtime-store", "serviceAccountRef": {"name": "mcp-store-eso"}}}
+        assert objects[ns, "ServiceAccount", "mcp-store-eso"]["automountServiceAccountToken"] is False
+    assert spec(objects, RUNTIME, "SecretStore", "grant-signer")["provider"]["vault"]["auth"] == {"kubernetes": {
+        "mountPath": "kubernetes", "role": "mcp-runtime-grant-signer", "serviceAccountRef": {"name": "grant-signer-eso"}}}
+    grant_keys = [k[2] for k in objects if k[:2] == (RUNTIME, "ExternalSecret") and k[2].startswith("grant-signer-")]
+    assert grant_keys, "no grant key"
+    for n in grant_keys:
+        version = n.removeprefix("grant-signer-")
+        assert version.isdigit() and int(version) > 0, f"{n}: not a version of the key"
+        assert spec(objects, RUNTIME, "ExternalSecret", n) == signing_key(n, "grant-signer", version), f"{n}: wrong spec"
+    newest = newest_grant_key(objects)
+    # The proxy must hold the public half of the key that the publisher signs with.
+    proxy = json.loads(objects[config_name(objects)]["data"]["config.json"])
+    version = int(newest.rsplit("-", 1)[1])
+    assert version in GRANT_KEYS, f"add the public key of {newest} to GRANT_KEYS"
+    assert proxy["grants"]["keys"] == [GRANT_KEYS[version]], "the proxy expects another grant key"
+    script = (ROOT / "scripts/mcp-runtime-self-service-secrets.sh").read_text()
+    for part in ("auth/kubernetes/role/mcp-runtime-grant-signer ", "bound_service_account_names=grant-signer-eso ",
+                 f"bound_service_account_namespaces={RUNTIME} ", "policies=mcp-runtime-grant-signer ",
+                 "auth/kubernetes/role/mcp-runtime-store ", "bound_service_account_names=mcp-store-eso ",
+                 f"bound_service_account_namespaces={RUNTIME},platform-db ", "policies=mcp-runtime-store "):
+        assert part in script, f"the secrets script does not set {part}"
+    for account in ("mcp-publisher", "grant-signer-eso"):
+        assert objects[RUNTIME, "ServiceAccount", account]["automountServiceAccountToken"] is False
+
+    assert (RUNTIME, "Service", "mcp-publisher") not in objects
+    pod = spec(objects, RUNTIME, "Deployment", "mcp-publisher")["template"]
+    assert pod["metadata"]["labels"] == {"app.kubernetes.io/name": "mcp-publisher"}, "other policies apply to it"
+    pod = pod["spec"]
+    assert pod["serviceAccountName"] == "mcp-publisher" and pod["automountServiceAccountToken"] is False
+    assert "hostNetwork" not in pod
+    (container,), (init,) = pod["containers"], pod["initContainers"]
+    image = spec(objects, RUNTIME, "Deployment", "mcp-runtime")["template"]["spec"]["containers"][0]["image"]
+    assert container["image"] == init["image"] == image, "the publisher and the runtime parse differently"
+    assert init["command"] == ["/publisher", "migrate"] and container["command"] == ["/publisher"]
+    assert "args" not in container and "args" not in init
+    assert "ports" not in container, "the publisher is meant to be reached"
+    assert init["env"] == [secret_env("mcp-store-owner")]
+    assert container["env"] == [
+        secret_env("mcp-store-publisher"), {"name": "GRANT_KEY_FILE", "value": "/grant/key.pem"},
+        {"name": "PUBLIC_BASE_URL", "value": "https://mctl.ai/servers"}, {"name": "TENANTS", "value": "admins"}], \
+        "the publisher has other settings"
+    assert pod["volumes"] == [{"name": "grant-signer", "secret": {"secretName": newest, "defaultMode": 0o440}}]
+
+
 def check_runtime(objects):
-    assert [k[2] for k in objects if k[0] == RUNTIME and k[1] == "Deployment"] == ["mcp-runtime"], "another workload"
+    assert sorted(k[2] for k in objects if k[0] == RUNTIME and k[1] == "Deployment") == [
+        "mcp-publisher", "mcp-runtime"], "another workload"
     ((config_map_name, config_map),) = [(k[2], o) for k, o in objects.items() if k[:2] == (RUNTIME, "ConfigMap")]
     raw = config_map["data"]["config.json"]
     want = "mcp-runtime-" + digest(raw)
@@ -236,7 +364,8 @@ def check_runtime(objects):
     assert re.fullmatch(r"ghcr\.io/mctlhq/mctl-mcp-runtime:runtime-[0-9a-f]{12}@sha256:[0-9a-f]{64}",
                         container["image"]), container["image"]
     assert container["env"] == [{"name": "RUNTIME_CONFIG", "value": "/config/config.json"},
-                                {"name": "GOMEMLIMIT", "value": "200MiB"}], "the runtime has other settings"
+                                {"name": "GOMEMLIMIT", "value": "300MiB"},
+                                secret_env("mcp-store-runtime")], "the runtime has other settings"
     assert container["readinessProbe"]["httpGet"]["path"] == "/readyz", "a pod with a way out stays in the Service"
     assert container["volumeMounts"] == [{"name": "config", "mountPath": "/config", "readOnly": True},
                                          {"name": "signer", "mountPath": "/egress", "readOnly": True}]
@@ -254,7 +383,7 @@ def check_routes(objects):
     """The runtime trusts the header, so each address must bind to its own endpoint."""
     names = {f"{tenant}-{endpoint}" for tenant, endpoint, _, _ in ROUTES}
     assert {k for k in objects if k[1] in ("Ingress", "Middleware")} == {
-        (RUNTIME, "Ingress", n) for n in names} | {(RUNTIME, "Middleware", n) for n in names | {"ratelimit"}}, "another route"
+        (RUNTIME, "Ingress", n) for n in names | {"published"}} | {(RUNTIME, "Middleware", n) for n in names | {"ratelimit", "published"}}, "another route"
     assert spec(objects, RUNTIME, "Middleware", "ratelimit") == {"rateLimit": {
         "average": 10, "period": "1s", "burst": 20,
         "sourceCriterion": {"requestHeaderName": "CF-Connecting-IP"}}}, "another rate limit"
@@ -271,7 +400,18 @@ def check_routes(objects):
             "rules": [{"host": host, "http": {"paths": [{"path": path, "pathType": "Exact", "backend": {
                 "service": {"name": "mcp-runtime", "port": {"name": "http"}}}}]}}]}, f"{n}: another address"
         # The Ingress has no wave of its own (annotations above), so it is in 0.
-    for n in names | {"ratelimit"}:
+    # The runtime drops the client's header under this prefix, but a pod of an
+    # older release would trust it, so the route removes it too.
+    assert spec(objects, RUNTIME, "Middleware", "published") == {"headers": {"customRequestHeaders": {
+        "Mctl-Mcp-Endpoint": ""}}}, "the published route keeps or sets the client's header"
+    assert objects[RUNTIME, "Ingress", "published"]["metadata"].get("annotations") == {
+        "traefik.ingress.kubernetes.io/router.middlewares":
+            f"{RUNTIME}-ratelimit@kubernetescrd,{RUNTIME}-published@kubernetescrd"}
+    assert spec(objects, RUNTIME, "Ingress", "published") == {
+        "ingressClassName": "traefik", "tls": [{"hosts": ["mctl.ai"]}],
+        "rules": [{"host": "mctl.ai", "http": {"paths": [{"path": "/servers/", "pathType": "Prefix", "backend": {
+            "service": {"name": "mcp-runtime", "port": {"name": "http"}}}}]}}]}, "another published address"
+    for n in names | {"ratelimit", "published"}:
         annotations = objects[RUNTIME, "Middleware", n]["metadata"].get("annotations", {})
         assert int(annotations.get("argocd.argoproj.io/sync-wave", 0)) < 0, "a route is there before its middleware"
 
@@ -328,8 +468,49 @@ def kubernetes_auth(objects):
     return spec(objects, RUNTIME, "SecretStore", "egress-signer")["provider"]["vault"]["auth"]["kubernetes"]
 
 
+def publisher_pod(objects):
+    return spec(objects, RUNTIME, "Deployment", "mcp-publisher")["template"]["spec"]
+
+
+def publisher_on(objects, secret, rotate=False):
+    if rotate:
+        rotated_grant_key(objects)
+    publisher_pod(objects)["volumes"][0]["secret"]["secretName"] = secret
+
+
 ANY = {"namespaceSelector": {}}
 MUTANTS = {
+    "publisher with a port": lambda o: publisher_pod(o)["containers"][0].update(ports=[{"containerPort": 8080}]),
+    "publisher of another tenant": lambda o: publisher_pod(o)["containers"][0]["env"][3].update(value="admins,labs"),
+    "a way into the publisher": lambda o: spec(o, RUNTIME, "NetworkPolicy", "publisher-egress").update(
+        policyTypes=["Ingress", "Egress"], ingress=[{}]),
+    "publisher may go anywhere": lambda o: spec(o, RUNTIME, "NetworkPolicy", "publisher-egress")["egress"].append({}),
+    "any database": lambda o: spec(o, RUNTIME, "NetworkPolicy", "runtime-egress")["egress"][2]["to"][0].pop("podSelector"),
+    "another may grant": lambda o: edit_config(o, lambda c: c["grants"]["keys"].append(c["keys"][0])),
+    "grants for every tenant": lambda o: edit_config(o, lambda c: c["grants"]["tenants"].append("labs")),
+    "grant key from the shared store": lambda o: spec(o, RUNTIME, "ExternalSecret", newest_grant_key(o))["secretStoreRef"].update(
+        kind="ClusterSecretStore", name="vault-backend"),
+    "owner of the database in the publisher": lambda o: publisher_pod(o)["containers"][0]["env"][0]["valueFrom"]["secretKeyRef"].update(
+        name="mcp-store-owner"),
+    "database password from the shared store": lambda o: spec(o, "platform-db", "ExternalSecret", "mcp-publisher-db-creds")[
+        "secretStoreRef"].update(kind="ClusterSecretStore", name="vault-backend"),
+    "connection string from the shared store": lambda o: spec(o, RUNTIME, "ExternalSecret", "mcp-store-owner")[
+        "secretStoreRef"].update(kind="ClusterSecretStore", name="vault-backend"),
+    "a runtime may start without its store": lambda o: runtime_pod(o)["containers"][0]["env"][2]["valueFrom"][
+        "secretKeyRef"].update(optional=True),
+    "publisher still on the old grant key": lambda o: publisher_on(o, newest_grant_key(o), rotate=True),
+    "proxy still on the old grant key": lambda o: edit_config(
+        rotated_grant_key(o), lambda c: c["grants"].update(keys=[GRANT_KEYS[1]])),
+    "grant key of an unrecorded version": lambda o: (publisher_on(o, "grant-signer-9", rotate=True), o.update(
+        {(RUNTIME, "ExternalSecret", "grant-signer-9"): {"spec": signing_key("grant-signer-9", "grant-signer", "9")}}),
+        edit_config(o, lambda c: c["grants"].update(keys=[None]))),
+    "grant key version not pinned": lambda o: spec(o, RUNTIME, "ExternalSecret", newest_grant_key(o))["data"][0][
+        "remoteRef"].pop("version"),
+    "published route keeps the client's header": lambda o: o[RUNTIME, "Ingress", "published"]["metadata"]["annotations"].update(
+        {"traefik.ingress.kubernetes.io/router.middlewares": f"{RUNTIME}-ratelimit@kubernetescrd"}),
+    "published route names an endpoint": lambda o: middleware(o, "published")["headers"]["customRequestHeaders"].update(
+        {"Mctl-Mcp-Endpoint": "admins/assistants"}),
+    "published paths elsewhere": lambda o: spec(o, RUNTIME, "Ingress", "published")["rules"][0]["http"]["paths"][0].update(path="/"),
     "runtime default-deny gone": lambda o: o.pop((RUNTIME, "NetworkPolicy", "default-deny")),
     "runtime default-deny without egress": lambda o: spec(o, RUNTIME, "NetworkPolicy", "default-deny").update(policyTypes=["Ingress"]),
     "additional policy": lambda o: o.update({(RUNTIME, "NetworkPolicy", "x"): {"spec": {"podSelector": {}, "egress": [{}]}}}),
@@ -410,6 +591,10 @@ def without(i):
 def main():
     objects = load()
     check(objects)
+    # A rotation as the runbook describes it must pass, and the one after it.
+    rotated = rotated_grant_key(copy.deepcopy(objects))
+    check(rotated)
+    check(rotated_grant_key(rotated))
     mutants = dict(MUTANTS)
     for i, c in enumerate(spec(objects, PROXY, "NetworkPolicy", "proxy")["egress"][1]["to"][0]["ipBlock"]["except"]):
         mutants[f"proxy may reach {c}"] = without(i)
