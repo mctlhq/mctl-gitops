@@ -45,7 +45,9 @@ def load():
     # The store's side in the database's namespace, which holds much else.
     for o in yaml.safe_load_all(DB_SECRETS.read_text()):
         if o and o["metadata"]["name"].startswith(("mcp-", "mcpdecl-")):
-            objects["platform-db", o["kind"], o["metadata"]["name"]] = o
+            key = ("platform-db", o["kind"], o["metadata"]["name"])
+            assert key not in objects, f"duplicate {key}"
+            objects[key] = o
     return objects
 
 

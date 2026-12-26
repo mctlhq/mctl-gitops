@@ -2,6 +2,8 @@
 # revision store without a release. It has no login, no Service and no way in:
 # it listens on the loopback address of its pod, so the only way to it is
 # "kubectl port-forward deploy/mcp-publisher", with the operator's rights.
+# No probes: the kubelet cannot reach a loopback listener over HTTP or TCP, and
+# opening one for it would open a way in. A server that stops ends the process.
 # Runbook: docs/runbooks/mcp-runtime-egress.md
 apiVersion: v1
 kind: ServiceAccount
