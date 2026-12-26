@@ -3,8 +3,8 @@
 # pilot/streamline/feed.go); the guard below refuses the last build without it.
 image:
   repository: ghcr.io/mctlhq/mctl-mcp-runtime
-  tag: "streamline-de4d2007694a"
-  digest: "sha256:e99577ed10a96c98fed5232b4e74e397fe3f8d11f2629440b8edfbe8127db839"
+  tag: "streamline-2a522c59a8c2"
+  digest: "sha256:d71e97762249eaacbc7c5ba7596cb82702e1f0727efedb9ae6d270a76e39687f"
 # Renewable mode: consent survives restarts and the relay polls the private
 # membership authority over mutual TLS. It rejects a Mac helper started with
 # --client, so this ships only together with the Mac switch to --renewable.
