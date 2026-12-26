@@ -50,8 +50,10 @@ def get(*args):
     return json.loads(kubectl("get", *args, "-o", "json"))
 
 
-def apply(*objects):
-    kubectl("apply", "-f", "-", data=json.dumps({"apiVersion": "v1", "kind": "List", "items": objects}))
+def create(*objects):
+    """Fails for an object that exists: a pod left over from another run would
+    hand in its old result."""
+    kubectl("create", "-f", "-", data=json.dumps({"apiVersion": "v1", "kind": "List", "items": objects}))
 
 
 def join(ip, port):
@@ -90,7 +92,7 @@ def run(phase, ns, image, plan, nodes):
     """Run one plan on every node and return {node: passed}."""
     print(f"\n== {phase} ({ns})", flush=True)
     names = {n: f"egress-proof-{phase}-{i}" for i, n in enumerate(nodes)}
-    apply(*[o for n in nodes for o in pod(ns, names[n], image, "/egress-probe", json.dumps(plan), n, "calls" in plan)])
+    create(*[o for n in nodes for o in pod(ns, names[n], image, "/egress-probe", json.dumps(plan), n, "calls" in plan)])
     result, deadline = {}, time.time() + 240
     while len(result) < len(nodes) and time.time() < deadline:
         time.sleep(3)
@@ -136,7 +138,7 @@ def main():
     try:
         # A listener that looks like the proxy but is in another namespace.
         fake = {"app.kubernetes.io/name": "mcp-egress-proxy"}
-        apply({"apiVersion": registry["apiVersion"], "kind": "ExternalSecret",
+        create({"apiVersion": registry["apiVersion"], "kind": "ExternalSecret",
                "metadata": {"name": "ghcr-credentials", "namespace": CONTROL}, "spec": registry["spec"]},
               {"apiVersion": "v1", "kind": "Service", "metadata": {"name": "listener", "namespace": CONTROL},
                "spec": {"selector": fake, "ports": [{"port": 8200, "targetPort": 3128}]}})
@@ -144,7 +146,7 @@ def main():
         listener = pod(CONTROL, "listener", image, "/egress-proxy", config, labels=fake)
         listener[1]["spec"]["activeDeadlineSeconds"] = 3600
         listener[1]["spec"]["containers"][0]["env"].append({"name": "LISTEN_ADDR", "value": ":3128"})
-        apply(*listener)
+        create(*listener)
         kubectl("wait", "--for=condition=Ready", "pod/listener", "-n", CONTROL, "--timeout=25s")
 
         def ip(*args):
@@ -173,7 +175,7 @@ def main():
 
         ok = all(run("control", CONTROL, image, {"reachable": True, "direct": controlled}, workers).values())
         closed = {"reachable": False, "settleSeconds": 15, "direct": direct}
-        apply(*[{"apiVersion": p["apiVersion"], "kind": p["kind"], "spec": p["spec"],
+        create(*[{"apiVersion": p["apiVersion"], "kind": p["kind"], "spec": p["spec"],
                  "metadata": {"name": p["metadata"]["name"], "namespace": CONTROL}} for p in policies])
         ok &= all(run("policy", CONTROL, image, closed, workers).values())
         kubectl("delete", "networkpolicy", "--all", "-n", CONTROL)
@@ -188,19 +190,27 @@ def main():
                       for c in CALLS]}, workers).values())
     finally:
         clean = cleanup()
-    print("\nPROVEN" if ok else "\nNOT PROVEN")
+    if ok and not clean:
+        print("\nINCOMPLETE: every phase came out as described, but the cleanup failed")
+    else:
+        print("\nPROVEN" if ok else "\nNOT PROVEN")
     return 0 if ok and clean else 1
 
 
 def cleanup():
-    """Try every step, whatever happens to the others."""
+    """Try every step, whatever happens to the others, and see the result."""
     clean = True
-    for args in (("pod,configmap", "-n", LIVE, "-l", "mctl.ai/purpose=egress-proof"), ("namespace", CONTROL)):
+    for what in (("pod,configmap", "-n", LIVE, "-l", "mctl.ai/purpose=egress-proof"), ("namespace", CONTROL)):
         try:
-            kubectl("delete", *args, "--wait=false")
+            kubectl("delete", *what, "--ignore-not-found", "--wait=false")
+            deadline = time.time() + 120
+            while left := kubectl("get", *what, "--ignore-not-found", "-o", "name").strip():
+                if time.time() > deadline:
+                    raise RuntimeError(f"still there: {left}")
+                time.sleep(3)
         except (RuntimeError, OSError) as e:
             clean = False
-            print(f"LEFT OVER, delete by hand: {' '.join(args)}: {e}", file=sys.stderr)
+            print(f"LEFT OVER, delete by hand: {' '.join(what)}: {e}", file=sys.stderr)
     return clean
 
 

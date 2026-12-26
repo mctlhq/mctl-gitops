@@ -78,8 +78,10 @@ spec:
       engineVersion: v2
       mergePolicy: Replace
       type: kubernetes.io/dockerconfigjson
+      data:
+        .dockerconfigjson: "{{ .dockerconfigjson }}"
   data:
-    - secretKey: .dockerconfigjson
+    - secretKey: dockerconfigjson
       remoteRef:
         key: platform/backstage/ghcr-credentials
         property: dockerconfigjson

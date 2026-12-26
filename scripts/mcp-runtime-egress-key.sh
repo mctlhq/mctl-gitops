@@ -10,8 +10,8 @@
 # run cannot replace a key by accident. Runbook: docs/runbooks/mcp-runtime-egress.md
 set -euo pipefail
 umask 077
-current=${1:-0}
-case $current in ''|*[!0-9]*) echo "the argument is the current version" >&2; exit 2 ;; esac
+current=${1-0}
+case $current in ''|*[!0-9]*|0?*) echo "the argument is the current version" >&2; exit 2 ;; esac
 cd "$(dirname "$0")/../infrastructure/k3s-preview/cluster-bootstrap/vault-config"
 vault token lookup >/dev/null || { echo "log in to Vault first" >&2; exit 1; }
 

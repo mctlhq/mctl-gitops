@@ -69,6 +69,14 @@ def load_balancer():
     return m.group(1) + "/32"
 
 
+def load_balancer_ipv6():
+    """The whole /64: the provider assigns that to one machine."""
+    f = ROOT / "infrastructure/k3s-preview/extra-manifests/cloudflare-origin-allowlist.yaml.tpl"
+    m = re.search(r"public IPv6 \(([0-9a-f:]+)\)", f.read_text())
+    assert m, "no IPv6 address of the load balancer"
+    return ipaddress.ip_network(m.group(1) + "/64", strict=False)
+
+
 def digest(text):
     return hashlib.sha256(text.encode()).hexdigest()[:12]
 
@@ -113,7 +121,8 @@ def check(objects):
     refuse = [ipaddress.ip_network(c) for c in config["refuse"]]
     for c in own:
         assert any(n.version == 4 and ipaddress.ip_network(c).subnet_of(n) for n in refuse), f"the proxy does not refuse {c}"
-    assert any(n.version == 6 for n in refuse), "the proxy does not refuse the load balancer's IPv6 network"
+    v6 = load_balancer_ipv6()
+    assert any(n.version == 6 and v6.subnet_of(n) for n in refuse), f"the proxy does not refuse {v6}"
     assert config["keys"] and all(len(base64.b64decode(k, validate=True)) == 32 for k in config["keys"]), "bad public key"
     # Network targets stay off until the bypass proof is green on the live
     # namespace; that is a separate change, with this line in it.
@@ -165,6 +174,8 @@ MUTANTS = {
     "target of a tenant": lambda o: edit_config(o, lambda c: c["targets"].append({"tenant": "labs"})),
     "no key": lambda o: edit_config(o, lambda c: c.update(keys=[])),
     "refuse without IPv6": lambda o: edit_config(o, lambda c: c.update(refuse=[r for r in c["refuse"] if ":" not in r])),
+    "refuse another IPv6 network": lambda o: edit_config(o, lambda c: c.update(
+        refuse=[r if ":" not in r else "2001:db8::/64" for r in c["refuse"]])),
     "key from the shared store": lambda o: spec(o, RUNTIME, "ExternalSecret", "egress-signer").update(
         secretStoreRef={"kind": "ClusterSecretStore", "name": "vault-backend"}),
     "key version not pinned": lambda o: spec(o, RUNTIME, "ExternalSecret", "egress-signer")["data"][0]["remoteRef"].update(version=""),
