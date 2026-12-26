@@ -102,10 +102,26 @@ kubectl -n photos logs deploy/photos-server -c copy-originals  # COPY_OK or COPY
 kubectl -n photos describe pod -l app.kubernetes.io/name=server # mount errors
 ```
 
-**When the box is unreachable.** A running server should keep the timeline
-and thumbnails, while originals and uploads fail. A server that restarts
-meanwhile waits in `ContainerCreating` until the box is back. Not measured
-yet. The free space that Immich shows is that of `photos-media`.
+**When the box is unreachable.** Measured on 2026-12-26 on a local copy: same
+K3s, SMB driver, Immich and mount options, its own SMB server and an older
+kernel (6.8). All traffic to the share was dropped.
+
+| Case | Behaviour |
+|---|---|
+| Nobody uploads | Timeline and thumbnails work. Originals fail after 15 to 70 seconds or more. |
+| Somebody uploads | The whole server freezes and the site is down: Immich creates the upload folder in its main thread. |
+| The box comes back | A server that was not restarted serves originals again within seconds. |
+| The server restarts meanwhile | It stays in `CreateContainerError` or `ContainerCreating`, and starts by itself once the box is back. That took half a minute after a short outage, up to 5 minutes more after a long one. |
+
+No stored file was lost or damaged in any case. An upload that fails has to be
+repeated. So do not restart the server to fix this: check the box first.
+
+Two settings come from this test. `UV_THREADPOOL_SIZE` keeps thumbnails
+working while originals hang. The liveness probe waits 10 minutes, so that a
+short outage does not turn into a restart. Neither prevents the freeze on
+upload.
+
+The free space that Immich shows is that of `photos-media`.
 
 **Going back to the volume.** The old copy is still on `photos-media`, hidden
 under the mount. It lacks every photo uploaded since the switch.
