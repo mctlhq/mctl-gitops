@@ -14,10 +14,14 @@ spec:
   groups:
     - name: mctl.photos
       rules:
+        # An alert below that reads a live series carries keep_firing_for, set
+        # longer than the matching "unknown" alert takes to start: losing the
+        # series is not a recovery. The price is a late resolve.
         - alert: PhotosPublicDown
           expr: |
             probe_success{job="photos-public"} == 0
           for: 5m
+          keep_firing_for: 20m
           labels:
             severity: warning
             service: photos
@@ -43,22 +47,22 @@ spec:
               blackbox-exporter and the VMProbe.
               Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#alerts
         # Space. min by claim: two pods mounting one share report it twice.
-        # Free space and size are divided at one instant and only the ratio is
-        # bridged over short gaps (subquery), which would otherwise restart
-        # "for" for ever. Bridging each half on its own pairs an old sample
-        # with a new one. This relies on vmagent's staleness markers (on by
-        # default). A claim that no pod mounts has no series:
-        # PhotosVolumeStatsAbsent reports that as unknown, and a space alert
-        # resolving while it fires is not a recovery.
-        # "<= 1" inside the subquery drops NaN and +Inf (size reported as 0), so
-        # such a sample cannot replace the last real ratio and resolve an alert.
+        # Free space and size are divided at one instant and no old sample is
+        # ever carried forward. "<= 1" drops NaN and +Inf (size reported as 0),
+        # which the thresholds would not match either.
+        # keep_firing_for holds a firing alert while the ratio is missing, for
+        # longer than PhotosVolumeStatsAbsent needs to start (20m window + 10m).
+        # So a real recovery resolves 35m late, and a gap while the alert is
+        # still pending restarts its "for". A claim that no pod mounts has no
+        # series: PhotosVolumeStatsAbsent reports that as unknown.
         - alert: PhotosVolumeSpaceLow
           expr: |
             min by (namespace, persistentvolumeclaim) (
-              last_over_time(((kubelet_volume_stats_available_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim=~"photos-media|data-photos-db-0"}
-                / kubelet_volume_stats_capacity_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim=~"photos-media|data-photos-db-0"}) <= 1)[35m:1m])
+              (kubelet_volume_stats_available_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim=~"photos-media|data-photos-db-0"}
+                / kubelet_volume_stats_capacity_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim=~"photos-media|data-photos-db-0"}) <= 1
             ) < 0.25
           for: 10m
+          keep_firing_for: 35m
           labels:
             severity: warning
             service: photos
@@ -71,10 +75,11 @@ spec:
         - alert: PhotosBoxSpaceLow
           expr: |
             min by (namespace, persistentvolumeclaim) (
-              last_over_time(((kubelet_volume_stats_available_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-upload"}
-                / kubelet_volume_stats_capacity_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-upload"}) <= 1)[35m:1m])
+              (kubelet_volume_stats_available_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-upload"}
+                / kubelet_volume_stats_capacity_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-upload"}) <= 1
             ) < 0.30
           for: 30m
+          keep_firing_for: 35m
           labels:
             severity: warning
             service: photos
@@ -87,10 +92,11 @@ spec:
         - alert: PhotosBoxSpaceCritical
           expr: |
             min by (namespace, persistentvolumeclaim) (
-              last_over_time(((kubelet_volume_stats_available_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-upload"}
-                / kubelet_volume_stats_capacity_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-upload"}) <= 1)[35m:1m])
+              (kubelet_volume_stats_available_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-upload"}
+                / kubelet_volume_stats_capacity_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-upload"}) <= 1
             ) < 0.10
           for: 10m
+          keep_firing_for: 35m
           labels:
             severity: critical
             service: photos
@@ -103,9 +109,9 @@ spec:
         - alert: PhotosVolumeStatsAbsent
           # Unknown means "no usable ratio", not "a metric name is gone": both
           # halves can exist and not pair (two kubelets), or give NaN or +Inf.
-          # The window here (20m, held 10m) is shorter than the one of the
-          # space rules (35m), so this fires before a space alert that lost its
-          # input resolves.
+          # The subquery only asks whether any usable ratio was seen in 20m.
+          # Held 10m on top, this fires before the keep_firing_for (35m) of a
+          # space alert that lost its input runs out.
           expr: |
             label_replace(label_replace(absent(
               (last_over_time((kubelet_volume_stats_available_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-upload"}
@@ -145,6 +151,7 @@ spec:
             and on(namespace, cronjob)
             kube_cronjob_created{namespace="photos", cronjob="photos-share-probe"}
           for: 10m
+          keep_firing_for: 35m
           labels:
             severity: warning
             service: photos
@@ -162,6 +169,7 @@ spec:
             unless on(namespace, cronjob)
             max by (namespace, cronjob) (last_over_time(kube_cronjob_status_last_successful_time{namespace="photos", cronjob="photos-share-probe"}[30d]))
           for: 10m
+          keep_firing_for: 35m
           labels:
             severity: warning
             service: photos
@@ -191,6 +199,7 @@ spec:
           expr: |
             kube_cronjob_spec_suspend{namespace="photos", cronjob="photos-share-probe"} == 1
           for: 1h
+          keep_firing_for: 35m
           labels:
             severity: warning
             service: photos

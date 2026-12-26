@@ -693,7 +693,7 @@ tests:
               description: 'No kubelet has reported a usable pair of free space and size for this claim: no pod mounts it, the share does not answer, or the kubelet is not scraped. This does not say whether the volume is full. A space alert that resolves now has not recovered. Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#alerts'
 
   - interval: 1m
-    name: samples with gaps neither silence a space alert nor mean unknown
+    name: gaps neither resolve a firing space alert nor mean unknown
     input_series:
       - series: 'kubelet_volume_stats_available_bytes{job="kubelet",metrics_path="/metrics",namespace="photos",persistentvolumeclaim="photos-media",instance="a"}'
         values: '60x120'
@@ -704,9 +704,9 @@ tests:
       - series: 'kubelet_volume_stats_capacity_bytes{job="kubelet",metrics_path="/metrics",namespace="photos",persistentvolumeclaim="data-photos-db-0",instance="a"}'
         values: '100x120'
       - series: 'kubelet_volume_stats_capacity_bytes{job="kubelet",metrics_path="/metrics",namespace="photos",persistentvolumeclaim="photos-upload",instance="a"}'
-        values: '100 _x14 100 _x14 100 _x14 100 _x14 100 _x14 100 _x14 100 _x14 100 _x14 '
+        values: '100x15 _x14 100 _x14 100 _x14 100 _x14 100 _x14 '
       - series: 'kubelet_volume_stats_available_bytes{job="kubelet",metrics_path="/metrics",namespace="photos",persistentvolumeclaim="photos-upload",instance="a"}'
-        values: '9 _x14 9 _x14 9 _x14 9 _x14 9 _x14 9 _x14 9 _x14 9 _x14 '
+        values: '9x15 _x14 9 _x14 9 _x14 9 _x14 9 _x14 '
     alert_rule_test:
       - eval_time: 40m
         alertname: PhotosBoxSpaceCritical
@@ -741,22 +741,44 @@ tests:
     name: a space alert that loses its input resolves only after unknown fires
     input_series:
       - series: 'kubelet_volume_stats_available_bytes{job="kubelet",metrics_path="/metrics",namespace="photos",persistentvolumeclaim="photos-media",instance="a"}'
-        values: '60x120'
+        values: '20x40 stale'
       - series: 'kubelet_volume_stats_capacity_bytes{job="kubelet",metrics_path="/metrics",namespace="photos",persistentvolumeclaim="photos-media",instance="a"}'
-        values: '100x120'
+        values: '100x40 stale'
       - series: 'kubelet_volume_stats_available_bytes{job="kubelet",metrics_path="/metrics",namespace="photos",persistentvolumeclaim="data-photos-db-0",instance="a"}'
         values: '60x120'
       - series: 'kubelet_volume_stats_capacity_bytes{job="kubelet",metrics_path="/metrics",namespace="photos",persistentvolumeclaim="data-photos-db-0",instance="a"}'
         values: '100x120'
       - series: 'kubelet_volume_stats_capacity_bytes{job="kubelet",metrics_path="/metrics",namespace="photos",persistentvolumeclaim="photos-upload",instance="a"}'
-        values: '100x20 stale'
+        values: '100x40 stale'
       - series: 'kubelet_volume_stats_available_bytes{job="kubelet",metrics_path="/metrics",namespace="photos",persistentvolumeclaim="photos-upload",instance="a"}'
-        values: '9x20 stale'
+        values: '9x40 stale'
     alert_rule_test:
-      - eval_time: 49m
+      - eval_time: 68m
         alertname: PhotosVolumeStatsAbsent
         exp_alerts: []
-      - eval_time: 53m
+      - eval_time: 73m
+        alertname: PhotosVolumeSpaceLow
+        exp_alerts:
+          - exp_labels:
+              severity: 'warning'
+              service: 'photos'
+              namespace: 'photos'
+              persistentvolumeclaim: 'photos-media'
+            exp_annotations:
+              summary: 'Volume photos-media of photos has less than 25% free'
+              description: 'Free share: 20%. Grow the claim and the requests.storage quota before it fills. Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#alerts'
+      - eval_time: 73m
+        alertname: PhotosBoxSpaceLow
+        exp_alerts:
+          - exp_labels:
+              severity: 'warning'
+              service: 'photos'
+              namespace: 'photos'
+              persistentvolumeclaim: 'photos-upload'
+            exp_annotations:
+              summary: 'Storage Box (claim photos-upload) has less than 30% free'
+              description: 'Free share: 9%. The originals are stored here; a larger box is a paid change in storage-box.tf. Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#alerts'
+      - eval_time: 73m
         alertname: PhotosBoxSpaceCritical
         exp_alerts:
           - exp_labels:
@@ -767,9 +789,17 @@ tests:
             exp_annotations:
               summary: 'Storage Box (claim photos-upload) has less than 10% free'
               description: 'Free share: 9%. Uploads fail once it is full. Stop uploading and enlarge the box. Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#alerts'
-      - eval_time: 53m
+      - eval_time: 73m
         alertname: PhotosVolumeStatsAbsent
         exp_alerts:
+          - exp_labels:
+              severity: 'warning'
+              service: 'photos'
+              namespace: 'photos'
+              persistentvolumeclaim: 'photos-media'
+            exp_annotations:
+              summary: 'Free space of photos claim photos-media is unknown'
+              description: 'No kubelet has reported a usable pair of free space and size for this claim: no pod mounts it, the share does not answer, or the kubelet is not scraped. This does not say whether the volume is full. A space alert that resolves now has not recovered. Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#alerts'
           - exp_labels:
               severity: 'warning'
               service: 'photos'
@@ -778,12 +808,26 @@ tests:
             exp_annotations:
               summary: 'Free space of photos claim photos-upload is unknown'
               description: 'No kubelet has reported a usable pair of free space and size for this claim: no pod mounts it, the share does not answer, or the kubelet is not scraped. This does not say whether the volume is full. A space alert that resolves now has not recovered. Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#alerts'
-      - eval_time: 60m
+      - eval_time: 80m
+        alertname: PhotosVolumeSpaceLow
+        exp_alerts: []
+      - eval_time: 80m
+        alertname: PhotosBoxSpaceLow
+        exp_alerts: []
+      - eval_time: 80m
         alertname: PhotosBoxSpaceCritical
         exp_alerts: []
-      - eval_time: 60m
+      - eval_time: 80m
         alertname: PhotosVolumeStatsAbsent
         exp_alerts:
+          - exp_labels:
+              severity: 'warning'
+              service: 'photos'
+              namespace: 'photos'
+              persistentvolumeclaim: 'photos-media'
+            exp_annotations:
+              summary: 'Free space of photos claim photos-media is unknown'
+              description: 'No kubelet has reported a usable pair of free space and size for this claim: no pod mounts it, the share does not answer, or the kubelet is not scraped. This does not say whether the volume is full. A space alert that resolves now has not recovered. Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#alerts'
           - exp_labels:
               severity: 'warning'
               service: 'photos'
@@ -922,3 +966,178 @@ tests:
             exp_annotations:
               summary: 'Storage Box (claim photos-upload) has less than 10% free'
               description: 'Free share: 9%. Uploads fail once it is full. Stop uploading and enlarge the box. Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#alerts'
+
+  # Losing a live series is not a recovery.
+  - interval: 1m
+    name: an old ratio of a gone kubelet is not mixed with the live one
+    input_series:
+      - series: 'kubelet_volume_stats_available_bytes{job="kubelet",metrics_path="/metrics",namespace="photos",persistentvolumeclaim="photos-upload",instance="a"}'
+        values: '29x10 stale'
+      - series: 'kubelet_volume_stats_capacity_bytes{job="kubelet",metrics_path="/metrics",namespace="photos",persistentvolumeclaim="photos-upload",instance="a"}'
+        values: '100x10 stale'
+      - series: 'kubelet_volume_stats_available_bytes{job="kubelet",metrics_path="/metrics",namespace="photos",persistentvolumeclaim="photos-upload",instance="b"}'
+        values: '60x60'
+      - series: 'kubelet_volume_stats_capacity_bytes{job="kubelet",metrics_path="/metrics",namespace="photos",persistentvolumeclaim="photos-upload",instance="b"}'
+        values: '100x60'
+    alert_rule_test:
+      - eval_time: 35m
+        alertname: PhotosBoxSpaceLow
+        exp_alerts: []
+      - eval_time: 44m
+        alertname: PhotosBoxSpaceLow
+        exp_alerts: []
+
+  - interval: 1m
+    name: a lost probe series does not resolve a public outage
+    input_series:
+      - series: 'probe_success{job="photos-public",instance="https://photos.mctl.ai/api/server/ping"}'
+        values: '0x10 stale'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: PhotosPublicDown
+        exp_alerts:
+          - exp_labels:
+              severity: 'warning'
+              service: 'photos'
+              job: 'photos-public'
+              instance: 'https://photos.mctl.ai/api/server/ping'
+            exp_annotations:
+              summary: 'https://photos.mctl.ai does not answer'
+              description: 'The ping through Cloudflare and Traefik has failed for 5 minutes. A server frozen by an upload while the Storage Box is down looks like this too, so check the box before restarting anything. Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#alerts'
+      - eval_time: 28m
+        alertname: PhotosPublicDown
+        exp_alerts:
+          - exp_labels:
+              severity: 'warning'
+              service: 'photos'
+              job: 'photos-public'
+              instance: 'https://photos.mctl.ai/api/server/ping'
+            exp_annotations:
+              summary: 'https://photos.mctl.ai does not answer'
+              description: 'The ping through Cloudflare and Traefik has failed for 5 minutes. A server frozen by an upload while the Storage Box is down looks like this too, so check the box before restarting anything. Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#alerts'
+      - eval_time: 28m
+        alertname: PhotosPublicProbeAbsent
+        exp_alerts:
+          - exp_labels:
+              severity: 'warning'
+              service: 'photos'
+              job: 'photos-public'
+            exp_annotations:
+              summary: 'No probe result for https://photos.mctl.ai, its state is unknown'
+              description: 'There is no probe_success series with job photos-public. PhotosPublicDown is blind while this lasts. Check the blackbox-exporter and the VMProbe. Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#alerts'
+      - eval_time: 35m
+        alertname: PhotosPublicDown
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: PhotosPublicProbeAbsent
+        exp_alerts:
+          - exp_labels:
+              severity: 'warning'
+              service: 'photos'
+              job: 'photos-public'
+            exp_annotations:
+              summary: 'No probe result for https://photos.mctl.ai, its state is unknown'
+              description: 'There is no probe_success series with job photos-public. PhotosPublicDown is blind while this lasts. Check the blackbox-exporter and the VMProbe. Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#alerts'
+
+  - interval: 1m
+    name: a successful ping resolves the outage 20 minutes late
+    input_series:
+      - series: 'probe_success{job="photos-public",instance="https://photos.mctl.ai/api/server/ping"}'
+        values: '0x10 1x40'
+    alert_rule_test:
+      - eval_time: 28m
+        alertname: PhotosPublicDown
+        exp_alerts:
+          - exp_labels:
+              severity: 'warning'
+              service: 'photos'
+              job: 'photos-public'
+              instance: 'https://photos.mctl.ai/api/server/ping'
+            exp_annotations:
+              summary: 'https://photos.mctl.ai does not answer'
+              description: 'The ping through Cloudflare and Traefik has failed for 5 minutes. A server frozen by an upload while the Storage Box is down looks like this too, so check the box before restarting anything. Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#alerts'
+      - eval_time: 35m
+        alertname: PhotosPublicDown
+        exp_alerts: []
+
+  - interval: 1m
+    name: lost canary metrics do not resolve Stale or Suspended
+    input_series:
+      - series: 'kube_cronjob_created{namespace="photos",cronjob="photos-share-probe"}'
+        values: '-90000x70 stale'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="photos",cronjob="photos-share-probe"}'
+        values: '0x70 stale'
+      - series: 'kube_cronjob_spec_suspend{namespace="photos",cronjob="photos-share-probe"}'
+        values: '1x70 stale'
+    alert_rule_test:
+      - eval_time: 103m
+        alertname: PhotosShareProbeStale
+        exp_alerts:
+          - exp_labels:
+              severity: 'warning'
+              service: 'photos'
+              namespace: 'photos'
+              cronjob: 'photos-share-probe'
+            exp_annotations:
+              summary: 'CronJob photos/photos-share-probe has not read the share for over 40 minutes'
+              description: 'The Storage Box does not answer, the share cannot be mounted, or the canary pod cannot run. Originals may be unreachable, and an upload now freezes the server. Check the box first and do not restart the server. Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#alerts'
+      - eval_time: 103m
+        alertname: PhotosShareProbeSuspended
+        exp_alerts:
+          - exp_labels:
+              severity: 'warning'
+              service: 'photos'
+              namespace: 'photos'
+              cronjob: 'photos-share-probe'
+            exp_annotations:
+              summary: 'CronJob photos/photos-share-probe is suspended'
+              description: 'It has been suspended for over an hour. Nothing watches the share until it is resumed. Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#alerts'
+      - eval_time: 103m
+        alertname: PhotosShareProbeMetricAbsent
+        exp_alerts:
+          - exp_labels:
+              severity: 'warning'
+              service: 'photos'
+              namespace: 'photos'
+              cronjob: 'photos-share-probe'
+            exp_annotations:
+              summary: 'CronJob photos/photos-share-probe is not visible, the share state is unknown'
+              description: 'No kube_cronjob_created series for the canary. It was removed or is not scraped, and the other PhotosShareProbe alerts are blind while this lasts. Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#alerts'
+      - eval_time: 110m
+        alertname: PhotosShareProbeStale
+        exp_alerts: []
+      - eval_time: 110m
+        alertname: PhotosShareProbeSuspended
+        exp_alerts: []
+
+  - interval: 1m
+    name: lost canary metrics do not resolve NoSuccessSeen
+    input_series:
+      - series: 'kube_cronjob_created{namespace="photos",cronjob="photos-share-probe"}'
+        values: '0x70 stale'
+    alert_rule_test:
+      - eval_time: 103m
+        alertname: PhotosShareProbeNoSuccessSeen
+        exp_alerts:
+          - exp_labels:
+              severity: 'warning'
+              service: 'photos'
+              namespace: 'photos'
+              cronjob: 'photos-share-probe'
+            exp_annotations:
+              summary: 'CronJob photos/photos-share-probe has never been seen to read the share'
+              description: 'It has existed for over 40 minutes and its metrics show no successful run. Either it never succeeded or the metric is lost: status.lastSuccessfulTime of the CronJob and the pod events tell which. Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#alerts'
+      - eval_time: 103m
+        alertname: PhotosShareProbeMetricAbsent
+        exp_alerts:
+          - exp_labels:
+              severity: 'warning'
+              service: 'photos'
+              namespace: 'photos'
+              cronjob: 'photos-share-probe'
+            exp_annotations:
+              summary: 'CronJob photos/photos-share-probe is not visible, the share state is unknown'
+              description: 'No kube_cronjob_created series for the canary. It was removed or is not scraped, and the other PhotosShareProbe alerts are blind while this lasts. Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#alerts'
+      - eval_time: 110m
+        alertname: PhotosShareProbeNoSuccessSeen
+        exp_alerts: []

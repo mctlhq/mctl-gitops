@@ -348,9 +348,15 @@ Alertmanager is down. Rules: `vm-rules/photos-alerts.yaml` and, for the copy,
 | `PhotosVolumeStatsAbsent` | no usable free-space ratio of a claim for about 30 minutes: unknown | is a pod mounting it, does the share answer |
 | `PhotosBackup*` | see "Copy outside Hetzner" | the log of the Job |
 
-A space alert that resolves while `PhotosVolumeStatsAbsent` fires has not
-recovered. A full import is expected to fill `photos-media` past its
-threshold.
+Losing a metric does not resolve an alert at once: `PhotosPublicDown` holds for
+20 more minutes, the space alerts and `PhotosShareProbeStale`,
+`NoSuccessSeen` and `Suspended` for 35, which is longer than the matching
+"unknown" alert takes to start. The same delay applies to a real recovery. A
+space alert that resolves while `PhotosVolumeStatsAbsent` fires has not
+recovered. Limits: a gap in the metric while an alert is still pending restarts
+its wait, and a restart of vmalert drops an alert that is only being held.
+
+A full import is expected to fill `photos-media` past its threshold.
 
 `photos-share-probe` runs every 10 minutes and reads `.immich` from the share
 with `dd iflag=direct`, so the read is not answered from the node's cache. An
