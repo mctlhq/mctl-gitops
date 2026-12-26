@@ -1,14 +1,15 @@
 # Photos pilot (Immich)
 
-A synthetic pilot of upstream [Immich](https://immich.app) from its official
-Helm chart. No fork, test data only. Approved by the owner on 2026-12-24,
-including the two volumes below, the Storage Box (2026-12-25) and deployment through this repository.
+A pilot of upstream [Immich](https://immich.app) from its official Helm
+chart, no fork. Approved by the owner on 2026-12-24, including the two volumes
+below, the Storage Box (2026-12-25) and deployment through this repository.
+It started with synthetic data and holds real photos since 2026-12-26.
 
 ## Scope
 
-- **Test data only.** Real photos and any import need a separate owner
-  decision. Cluster administrators and node-level agents can read every
-  volume, so the namespace is not a privacy boundary.
+- **Real photos.** Loaded on the owner's decision. The full archive and a
+  Google Takeout import need their own. Cluster administrators and node-level
+  agents can read every volume, so the namespace is not a privacy boundary.
 - **No route while `photosPublic.enabled` is false.** The name
   `photos.mctl.ai` does resolve, through the wildcard record, and gets the
   same 404 from Traefik as any unknown host. The only way in is
@@ -51,7 +52,9 @@ Storage Box BX11 (1 TB), EUR 3.20 a month. Prices without VAT.
   pilot has to restore on its own, without touching the platform database.
 - **Why not the node disk.** A volume has a hard size and follows the pod.
   A node directory would need a privileged helper pod and has no limit.
-- **Growth.** None expected: the pilot holds a few test files. The
+- **Growth.** Originals go to the Storage Box, but thumbnails and transcoded
+  video grow on `photos-media`: about 40% of the size of the originals on
+  2026-12-26. Check the room before a large upload or import. The
   ResourceQuota admits exactly the three claims in use, so a fourth
   needs a quota change in a PR. It leaves 4Gi to grow a volume. The media
   claim grows through `media-pvc.yaml`. The database claim grows by
@@ -60,7 +63,10 @@ Storage Box BX11 (1 TB), EUR 3.20 a month. Prices without VAT.
   `volumeClaimTemplates`.
 - **Backup.** Once a day to Backblaze B2, encrypted (see "Copy outside
   Hetzner"). The box is the primary storage of the originals, not a backup.
-- **If a volume is deleted.** Test data is lost and has to be uploaded again.
+- **If a volume is deleted.** Thumbnails and transcodes can be made again from
+  the originals; an empty `photos-media` first needs the marker files of
+  "Restore", step 3. The database comes back from the copy, so changes since
+  the last backup are lost.
 
 ## Verify
 
@@ -138,10 +144,10 @@ Backblaze B2, EU Central, encrypted by restic before it leaves the cluster.
 | `photos-offsite-backup` | daily 04:40 | dumps the database, then stores the dump and all originals as one snapshot, then checks that every original the database lists is in it | writes and hides, cannot delete |
 | `photos-offsite-check` | Sunday 12:10 | reads back 1/26 of the data, all of it twice a year | reads only |
 
-**Not in the copy:** thumbnails and transcoded video, which Immich makes
-again, and profile pictures. The video part of Android motion photos is not
-stored apart, only inside the photo: run "Extract metadata" for all assets
-after a restore to get it back. External libraries are not in it either.
+**Not in the copy:** thumbnails and transcoded video, which have to be made
+again (see "Restore"), and profile pictures. The video part of Android motion
+photos is not stored apart, only inside the photo. External libraries are not
+in it either.
 
 **Alerts.** `PhotosBackup*` and `PhotosBackupCheck*` go to the operator in
 Telegram. They come from this cluster, so they are silent when the whole
@@ -198,19 +204,38 @@ outside Hetzner, Vault and this repository.
 
 ### Restore
 
-Set `RESTIC_REPOSITORY`, `RESTIC_PASSWORD` and the reader key, on a machine
-with enough space:
+Needs `restic`, PostgreSQL client tools, and a machine you trust with personal
+photos.
+
+**1. Credentials.** The restore kit (repository address, region, reader key)
+and the restic password are in the owner's password manager. The kit that the
+setup script puts in the clipboard has a title and then one `KEY=value` pair per
+line. Set `RESTIC_REPOSITORY`, `AWS_DEFAULT_REGION`, `AWS_ACCESS_KEY_ID`,
+`AWS_SECRET_ACCESS_KEY` and `RESTIC_PASSWORD`.
+
+**2. Pick a snapshot and check the room.**
 
 ```bash
 restic snapshots --no-lock
+restic stats <id> --mode restore-size --no-lock
+```
+
+Add space for the database and for thumbnails and transcodes (see "Storage and
+cost"), then:
+
+```bash
 restic restore <id> --no-lock --target ./restore --verify
 ```
 
+On a Linux target without SELinux the command ends with xattr errors for
+`security.selinux`. Add `--exclude-xattr security.selinux` there.
+
 **Do not take `latest` on trust.** A run that found files missing or unreadable
 fails, but its snapshot stays, and `--verify` does not notice. Take the id from
-the last `BACKUP_OK snapshot=` line. Without that log, check the restored files
-against the list that every snapshot carries. Go one snapshot back unless the
-last line is `ALL <number> ORIGINALS PRESENT`:
+the last `BACKUP_OK snapshot=` line. The Job and its log are removed after two
+days. Without that line, check the restored files against the list that every
+snapshot carries. Go one snapshot back unless the last line is
+`ALL <number> ORIGINALS PRESENT`:
 
 ```bash
 (
@@ -226,7 +251,30 @@ last line is `ALL <number> ORIGINALS PRESENT`:
 ```
 
 `restore/data/upload` is the share, `restore/dump/immich.sql` the database.
-Load the dump into an empty database before Immich starts. Upstream asks for
+
+**3. Build the target.** Take the images, by digest, and the settings from Git:
+
+| Part | Source | Needed |
+|---|---|---|
+| Database | `infra-components/data/photos/database.yaml` | that image, user and database `immich`, `--data-checksums`, empty |
+| Valkey | `bootstrap/templates/data/photos.yaml` | that image, no data |
+| Server | the same file | that image; `DB_HOSTNAME`, `DB_DATABASE_NAME`, `DB_USERNAME`, `DB_PASSWORD`, `REDIS_HOSTNAME`, `IMMICH_ALLOW_SETUP=false`, `IMMICH_CONFIG_FILE` |
+| Config file | `immich.configuration` in the same file | without it, settings fall back to upstream defaults, which turn on passkeys, machine learning and the version check |
+
+The database password is a new one; it is not in the copy.
+
+The server runs as uid 1000. Its `/data` is an empty directory, with
+`restore/data/upload` as `/data/upload`. It does not start without a file
+`.immich` in each of these (the one in `upload` comes with the restore):
+
+```bash
+for d in thumbs encoded-video library profile backups; do
+  mkdir -p data/$d && touch data/$d/.immich
+done
+chown -R 1000:1000 data restore/data/upload   # as root
+```
+
+**4. Load the database** before the server first starts. Upstream asks for
 this change of the search path:
 
 ```bash
@@ -235,8 +283,23 @@ sed "s/SELECT pg_catalog.set_config('search_path', '', false);/SELECT pg_catalog
   psql --dbname=immich --username=immich --single-transaction --set ON_ERROR_STOP=on
 ```
 
-Immich also wants an empty file `.immich` in `thumbs`, `encoded-video`,
-`library`, `profile` and `backups` before its first start.
+**5. Start the server and sign in.** Accounts and passwords come from the
+restored database. If the administrator's password is unknown, run
+`immich-admin reset-admin-password` in the server container; the administrator
+can then set the others.
+
+**6. Make the derived files again.** The restored database still lists them, so
+the nightly jobs and "Missing" make nothing. In Administration > Job Queues,
+press **All**, one queue at a time, and wait for each to finish:
+
+1. Extract metadata (also cuts the video out of Android motion photos again)
+2. Generate Thumbnails
+3. Transcode videos
+
+Steps 5 and 6 are read from the Immich v4.0.1 source and have not been
+rehearsed. Rebuilding inside the cluster is not written down either: the server
+must stay at `replicas: 0` in Git until the database and files are in place,
+and the network policies admit no helper pod.
 
 ### If the backup key leaks
 
@@ -270,20 +333,21 @@ last step cannot be undone.
 ## Public entry
 
 `photosPublic.enabled` in `bootstrap/values.yaml`. On since 2026-12-25 with
-the owner's approval, for test data. While it is on, `https://photos.mctl.ai`
+the owner's approval. While it is on, `https://photos.mctl.ai`
 goes through Cloudflare and Traefik like every other platform host: same
 origin mTLS, same Cloudflare allowlist, no DNS record and no certificate of
 its own.
 
-Test data only. The owner chose password sign-in for this stage on
-2026-12-24; MCTL sign-in (OIDC) is required before real photos.
+The owner chose password sign-in for the test stage on 2026-12-24 and meant
+MCTL sign-in (OIDC) to come before real photos. Real photos were loaded first:
+a password is still the only way in.
 
 **Before switching on**
 
 - First-administrator setup, passkeys and OAuth are off.
 - No API keys and no shared links exist: they would work from the internet.
-- The phone uses its own account: not an administrator, storage quota 0
-  outside an upload test. A quota limits what is kept, not what is sent.
+- The phone uses its own account, not an administrator. A quota limits what is
+  kept, not what is sent.
 
 **Limits**
 
@@ -295,8 +359,7 @@ Test data only. The owner chose password sign-in for this stage on
   second, both counted by each Traefik replica on its own.
 - Video through the proxy is for short tests, not for regular use.
 
-**On the phone.** Give the app access to selected test pictures only, leave
-Backup off, and never use "Free up space" while this is a pilot.
+**On the phone.** Never use "Free up space" while this is a pilot.
 
 **Switch off.** Set the value back to `false`. root-app removes the
 Application, and the Application's finalizer removes the route. `Synced` is
@@ -313,6 +376,90 @@ Do not remove the project, its `traefik.io` kinds or the reserved host in
 the same change: Argo CD skips live objects its project no longer permits.
 Closing the route does not end sessions. If an account may be compromised,
 also change its password and close its sessions through a port-forward.
+
+## Lost phone
+
+A session does not expire while it is used (unused ones are removed after 90
+days), so a lost phone stays signed in until somebody ends it.
+
+1. Lock or erase the phone with its vendor's remote service.
+2. From another device, sign in as that account at `https://photos.mctl.ai` and
+   change the password. On 4.0.1 this ends every other session of the account,
+   whatever the "Log Out All Devices" switch says.
+3. Account Settings > Authorized Devices: only the current device is left.
+4. Delete API keys and shared links that are not expected. A password change
+   does not touch them.
+5. Look through the timeline and the trash for deletions. Emptying the trash is
+   permanent; the B2 copy still has what an earlier backup saw.
+
+**If the user cannot sign in.** A password reset by an administrator does *not*
+end sessions, and an administrator can see another user's sessions but not end
+them. With the user's consent (this opens their photos): reset the password,
+sign in as them, then Authorized Devices > Log Out All Devices. For the
+administrator account, `immich-admin reset-admin-password` in the server pod
+asks whether to end the sessions.
+
+Once a month, look through each account's sessions (Administration > Users).
+This runbook is from the v4.0.1 source and has not been rehearsed.
+
+## Removing a user
+
+1. Agree what happens to their photos, and download what is to be kept.
+2. **Shared links first.** A link to single photos keeps working after the user
+   is deleted, and an administrator cannot see another user's links. The user
+   removes them, or you reset the password, sign in as them, and remove the
+   shared links and API keys. Then use "Log Out All Devices".
+3. Administration > Users > Delete user, leaving immediate deletion
+   unchecked. Sessions and API keys stop at once and their albums are hidden.
+   The files and the account are erased after 7 days.
+
+- Restoring the user within those 7 days brings old sessions and API keys back
+  to life, so never use delete and restore to sign somebody out.
+- Immediate deletion cannot be undone and needs the owner's decision.
+- The photos stay in the B2 copy until a manual cleanup drops every snapshot
+  that holds them (see "Cleaning up old versions").
+
+## Google Takeout import
+
+Not run yet. It needs the owner's decision, room on `photos-media` (see
+"Storage and cost") and a successful backup of what is already on the server.
+
+> **Data loss.** immich-go can permanently delete photos that are already on the
+> server. In v0.32.0, when a file has no identical copy there but one with the
+> same name, taken within 5 seconds of it, and the new file is **larger**,
+> immich-go uploads the new one, copies albums and similar to it, and deletes
+> the old one with `force`, which skips the trash. No option turns this off, and
+> it can also happen between two files of the Takeout itself. Never pass
+> `--overwrite`: it replaces whatever the size.
+
+1. Export **only Google Photos**, as zip files. Delete nothing in Google.
+2. Get immich-go v0.32.0 from its GitHub releases. It has not been run against
+   Immich 4.
+3. In the account that receives the photos, create a temporary API key. Dedup
+   and albums are per account.
+4. Use a port-forward, not the public address, which refuses files over 100 MB.
+   Dry run first:
+
+   ```bash
+   kubectl -n photos port-forward svc/photos-server 2283:2283   # another terminal
+   read -rs IMMICH_KEY   # paste the key
+   immich-go upload from-google-photos --server=http://127.0.0.1:2283 \
+     --api-key="$IMMICH_KEY" --pause-immich-jobs=false --on-errors=continue \
+     --log-file=takeout-dry-run.log --dry-run takeout-*.zip
+   ```
+
+5. **Go on only if neither the report nor the log shows `server asset
+   upgraded`.** Each one is a file that the real run would delete. A separate,
+   empty account protects what is on the server, but not one Takeout file from
+   another: dry run there too, and do not import while any is left.
+6. Run the same command without `--dry-run`, first on one year that overlaps
+   the phone uploads. Then check counts, dates, albums and a few checksums
+   before the rest. Give all zip files of one export to one run.
+7. Delete the API key: it also works from the internet. Delete the local
+   Takeout files.
+
+Files without their JSON are skipped unless `--include-unmatched` is set, and
+photos in Google's trash unless `--include-trashed` is.
 
 ## Restore drill
 
@@ -351,8 +498,14 @@ restore is mctl-gitops#3531.
 - **Compared over the API with the live pilot:** the account, the API key,
   both assets with their checksums, both thumbnails, a video seek (206) and
   both originals by SHA-256. All equal.
-- **Not covered:** the copy outside Hetzner, the loss of the cluster or of
-  Vault, and the restore of the Immich administrator's sign-in by password.
+- **Not covered by that drill:** the copy outside Hetzner, the loss of the
+  cluster or of Vault, and the restore of the Immich administrator's sign-in by
+  password.
+
+**From B2**, on 2026-12-26, on a Mac with only the owner's records: all data
+read back, 3 of 3 originals present and equal to the checksums in the database,
+and the dump loaded. That snapshot held test files only, and Immich was not
+started on the result.
 
 **What a repeat has to account for**
 

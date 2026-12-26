@@ -1510,3 +1510,11 @@ entries:
     owner: admins
     evidence: mctl-mcp-runtime@f16de59f3dc4 internal/resolver/resolver.go:78-124
     reason: Public product evidence link returned as static response data.
+  - source: platform-gitops/infra-components/mctl-platform/mctl-mcp-runtime/publisher.yaml
+    workload: Deployment/mcp-publisher
+    variable: containers.publisher.env.PUBLIC_BASE_URL
+    destination: https://mctl.ai/servers
+    class: link-generation
+    owner: admins
+    evidence: mctl-mcp-runtime@2f9372c3b142 internal/publisher/publisher.go:64 only builds the resource URL of a definition and of the answer.
+    reason: MCP clients call a published endpoint at this public address; the publisher never fetches it.
