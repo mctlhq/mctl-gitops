@@ -51,7 +51,8 @@ def proxy_pod(i, image, owner="r"):
 
 
 class Cluster:
-    def __init__(self, nodes=None, lb=("192.0.2.1",), leak=(), unreachable=(), refuse_delete="", stuck=False, left_over=(), rollout=None, service=("10.43.0.1",)):
+    def __init__(self, nodes=None, lb=("192.0.2.1",), leak=(), unreachable=(), refuse_delete="", stuck=False, left_over=(), rollout=None, service=("10.43.0.1",), dns=("10.43.0.10",)):
+        self.dns = dns
         self.live = {ns: proof.manifests(ns) for ns in (proof.LIVE, proof.PROXY)}
         for o in self.live[proof.PROXY].values():
             if o["kind"] == "Deployment":
@@ -147,7 +148,7 @@ class Cluster:
         if (kind, name) == ("service", "mcp-egress-proxy"):
             return {"spec": self.live[ns]["Service", name]["spec"] | {"clusterIP": "10.43.0.5"}}
         if kind == "service":
-            return {"spec": {"clusterIPs": list(self.service)}, "status": {"loadBalancer": {"ingress": [{"ip": i} for i in self.lb]}}}
+            return {"spec": {"clusterIPs": list(self.dns if name == "kube-dns" else self.service)}, "status": {"loadBalancer": {"ingress": [{"ip": i} for i in self.lb]}}}
         p = self.pods[ns, name]
         return {"status": {"podIPs": [{"ip": "10.42.0.9"}], "phase": "Failed" if p["code"] else "Succeeded",
                            "containerStatuses": [{"state": {"terminated": {"exitCode": p["code"]}}}]}}
@@ -350,6 +351,30 @@ class ProofTest(unittest.TestCase):
         c.during = lambda: c.nodes[1]["spec"]["podCIDRs"].append("fd00::/64")
         with self.assertRaisesRegex(RuntimeError, "changed during"):
             self.prove(c)
+
+    def test_dns_address_that_the_guard_does_not_know(self):
+        for dns in (("10.43.0.11",), ("10.43.0.10", "fd01::10")):
+            with self.subTest(dns), self.assertRaisesRegex(RuntimeError, "mustBeClosed"):
+                self.prove(Cluster(unreachable=(V6,), dns=dns))
+
+    def with_guard(self, value):
+        files, real = proof.manifests(proof.LIVE), proof.manifests
+        for (kind, name), o in files.items():
+            if kind == "ConfigMap" and name.startswith("mcp-runtime-"):
+                config = json.loads(o["data"]["config.json"]) | {"mustBeClosed": value}
+                o["data"]["config.json"] = json.dumps(config)
+        return unittest.mock.patch.object(proof, "manifests", lambda ns: files if ns == proof.LIVE else real(ns))
+
+    def test_guard_addresses_in_another_order(self):
+        with self.with_guard(["[fd01::10]:9153", "10.43.0.10:9153"]):
+            c = Cluster(nodes=DUAL, dns=("10.43.0.10", "fd01::10"))
+            self.assertEqual(self.prove(c), 0, self.out.getvalue())
+
+    def test_guard_config_that_is_not_a_list_of_addresses(self):
+        twice = ["10.43.0.10:9153"] * 2
+        for value in ({"10.43.0.10:9153": False}, "10.43.0.10:9153", [], [["10.43.0.10:9153"]], [1, None], twice, None):
+            with self.subTest(value), self.with_guard(value), self.assertRaisesRegex(RuntimeError, "mustBeClosed"):
+                self.prove(Cluster(unreachable=(V6,)))
 
     def test_namespace_whose_creation_timed_out(self):
         c = Cluster(unreachable=(V6,))

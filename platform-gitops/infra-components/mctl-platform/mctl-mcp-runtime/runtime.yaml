@@ -1,7 +1,7 @@
 # The shared MCP runtime: cmd/runtime of mctlhq/mctl-mcp-runtime. It serves the
 # reviewed endpoints in its image whose digests are named here, and answers 503
 # until its own direct way out of the network is closed.
-# No Ingress yet: nothing outside the cluster reaches it.
+# The public addresses of the endpoints are in ingress.yaml.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -12,11 +12,11 @@ metadata:
   annotations:
     # The old pods need the old one until the rollout is over.
     argocd.argoproj.io/sync-options: PruneLast=true
-    # mustBeClosed: the metrics port of CoreDNS, which answers every pod without
-    # a policy. One address alone (the Kubernetes API) looks closed when it is
-    # down.
 immutable: true
 data:
+  # mustBeClosed: the metrics port of CoreDNS, which answers every pod without
+  # a policy. One address alone (the Kubernetes API) looks closed when it is
+  # down.
   config.json: |
     {
       "proxy": "http://mcp-egress-proxy.mctl-mcp-egress.svc.cluster.local:3128",

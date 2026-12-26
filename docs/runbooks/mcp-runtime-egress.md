@@ -2,14 +2,15 @@
 
 The shared MCP runtime calls hosts that tenants choose. This boundary makes its
 egress proxy the only way out (mctlhq/.github#450, "Controlled egress").
-The runtime serves one endpoint of our own, `admins/assistants`, and has no
-public route yet.
+The runtime serves one endpoint of our own, `admins/assistants`, at
+`https://mctl.ai/assistants/mcp`.
 
 | What | Where |
 |---|---|
 | Namespaces and Applications | `platform-gitops/bootstrap/templates/mctl-platform/mctl-mcp-runtime-egress.yaml` |
 | Runtime side: policies, ServiceAccount, signing key | `platform-gitops/infra-components/mctl-platform/mctl-mcp-runtime/` |
 | Runtime: config, Deployment, Service | `platform-gitops/infra-components/mctl-platform/mctl-mcp-runtime/runtime.yaml` |
+| Public addresses of the endpoints | `platform-gitops/infra-components/mctl-platform/mctl-mcp-runtime/ingress.yaml` |
 | Proxy side: policies, config, Deployment | `platform-gitops/infra-components/mctl-platform/mctl-mcp-egress/` |
 | Vault policy | `vault-config/vault-policy-mcp-runtime-egress-signer.hcl` |
 | Test | `tests/test_mcp_runtime_egress.py` |
@@ -69,8 +70,10 @@ If the script was killed, its namespace `mctl-mcp-egress-control` and, in
   ConfigMap in `runtime.yaml`.
 - **An endpoint.** Its definition is in the runtime's image and its digest in
   `runtime.yaml`. Each host it calls is one entry of `targets` in `proxy.yaml`.
-  The test holds the list of both. Enable the target before the endpoint, or its
-  tools fail until the proxy has rolled out.
+  Its public address is an Ingress in `ingress.yaml` with its own Middleware,
+  which names the tenant and the endpoint. The test holds the list of all three.
+  Enable the target before the endpoint, or its tools fail until the proxy has
+  rolled out, and the endpoint before its address.
 - **A new node or load balancer.** Add its public address to
   `networkpolicy.yaml` and to `refuse` in `proxy.yaml`. The test compares both
   with the node list of the tenant chart.
@@ -91,7 +94,9 @@ If the script was killed, its namespace `mctl-mcp-egress-control` and, in
 
 ## Rollback
 
-Scale the runtime to zero in `runtime.yaml` first (and remove its
-PodDisruptionBudget), and wait until its pods are gone. Only then remove or
-relax the policies. Deleting the
-Applications does not delete their resources.
+To take one endpoint offline, remove its Ingress.
+
+For the whole runtime, remove the Ingresses, then scale it to zero in
+`runtime.yaml` (and remove its PodDisruptionBudget), and wait until its pods are
+gone. Only then remove or relax the policies. Deleting the Applications does not
+delete their resources.

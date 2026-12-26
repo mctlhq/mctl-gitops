@@ -1,0 +1,18 @@
+# The MCP runtime owns the apex only, no other name of the platform.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: mcp-runtime-claims-www
+  namespace: mctl-mcp-runtime
+spec:
+  rules:
+    - host: www.mctl.ai
+      http:
+        paths:
+          - path: /assistants/mcp
+            pathType: Exact
+            backend:
+              service:
+                name: x
+                port:
+                  number: 80
