@@ -950,16 +950,27 @@ in `secret/platform/zitadel/admins`; the break-glass `mctl-admin` gets no grant.
 `argocd`, `vault`, `workflows`, `kubectl` and `anthropic` of a tenant user,
 are `true`, `false` or absent; `kubectl_tenants` is a list of strings. Anything
 else, `"true"` in quotes included, fails the whole plan.
-A `null` is refused too, as is a `null` or empty `preferred_language`, or a
-tenant user without `email`, `first_name` or `last_name`.
+A `null` is refused too.
+
+**Strings are JSON strings, records are objects.** `email`, `first_name`,
+`last_name`, `preferred_language`, `username`, `github_login`, the
+`kubectl_tenants` items and the IdP `client_id` and `client_secret` are refused
+when they are a boolean, number, `null`, object or list, and the required ones
+when absent or blank. Every user record is a JSON object, and every tenant
+secret holds at least one user: an empty tenant secret fails the plan. To
+retire a tenant, delete its secret.
 
 **A failed Vault read keeps the old Secrets.** ESO leaves the last content in
 place (for a deleted Vault secret it even reports `SecretSynced`), so a change
 in Vault can be missed while the plan stays clean. For the family input the run
-fails once the Secret's `synced_at` is over an hour old, which stops all
-identity reconciliation until ESO reads Vault again. `users` and `admins` have
-no such check: after withdrawing an opt-in there, confirm that the
-ExternalSecret's `status.refreshTime` is later than the Vault write.
+fails once the Secret's `synced_at` is over 20 minutes old (ESO refreshes every
+15), which stops all identity reconciliation until ESO reads Vault again. One
+missed refresh is enough; the next run recovers. The limit: the Job does not
+read Vault, so a change made after the last good read is not seen by a run
+within 20 minutes of that read. After withdrawing `photos`, confirm that the
+ExternalSecret's `status.refreshTime` is later than the Vault write, then that
+a later run planned the destroy. `users` and `admins` have no age check, so the
+same confirmation is the only one there.
 
 **One Photos account per person.** A family e-mail address may already belong
 to another ZITADEL account. Self-registered `customers` accounts are named

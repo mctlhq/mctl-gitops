@@ -325,6 +325,31 @@ run "a_stale_family_secret_is_refused" {
   expect_failures = [zitadel_org.family]
 }
 
+run "a_family_secret_that_missed_a_refresh_is_refused" {
+  command = plan
+  plan_options {
+    target = [zitadel_org.family]
+  }
+  variables {
+    family_synced_at = timeadd(timestamp(), "-25m")
+  }
+  expect_failures = [zitadel_org.family]
+}
+
+run "a_family_secret_within_one_refresh_is_accepted" {
+  command = plan
+  plan_options {
+    target = [zitadel_org.family]
+  }
+  variables {
+    family_synced_at = timeadd(timestamp(), "-15m")
+  }
+  assert {
+    condition     = zitadel_org.family.name == "family"
+    error_message = "A 15 minute old family Secret must plan."
+  }
+}
+
 run "rejects_a_null_email" {
   command = plan
   plan_options {
