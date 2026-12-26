@@ -88,8 +88,6 @@ spec:
                   main:
                     main:
                       - path: /data
-                    clear-old-originals:
-                      - path: /old
               upload:
                 type: persistentVolumeClaim
                 existingClaim: photos-upload
@@ -97,9 +95,6 @@ spec:
                   main:
                     main:
                       - path: /data/upload
-                    clear-old-originals:
-                      - path: /new
-                        readOnly: true
               config:
                 type: configMap
                 name: photos-immich-config
@@ -115,64 +110,6 @@ spec:
                       - path: /cache
             controllers:
               main:
-                # Deletes the old copy of the originals from the media volume,
-                # once. It first compares every old file, byte for byte, with
-                # the one on the Storage Box, which it can only read. One
-                # difference in a photo and it deletes nothing. The server
-                # starts either way: it does not use the old copy. Temporary,
-                # the next PR removes it (runbook).
-                initContainers:
-                  clear-old-originals:
-                    image:
-                      repository: ghcr.io/immich-app/immich-server
-                      tag: v4.0.1@sha256:f77527b0defb6cb2a031913d654664096258383d80888cae77c15661b9593907
-                    command: ["/bin/bash", "-c"]
-                    args:
-                      - |
-                        # clear-old-originals: start
-                        set -uo pipefail
-                        OLD=${CLEAR_OLD:-/old/upload}; NEW=${CLEAR_NEW:-/new}
-                        keep() { echo "CLEAR_KEPT nothing deleted: $*"; exit 0; }
-                        failed() { echo "CLEAR_FAILED $*"; exit 0; }
-                        [ -d "$OLD" ] && [ ! -L "$OLD" ] || keep "the old folder is missing, a link or unreadable"
-                        cd "$OLD" || keep "the old folder is missing, a link or unreadable"
-                        [ ! . -ef "$NEW" ] || keep "both paths are the same folder"
-                        # One x for each entry that is not a folder.
-                        all=$(find . -mindepth 1 ! -type d -printf x) || keep "cannot read the whole old copy"
-                        if [ -z "$all" ]; then echo "CLEAR_SKIPPED the old copy is gone"; exit 0; fi
-                        # Left by the copy after its checksums matched.
-                        [ -s "$NEW/.copied-from-volume" ] || keep "the copy to the share is not confirmed"
-                        same=()
-                        while IFS= read -r -d '' f; do
-                          [ -f "$f" ] && [ ! -L "$f" ] || keep "the old copy has something that is not a plain file"
-                          # Immich writes the time into this marker on the share at every
-                          # start, so it always differs. It is not a photo.
-                          { [ "$f" = ./.immich ] && [ -f "$NEW/$f" ] && [ ! -L "$NEW/$f" ] && [ -s "$NEW/$f" ]; } ||
-                            cmp -s "$f" "$NEW/$f" || keep "a file is missing, different or unreadable"
-                          same+=("$f")
-                        done < <(find . -mindepth 1 ! -type d -print0)
-                        wait "$!" || keep "cannot read the whole old copy again"
-                        [ "${#same[@]}" -eq "${#all}" ] || keep "compared ${#same[@]} of ${#all} files"
-                        # Only the files compared above, then the folders they leave empty.
-                        # The top folder stays: the share is mounted over it.
-                        printf '%s\0' "${same[@]}" | xargs -0 rm -f -- || failed "while deleting files"
-                        find . -mindepth 1 -depth -type d -empty -delete || failed "while deleting folders"
-                        sync -f . || failed "cannot write the deletion to the disk"
-                        rest=$(find . -mindepth 1 -printf x) || failed "cannot check what is left"
-                        [ -z "$rest" ] || failed "something is left in the old copy"
-                        echo "CLEAR_OK files=${#same[@]}"
-                        # clear-old-originals: end
-                    securityContext:
-                      allowPrivilegeEscalation: false
-                      capabilities:
-                        drop: ["ALL"]
-                    resources:
-                      requests:
-                        cpu: 300m
-                        memory: 1Gi
-                      limits:
-                        cpu: "2"
-                        memory: 3Gi
                 # Changing this value restarts the server through Git.
                 # Set for the restart check of the pilot acceptance.
                 pod:
