@@ -198,6 +198,10 @@ spec:
                       # restore of an uploaded backup to anyone who can
                       # reach the server.
                       IMMICH_ALLOW_SETUP: "false"
+                      # File operations run in this many threads, 4 by default. While
+                      # the Storage Box does not answer, each open original
+                      # holds one, and with none left thumbnails hang too.
+                      UV_THREADPOOL_SIZE: "64"
                       DB_PASSWORD:
                         valueFrom:
                           secretKeyRef:
@@ -212,9 +216,15 @@ spec:
                     # three misses restart the server. Forgejo raised its
                     # timeout on this cluster for the same reason.
                     probes:
+                      # 10 minutes, not 30 seconds. An upload freezes the whole
+                      # server while the Storage Box does not answer. Left alone,
+                      # it goes on within seconds of the box coming back. Once
+                      # killed, it cannot start without the box, and the back-off
+                      # adds up to 5 minutes (runbook).
                       liveness:
                         spec:
                           timeoutSeconds: 5
+                          failureThreshold: 60
                       readiness:
                         spec:
                           timeoutSeconds: 5
