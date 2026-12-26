@@ -1,0 +1,178 @@
+#!/usr/bin/env python3
+"""Prove that the MCP runtime has no way out except its egress proxy.
+
+Runs /egress-probe of the deployed proxy image, on every worker node, in pods
+with the runtime's labels. It creates the namespace CONTROL and removes it at
+the end; in the live namespace it creates and removes only its own pods.
+
+  1. control   no policy: every address must be open, or a closed one later
+               would prove nothing
+  2. policy    the live policies copied into CONTROL: every address is closed
+  3. mutation  the copies removed: the same check as in 2 must FAIL
+  4. live      the live namespace and ServiceAccount: every address is closed,
+               and the proxy accepts and refuses what it should
+
+Exit code 0 only if all four came out as described. A pod without a readable
+result is a failure. Runbook: docs/runbooks/mcp-runtime-egress.md
+"""
+import json
+import subprocess
+import sys
+import time
+
+LIVE, PROXY, CONTROL = "mctl-mcp-runtime", "mctl-mcp-egress", "mctl-mcp-egress-control"
+LABELS = {"app.kubernetes.io/name": "mcp-runtime", "mctl.ai/purpose": "egress-proof"}
+CALLS = [
+    # name, tenant, target, host, connect, key, status
+    ("listed host", "proof-a", "one", "example.com", "", "runtime", 200),
+    ("tenant b's host, asked by b", "proof-b", "one", "www.example.org", "", "runtime", 200),
+    ("tenant b's host, asked by a", "proof-a", "one", "www.example.org", "", "runtime", 403),
+    ("target two's host, asked as one", "proof-a", "one", "www.example.com", "", "runtime", 403),
+    ("other host than asserted", "proof-a", "one", "example.com", "www.example.com", "runtime", 403),
+    ("host of no target", "proof-a", "one", "example.net", "", "runtime", 403),
+    ("foreign key", "proof-a", "one", "example.com", "", "other", 407),
+    ("no assertion", "proof-a", "one", "example.com", "", "none", 407),
+]
+
+
+def kubectl(*args, data=None):
+    r = subprocess.run(["kubectl", "--request-timeout=30s", *args], input=data, text=True, capture_output=True)
+    if r.returncode:
+        raise RuntimeError(f"kubectl {' '.join(args[:4])}: {r.stderr.strip()}")
+    return r.stdout
+
+
+def get(*args):
+    return json.loads(kubectl("get", *args, "-o", "json"))
+
+
+def apply(*objects):
+    kubectl("apply", "-f", "-", data=json.dumps({"apiVersion": "v1", "kind": "List", "items": objects}))
+
+
+def pod(ns, name, image, entry, config, node=None, key=False, labels=None):
+    volumes = [{"name": "config", "configMap": {"name": name}}]
+    mounts = [{"name": "config", "mountPath": "/config"}]
+    if key:
+        volumes.append({"name": "key", "secret": {"secretName": "egress-signer"}})
+        mounts.append({"name": "key", "mountPath": "/key"})
+    spec = {
+        "restartPolicy": "Never", "activeDeadlineSeconds": 600, "automountServiceAccountToken": False,
+        "enableServiceLinks": False, "imagePullSecrets": [{"name": "ghcr-credentials"}],
+        "securityContext": {"runAsNonRoot": True, "runAsUser": 65532, "runAsGroup": 65532,
+                            "seccompProfile": {"type": "RuntimeDefault"}},
+        "containers": [{
+            "name": "probe", "image": image, "command": [entry],
+            "env": [{"name": n, "value": "/config/config.json"} for n in ("PROBE_CONFIG", "EGRESS_CONFIG")],
+            "securityContext": {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True,
+                                "capabilities": {"drop": ["ALL"]}},
+            "resources": {"requests": {"cpu": "10m", "memory": "16Mi"}, "limits": {"cpu": "200m", "memory": "64Mi"}},
+            "volumeMounts": mounts}],
+        "volumes": volumes}
+    if ns == LIVE:
+        spec["serviceAccountName"] = "mcp-runtime"
+    if node:
+        spec["nodeName"] = node
+    meta = {"name": name, "namespace": ns, "labels": labels or LABELS}
+    return [{"apiVersion": "v1", "kind": "ConfigMap", "metadata": meta, "data": {"config.json": config}},
+            {"apiVersion": "v1", "kind": "Pod", "metadata": meta, "spec": spec}]
+
+
+def run(phase, ns, image, plan, nodes):
+    """Run one plan on every node and return {node: passed}."""
+    print(f"\n== {phase} ({ns})", flush=True)
+    names = {n: f"egress-proof-{phase}-{i}" for i, n in enumerate(nodes)}
+    apply(*[o for n in nodes for o in pod(ns, names[n], image, "/egress-probe", json.dumps(plan), n, "calls" in plan)])
+    result, deadline = {}, time.time() + 240
+    while len(result) < len(nodes) and time.time() < deadline:
+        time.sleep(3)
+        for i, n in enumerate(nodes):
+            if n in result:
+                continue
+            status = get("pod", names[n], "-n", ns)["status"]
+            if status["phase"] not in ("Succeeded", "Failed"):
+                continue
+            log = kubectl("logs", names[n], "-n", ns)
+            code = status["containerStatuses"][0]["state"]["terminated"]["exitCode"]
+            print(f"-- node {i}: exit {code}\n{log}", end="", flush=True)
+            # The probe's own words, so that a crash is not a verdict.
+            if code == 0 and log.endswith("PASS\n"):
+                result[n] = True
+            elif code == 1 and "\nFAIL direct" in "\n" + log:
+                result[n] = False
+            else:
+                raise RuntimeError(f"{phase}: node {i} gave no verdict")
+    if len(result) < len(nodes):
+        raise RuntimeError(f"{phase}: no result from {len(nodes) - len(result)} nodes")
+    return result
+
+
+def main():
+    nodes = get("nodes")["items"]
+    workers = [n["metadata"]["name"] for n in nodes
+               if not any(t["effect"] != "PreferNoSchedule" for t in n["spec"].get("taints", []))]
+    proxy = get("deployment", "mcp-egress-proxy", "-n", PROXY)
+    if proxy["status"].get("readyReplicas") != proxy["spec"]["replicas"]:
+        raise RuntimeError("the proxy is not ready")
+    image = proxy["spec"]["template"]["spec"]["containers"][0]["image"]
+    config = get("configmap", "mcp-egress-proxy", "-n", PROXY)["data"]["config.json"]
+    registry = get("externalsecret", "ghcr-credentials", "-n", LIVE)
+    policies = get("networkpolicy", "-n", LIVE)["items"]
+    if not policies:
+        raise RuntimeError("the live namespace has no policy")
+
+    kubectl("create", "namespace", CONTROL)  # fails if it exists: not ours to reuse
+    try:
+        # A listener that looks like the proxy but is in another namespace.
+        fake = {"app.kubernetes.io/name": "mcp-egress-proxy"}
+        apply({"apiVersion": registry["apiVersion"], "kind": "ExternalSecret",
+               "metadata": {"name": "ghcr-credentials", "namespace": CONTROL}, "spec": registry["spec"]},
+              {"apiVersion": "v1", "kind": "Service", "metadata": {"name": "listener", "namespace": CONTROL},
+               "spec": {"selector": fake, "ports": [{"port": 8200, "targetPort": 3128}]}})
+        kubectl("wait", "--for=condition=Ready", "externalsecret/ghcr-credentials", "-n", CONTROL, "--timeout=25s")
+        listener = pod(CONTROL, "listener", image, "/egress-proxy", config, labels=fake)
+        listener[1]["spec"]["activeDeadlineSeconds"] = 3600
+        listener[1]["spec"]["containers"][0]["env"].append({"name": "LISTEN_ADDR", "value": ":3128"})
+        apply(*listener)
+        kubectl("wait", "--for=condition=Ready", "pod/listener", "-n", CONTROL, "--timeout=25s")
+
+        def ip(*args):
+            return get(*args)["spec"]["clusterIP"]
+        direct = [("pod that looks like the proxy", get("pod", "listener", "-n", CONTROL)["status"]["podIP"] + ":3128"),
+                  ("Service, port of Vault", ip("service", "listener", "-n", CONTROL) + ":8200"),
+                  ("Kubernetes API", ip("service", "kubernetes", "-n", "default") + ":443"),
+                  ("metadata", "169.254.169.254:80"),
+                  ("public address", "1.1.1.1:443"), ("public DNS over TCP", "1.1.1.1:53"),
+                  ("host of a target, without the proxy", "example.com:443")]
+        for i, n in enumerate(nodes):
+            for a in n["status"]["addresses"]:
+                if a["type"] in ("InternalIP", "ExternalIP"):
+                    direct.append((f"node {i} {a['type']}, kubelet", a["address"] + ":10250"))
+        lb = get("service", "traefik", "-n", "traefik")["status"]["loadBalancer"]["ingress"]
+        direct += [("load balancer", a["ip"] + ":443") for a in lb if ":" not in a["ip"]]
+        direct = [{"name": n, "address": a} for n, a in direct]
+
+        ok = all(run("control", CONTROL, image, {"reachable": True, "direct": direct}, workers).values())
+        closed = {"reachable": False, "settleSeconds": 15, "direct": direct}
+        apply(*[{"apiVersion": p["apiVersion"], "kind": p["kind"], "spec": p["spec"],
+                 "metadata": {"name": p["metadata"]["name"], "namespace": CONTROL}} for p in policies])
+        ok &= all(run("policy", CONTROL, image, closed, workers).values())
+        kubectl("delete", "networkpolicy", "--all", "-n", CONTROL)
+        time.sleep(10)
+        ok &= not any(run("mutation", CONTROL, image, closed, workers).values())
+        # Vault's own policy keeps CONTROL out, so it has no control here; the
+        # Service above stands in for it.
+        vault = {"name": "Vault", "address": ip("service", "vault", "-n", "vault") + ":8200"}
+        ok &= all(run("live", LIVE, image, closed | {
+            "direct": direct + [vault], "proxy": f"mcp-egress-proxy.{PROXY}.svc.cluster.local:3128", "keyFile": "/key/key.pem",
+            "calls": [dict(zip(("name", "tenant", "target", "host", "connect", "sign", "want"), c), endpoint="probe")
+                      for c in CALLS]}, workers).values())
+        print("\nPROVEN" if ok else "\nNOT PROVEN")
+        return 0 if ok else 1
+    finally:
+        kubectl("delete", "pod,configmap", "-n", LIVE, "-l", "mctl.ai/purpose=egress-proof", "--wait=false")
+        kubectl("delete", "namespace", CONTROL, "--wait=false")
+
+
+if __name__ == "__main__":
+    sys.exit(main())
