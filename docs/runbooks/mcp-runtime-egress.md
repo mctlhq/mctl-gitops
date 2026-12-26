@@ -93,8 +93,8 @@ To take a published endpoint offline, withdraw it with
 is taken over can still reach every host that was ever granted. To end all
 grants, write the next version of the grant key in Vault, add an ExternalSecret
 `grant-signer-2` in `store.yaml`, point the volume of `publisher.yaml` at it,
-and replace the key in `grants.keys` of `proxy.yaml` and `GRANT_KEY` in
-`tests/test_mcp_runtime_egress.py`. The script prints the public key of the
+and replace the key in `grants.keys` of `proxy.yaml` and add it to
+`GRANT_KEYS` in `tests/test_mcp_runtime_egress.py` under its version. The script prints the public key of the
 version given as its argument. Then publish each endpoint
 again.
 

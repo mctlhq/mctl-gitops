@@ -45,6 +45,7 @@ def load():
     # The store's side in the database's namespace, which holds much else.
     for o in yaml.safe_load_all(DB_SECRETS.read_text()):
         if o and o["metadata"]["name"].startswith(("mcp-", "mcpdecl-")):
+            assert o["metadata"].get("namespace", "platform-db") == "platform-db", f"{DB_SECRETS}: wrong namespace"
             key = ("platform-db", o["kind"], o["metadata"]["name"])
             assert key not in objects, f"duplicate {key}"
             objects[key] = o
@@ -66,7 +67,8 @@ TO_PROXY = {"to": [peer(PROXY, **name("mcp-egress-proxy"))], "ports": [{"port": 
 
 
 TO_STORE = {"to": [peer("platform-db", **{"cnpg.io__cluster": "shared-pg"})], "ports": [{"port": 5432, "protocol": "TCP"}]}
-GRANT_KEY = "UttjnWY2tQyz/drg2vQB8WBC0Kx/1jfBsyAEtH7xZaA="
+# The public key of each version of secret/mcp-runtime/grant-signer.
+GRANT_KEYS = {1: "UttjnWY2tQyz/drg2vQB8WBC0Kx/1jfBsyAEtH7xZaA="}
 
 
 def nodes(values=None):
@@ -171,8 +173,9 @@ def check(objects):
     ] + [{"tenant": "admins", "endpoint": "assistants", "target": "mctl-api", "host": "api.mctl.ai"}], "another target"
 
     # A granted host needs no entry above, so who can grant is as much the policy.
-    assert config["grants"] == {"keys": [GRANT_KEY], "tenants": ["admins"]}, "others can grant a host"
-    assert GRANT_KEY not in config["keys"]
+    assert set(config["grants"]) == {"keys", "tenants"} and config["grants"]["tenants"] == ["admins"], \
+        "others can grant a host"
+    assert not set(config["grants"]["keys"]) & set(config["keys"]), "the runtime can grant"
     assert set(config) == {"keys", "refuse", "maxPending", "maxPerTenant", "targets", "grants"}
 
     pod = objects[PROXY, "Deployment", "mcp-egress-proxy"]["spec"]["template"]
@@ -239,6 +242,9 @@ def rotated_grant_key(objects):
     new["spec"]["data"][0]["remoteRef"]["version"] = version
     objects[RUNTIME, "ExternalSecret", f"grant-signer-{version}"] = new
     publisher_pod(objects)["volumes"][0]["secret"]["secretName"] = f"grant-signer-{version}"
+    # A stand-in where the key of that version is not known yet.
+    key = GRANT_KEYS.setdefault(int(version), base64.b64encode(bytes([int(version)]) * 32).decode())
+    edit_config(objects, lambda c: c["grants"].update(keys=[key]))
     return objects
 
 
@@ -287,7 +293,10 @@ def check_store(objects):
         version = n.removeprefix("grant-signer-")
         assert version.isdigit() and int(version) > 0, f"{n}: not a version of the key"
         assert spec(objects, RUNTIME, "ExternalSecret", n) == signing_key(n, "grant-signer", version), f"{n}: wrong spec"
-    newest = max(grant_keys, key=lambda n: int(n.rsplit("-", 1)[1]))
+    newest = newest_grant_key(objects)
+    # The proxy must hold the public half of the key that the publisher signs with.
+    proxy = json.loads(objects[config_name(objects)]["data"]["config.json"])
+    assert proxy["grants"]["keys"] == [GRANT_KEYS.get(int(newest.rsplit("-", 1)[1]))], "the proxy expects another grant key"
     script = (ROOT / "scripts/mcp-runtime-self-service-secrets.sh").read_text()
     for part in ("auth/kubernetes/role/mcp-runtime-grant-signer ", "bound_service_account_names=grant-signer-eso ",
                  f"bound_service_account_namespaces={RUNTIME} ", "policies=mcp-runtime-grant-signer ",
@@ -484,6 +493,8 @@ MUTANTS = {
     "a runtime may start without its store": lambda o: runtime_pod(o)["containers"][0]["env"][2]["valueFrom"][
         "secretKeyRef"].update(optional=True),
     "publisher still on the old grant key": lambda o: publisher_on(o, newest_grant_key(o), rotate=True),
+    "proxy still on the old grant key": lambda o: edit_config(
+        rotated_grant_key(o), lambda c: c["grants"].update(keys=[GRANT_KEYS[1]])),
     "grant key version not pinned": lambda o: spec(o, RUNTIME, "ExternalSecret", newest_grant_key(o))["data"][0][
         "remoteRef"].pop("version"),
     "published paths elsewhere": lambda o: spec(o, RUNTIME, "Ingress", "published")["rules"][0]["http"]["paths"][0].update(path="/"),

@@ -82,7 +82,9 @@ spec:
               value: 300MiB
             # The endpoints that are published under /servers/. Without the
             # store the pinned ones are served all the same. The
-            # Secret is required: a pod started without it would never see it.
+            # Secret is required, like the signing key below: a pod started
+            # without it would never see it. It is made once and stays; a rollout
+            # that waits for it keeps the old pods (maxUnavailable rounds to 0).
             - name: STORE_DSN
               valueFrom:
                 secretKeyRef:
