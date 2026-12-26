@@ -228,6 +228,15 @@ spec:
         # "platform/HighToolLatency" and looked for logs in the wrong
         # tenant. The job name already differs per deployment, so this does
         # not split any series that was one before.
+        #
+        # The send tools time their real sends as "<tool>:sent" while the
+        # flood counter carries the bare tool name, so the counter is renamed
+        # before the subtraction. Without that a flood-waited send_message
+        # was counted as unexplained (2026-12-26).
+        #
+        # waited="false" marks a flood wait the server refused at once instead
+        # of sleeping on it. Such a call is not slow, so subtracting it would
+        # hide a real slow call. Series without the label still count.
         - alert: HighToolLatency
           expr: |
             (
@@ -235,7 +244,10 @@ spec:
                 sum by (job, namespace, tool) (increase(mctl_tool_invocation_duration_seconds_count[1h]) and on (job, pod) (up offset 1h))
                 - sum by (job, namespace, tool) (increase(mctl_tool_invocation_duration_seconds_bucket{le="5"}[1h]) and on (job, pod) (up offset 1h))
                 - (
-                    sum by (job, namespace, tool) (increase(mctl_telegram_flood_wait_events_total[1h]) and on (job, pod) (up offset 1h))
+                    label_replace(
+                      sum by (job, namespace, tool) (increase(mctl_telegram_flood_wait_events_total{waited!="false"}[1h]) and on (job, pod) (up offset 1h)),
+                      "tool", "$1:sent", "tool", "(send_message|send_reply|send_media)"
+                    )
                     or
                     0 * sum by (job, namespace, tool) (increase(mctl_tool_invocation_duration_seconds_count[1h]) and on (job, pod) (up offset 1h))
                   )
