@@ -15,9 +15,10 @@
 # the e-mail address, so a later delete or replace of a user prints it in the
 # Job log (the provider does not mark login_names sensitive).
 #
-# No login policy of its own: the organization inherits the instance default
-# (login_policy.tf): every sign-in needs a WebAuthn authenticator, so a
-# password alone never suffices.
+# Sign-in rules are the instance default's (login_policy.tf): every sign-in
+# needs a WebAuthn authenticator, so a password alone never suffices. The
+# organization has a login policy only to set where a sign-in without an
+# application ends (zitadel_login_policy.family below).
 #
 # Platform admins hold Photos only if their Vault entry says "photos": true
 # (variable platform_admins).
@@ -126,6 +127,39 @@ resource "zitadel_org" "family" {
       error_message = "A tenant is named \"family\", which is the family organization's name."
     }
   }
+}
+
+# Where Login V2 sends a family member who finishes the invitation, or signs in,
+# without an application to return to: the archive, not https://mctl.ai, which
+# they have no access to.
+#
+# An organization login policy replaces the instance policy as a whole, so
+# every other attribute is a reference to the instance default: it cannot
+# differ, and a change there reaches family in the same apply. Never write a
+# value here (tests/photos.tftest.hcl compares all of them).
+resource "zitadel_login_policy" "family" {
+  org_id               = zitadel_org.family.id
+  default_redirect_uri = local.photos_url
+
+  user_login                    = zitadel_default_login_policy.default.user_login
+  allow_register                = zitadel_default_login_policy.default.allow_register
+  allow_external_idp            = zitadel_default_login_policy.default.allow_external_idp
+  allow_domain_discovery        = zitadel_default_login_policy.default.allow_domain_discovery
+  force_mfa                     = zitadel_default_login_policy.default.force_mfa
+  force_mfa_local_only          = zitadel_default_login_policy.default.force_mfa_local_only
+  passwordless_type             = zitadel_default_login_policy.default.passwordless_type
+  hide_password_reset           = zitadel_default_login_policy.default.hide_password_reset
+  ignore_unknown_usernames      = zitadel_default_login_policy.default.ignore_unknown_usernames
+  disable_login_with_email      = zitadel_default_login_policy.default.disable_login_with_email
+  disable_login_with_phone      = zitadel_default_login_policy.default.disable_login_with_phone
+  password_check_lifetime       = zitadel_default_login_policy.default.password_check_lifetime
+  external_login_check_lifetime = zitadel_default_login_policy.default.external_login_check_lifetime
+  mfa_init_skip_lifetime        = zitadel_default_login_policy.default.mfa_init_skip_lifetime
+  second_factor_check_lifetime  = zitadel_default_login_policy.default.second_factor_check_lifetime
+  multi_factor_check_lifetime   = zitadel_default_login_policy.default.multi_factor_check_lifetime
+  second_factors                = zitadel_default_login_policy.default.second_factors
+  multi_factors                 = zitadel_default_login_policy.default.multi_factors
+  idps                          = zitadel_default_login_policy.default.idps
 }
 
 resource "zitadel_project_grant" "photos_family" {

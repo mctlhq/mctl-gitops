@@ -365,3 +365,9 @@ variable "identity_hook_intent_enabled" {
   type        = bool
   default     = false
 }
+
+variable "import_default_login_policy" {
+  description = "Adopt the instance default login policy into the state (login_policy.tf). Always true outside `tofu test`."
+  type        = bool
+  default     = true
+}

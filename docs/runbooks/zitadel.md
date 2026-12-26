@@ -920,9 +920,25 @@ and `has_project_check`), the role `photos-user`, the confidential web client
 `immich`, the Secret `photos/photos-oidc-zitadel` (keys `client_id`,
 `client_secret`), and the organization `family` with a grant of the project.
 Never grant Photos to `customers`: anyone can create an account there. Immich
-accepts any grant on the project; the role is a label. Family members inherit
-the instance default login policy: a passkey, or a password together with a
-security key, never a password alone. Their login name is their e-mail address.
+accepts any grant on the project; the role is a label. Family members sign in
+under the same rules as the instance default login policy: a passkey, or a
+password together with a security key, never a password alone. Their login name
+is their e-mail address.
+
+**Where a sign-in without an application ends.** `family` has no access to
+<https://mctl.ai>, the instance's `default_redirect_uri`, so the organization
+has a login policy of its own, `zitadel_login_policy.family`, with
+`default_redirect_uri = https://photos.mctl.ai`. It applies to a member who
+finishes the invitation (`/verify`, then the passkey) or signs in at
+auth.mctl.ai directly. Every other attribute references
+`zitadel_default_login_policy.default`, and `tests/photos.tftest.hcl` fails if
+one differs: change sign-in rules in `login_policy.tf` only. A change made to
+the instance policy in the console does not reach `family`; the next run
+reverts it on the instance. A page opened without the user's organization in
+its URL still uses the instance value. Removing the resource plans a delete,
+which needs `zitadel_login_policy.family` in `allowedDeletes`; the organization
+then inherits the instance default again. If a policy was made for `family` by
+hand, the create fails with "already exists": remove it in the console first.
 
 **Prerequisites.** The `photos` Application must have created the empty Secret
 `photos-oidc-zitadel` and the Role/RoleBinding that lets ServiceAccount
