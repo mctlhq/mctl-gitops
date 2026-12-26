@@ -22,6 +22,10 @@ BASE = ROOT / "platform-gitops/infra-components/mctl-platform"
 RUNTIME, PROXY = "mctl-mcp-runtime", "mctl-mcp-egress"
 
 
+KINDS = {"ConfigMap", "Deployment", "ExternalSecret", "NetworkPolicy", "PodDisruptionBudget", "SecretStore", "Service",
+         "ServiceAccount"}
+
+
 def load():
     objects = {}
     for ns in (RUNTIME, PROXY):
@@ -34,6 +38,7 @@ def load():
                 assert o["metadata"]["namespace"] == ns, f"{f}: wrong namespace"
                 key = (ns, o["kind"], o["metadata"]["name"])
                 assert key not in objects, f"duplicate {key}"
+                assert o["kind"] in KINDS, f"{f}: this test knows nothing about a {o['kind']}"
                 objects[key] = o
     return objects
 
@@ -52,14 +57,17 @@ DNS = {"to": [peer("kube-system", **{"k8s-app": "kube-dns"})],
 TO_PROXY = {"to": [peer(PROXY, **name("mcp-egress-proxy"))], "ports": [{"port": 3128, "protocol": "TCP"}]}
 
 
-def nodes():
-    values = yaml.safe_load((ROOT / "platform-gitops/helm-charts/tenant/values.yaml").read_text())
+def nodes(values=None):
+    values = values or yaml.safe_load((ROOT / "platform-gitops/helm-charts/tenant/values.yaml").read_text())
     found = []
 
     def walk(v):
         if isinstance(v, dict):
             for k, x in v.items():
                 found.extend(x) if k == "nodePublicCIDRs" else walk(x)
+        elif isinstance(v, list):
+            for x in v:
+                walk(x)
     walk(values)
     assert found, "no nodePublicCIDRs"
     return found
@@ -68,6 +76,7 @@ def nodes():
 def origin_ip(terraform):
     """The assigned value, not one in a comment."""
     code = re.sub(r"/\*.*?\*/", "", terraform, flags=re.S)
+    code = re.sub(r"<<-?(\w+)\n.*?^\s*\1$", "", code, flags=re.S | re.M)
     found = re.findall(r'^\s*origin_ip\s*=\s*"([0-9.]+)"[ \t]*$', code, re.M)
     assert len(found) == 1, f"{len(found)} assignments of origin_ip"
     return found[0]
@@ -204,6 +213,12 @@ def edit_config(objects, change):
     spec(objects, PROXY, "Deployment", "mcp-egress-proxy")["template"]["spec"]["volumes"][0]["configMap"]["name"] = name_
 
 
+def signer(objects):
+    """The newest version, whatever its number is."""
+    names = [k[2] for k in objects if k[:2] == (RUNTIME, "ExternalSecret") and k[2].startswith("egress-signer-")]
+    return spec(objects, RUNTIME, "ExternalSecret", max(names, key=lambda n: int(n.rsplit("-", 1)[1])))
+
+
 def kubernetes_auth(objects):
     return spec(objects, RUNTIME, "SecretStore", "egress-signer")["provider"]["vault"]["auth"]["kubernetes"]
 
@@ -234,11 +249,11 @@ MUTANTS = {
     "refuse without IPv6": lambda o: edit_config(o, lambda c: c.update(refuse=[r for r in c["refuse"] if ":" not in r])),
     "refuse another IPv6 network": lambda o: edit_config(o, lambda c: c.update(
         refuse=[r if ":" not in r else "2001:db8::/64" for r in c["refuse"]])),
-    "key from the shared store": lambda o: spec(o, RUNTIME, "ExternalSecret", "egress-signer-1").update(
+    "key from the shared store": lambda o: signer(o).update(
         secretStoreRef={"kind": "ClusterSecretStore", "name": "vault-backend"}),
-    "key version not pinned": lambda o: spec(o, RUNTIME, "ExternalSecret", "egress-signer-1")["data"][0]["remoteRef"].pop("version"),
-    "another version than the name says": lambda o: spec(o, RUNTIME, "ExternalSecret", "egress-signer-1")["data"][0]["remoteRef"].update(version="2"),
-    "key not immutable": lambda o: spec(o, RUNTIME, "ExternalSecret", "egress-signer-1")["target"].pop("immutable"),
+    "key version not pinned": lambda o: signer(o)["data"][0]["remoteRef"].pop("version"),
+    "another version than the name says": lambda o: signer(o)["data"][0]["remoteRef"].update(version="99"),
+    "key not immutable": lambda o: signer(o)["target"].pop("immutable"),
     "store with another role": lambda o: kubernetes_auth(o).update(role="external-secrets"),
     "store with another account": lambda o: kubernetes_auth(o)["serviceAccountRef"].update(name="mcp-runtime"),
     "another store": lambda o: o.update({(RUNTIME, "SecretStore", "x"): {"spec": {}}}),
@@ -265,8 +280,9 @@ def main():
         mutants[f"proxy does not refuse {own}"] = lambda o, own=own: edit_config(o, lambda c: c.update(
             refuse=[r for r in c["refuse"] if ":" in r or not ipaddress.ip_network(own).subnet_of(ipaddress.ip_network(r))]))
     old, new = 'origin_ip = "192.0.2.1"', 'origin_ip = "192.0.2.2"'
-    for comment in (f"# {old}", f"// {old}", f"/*\n{old}\n*/"):
+    for comment in (f"# {old}", f"// {old}", f"/*\n{old}\n*/", f"x = <<-EOT\n  {old}\n  EOT"):
         assert origin_ip(f"{comment}\n  {new}\n") == "192.0.2.2", f"read from a comment: {comment}"
+    assert nodes({"a": [{"nodePublicCIDRs": ["192.0.2.3/32"]}]}) == ["192.0.2.3/32"], "nodes() skips lists"
     try:
         origin_ip(f'{old} == "" ? "192.0.2.2" : "192.0.2.1"\n')
     except AssertionError:
