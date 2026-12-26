@@ -291,6 +291,10 @@ fi
 # --- test: a backup, an attack with the backup key, a recovery ---
 versions() { B2_ACCOUNT_INFO="$tmp/b2-owner" b2 ls --versions --recursive --json "b2://$bucket/$1" |
   python3 -c 'import json,sys; print(sum(f["action"] == "upload" for f in json.load(sys.stdin)))'; }
+has_versions() {
+  seen=$(versions "$1") || fail "the versions cannot be listed"
+  [ "$seen" = "$2" ] || fail "$3"
+}
 remote() {
   RCLONE_CONFIG=/dev/null RCLONE_CONFIG_B_TYPE=s3 RCLONE_CONFIG_B_PROVIDER=Other \
     RCLONE_CONFIG_B_ENDPOINT=$endpoint RCLONE_CONFIG_B_REGION=$region \
@@ -317,8 +321,8 @@ grep -q '^locks/' "$tmp/visible" || rc=$?
 ok "no lock file is left visible"
 refused "a write with the reader key" as_reader restic backup --quiet "$tmp/files/f8"
 
-before=$(versions photos/data)
-[ "$(versions unlocked)" = 2 ] || fail "the two unlocked versions are not there"
+before=$(versions photos/data) || fail "the versions cannot be listed"
+has_versions unlocked 2 "the two unlocked versions are not there"
 [ "$before" -gt 0 ] || fail "no stored data is visible"
 sleep 3
 moment=$(date -u +%Y-%m-%dT%H:%M:%SZ)
@@ -338,12 +342,12 @@ for path in unlocked photos; do
   grep -qiE "$denied" "$tmp/out" ||
     { tail -n 5 "$tmp/out" >&2; fail "no refusal seen for deleting versions in $path, S3 API"; }
 done
-[ "$(versions unlocked)" = 2 ] || fail "the backup key can delete an unlocked version, S3 API"
+has_versions unlocked 2 "the backup key can delete an unlocked version, S3 API"
 ok "refused: deleting an unlocked version, S3 API"
 # Seen in a listing that worked: an error of restic could also be a timeout.
 as_reader remote lsf -R --files-only "B:$bucket/photos" > "$tmp/visible" || fail "the bucket cannot be listed"
-[ "$(cat "$tmp/visible")" = config ] || fail "the attack did not hide everything, so it proves nothing"
-[ "$(versions photos/data)" = "$before" ] || fail "stored data is gone"
+printf 'config\n' | cmp -s - "$tmp/visible" || fail "the attack did not hide everything, so it proves nothing"
+has_versions photos/data "$before" "stored data is gone"
 ok "everything hidden with the backup key, no stored version lost"
 refused "deleting a locked version as the account owner" b2 rm --versions --recursive --no-progress --fail-fast "b2://$bucket/photos/data"
 

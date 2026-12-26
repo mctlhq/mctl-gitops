@@ -162,7 +162,8 @@ data:
     tail -n 5 /dump/immich.sql.tmp | grep -q 'PostgreSQL database dump complete' ||
       fail "the dump is not complete"
     # psql counted the rows itself: a list cut short by a full disk is no list.
-    [ "$(wc -l < /dump/originals.txt)" -eq "$rows" ] || fail "the list of originals is not complete"
+    lines=$(wc -l < /dump/originals.txt) || fail "the list of originals cannot be read"
+    [ "$lines" -eq "$rows" ] || fail "the list of originals is not complete"
     mv /dump/immich.sql.tmp /dump/immich.sql
     echo "DUMP_OK bytes=$(wc -c < /dump/immich.sql) originals=$(wc -l < /dump/originals.txt)"
   dump.sql: |

@@ -206,12 +206,20 @@ restic restore <id> --no-lock --target ./restore --verify
 **Do not take `latest` on trust.** A run that found files missing or unreadable
 fails, but its snapshot stays, and `--verify` does not notice. Take the id from
 the last `BACKUP_OK snapshot=` line. Without that log, check the restored files
-against the list that every snapshot carries, and go one snapshot back if
-anything is printed:
+against the list that every snapshot carries. Go one snapshot back unless the
+last line is `ALL <number> ORIGINALS PRESENT`:
 
 ```bash
-while IFS= read -r f; do [ -f "restore$f" ] || echo "missing: $f"; done \
-  < restore/dump/originals.txt
+(
+  list=restore/dump/originals.txt read=0 found=0
+  total=$(wc -l < "$list") || exit
+  while IFS= read -r f; do
+    read=$((read + 1))
+    if [ -f "restore$f" ]; then found=$((found + 1)); else echo "missing: $f"; fi
+  done < "$list"
+  [ "$total" -gt 0 ] && [ "$read" -eq "$total" ] && [ "$found" -eq "$total" ] &&
+    echo "ALL $found ORIGINALS PRESENT"
+)
 ```
 
 `restore/data/upload` is the share, `restore/dump/immich.sql` the database.
