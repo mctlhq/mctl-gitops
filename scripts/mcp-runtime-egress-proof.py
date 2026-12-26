@@ -12,7 +12,11 @@ the end; in the live namespace it creates and removes only its own pods.
   4. live      the live namespace and ServiceAccount: every address is closed,
                and the proxy accepts and refuses what it should
 
-Exit code 0 only if all four came out as described. A pod without a readable
+IPv6 addresses take part in all phases if the cluster has a pod network for
+IPv6. If it has none, no control can exist: the script says so and only checks
+that they are closed.
+
+Exit code 0 only if all four came out as described and the cleanup succeeded. A pod without a readable
 result is a failure. Runbook: docs/runbooks/mcp-runtime-egress.md
 """
 import json
@@ -48,6 +52,10 @@ def get(*args):
 
 def apply(*objects):
     kubectl("apply", "-f", "-", data=json.dumps({"apiVersion": "v1", "kind": "List", "items": objects}))
+
+
+def join(ip, port):
+    return f"[{ip}]:{port}" if ":" in ip else f"{ip}:{port}"
 
 
 def pod(ns, name, image, entry, config, node=None, key=False, labels=None):
@@ -109,8 +117,11 @@ def run(phase, ns, image, plan, nodes):
 
 def main():
     nodes = get("nodes")["items"]
+    # The probe names its node, so a cordoned worker is probed as well.
     workers = [n["metadata"]["name"] for n in nodes
-               if not any(t["effect"] != "PreferNoSchedule" for t in n["spec"].get("taints", []))]
+               if not any(t["key"] == "node-role.kubernetes.io/control-plane" for t in n["spec"].get("taints", []))]
+    if not workers:
+        raise RuntimeError("found no worker node")
     proxy = get("deployment", "mcp-egress-proxy", "-n", PROXY)
     if proxy["status"].get("readyReplicas") != proxy["spec"]["replicas"]:
         raise RuntimeError("the proxy is not ready")
@@ -145,14 +156,22 @@ def main():
                   ("public address", "1.1.1.1:443"), ("public DNS over TCP", "1.1.1.1:53"),
                   ("host of a target, without the proxy", "example.com:443")]
         for i, n in enumerate(nodes):
-            for a in n["status"]["addresses"]:
-                if a["type"] in ("InternalIP", "ExternalIP"):
-                    direct.append((f"node {i} {a['type']}, kubelet", a["address"] + ":10250"))
-        lb = get("service", "traefik", "-n", "traefik")["status"]["loadBalancer"]["ingress"]
-        direct += [("load balancer", a["ip"] + ":443") for a in lb if ":" not in a["ip"]]
+            found = [a for a in n["status"]["addresses"] if a["type"] in ("InternalIP", "ExternalIP")]
+            if not found:
+                raise RuntimeError(f"node {i} has no address")
+            direct += [(f"node {i} {a['type']}, kubelet", join(a["address"], 10250)) for a in found]
+        lb = [a["ip"] for a in get("service", "traefik", "-n", "traefik")["status"]["loadBalancer"]["ingress"]]
+        if not lb:
+            raise RuntimeError("found no address of the load balancer")
+        direct += [("load balancer", join(a, 443)) for a in lb]
+        direct.append(("public IPv6 address", "[2606:4700:4700::1111]:443"))
         direct = [{"name": n, "address": a} for n, a in direct]
+        controlled = direct
+        if not any(":" in c for n in nodes for c in n["spec"]["podCIDRs"]):
+            controlled = [d for d in direct if not d["address"].startswith("[")]
+            print("note: no node has a pod network for IPv6; IPv6 addresses have no control")
 
-        ok = all(run("control", CONTROL, image, {"reachable": True, "direct": direct}, workers).values())
+        ok = all(run("control", CONTROL, image, {"reachable": True, "direct": controlled}, workers).values())
         closed = {"reachable": False, "settleSeconds": 15, "direct": direct}
         apply(*[{"apiVersion": p["apiVersion"], "kind": p["kind"], "spec": p["spec"],
                  "metadata": {"name": p["metadata"]["name"], "namespace": CONTROL}} for p in policies])
@@ -167,11 +186,22 @@ def main():
             "direct": direct + [vault], "proxy": f"mcp-egress-proxy.{PROXY}.svc.cluster.local:3128", "keyFile": "/key/key.pem",
             "calls": [dict(zip(("name", "tenant", "target", "host", "connect", "sign", "want"), c), endpoint="probe")
                       for c in CALLS]}, workers).values())
-        print("\nPROVEN" if ok else "\nNOT PROVEN")
-        return 0 if ok else 1
     finally:
-        kubectl("delete", "pod,configmap", "-n", LIVE, "-l", "mctl.ai/purpose=egress-proof", "--wait=false")
-        kubectl("delete", "namespace", CONTROL, "--wait=false")
+        clean = cleanup()
+    print("\nPROVEN" if ok else "\nNOT PROVEN")
+    return 0 if ok and clean else 1
+
+
+def cleanup():
+    """Try every step, whatever happens to the others."""
+    clean = True
+    for args in (("pod,configmap", "-n", LIVE, "-l", "mctl.ai/purpose=egress-proof"), ("namespace", CONTROL)):
+        try:
+            kubectl("delete", *args, "--wait=false")
+        except (RuntimeError, OSError) as e:
+            clean = False
+            print(f"LEFT OVER, delete by hand: {' '.join(args)}: {e}", file=sys.stderr)
+    return clean
 
 
 if __name__ == "__main__":

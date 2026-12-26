@@ -9,6 +9,7 @@ Run: python3 tests/test_mcp_runtime_egress.py
 """
 import base64
 import copy
+import hashlib
 import ipaddress
 import json
 import pathlib
@@ -68,6 +69,10 @@ def load_balancer():
     return m.group(1) + "/32"
 
 
+def digest(text):
+    return hashlib.sha256(text.encode()).hexdigest()[:12]
+
+
 def check(objects):
     policies = {k: o["spec"] for k, o in objects.items() if k[1] == "NetworkPolicy"}
     assert set(policies) == {(RUNTIME, "NetworkPolicy", n) for n in ("default-deny", "runtime-ingress", "runtime-egress")} | {
@@ -75,6 +80,12 @@ def check(objects):
     for ns in (RUNTIME, PROXY):
         assert policies[ns, "NetworkPolicy", "default-deny"] == {
             "podSelector": {}, "policyTypes": ["Ingress", "Egress"]}, f"{ns}: no default-deny"
+    for ns, n, app, types in ((RUNTIME, "runtime-ingress", "mcp-runtime", ["Ingress"]),
+                              (RUNTIME, "runtime-egress", "mcp-runtime", ["Egress"]),
+                              (PROXY, "proxy", "mcp-egress-proxy", ["Ingress", "Egress"])):
+        spec_ = policies[ns, "NetworkPolicy", n]
+        assert spec_["podSelector"] == {"matchLabels": {"app.kubernetes.io/name": app}}, f"{n} applies to other pods"
+        assert spec_["policyTypes"] == types, f"{n}: wrong policyTypes"
     egress = policies[RUNTIME, "NetworkPolicy", "runtime-egress"]
     assert egress["egress"] == [DNS, TO_PROXY], "the runtime has another way out"
     ingress = policies[RUNTIME, "NetworkPolicy", "runtime-ingress"]
@@ -95,7 +106,10 @@ def check(objects):
                     "192.168.0.0/16", "224.0.0.0/4", "240.0.0.0/4"]:
         assert any(ipaddress.ip_network(c).subnet_of(n) for n in closed), f"the policy lets the proxy reach {c}"
 
-    config = json.loads(objects[PROXY, "ConfigMap", "mcp-egress-proxy"]["data"]["config.json"])
+    raw = objects[PROXY, "ConfigMap", "mcp-egress-proxy"]["data"]["config.json"]
+    revision = objects[PROXY, "Deployment", "mcp-egress-proxy"]["spec"]["template"]["metadata"]["annotations"]
+    assert revision["mctl.ai/config-revision"] == digest(raw), f"set mctl.ai/config-revision to {digest(raw)}"
+    config = json.loads(raw)
     refuse = [ipaddress.ip_network(c) for c in config["refuse"]]
     for c in own:
         assert any(n.version == 4 and ipaddress.ip_network(c).subnet_of(n) for n in refuse), f"the proxy does not refuse {c}"
@@ -129,6 +143,9 @@ def edit_config(objects, change):
     config = json.loads(data["config.json"])
     change(config)
     data["config.json"] = json.dumps(config)
+    # Keep the hash right, or it would hide what the mutant is about.
+    objects[PROXY, "Deployment", "mcp-egress-proxy"]["spec"]["template"]["metadata"]["annotations"][
+        "mctl.ai/config-revision"] = digest(data["config.json"])
 
 
 ANY = {"namespaceSelector": {}}
@@ -143,6 +160,8 @@ MUTANTS = {
     "anyone into the runtime": lambda o: spec(o, RUNTIME, "NetworkPolicy", "runtime-ingress")["ingress"][0]["from"].append(ANY),
     "anyone into the proxy": lambda o: spec(o, PROXY, "NetworkPolicy", "proxy")["ingress"][0]["from"].append(ANY),
     "proxy to every port": lambda o: spec(o, PROXY, "NetworkPolicy", "proxy")["egress"][1].pop("ports"),
+    "config edited without a restart": lambda o: o[PROXY, "ConfigMap", "mcp-egress-proxy"]["data"].update(
+        {"config.json": o[PROXY, "ConfigMap", "mcp-egress-proxy"]["data"]["config.json"] + " "}),
     "target of a tenant": lambda o: edit_config(o, lambda c: c["targets"].append({"tenant": "labs"})),
     "no key": lambda o: edit_config(o, lambda c: c.update(keys=[])),
     "refuse without IPv6": lambda o: edit_config(o, lambda c: c.update(refuse=[r for r in c["refuse"] if ":" not in r])),
@@ -164,6 +183,9 @@ def main():
     mutants = dict(MUTANTS)
     for i, c in enumerate(spec(objects, PROXY, "NetworkPolicy", "proxy")["egress"][1]["to"][0]["ipBlock"]["except"]):
         mutants[f"proxy may reach {c}"] = without(i)
+    for ns, n in ((RUNTIME, "runtime-ingress"), (RUNTIME, "runtime-egress"), (PROXY, "proxy")):
+        mutants[f"{n} for every pod"] = lambda o, ns=ns, n=n: spec(o, ns, "NetworkPolicy", n).update(podSelector={})
+        mutants[f"{n} without policyTypes"] = lambda o, ns=ns, n=n: spec(o, ns, "NetworkPolicy", n).update(policyTypes=[])
     for own in nodes() + [load_balancer()]:
         mutants[f"proxy does not refuse {own}"] = lambda o, own=own: edit_config(o, lambda c: c["refuse"].remove(own))
     for label, change in mutants.items():

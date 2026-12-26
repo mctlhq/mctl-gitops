@@ -21,6 +21,9 @@ openssl genpkey -algorithm ed25519 -out "$dir/key.pem" 2>/dev/null \
   || { echo "this openssl has no Ed25519" >&2; exit 1; }
 openssl pkey -in "$dir/key.pem" -pubout -outform DER -out "$dir/pub.der"
 [ "$(wc -c <"$dir/pub.der")" -eq 44 ] || { echo "unexpected public key" >&2; exit 1; }
+# Before the write to Vault: afterwards a failure here would lose the key.
+public=$(tail -c 32 "$dir/pub.der" | base64)
+[ "${#public}" -eq 44 ] || { echo "could not encode the public key" >&2; exit 1; }
 
 vault policy write mcp-runtime-egress-signer vault-policy-mcp-runtime-egress-signer.hcl >/dev/null
 vault write auth/kubernetes/role/mcp-runtime-egress-signer \
@@ -31,4 +34,4 @@ vault kv put -mount=secret -cas="$current" mcp-runtime/egress-signer \
   private_key=@"$dir/key.pem" >/dev/null
 
 echo "version:    $((current + 1))"
-echo "public key: $(tail -c 32 "$dir/pub.der" | base64)"
+echo "public key: $public"

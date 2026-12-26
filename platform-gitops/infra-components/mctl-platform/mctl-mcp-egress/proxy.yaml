@@ -13,7 +13,9 @@ data:
   # networkpolicy.yaml, and the load balancer's IPv6 network.
   # targets: only the synthetic ones of the bypass proof
   # (docs/runbooks/mcp-runtime-egress.md).
-  # The proxy reads this at start: bump mctl.ai/config-revision with any edit.
+  # The proxy reads this at start, so mctl.ai/config-revision below holds its
+  # hash and an edit restarts it. tests/test_mcp_runtime_egress.py prints the
+  # new value.
   config.json: |
     {
       "keys": ["uBBmzPmQJLcy6PpkYjGlzrNj4ra+pv95GpTaQMmQiBI="],
@@ -47,7 +49,7 @@ spec:
       labels:
         app.kubernetes.io/name: mcp-egress-proxy
       annotations:
-        mctl.ai/config-revision: "1"
+        mctl.ai/config-revision: "3d8c2e42709a"
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false

@@ -56,8 +56,9 @@ over and can be deleted.
 
 ## Changes
 
-- **Config.** The proxy reads it at start. Bump `mctl.ai/config-revision` in
-  the same change.
+- **Config.** The proxy reads it at start. `mctl.ai/config-revision` holds the
+  hash of the config, so that an edit restarts the proxy. The test fails on an
+  old hash and prints the new one.
 - **A new node or load balancer.** Add its public address to
   `networkpolicy.yaml` and to `refuse` in `proxy.yaml`. The test compares both
   with the node list of the tenant chart.
