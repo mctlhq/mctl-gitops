@@ -134,8 +134,8 @@ spec:
                         OLD=${CLEAR_OLD:-/old/upload}; NEW=${CLEAR_NEW:-/new}
                         keep() { echo "CLEAR_KEPT nothing deleted: $*"; exit 0; }
                         failed() { echo "CLEAR_FAILED $*"; exit 0; }
-                        [ -d "$OLD" ] && [ ! -L "$OLD" ] || keep "no old folder"
-                        cd "$OLD" || keep "no old folder"
+                        [ -d "$OLD" ] && [ ! -L "$OLD" ] || keep "no old folder, or it is a link"
+                        cd "$OLD" || keep "cannot open the old folder"
                         [ ! . -ef "$NEW" ] || keep "both paths are the same folder"
                         # One x for each entry that is not a folder.
                         all=$(find . -mindepth 1 ! -type d -printf x) || keep "cannot read the whole old copy"
@@ -145,14 +145,14 @@ spec:
                         same=()
                         while IFS= read -r -d '' f; do
                           [ -f "$f" ] && [ ! -L "$f" ] || keep "the old copy has something that is not a plain file"
-                          cmp -s "$f" "$NEW/$f" || keep "a file is missing or different on the share"
+                          cmp -s "$f" "$NEW/$f" || keep "a file is missing, different or unreadable"
                           same+=("$f")
                         done < <(find . -mindepth 1 ! -type d -print0)
                         wait "$!" || keep "cannot read the whole old copy again"
                         [ "${#same[@]}" -eq "${#all}" ] || keep "compared ${#same[@]} of ${#all} files"
                         # Only the files compared above, then the folders they leave empty.
                         # The top folder stays: the share is mounted over it.
-                        rm -f -- "${same[@]}" || failed "while deleting files"
+                        printf '%s\0' "${same[@]}" | xargs -0 rm -f -- || failed "while deleting files"
                         find . -mindepth 1 -depth -type d -empty -delete || failed "while deleting folders"
                         sync -f . || failed "cannot write the deletion to the disk"
                         rest=$(find . -mindepth 1 -printf x) || failed "cannot check what is left"
