@@ -27,14 +27,30 @@ def node(name, *taints, cidrs=("10.42.0.0/24",)):
             "status": {"addresses": [{"type": "InternalIP", "address": "10.0.0.1"}]}}
 
 
+DEFAULTS = {"progressDeadlineSeconds": 600}
+
+
+def answer(call, targets, key=True, assertion=True, tenant=True, target=True, connect=True, listed=True):
+    """The proxy's status for a call. Each False is a check that it leaves out."""
+    if (key and call["sign"] == "other") or (assertion and call["sign"] == "none"):
+        return 407
+    if connect and call["connect"] not in ("", call["host"]):
+        return 403
+    known = [t for t in targets if (not tenant or t["tenant"] == call["tenant"]) and (not target or t["target"] == call["target"])]
+    return 200 if not listed or call["host"] in [t["host"] for t in known] else 403
+
+
 class Cluster:
     def __init__(self, nodes=None, lb=("192.0.2.1",), leak=(), unreachable=(), refuse_delete="", stuck=False, left_over=(), rollout=None, service=("10.43.0.1",)):
         self.live = {ns: proof.manifests(ns) for ns in (proof.LIVE, proof.PROXY)}
-        self.during = lambda: None
+        for o in self.live[proof.PROXY].values():
+            if o["kind"] == "Deployment":
+                o["spec"] |= DEFAULTS
+        self.during, self.proxy = lambda: None, answer
         self.nodes = [node("cp", CONTROL_PLANE), node("w1"), node("w2", CORDONED)] if nodes is None else nodes
         self.lb, self.leak, self.unreachable, self.refuse_delete = lb, leak, unreachable, refuse_delete
         self.rollout, self.service = rollout or {}, service
-        self.stuck, self.clock, self.selectors = stuck, 0, []
+        self.stuck, self.clock, self.selectors, self.secrets = stuck, 0, [], []
         self.policy, self.pods, self.plans, self.deleted = {proof.LIVE: True, proof.CONTROL: False}, {}, {}, []
         for name in left_over:
             self.pods[proof.LIVE, name] = {"node": "old", "code": 0, "log": "PASS\n"}
@@ -48,6 +64,9 @@ class Cluster:
             return json.dumps(self.get(rest[0], rest[1], ns))
         if verb == "logs":
             return self.pods[ns, rest[0]]["log"]
+        if "--dry-run=server" in rest:
+            o = json.loads(data)
+            return json.dumps(o | {"spec": o["spec"] | DEFAULTS})
         if verb == "create" and data:
             for o in json.loads(data)["items"]:
                 self.apply(o)
@@ -77,6 +96,12 @@ class Cluster:
                 a = d["address"]
                 is_open = a not in self.unreachable and (not self.policy[ns] or a in self.leak)
                 log += f"{'ok' if is_open == plan['reachable'] else 'FAIL'} direct {d['name']}\n"
+            if plan.get("calls"):
+                self.secrets.append(o["spec"]["volumes"][1]["secret"]["secretName"])
+                config = next(o for (k, _), o in self.live[proof.PROXY].items() if k == "ConfigMap")["data"]["config.json"]
+                for c in plan["calls"]:
+                    got = self.proxy(c, json.loads(config)["targets"])
+                    log += f"{'ok  ' if got == c['want'] else 'FAIL'} proxy {c['name']}\n"
             code = 1 if "FAIL" in log else 0
             self.pods[ns, name] = {"node": o["spec"].get("nodeName"), "code": code, "log": log + ("" if code else "PASS\n")}
 
@@ -186,9 +211,12 @@ class ProofTest(unittest.TestCase):
         changes = {
             "extra policy, runtime": extra_policy(proof.LIVE), "extra policy, proxy": extra_policy(proof.PROXY),
             "no policy": lambda c: c.live[proof.LIVE].clear(),
-            "config": lambda c: config(c)["data"].update({"config.json": "{}"}),
+            "config": lambda c: config(c)["data"].update({"config.json": config(c)["data"]["config.json"] + " "}),
             "config not immutable": lambda c: config(c).pop("immutable"),
             "image": lambda c: template(c)["containers"][0].update(image="other"),
+            "command": lambda c: template(c)["containers"][0].update(command=["/egress-probe"]),
+            "arguments": lambda c: template(c)["containers"][0].update(args=["x"]),
+            "aliases": lambda c: template(c).update(hostAliases=[{"ip": "192.0.2.9", "hostnames": ["example.com"]}]),
             "name of the config": lambda c: template(c)["volumes"][0]["configMap"].update(name="other"),
         }
         for label, change in changes.items():
@@ -210,10 +238,29 @@ class ProofTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "changed during"):
             self.prove(c)
 
-    def test_defaults_of_the_api_server(self):
+    def test_proxy_that_leaves_out_a_check(self):
+        for check in ("key", "assertion", "tenant", "target", "connect", "listed"):
+            with self.subTest(check):
+                c = Cluster(unreachable=(V6,))
+                c.proxy = lambda call, targets, check=check: answer(call, targets, **{check: False})
+                self.assert_unproven(c)
+
+    def test_proxy_with_a_wrong_answer(self):
+        for label, status in {
+            "refuses everything": lambda call: 403,
+            "refuses tenant a": lambda call: 403 if call["tenant"] == "proof-a" and call["sign"] == "runtime" else None,
+            "refuses tenant b": lambda call: 403 if call["tenant"] == "proof-b" else None,
+            "allows a host of no target": lambda call: 200 if call["host"] == "example.net" else None,
+        }.items():
+            with self.subTest(label):
+                c = Cluster(unreachable=(V6,))
+                c.proxy = lambda call, targets, status=status: status(call) or answer(call, targets)
+                self.assert_unproven(c)
+
+    def test_newest_key(self):
         c = Cluster(unreachable=(V6,))
-        c.live[proof.PROXY]["Deployment", "mcp-egress-proxy"]["spec"]["progressDeadlineSeconds"] = 600
         self.assertEqual(self.prove(c), 0, self.out.getvalue())
+        self.assertEqual(set(c.secrets), {"egress-signer-1"})
 
     def test_second_address_of_a_service(self):
         dual = {"nodes": DUAL, "service": ("10.43.0.1", "fd01::1")}

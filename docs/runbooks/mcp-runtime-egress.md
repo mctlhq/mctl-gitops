@@ -65,12 +65,12 @@ over and can be deleted.
   with the node list of the tenant chart.
 - **Key rotation.** `scripts/mcp-runtime-egress-key.sh <current version>` writes
   the next version. Add the new public key next to the old one and roll out the
-  proxy. Then raise `version` in `mctl-mcp-runtime/identity.yaml` and wait for
-  the Secret: `kubectl get externalsecret egress-signer -n mctl-mcp-runtime`
-  must be Ready, with a `status.syncedResourceVersion` that starts with the new
-  `metadata.generation`. Restart the runtime only after that, or it loads the
-  old key. Remove the old public key last, when every runtime pod is younger
-  than `status.refreshTime` and the proof is green.
+  proxy. Then add an ExternalSecret `egress-signer-<version>` next to the old one
+  in `mctl-mcp-runtime/identity.yaml`, and run the proof: it signs with the
+  newest version. Then let the runtime mount the new Secret. The Secrets are
+  immutable, so a pod signs with the version that its spec names. Remove the old
+  ExternalSecret and the old public key last, when no runtime pod names the old
+  Secret.
 - **Leaked key.** Remove its public key from `keys` first: the proxy then
   refuses every assertion made with it, and the runtime loses its egress until
   the rotation is complete.

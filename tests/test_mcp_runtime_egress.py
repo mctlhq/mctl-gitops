@@ -143,13 +143,38 @@ def check(objects):
     assert re.fullmatch(r"ghcr\.io/mctlhq/mctl-mcp-runtime:egress-proxy-[0-9a-f]{12}@sha256:[0-9a-f]{64}", image), image
     assert pod["spec"]["terminationGracePeriodSeconds"] > 35
 
-    signer = objects[RUNTIME, "ExternalSecret", "egress-signer"]["spec"]
-    assert signer["secretStoreRef"] == {"kind": "SecretStore", "name": "egress-signer"}, "the key is in a shared store"
-    assert signer["data"][0]["remoteRef"]["key"] == "mcp-runtime/egress-signer"
-    assert signer["data"][0]["remoteRef"]["version"].isdigit(), "the key's version is not pinned"
-    for k, o in objects.items():
-        if k[1] == "ExternalSecret" and k[2] != "egress-signer":
-            assert "mcp-runtime/" not in json.dumps(o["spec"]), f"{k} reads the signing key"
+    container = pod["spec"]["containers"][0]
+    assert len(pod["spec"]["containers"]) == 1 and "initContainers" not in pod["spec"]
+    assert "command" not in container and "args" not in container, "the proxy is started in another way"
+    assert container["env"] == [{"name": "EGRESS_CONFIG", "value": "/config/config.json"},
+                                {"name": "LISTEN_ADDR", "value": ":3128"}], "the proxy has other settings"
+
+    assert spec(objects, RUNTIME, "SecretStore", "egress-signer") == {"provider": {"vault": {
+        "server": "http://vault.vault.svc.cluster.local:8200", "path": "secret", "version": "v2",
+        "auth": {"kubernetes": {"mountPath": "kubernetes", "role": "mcp-runtime-egress-signer",
+                                "serviceAccountRef": {"name": "egress-signer-eso"}}}}}}, "the key's store has another identity"
+    assert [k for k in objects if k[1] in ("SecretStore", "ClusterSecretStore")] == [(RUNTIME, "SecretStore", "egress-signer")]
+    # The same identity in Vault: the role's name, account and namespace, and
+    # a policy for this one path.
+    script = (ROOT / "scripts/mcp-runtime-egress-key.sh").read_text()
+    for part in ("auth/kubernetes/role/mcp-runtime-egress-signer ", "bound_service_account_names=egress-signer-eso ",
+                 f"bound_service_account_namespaces={RUNTIME} ", "policies=mcp-runtime-egress-signer "):
+        assert part in script, f"the key script does not set {part}"
+    for account in ("mcp-runtime", "egress-signer-eso"):
+        assert objects[RUNTIME, "ServiceAccount", account]["automountServiceAccountToken"] is False
+    signers = [k for k in objects if k[1] == "ExternalSecret" and k[2] != "ghcr-credentials"]
+    assert signers, "no signing key"
+    for k in signers:
+        version = k[2].removeprefix("egress-signer-")
+        assert k[0] == RUNTIME and version.isdigit() and int(version) > 0, f"{k}: not a version of the key"
+        assert objects[k]["spec"] == {
+            "refreshInterval": "1h", "secretStoreRef": {"kind": "SecretStore", "name": "egress-signer"},
+            "target": {"name": k[2], "immutable": True, "creationPolicy": "Owner", "deletionPolicy": "Retain"},
+            "data": [{"secretKey": "key.pem", "remoteRef": {
+                "key": "mcp-runtime/egress-signer", "property": "private_key", "version": version,
+                "conversionStrategy": "Default", "decodingStrategy": "None", "metadataPolicy": "None"}}]}, f"{k}: wrong spec"
+    for ns in (RUNTIME, PROXY):
+        assert "mcp-runtime/" not in json.dumps(objects[ns, "ExternalSecret", "ghcr-credentials"]["spec"])
 
 
 def spec(objects, ns, kind, n):
@@ -169,6 +194,10 @@ def edit_config(objects, change):
     name_ = "mcp-egress-proxy-" + digest(raw)
     objects[PROXY, "ConfigMap", name_] = config_map
     spec(objects, PROXY, "Deployment", "mcp-egress-proxy")["template"]["spec"]["volumes"][0]["configMap"]["name"] = name_
+
+
+def kubernetes_auth(objects):
+    return spec(objects, RUNTIME, "SecretStore", "egress-signer")["provider"]["vault"]["auth"]["kubernetes"]
 
 
 ANY = {"namespaceSelector": {}}
@@ -197,9 +226,15 @@ MUTANTS = {
     "refuse without IPv6": lambda o: edit_config(o, lambda c: c.update(refuse=[r for r in c["refuse"] if ":" not in r])),
     "refuse another IPv6 network": lambda o: edit_config(o, lambda c: c.update(
         refuse=[r if ":" not in r else "2001:db8::/64" for r in c["refuse"]])),
-    "key from the shared store": lambda o: spec(o, RUNTIME, "ExternalSecret", "egress-signer").update(
+    "key from the shared store": lambda o: spec(o, RUNTIME, "ExternalSecret", "egress-signer-1").update(
         secretStoreRef={"kind": "ClusterSecretStore", "name": "vault-backend"}),
-    "key version not pinned": lambda o: spec(o, RUNTIME, "ExternalSecret", "egress-signer")["data"][0]["remoteRef"].update(version=""),
+    "key version not pinned": lambda o: spec(o, RUNTIME, "ExternalSecret", "egress-signer-1")["data"][0]["remoteRef"].pop("version"),
+    "another version than the name says": lambda o: spec(o, RUNTIME, "ExternalSecret", "egress-signer-1")["data"][0]["remoteRef"].update(version="2"),
+    "key not immutable": lambda o: spec(o, RUNTIME, "ExternalSecret", "egress-signer-1")["target"].pop("immutable"),
+    "store with another role": lambda o: kubernetes_auth(o).update(role="external-secrets"),
+    "store with another account": lambda o: kubernetes_auth(o)["serviceAccountRef"].update(name="mcp-runtime"),
+    "another store": lambda o: o.update({(RUNTIME, "SecretStore", "x"): {"spec": {}}}),
+    "proxy with other arguments": lambda o: spec(o, PROXY, "Deployment", "mcp-egress-proxy")["template"]["spec"]["containers"][0].update(args=["x"]),
     "image without digest": lambda o: spec(o, PROXY, "Deployment", "mcp-egress-proxy")["template"]["spec"]["containers"][0].update(
         image="ghcr.io/mctlhq/mctl-mcp-runtime:latest"),
 }

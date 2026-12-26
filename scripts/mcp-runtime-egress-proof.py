@@ -71,7 +71,7 @@ def pod(ns, name, image, entry, config, node=None, key=False, labels=None):
     volumes = [{"name": "config", "configMap": {"name": name}}]
     mounts = [{"name": "config", "mountPath": "/config"}]
     if key:
-        volumes.append({"name": "key", "secret": {"secretName": "egress-signer"}})
+        volumes.append({"name": "key", "secret": {"secretName": signing_key()}})
         mounts.append({"name": "key", "mountPath": "/key"})
     spec = {
         "restartPolicy": "Never", "activeDeadlineSeconds": 600, "automountServiceAccountToken": False,
@@ -116,7 +116,7 @@ def run(phase, ns, image, plan, nodes):
             # The probe's own words, so that a crash is not a verdict.
             if code == 0 and log.endswith("PASS\n"):
                 result[n] = True
-            elif code == 1 and "\nFAIL direct" in "\n" + log:
+            elif code == 1 and ("\nFAIL direct" in "\n" + log or "\nFAIL proxy" in "\n" + log):
                 result[n] = False
             else:
                 raise RuntimeError(f"{phase}: node {i} gave no verdict")
@@ -131,13 +131,18 @@ def manifests(ns):
             for o in yaml.safe_load_all(f.read_text())}
 
 
-def includes(live, want):
-    """The API server adds defaults, so the live object may hold more."""
-    if isinstance(want, dict):
-        return isinstance(live, dict) and all(k in live and includes(live[k], v) for k, v in want.items())
-    if isinstance(want, list):
-        return isinstance(live, list) and len(live) == len(want) and all(map(includes, live, want))
-    return live == want
+def defaulted(o):
+    """The spec that the API server would store for o, with its defaults. A dry
+    run under another name, because o exists."""
+    o = o | {"metadata": {"name": "egress-proof-dry-run", "namespace": o["metadata"]["namespace"]}}
+    return json.loads(kubectl("create", "--dry-run=server", "-o", "json", "-f", "-", data=json.dumps(o)))["spec"]
+
+
+def signing_key():
+    """The Secret with the newest version of the runtime's key."""
+    versions = [int(n.removeprefix("egress-signer-")) for kind, n in manifests(LIVE)
+                if kind == "ExternalSecret" and n.startswith("egress-signer-")]
+    return f"egress-signer-{max(versions)}"
 
 
 def deployed():
@@ -151,7 +156,7 @@ def deployed():
     want = manifests(PROXY)
     proxy = get("deployment", "mcp-egress-proxy", "-n", PROXY)
     status, spec = proxy["status"], proxy["spec"]
-    if not includes(spec, want["Deployment", "mcp-egress-proxy"]["spec"]):
+    if spec != defaulted(want["Deployment", "mcp-egress-proxy"]):
         raise RuntimeError("the proxy is not the one of this checkout")
     if status.get("observedGeneration") != proxy["metadata"]["generation"] or any(
             status.get(k) != spec["replicas"] for k in ("replicas", "updatedReplicas", "readyReplicas")):

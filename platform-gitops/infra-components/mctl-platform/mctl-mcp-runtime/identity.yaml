@@ -37,7 +37,9 @@ spec:
 apiVersion: external-secrets.io/v1beta1
 kind: ExternalSecret
 metadata:
-  name: egress-signer
+  # One Secret per version of the key, never changed: a pod that names a version
+  # cannot start with another one.
+  name: egress-signer-1
   namespace: mctl-mcp-runtime
 spec:
   refreshInterval: 1h
@@ -45,7 +47,8 @@ spec:
     kind: SecretStore
     name: egress-signer
   target:
-    name: egress-signer
+    name: egress-signer-1
+    immutable: true
     creationPolicy: Owner
     deletionPolicy: Retain
   data:
