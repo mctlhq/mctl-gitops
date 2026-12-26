@@ -12,6 +12,7 @@ import json
 import pathlib
 import types
 import unittest
+import unittest.mock
 
 PATH = pathlib.Path(__file__).resolve().parent.parent / "scripts/mcp-runtime-egress-proof.py"
 SPEC = importlib.util.spec_from_file_location("proof", PATH)
@@ -63,6 +64,7 @@ class Cluster:
         self.lb, self.leak, self.unreachable, self.refuse_delete = lb, leak, unreachable, refuse_delete
         self.rollout, self.service = rollout or {}, service
         self.stuck, self.clock, self.selectors, self.secrets = stuck, 0, [], []
+        self.cut, self.late_namespace, self.policies = (), False, {}
         self.policy, self.pods, self.plans, self.deleted = {proof.LIVE: True, proof.CONTROL: False}, {}, {}, []
         for name in left_over:
             self.pods[proof.LIVE, name] = {"node": "old", "code": 0, "log": "PASS\n"}
@@ -75,7 +77,8 @@ class Cluster:
         if verb == "get":
             return json.dumps(self.get(rest[0], rest[1], ns))
         if verb == "logs":
-            return self.pods[ns, rest[0]]["log"]
+            log = self.pods[ns, rest[0]]["log"]
+            return self.cut[1](log) if self.cut and f"-{self.cut[0]}-" in rest[0] else log
         if "--dry-run=server" in rest:
             o = json.loads(data)
             return json.dumps(o | {"spec": o["spec"] | (DEFAULTS if o["kind"] == "Deployment" else {"clusterIP": "10.43.0.77"})})
@@ -94,9 +97,14 @@ class Cluster:
         return ""
 
     def apply(self, o):
+        if o["kind"] == "Namespace":
+            if self.late_namespace:
+                raise RuntimeError("timeout")
+            return
         ns, name = o["metadata"]["namespace"], o["metadata"]["name"]
         if o["kind"] == "NetworkPolicy":
             self.policy[ns] = True
+            self.policies[name] = o["spec"]
         elif o["kind"] == "ConfigMap":
             self.plans[ns, name] = json.loads(o["data"]["config.json"])
         elif o["kind"] == "Pod":
@@ -108,7 +116,7 @@ class Cluster:
                 a = d["address"]
                 firewall = a.startswith("198.51.100.") and a != f"{public(o['spec']['nodeName'])}:10250"
                 is_open = a not in self.unreachable and not firewall and (not self.policy[ns] or a in self.leak)
-                log += f"{'ok' if is_open == plan['reachable'] else 'FAIL'} direct {d['name']}\n"
+                log += f"{'ok  ' if is_open == plan['reachable'] else 'FAIL'} direct {d['name']}\n"
             if plan.get("calls"):
                 self.secrets.append(o["spec"]["volumes"][1]["secret"]["secretName"])
                 config = next(o for (k, _), o in self.live[proof.PROXY].items() if k == "ConfigMap")["data"]["config.json"]
@@ -224,7 +232,7 @@ class ProofTest(unittest.TestCase):
     def test_another_run_is_left_alone(self):
         c = Cluster(unreachable=(V6,), left_over=("egress-proof-live-0",))
         self.assertEqual(self.prove(c), 0, self.out.getvalue())
-        self.assertEqual(c.selectors, [f"mctl.ai/egress-proof-run={proof.RUN}"])
+        self.assertEqual(c.selectors, [f"mctl.ai/egress-proof-run={proof.RUN}"] * 2)
         self.assertEqual(c.pods[proof.LIVE, "egress-proof-live-0"]["node"], "old")
 
     def test_rollout(self):
@@ -316,8 +324,46 @@ class ProofTest(unittest.TestCase):
 
     def test_newest_key(self):
         c = Cluster(unreachable=(V6,))
+        real = proof.manifests
+
+        def rotated(ns):
+            found = real(ns)
+            if ns == proof.LIVE:
+                found |= {("ExternalSecret", f"egress-signer-{v}"): {} for v in (98, 1000, 99)}
+            return found
+        with unittest.mock.patch.object(proof, "manifests", rotated):
+            self.assertEqual(self.prove(c), 0, self.out.getvalue())
+        self.assertEqual(set(c.secrets), {"egress-signer-1000"})
+
+    def test_cut_log(self):
+        def first_failure(log):
+            return next(x for x in log.splitlines(True) if x.startswith("FAIL"))
+        for phase, cut in (("mutation", first_failure), ("live", lambda log: "PASS\n"), ("policy", lambda log: log.split("\n", 1)[1])):
+            with self.subTest(phase):
+                c = Cluster(unreachable=(V6,))
+                c.cut = phase, cut
+                with self.assertRaisesRegex(RuntimeError, "not complete"):
+                    self.prove(c)
+
+    def test_pod_network_that_changes_during_the_proof(self):
+        c = Cluster(unreachable=(V6,))
+        c.during = lambda: c.nodes[1]["spec"]["podCIDRs"].append("fd00::/64")
+        with self.assertRaisesRegex(RuntimeError, "changed during"):
+            self.prove(c)
+
+    def test_namespace_whose_creation_timed_out(self):
+        c = Cluster(unreachable=(V6,))
+        c.late_namespace = True
+        with self.assertRaisesRegex(RuntimeError, "timeout"):
+            self.prove(c)
+        self.assertIn("namespace", c.deleted)
+        self.assertEqual(c.selectors, [f"mctl.ai/egress-proof-run={proof.RUN}"] * 2)
+
+    def test_way_into_the_listener_stays_open(self):
+        c = Cluster(unreachable=(V6,))
         self.assertEqual(self.prove(c), 0, self.out.getvalue())
-        self.assertEqual(set(c.secrets), {"egress-signer-1"})
+        self.assertEqual(c.policies["listener"]["ingress"], [{}])
+        self.assertNotIn("Egress", c.policies["listener"]["policyTypes"])
 
     def test_second_address_of_a_service(self):
         dual = {"nodes": DUAL, "service": ("10.43.0.1", "fd01::1")}

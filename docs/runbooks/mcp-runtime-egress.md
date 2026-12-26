@@ -51,9 +51,9 @@ up-to-date main after Argo CD has synced. The script's header describes its four
 output says how long an address was still open after a pod started: kube-router
 applies policies to a new pod late. The runtime must not serve before that.
 
-If the script was killed, its namespace `mctl-mcp-egress-control` and the pods
-with the label `mctl.ai/purpose=egress-proof` in `mctl-mcp-runtime` are left
-over and can be deleted.
+If the script was killed, its namespace `mctl-mcp-egress-control` and, in
+`mctl-mcp-runtime`, the pods and ConfigMaps with the label
+`mctl.ai/purpose=egress-proof` are left over and can be deleted.
 
 ## Changes
 

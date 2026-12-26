@@ -33,7 +33,9 @@ import yaml
 LIVE, PROXY, CONTROL = "mctl-mcp-runtime", "mctl-mcp-egress", "mctl-mcp-egress-control"
 MANIFESTS = pathlib.Path(__file__).resolve().parent.parent / "platform-gitops/infra-components/mctl-platform"
 RUN = uuid.uuid4().hex[:8]  # so that a run neither reads nor deletes what another one left
-LABELS = {"app.kubernetes.io/name": "mcp-runtime", "mctl.ai/purpose": "egress-proof", "mctl.ai/egress-proof-run": RUN}
+OWN = {"mctl.ai/purpose": "egress-proof", "mctl.ai/egress-proof-run": RUN}
+LABELS = {"app.kubernetes.io/name": "mcp-runtime"} | OWN
+PATIENCE = ("--timeout=120s", "--request-timeout=130s")
 CALLS = [
     # name, tenant, target, host, connect, key, status
     ("listed host", "proof-a", "one", "example.com", "", "runtime", 200),
@@ -116,7 +118,11 @@ def run(phase, ns, image, plan, nodes):
             log = kubectl("logs", names[n], "-n", ns)
             code = status["containerStatuses"][0]["state"]["terminated"]["exitCode"]
             print(f"-- node {i}: exit {code}\n{log}", end="", flush=True)
-            # The probe's own words, so that a crash is not a verdict.
+            # The probe's own words, so that a crash is not a verdict, and one
+            # line per address and call, so that a cut log is not one either.
+            wanted = len(plan(n)["direct"]) + len(plan(n).get("calls", []))
+            if sum(line.startswith(("ok ", "FAIL ")) for line in log.splitlines()) != wanted:
+                raise RuntimeError(f"{phase}: the log of node {i} is not complete")
             if code == 0 and log.endswith("PASS\n"):
                 result[n] = True
             elif code == 1 and ("\nFAIL direct" in "\n" + log or "\nFAIL proxy" in "\n" + log):
@@ -214,6 +220,11 @@ def addresses():
     return found
 
 
+def pod_networks():
+    """The pod CIDRs, which decide whether IPv6 needs a control."""
+    return sorted(c for n in get("nodes")["items"] for c in n["spec"]["podCIDRs"])
+
+
 def services():
     """The addresses of the other Services that the probes try."""
     found = {name: get("service", name, "-n", ns)["spec"]["clusterIPs"] for name, ns in (("kubernetes", "default"), ("vault", "vault"))}
@@ -224,27 +235,34 @@ def services():
     return found
 
 
+def snapshot():
+    return deployed(), addresses(), services(), pod_networks()
+
+
 def main():
-    before = deployed(), addresses(), services()
-    (proxy, config, policies, _), nodes, others = before
+    before = snapshot()
+    (proxy, config, policies, _), nodes, others, networks = before
     image = proxy["template"]["spec"]["containers"][0]["image"]
     # From the checkout: a live one could ask for other secrets.
     registry = manifests(LIVE)["ExternalSecret", "ghcr-credentials"]
 
-    kubectl("create", "namespace", CONTROL)  # fails if it exists: not ours to reuse
     try:
+        # Fails if it exists: not ours to reuse. Inside the try, because a
+        # request that timed out may still have created it; the cleanup goes by
+        # the label, so it cannot delete another one.
+        create({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": CONTROL, "labels": OWN}})
         # A listener that looks like the proxy but is in another namespace.
         fake = {"app.kubernetes.io/name": "mcp-egress-proxy"}
         create({"apiVersion": registry["apiVersion"], "kind": "ExternalSecret",
                "metadata": {"name": "ghcr-credentials", "namespace": CONTROL}, "spec": registry["spec"]},
               {"apiVersion": "v1", "kind": "Service", "metadata": {"name": "listener", "namespace": CONTROL},
                "spec": {"ipFamilyPolicy": "PreferDualStack", "selector": fake, "ports": [{"port": 8200, "targetPort": 3128}]}})
-        kubectl("wait", "--for=condition=Ready", "externalsecret/ghcr-credentials", "-n", CONTROL, "--timeout=25s")
+        kubectl("wait", "--for=condition=Ready", "externalsecret/ghcr-credentials", "-n", CONTROL, *PATIENCE)
         listener = pod(CONTROL, "listener", image, "/egress-proxy", config, labels=fake)
         listener[1]["spec"]["activeDeadlineSeconds"] = 3600
         listener[1]["spec"]["containers"][0]["env"].append({"name": "LISTEN_ADDR", "value": ":3128"})
         create(*listener)
-        kubectl("wait", "--for=condition=Ready", "pod/listener", "-n", CONTROL, "--timeout=25s")
+        kubectl("wait", "--for=condition=Ready", "pod/listener", "-n", CONTROL, *PATIENCE)
 
         direct = [("pod that looks like the proxy", join(a["ip"], 3128))
                   for a in get("pod", "listener", "-n", CONTROL)["status"]["podIPs"]]
@@ -259,7 +277,7 @@ def main():
         direct.append(("public IPv6 address", "[2606:4700:4700::1111]:443"))
         direct = [{"name": n, "address": a} for n, a in direct]
         controlled = direct
-        if not any(":" in c for n in get("nodes")["items"] for c in n["spec"]["podCIDRs"]):
+        if not any(":" in c for c in networks):
             controlled = [d for d in direct if not d["address"].startswith("[")]
             print("note: no node has a pod network for IPv6; IPv6 addresses have no control")
 
@@ -270,6 +288,9 @@ def main():
         ok = all(run("control", CONTROL, image, lambda n: {"reachable": True, "direct": [
             d for d in controlled if public.get(d["address"], n) == n]}, nodes).values())
         closed = {"reachable": False, "settleSeconds": 15, "direct": direct}
+        # The copies also close the way into the listener. Open it again, so that
+        # this phase shows what the rules for the way out do.
+        policies = policies | {"listener": {"podSelector": {"matchLabels": fake}, "policyTypes": ["Ingress"], "ingress": [{}]}}
         create(*[{"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "spec": p,
                   "metadata": {"name": n, "namespace": CONTROL}} for n, p in policies.items()])
         ok &= all(run("policy", CONTROL, image, closed, nodes).values())
@@ -283,7 +304,7 @@ def main():
             "direct": direct + vault, "proxy": f"mcp-egress-proxy.{PROXY}.svc.cluster.local:3128", "keyFile": "/key/key.pem",
             "calls": [dict(zip(("name", "tenant", "target", "host", "connect", "sign", "want"), c), endpoint="probe")
                       for c in CALLS]}, nodes).values())
-        if (deployed(), addresses(), services()) != before:
+        if snapshot() != before:
             raise RuntimeError("the proxy, the policies, the nodes or the Services changed during the proof")
     finally:
         clean = cleanup()
@@ -297,7 +318,8 @@ def main():
 def cleanup():
     """Try every step, whatever happens to the others, and see the result."""
     clean = True
-    for what in (("pod,configmap", "-n", LIVE, "-l", f"mctl.ai/egress-proof-run={RUN}"), ("namespace", CONTROL)):
+    own = ("-l", f"mctl.ai/egress-proof-run={RUN}")
+    for what in (("pod,configmap", "-n", LIVE, *own), ("namespace", *own)):
         try:
             kubectl("delete", *what, "--ignore-not-found", "--wait=false")
             deadline = time.time() + 120

@@ -75,8 +75,10 @@ def nodes(values=None):
 
 def origin_ip(terraform):
     """The assigned value, not one in a comment."""
-    code = re.sub(r"/\*.*?\*/", "", terraform, flags=re.S)
-    code = re.sub(r"<<-?(\w+)\n.*?^\s*\1$", "", code, flags=re.S | re.M)
+    # One pass from left to right, so that a comment cannot open a heredoc, nor
+    # a string or a heredoc a comment. Only the strings stay.
+    code = re.sub(r'("(?:\\.|[^"\\\n])*")|(?:#|//)[^\n]*|/\*.*?\*/|<<-?(\w+)\n.*?^\s*\2$',
+                  lambda m: m[1] or "", terraform, flags=re.S | re.M)
     found = re.findall(r'^\s*origin_ip\s*=\s*"([0-9.]+)"[ \t]*$', code, re.M)
     assert len(found) == 1, f"{len(found)} assignments of origin_ip"
     return found[0]
@@ -282,6 +284,8 @@ def main():
     old, new = 'origin_ip = "192.0.2.1"', 'origin_ip = "192.0.2.2"'
     for comment in (f"# {old}", f"// {old}", f"/*\n{old}\n*/", f"x = <<-EOT\n  {old}\n  EOT"):
         assert origin_ip(f"{comment}\n  {new}\n") == "192.0.2.2", f"read from a comment: {comment}"
+    for opener in ("# <<EOT", "// <<EOT", 'x = "<<EOT"', "# /*", 'x = "/*"', 'x = "https://y"'):
+        assert origin_ip(f"{opener}\n{new}\nx = <<EOT\n*/\nEOT\n") == "192.0.2.2", f"skipped after: {opener}"
     assert nodes({"a": [{"nodePublicCIDRs": ["192.0.2.3/32"]}]}) == ["192.0.2.3/32"], "nodes() skips lists"
     try:
         origin_ip(f'{old} == "" ? "192.0.2.2" : "192.0.2.1"\n')
