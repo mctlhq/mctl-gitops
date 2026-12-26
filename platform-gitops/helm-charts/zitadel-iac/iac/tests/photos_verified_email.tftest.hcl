@@ -22,6 +22,7 @@ variables {
       auser = jsonencode({ email = "a@example.com", first_name = "A", last_name = "U" })
     })
   })
+  family_synced_at = "2999-01-01T00:00:00Z"
   family_users = jsonencode({
     p1 = jsonencode({ email = "one@example.com", first_name = "One", last_name = "F", photos = true })
     p2 = jsonencode({ email = "two@example.com", first_name = "Two", last_name = "F", photos = false, preferred_language = "ru" })
@@ -35,16 +36,16 @@ run "immich_is_refused_without_a_verified_address" {
   }
 
   override_resource {
-    target          = zitadel_org.family
-    values          = { id = "family-org" }
+    target = zitadel_org.family
+    values = { id = "family-org" }
   }
   override_resource {
-    target          = zitadel_application_oidc.immich
-    values          = { client_id = "immich-id" }
+    target = zitadel_application_oidc.immich
+    values = { client_id = "immich-id" }
   }
   override_resource {
-    target          = zitadel_action.photos_verified_email
-    values          = { id = "gate" }
+    target = zitadel_action.photos_verified_email
+    values = { id = "gate" }
   }
 
   assert {

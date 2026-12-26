@@ -25,6 +25,7 @@ variables {
       auser = jsonencode({ email = "a@example.com", first_name = "A", last_name = "U" })
     })
   })
+  family_synced_at = "2999-01-01T00:00:00Z"
   family_users = jsonencode({
     p1 = jsonencode({ email = "one@example.com", first_name = "One", last_name = "F", photos = true })
     p2 = jsonencode({ email = "two@example.com", first_name = "Two", last_name = "F", photos = false, preferred_language = "ru" })
@@ -310,4 +311,126 @@ run "an_opted_in_admin_cannot_also_be_a_family_member" {
     })
   }
   expect_failures = [zitadel_user_grant.photos_admin]
+}
+
+# ESO keeps the old Secret when it cannot read Vault; only its age tells.
+run "a_stale_family_secret_is_refused" {
+  command = plan
+  plan_options {
+    target = [zitadel_org.family]
+  }
+  variables {
+    family_synced_at = "2000-01-01T00:00:00Z"
+  }
+  expect_failures = [zitadel_org.family]
+}
+
+run "rejects_a_null_email" {
+  command = plan
+  plan_options {
+    target = [zitadel_human_user.family]
+  }
+  variables {
+    family_users = jsonencode({ p1 = jsonencode({ email = null, first_name = "A", last_name = "B", photos = true }) })
+  }
+  expect_failures = [var.family_users]
+}
+
+run "rejects_a_null_first_name" {
+  command = plan
+  plan_options {
+    target = [zitadel_human_user.family]
+  }
+  variables {
+    family_users = jsonencode({ p1 = jsonencode({ email = "one@example.com", first_name = null, last_name = "B", photos = true }) })
+  }
+  expect_failures = [var.family_users]
+}
+
+run "rejects_a_null_last_name" {
+  command = plan
+  plan_options {
+    target = [zitadel_human_user.family]
+  }
+  variables {
+    family_users = jsonencode({ p1 = jsonencode({ email = "one@example.com", first_name = "A", last_name = null, photos = true }) })
+  }
+  expect_failures = [var.family_users]
+}
+
+run "rejects_a_null_language" {
+  command = plan
+  plan_options {
+    target = [zitadel_human_user.family]
+  }
+  variables {
+    family_users = jsonencode({ p1 = jsonencode({ email = "one@example.com", first_name = "A", last_name = "B", photos = true, preferred_language = null }) })
+  }
+  expect_failures = [var.family_users]
+}
+
+run "rejects_a_null_photos" {
+  command = plan
+  plan_options {
+    target = [zitadel_human_user.family]
+  }
+  variables {
+    family_users = jsonencode({ p1 = jsonencode({ email = "one@example.com", first_name = "A", last_name = "B", photos = null }) })
+  }
+  expect_failures = [var.family_users]
+}
+
+run "a_family_grant_waits_for_the_gate" {
+  command = plan
+  plan_options {
+    target = [zitadel_user_grant.photos_family]
+  }
+  assert {
+    condition     = zitadel_trigger_actions.photos_verified_email_family.trigger_type == "TRIGGER_TYPE_PRE_USERINFO_CREATION"
+    error_message = "zitadel_user_grant.photos_family must depend on zitadel_trigger_actions.photos_verified_email_family."
+  }
+}
+
+run "an_admin_grant_waits_for_the_gate" {
+  command = plan
+  plan_options {
+    target = [zitadel_user_grant.photos_admin]
+  }
+  assert {
+    condition     = zitadel_trigger_actions.argocd_groups["MCTL"].trigger_type == "TRIGGER_TYPE_PRE_USERINFO_CREATION"
+    error_message = "zitadel_user_grant.photos_admin must depend on zitadel_trigger_actions.argocd_groups."
+  }
+}
+
+run "the_immich_credentials_wait_for_the_gate" {
+  command = plan
+  plan_options {
+    target = [kubernetes_secret_v1_data.photos_oidc]
+  }
+  assert {
+    condition     = zitadel_trigger_actions.photos_verified_email_family.trigger_type == "TRIGGER_TYPE_PRE_USERINFO_CREATION"
+    error_message = "kubernetes_secret_v1_data.photos_oidc must depend on zitadel_trigger_actions.photos_verified_email_family."
+  }
+  assert {
+    condition     = zitadel_trigger_actions.argocd_groups["MCTL"].trigger_type == "TRIGGER_TYPE_PRE_USERINFO_CREATION"
+    error_message = "kubernetes_secret_v1_data.photos_oidc must depend on zitadel_trigger_actions.argocd_groups."
+  }
+}
+
+# The check above is only as good as the stamp: ESO must write the time of the
+# read it rendered, not a fixed value.
+run "eso_stamps_the_family_secret" {
+  command = plan
+  plan_options {
+    target = [zitadel_org.family]
+  }
+
+  assert {
+    condition     = zitadel_org.family.name == "family" && strcontains(file("../../../infra-components/identity/zitadel/externalsecret.yaml"), "synced_at: '{{ now | date \"2006-01-02T15:04:05Z07:00\" }}'")
+    error_message = "ExternalSecret zitadel-iac-family must stamp synced_at."
+  }
+  assert {
+    condition     = zitadel_org.family.name == "family" && strcontains(file("../templates/_pod.tpl"), "key: synced_at")
+    error_message = "The pod must read the stamp from the family Secret."
+  }
 }

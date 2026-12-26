@@ -28,6 +28,20 @@ variable "tenant_users" {
     error_message = "tenant_users must be a non-empty JSON object; zitadel-iac-users resolved no tenants from Vault secret/platform/zitadel/users/*."
   }
 
+  # A null or empty string is malformed, not "unset": ZITADEL would get an
+  # empty attribute, or the provider its default language.
+  validation {
+    condition = try(alltrue(flatten([
+      for tenant, fields in jsondecode(var.tenant_users) : [
+        for user_name, attrs in jsondecode(fields) : concat(
+          [for name in ["email", "first_name", "last_name"] : length(trimspace(jsondecode(attrs)[name])) > 0],
+          [try(length(trimspace(jsondecode(attrs).preferred_language)) > 0, !contains(keys(jsondecode(attrs)), "preferred_language"))],
+        )
+      ]
+    ])), false)
+    error_message = "An entry in Vault secret/platform/zitadel/users/* lacks a non-empty email, first_name or last_name, or has a null or empty preferred_language."
+  }
+
   # github_login, when present, must be a GitHub login: 1-39 letters, digits
   # and single inner hyphens. Anything else (an empty string, an e-mail, null
   # or another type) is malformed, not "unset", and stops the run. No type
@@ -129,6 +143,15 @@ variable "platform_admins" {
     error_message = "A github_login in Vault secret/platform/zitadel/admins is not a GitHub login (1-39 letters, digits and single inner hyphens)."
   }
 
+  # As for tenant users: the language is optional, never null or empty.
+  validation {
+    condition = try(alltrue([
+      for key, attrs in jsondecode(var.platform_admins) :
+      try(length(trimspace(jsondecode(attrs).preferred_language)) > 0, !contains(keys(jsondecode(attrs)), "preferred_language"))
+    ]), false)
+    error_message = "A preferred_language in Vault secret/platform/zitadel/admins is null or empty."
+  }
+
   # As for tenant users. kubectl_tenants, when present, is a list of strings:
   # read as "none" it would silently drop tenant roles from the grant.
   validation {
@@ -141,7 +164,7 @@ variable "platform_admins" {
         [
           # concat() admits a list only; the fallback admits an absent field.
           try(
-            alltrue([for t in concat(jsondecode(attrs).kubectl_tenants, []) : t == tostring(t)]),
+            alltrue([for t in concat(jsondecode(attrs).kubectl_tenants, []) : t != null && t == tostring(t)]),
             !contains(keys(jsondecode(attrs)), "kubectl_tenants"),
           ),
         ],
@@ -190,6 +213,16 @@ variable "family_users" {
     )
     error_message = "family_users must be a non-empty JSON object of handle (p1, p2, ...) => JSON {email, first_name, last_name, optional preferred_language en|ru, photos true|false}, with unique lowercase e-mail addresses outside @mctl.ai; zitadel-iac-family resolved none from Vault secret/platform/zitadel/family, or an entry is malformed."
   }
+}
+
+variable "family_synced_at" {
+  description = <<-EOT
+    When ESO last rendered the family Secret (RFC 3339), written by the
+    template of ExternalSecret zitadel-iac-family next to family.json. ESO
+    keeps the old Secret when it cannot read Vault, so a stamp that stops
+    moving is the only sign the run has of it (photos.tf refuses an old one).
+  EOT
+  type        = string
 }
 
 variable "github_login_client_ids" {

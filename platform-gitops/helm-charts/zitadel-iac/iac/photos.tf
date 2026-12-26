@@ -92,6 +92,9 @@ resource "zitadel_application_oidc" "immich" {
   id_token_userinfo_assertion = true
 }
 
+# Neither the client's credentials nor a grant may exist without the verified
+# e-mail gate (photos-verified-email.tf): each depends on the triggers, so a
+# failed trigger write leaves nothing usable.
 resource "kubernetes_secret_v1_data" "photos_oidc" {
   metadata {
     name      = "photos-oidc-zitadel"
@@ -107,6 +110,11 @@ resource "kubernetes_secret_v1_data" "photos_oidc" {
   # The Secret is created by Argo CD with no data; nothing else owns these
   # fields, so taking them over on the first apply is expected.
   force = true
+
+  depends_on = [
+    zitadel_trigger_actions.photos_verified_email_family,
+    zitadel_trigger_actions.argocd_groups,
+  ]
 }
 
 resource "zitadel_org" "family" {
@@ -116,6 +124,12 @@ resource "zitadel_org" "family" {
     precondition {
       condition     = !contains(keys(local.tenants), "family")
       error_message = "A tenant is named \"family\", which is the family organization's name."
+    }
+    # A stale family Secret would plan "no changes" while Vault already
+    # withdraws a grant. ESO refreshes every 15 minutes.
+    precondition {
+      condition     = timecmp(var.family_synced_at, timeadd(plantimestamp(), "-1h")) > 0
+      error_message = "The family Secret was last synced at ${var.family_synced_at}, over an hour ago: ESO cannot read Vault secret/platform/zitadel/family (see ExternalSecret zitadel/zitadel-iac-family)."
     }
   }
 }
@@ -194,6 +208,8 @@ resource "zitadel_user_grant" "photos_family" {
   project_id       = zitadel_project.photos.id
   project_grant_id = zitadel_project_grant.photos_family.id
   role_keys        = [zitadel_project_role.photos_user.role_key]
+
+  depends_on = [zitadel_trigger_actions.photos_verified_email_family]
 }
 
 # Admins who opted in, granted in the MCTL organization that owns the project.
@@ -205,6 +221,9 @@ resource "zitadel_user_grant" "photos_admin" {
   user_id    = each.value
   project_id = zitadel_project.photos.id
   role_keys  = [zitadel_project_role.photos_user.role_key]
+
+  # The MCTL organization's trigger (argocd.tf).
+  depends_on = [zitadel_trigger_actions.argocd_groups]
 
   # One person, one Photos account: Immich binds an account to the first
   # OAuth subject seen for its e-mail address and refuses any other.

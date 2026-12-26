@@ -15,6 +15,7 @@ mock_provider "kubernetes" {}
 variables {
   smtp_password        = "test"
   customers_github_idp = jsonencode({ client_id = "test-id", client_secret = "test-secret" })
+  family_synced_at     = "2999-01-01T00:00:00Z"
   family_users         = jsonencode({ p1 = jsonencode({ email = "f@example.com", first_name = "F", last_name = "M", photos = true }) })
   platform_admins = jsonencode({
     admin = jsonencode({ email = "p@example.com", first_name = "P", last_name = "A" })
@@ -145,4 +146,235 @@ run "rejects_admin_kubectl_tenants_number" {
     platform_admins = "{\"admin\": \"{\\\"email\\\": \\\"a@example.com\\\", \\\"first_name\\\": \\\"A\\\", \\\"last_name\\\": \\\"B\\\", \\\"kubectl_tenants\\\": [1]}\"}"
   }
   expect_failures = [var.platform_admins]
+}
+
+run "rejects_admin_null_kubectl" {
+  command = plan
+  plan_options {
+    target = [zitadel_human_user.platform_admin]
+  }
+  variables {
+    platform_admins = jsonencode({ admin = jsonencode({ email = "a@example.com", first_name = "A", last_name = "B", kubectl = null }) })
+  }
+  expect_failures = [var.platform_admins]
+}
+
+run "rejects_admin_null_kubectl_tenants" {
+  command = plan
+  plan_options {
+    target = [zitadel_human_user.platform_admin]
+  }
+  variables {
+    platform_admins = jsonencode({ admin = jsonencode({ email = "a@example.com", first_name = "A", last_name = "B", kubectl_tenants = null }) })
+  }
+  expect_failures = [var.platform_admins]
+}
+
+run "rejects_admin_null_kubectl_tenant" {
+  command = plan
+  plan_options {
+    target = [zitadel_human_user.platform_admin]
+  }
+  variables {
+    platform_admins = jsonencode({ admin = jsonencode({ email = "a@example.com", first_name = "A", last_name = "B", kubectl_tenants = [null] }) })
+  }
+  expect_failures = [var.platform_admins]
+}
+
+run "rejects_admin_null_username" {
+  command = plan
+  plan_options {
+    target = [zitadel_human_user.platform_admin]
+  }
+  variables {
+    platform_admins = jsonencode({ admin = jsonencode({ email = "a@example.com", first_name = "A", last_name = "B", username = null }) })
+  }
+  expect_failures = [var.platform_admins]
+}
+
+run "rejects_admin_null_github_login" {
+  command = plan
+  plan_options {
+    target = [zitadel_human_user.platform_admin]
+  }
+  variables {
+    platform_admins = jsonencode({ admin = jsonencode({ email = "a@example.com", first_name = "A", last_name = "B", github_login = null }) })
+  }
+  expect_failures = [var.platform_admins]
+}
+
+run "rejects_admin_null_language" {
+  command = plan
+  plan_options {
+    target = [zitadel_human_user.platform_admin]
+  }
+  variables {
+    platform_admins = jsonencode({ admin = jsonencode({ email = "a@example.com", first_name = "A", last_name = "B", preferred_language = null }) })
+  }
+  expect_failures = [var.platform_admins]
+}
+
+run "rejects_admin_empty_language" {
+  command = plan
+  plan_options {
+    target = [zitadel_human_user.platform_admin]
+  }
+  variables {
+    platform_admins = jsonencode({ admin = jsonencode({ email = "a@example.com", first_name = "A", last_name = "B", preferred_language = "" }) })
+  }
+  expect_failures = [var.platform_admins]
+}
+
+run "rejects_admin_null_email" {
+  command = plan
+  plan_options {
+    target = [zitadel_human_user.platform_admin]
+  }
+  variables {
+    platform_admins = jsonencode({ admin = jsonencode({ email = null, first_name = "A", last_name = "B" }) })
+  }
+  expect_failures = [var.platform_admins]
+}
+
+run "rejects_admin_null_first_name" {
+  command = plan
+  plan_options {
+    target = [zitadel_human_user.platform_admin]
+  }
+  variables {
+    platform_admins = jsonencode({ admin = jsonencode({ email = "a@example.com", first_name = null, last_name = "B" }) })
+  }
+  expect_failures = [var.platform_admins]
+}
+
+run "rejects_admin_null_last_name" {
+  command = plan
+  plan_options {
+    target = [zitadel_human_user.platform_admin]
+  }
+  variables {
+    platform_admins = jsonencode({ admin = jsonencode({ email = "a@example.com", first_name = "A", last_name = null }) })
+  }
+  expect_failures = [var.platform_admins]
+}
+
+run "rejects_tenant_null_argocd" {
+  command = plan
+  plan_options {
+    target = [zitadel_human_user.tenant]
+  }
+  variables {
+    tenant_users = jsonencode({ acme = jsonencode({ auser = jsonencode({ email = "a@example.com", first_name = "A", last_name = "B", argocd = null }) }) })
+  }
+  expect_failures = [var.tenant_users]
+}
+
+run "rejects_tenant_null_vault" {
+  command = plan
+  plan_options {
+    target = [zitadel_human_user.tenant]
+  }
+  variables {
+    tenant_users = jsonencode({ acme = jsonencode({ auser = jsonencode({ email = "a@example.com", first_name = "A", last_name = "B", vault = null }) }) })
+  }
+  expect_failures = [var.tenant_users]
+}
+
+run "rejects_tenant_null_workflows" {
+  command = plan
+  plan_options {
+    target = [zitadel_human_user.tenant]
+  }
+  variables {
+    tenant_users = jsonencode({ acme = jsonencode({ auser = jsonencode({ email = "a@example.com", first_name = "A", last_name = "B", workflows = null }) }) })
+  }
+  expect_failures = [var.tenant_users]
+}
+
+run "rejects_tenant_null_kubectl" {
+  command = plan
+  plan_options {
+    target = [zitadel_human_user.tenant]
+  }
+  variables {
+    tenant_users = jsonencode({ acme = jsonencode({ auser = jsonencode({ email = "a@example.com", first_name = "A", last_name = "B", kubectl = null }) }) })
+  }
+  expect_failures = [var.tenant_users]
+}
+
+run "rejects_tenant_null_anthropic" {
+  command = plan
+  plan_options {
+    target = [zitadel_human_user.tenant]
+  }
+  variables {
+    tenant_users = jsonencode({ acme = jsonencode({ auser = jsonencode({ email = "a@example.com", first_name = "A", last_name = "B", anthropic = null }) }) })
+  }
+  expect_failures = [var.tenant_users]
+}
+
+run "rejects_tenant_null_github_login" {
+  command = plan
+  plan_options {
+    target = [zitadel_human_user.tenant]
+  }
+  variables {
+    tenant_users = jsonencode({ acme = jsonencode({ auser = jsonencode({ email = "a@example.com", first_name = "A", last_name = "B", github_login = null }) }) })
+  }
+  expect_failures = [var.tenant_users]
+}
+
+run "rejects_tenant_null_preferred_language" {
+  command = plan
+  plan_options {
+    target = [zitadel_human_user.tenant]
+  }
+  variables {
+    tenant_users = jsonencode({ acme = jsonencode({ auser = jsonencode({ email = "a@example.com", first_name = "A", last_name = "B", preferred_language = null }) }) })
+  }
+  expect_failures = [var.tenant_users]
+}
+
+run "rejects_tenant_empty_language" {
+  command = plan
+  plan_options {
+    target = [zitadel_human_user.tenant]
+  }
+  variables {
+    tenant_users = jsonencode({ acme = jsonencode({ auser = jsonencode({ email = "a@example.com", first_name = "A", last_name = "B", preferred_language = "" }) }) })
+  }
+  expect_failures = [var.tenant_users]
+}
+
+run "rejects_tenant_null_email" {
+  command = plan
+  plan_options {
+    target = [zitadel_human_user.tenant]
+  }
+  variables {
+    tenant_users = jsonencode({ acme = jsonencode({ auser = jsonencode({ email = null, first_name = "A", last_name = "B" }) }) })
+  }
+  expect_failures = [var.tenant_users]
+}
+
+run "rejects_tenant_null_first_name" {
+  command = plan
+  plan_options {
+    target = [zitadel_human_user.tenant]
+  }
+  variables {
+    tenant_users = jsonencode({ acme = jsonencode({ auser = jsonencode({ email = "a@example.com", first_name = null, last_name = "B" }) }) })
+  }
+  expect_failures = [var.tenant_users]
+}
+
+run "rejects_tenant_null_last_name" {
+  command = plan
+  plan_options {
+    target = [zitadel_human_user.tenant]
+  }
+  variables {
+    tenant_users = jsonencode({ acme = jsonencode({ auser = jsonencode({ email = "a@example.com", first_name = "A", last_name = null }) }) })
+  }
+  expect_failures = [var.tenant_users]
 }

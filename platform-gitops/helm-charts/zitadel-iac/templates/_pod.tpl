@@ -58,6 +58,11 @@ containers:
           secretKeyRef:
             name: zitadel-iac-family
             key: family.json
+      - name: TF_VAR_family_synced_at
+        valueFrom:
+          secretKeyRef:
+            name: zitadel-iac-family
+            key: synced_at
       - name: TF_VAR_smtp_password
         valueFrom:
           secretKeyRef:

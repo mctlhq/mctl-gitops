@@ -950,6 +950,16 @@ in `secret/platform/zitadel/admins`; the break-glass `mctl-admin` gets no grant.
 `argocd`, `vault`, `workflows`, `kubectl` and `anthropic` of a tenant user,
 are `true`, `false` or absent; `kubectl_tenants` is a list of strings. Anything
 else, `"true"` in quotes included, fails the whole plan.
+A `null` is refused too, as is a `null` or empty `preferred_language`, or a
+tenant user without `email`, `first_name` or `last_name`.
+
+**A failed Vault read keeps the old Secrets.** ESO leaves the last content in
+place (for a deleted Vault secret it even reports `SecretSynced`), so a change
+in Vault can be missed while the plan stays clean. For the family input the run
+fails once the Secret's `synced_at` is over an hour old, which stops all
+identity reconciliation until ESO reads Vault again. `users` and `admins` have
+no such check: after withdrawing an opt-in there, confirm that the
+ExternalSecret's `status.refreshTime` is later than the Vault write.
 
 **One Photos account per person.** A family e-mail address may already belong
 to another ZITADEL account. Self-registered `customers` accounts are named
