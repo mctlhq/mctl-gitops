@@ -6,7 +6,8 @@
 # state. requests.storage leaves 4Gi to grow a volume: the media claim through
 # media-pvc.yaml, the database claim by patching data-photos-db-0 itself,
 # because a StatefulSet's volumeClaimTemplates cannot be changed. The compute
-# limits keep usage under 90%, the threshold of KubeQuotaAlmostFull.
+# limits have room for both jobs of the off-site copy at once and keep usage
+# under 90%, the threshold of KubeQuotaAlmostFull.
 apiVersion: v1
 kind: ResourceQuota
 metadata:
@@ -19,9 +20,9 @@ spec:
   hard:
     pods: "6"
     requests.cpu: "1"
-    requests.memory: 2Gi
-    limits.cpu: "5"
-    limits.memory: 7Gi
+    requests.memory: 2560Mi
+    limits.cpu: "6"
+    limits.memory: 9Gi
     persistentvolumeclaims: "3"
     requests.storage: 25Gi
     services.loadbalancers: "0"

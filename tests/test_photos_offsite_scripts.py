@@ -8,6 +8,7 @@ exit code, because the alerts only see whether the Job succeeded.
 
 import os
 import pathlib
+import sqlite3
 import subprocess
 import tempfile
 import unittest
@@ -123,6 +124,28 @@ class Scripts(unittest.TestCase):
         self.good("dump.sh", "DUMP_OK")
         (self.orig / ".immich").write_text("")
         self.bad("backup.sh", "share is not mounted")
+
+    def test_the_list_leaves_out_only_external_and_derived_files(self):
+        # An Android motion photo has a second row under /data/encoded-video,
+        # outside the share. Counting it would fail every run.
+        query = SCRIPTS["dump.sh"].split("-c '")[1].split(" ||")[0]
+        where = query.replace("'\\''", "'").rstrip("'")
+        where = where.split("WHERE ")[1].split(" ORDER")[0]
+        db = sqlite3.connect(":memory:")
+        db.execute('CREATE TABLE asset ("originalPath" TEXT, "isExternal" BOOL)')
+        db.executemany(
+            "INSERT INTO asset VALUES (?, ?)",
+            [
+                ("/data/upload/u/a.jpg", 0),
+                ("/data/library/u/b.jpg", 0),
+                ("/data/encoded-video/u/x-MP.mp4", 0),
+                ("/mnt/external/c.jpg", 1),
+            ],
+        )
+        rows = db.execute(f'SELECT "originalPath" FROM asset WHERE {where} ORDER BY 1')
+        self.assertEqual(
+            [r[0] for r in rows], ["/data/library/u/b.jpg", "/data/upload/u/a.jpg"]
+        )
 
     def test_check(self):
         self.good("check.sh", "CHECK_OK")

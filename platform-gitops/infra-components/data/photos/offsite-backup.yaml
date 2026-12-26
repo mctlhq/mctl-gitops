@@ -159,10 +159,11 @@ data:
     pg_dump --clean --if-exists --file=/dump/immich.sql.tmp || fail "pg_dump"
     tail -n 5 /dump/immich.sql.tmp | grep -q 'PostgreSQL database dump complete' ||
       fail "the dump is not complete"
-    # The files that the copy must hold. Read after the dump, so it can only name
-    # more files than the dump does.
+    # The files that the copy must hold. The video part of an Android motion
+    # photo is a row too, but Immich cuts it out of the photo and keeps it with
+    # the transcoded video, outside the share. Any other path must be there.
     psql -X -v ON_ERROR_STOP=1 -At -o /dump/originals.txt \
-      -c 'SELECT "originalPath" FROM asset WHERE NOT "isExternal" ORDER BY 1' ||
+      -c 'SELECT "originalPath" FROM asset WHERE NOT "isExternal" AND "originalPath" NOT LIKE '\''/data/encoded-video/%'\'' ORDER BY 1' ||
       fail "the list of originals"
     mv /dump/immich.sql.tmp /dump/immich.sql
     echo "DUMP_OK bytes=$(wc -c < /dump/immich.sql) originals=$(wc -l < /dump/originals.txt)"

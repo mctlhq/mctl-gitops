@@ -136,7 +136,9 @@ Backblaze B2, EU Central, encrypted by restic before it leaves the cluster.
 | `photos-offsite-check` | Sunday 12:10 | reads back 1/26 of the data, all of it twice a year | reads only |
 
 **Not in the copy:** thumbnails and transcoded video, which Immich makes
-again, and profile pictures. External libraries are not in it either.
+again, and profile pictures. The video part of Android motion photos is not
+stored apart, only inside the photo: run "Extract metadata" for all assets
+after a restore to get it back. External libraries are not in it either.
 
 **Alerts.** `PhotosBackup*` and `PhotosBackupCheck*` go to the operator in
 Telegram. They come from this cluster, so they are silent when the whole
@@ -150,7 +152,10 @@ kubectl -n photos logs job/<name> --all-containers   # DUMP_OK, BACKUP_OK, CHECK
 ### Why the cluster cannot destroy the copy
 
 The backup key has no `deleteFiles` capability: a delete only hides a file.
-Object Lock keeps every version for 30 days, also from the account owner.
+Object Lock keeps every version for 30 days, also from ordinary deletes by
+the account owner. Closing the Backblaze account removes the copy all the same,
+so that login needs two-factor sign-in and must not be kept in the cluster or
+Vault.
 After 30 days the missing capability is the only protection from this key.
 Nothing here runs `restic forget` or `prune`, so the copy only grows.
 
@@ -187,7 +192,18 @@ with enough space:
 
 ```bash
 restic snapshots --no-lock
-restic restore latest --no-lock --target ./restore --verify
+restic restore <id> --no-lock --target ./restore --verify
+```
+
+**Do not take `latest` on trust.** A run that found files missing or unreadable
+fails, but its snapshot stays, and `--verify` does not notice. Take the id from
+the last `BACKUP_OK snapshot=` line. Without that log, check the restored files
+against the list that every snapshot carries, and go one snapshot back if
+anything is printed:
+
+```bash
+while IFS= read -r f; do [ -f "restore$f" ] || echo "missing: $f"; done \
+  < restore/dump/originals.txt
 ```
 
 `restore/data/upload` is the share, `restore/dump/immich.sql` the database.
@@ -209,7 +225,8 @@ Somebody with that key can hide or overwrite everything, but not delete it.
 
 1. Revoke the key in Backblaze.
 2. Copy the repository as it was before, with the reader key:
-   `rclone copy --s3-version-at '<UTC time>' <remote>:<bucket>/photos ./repo`
+   `rclone copy --s3-version-at '2026-12-26T04:00:00Z' <remote>:<bucket>/photos ./repo`.
+   Keep the `Z`: without it rclone reads the time as local.
 3. `restic -r ./repo check --read-data`, then restore from `./repo`.
 
 Rehearsed on 2026-12-26 with a local S3 server and synthetic files: 42 files
@@ -218,11 +235,18 @@ came back byte for byte. Not yet done against B2 itself.
 ### Cleaning up old versions
 
 By hand, on a trusted machine, with a key that never enters the cluster. The
-second step cannot be undone.
+last step cannot be undone.
 
-1. `restic check`, then `restic forget --keep-within <period> --prune`. Over
+1. **Look for damage first.** `restic snapshots` must show at least one
+   snapshot for every day since the last cleanup. `restic check` does not
+   notice a hidden snapshot: it reports no errors, and the prune then drops the
+   photos that only that snapshot held. If a day is missing without a failed
+   run to explain it, stop and follow "If the backup key leaks".
+2. `restic check`, then `restic forget --keep-within <period> --prune`. Over
    S3 this only hides files.
-2. Delete the hidden versions: `rclone backend cleanup-hidden`.
+3. Restore one snapshot and check it as above. Wait a week.
+4. `rclone backend cleanup-hidden <remote>:<bucket>/photos --dry-run`, read the
+   list, then the same without `--dry-run`.
 
 ## Public entry
 
@@ -319,9 +343,9 @@ restore is mctl-gitops#3531.
   which locks the running pod out of its own data (this happened to
   Forgejo, see `forgejo.md`). Stop the consumer first, or give both pods
   the same `securityContext.seLinuxOptions.level`.
-- **Quota.** The ResourceQuota admits the pilot and nothing next to it:
-  three claims (two at the time of the drill), and compute sized for its
-  three pods (memory requests are 66% used, limits 75%). Extra claims and
+- **Quota.** The ResourceQuota admits the pilot and the two jobs of the
+  off-site copy, nothing else: three claims (two at the time of the drill),
+  and compute sized for those five pods. Extra claims and
   extra pods need `persistentvolumeclaims`, `requests.storage` and the cpu
   and memory requests and limits raised in the same PR.
 - **Network.** The policies name exactly one server and one database. Any
@@ -362,7 +386,8 @@ To change it later, in this order:
 
 ## Known gaps
 
-- Alerts from this namespace follow the default route. Most pod alerts
+- Except for `PhotosBackup*`, alerts from this namespace follow the default
+  route. That includes `KubeJobFailed` of the two backup jobs. Most pod alerts
   need 15 minutes of failure. An OOM kill alerts at once:
   `ContainerOOMKilled` has no delay.
 - Argo CD alerts for an Application in project `photos` reach the agent
@@ -381,7 +406,9 @@ To change it later, in this order:
 
 - **Stop, keep the data.** Set `replicas: 0` for `server` and `valkey` in
   the Application values and for the `photos-db` StatefulSet. Both volumes
-  stay and keep costing.
+  stay and keep costing. Set `suspend: true` on both CronJobs in the same PR:
+  without the database the backup fails every day. `PhotosBackupSuspended` and
+  `PhotosBackupCheckSuspended` then fire until the jobs run again.
 - **The Storage Box** has two deletion locks and costs money until it is
   cancelled: see the comments in `storage-box.tf`.
 - **Remove.** Delete the Application, the project and
@@ -391,7 +418,12 @@ To change it later, in this order:
   The namespace stays (`Prune=false`) and does not keep root-app OutOfSync
   (`IgnoreExtraneous`). Deleting the namespace by hand then deletes the
   workloads and both volumes (`reclaimPolicy: Delete`) and ends the cost.
-  That step destroys data and needs the owner's decision.
+  That step destroys data and needs the owner's decision. Remove the
+  `PhotosBackup*` rules, their tests and their Telegram route in the same PR
+  as the manifests, or they report the missing jobs.
+- **The off-site copy** outlives all of this and keeps costing. Its files can
+  be deleted only 30 days after the last run. What is left to remove by hand:
+  the bucket, both keys, the Vault secret, policy and role.
 - Do not delete the Application from the Argo CD UI with the default
   cascade option. That deletes the workloads at once. The two volumes
   survive it: `photos-media` through `Delete=false`, and the database claim
