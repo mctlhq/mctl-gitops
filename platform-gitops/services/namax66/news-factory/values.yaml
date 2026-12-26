@@ -62,3 +62,8 @@ containerSecurityContext:
   runAsUser: 10001
   runAsGroup: 10001
 extraContainers: []
+
+# Owner-requested pause; retain configuration and secrets for explicit restart.
+replicaCount: 0
+autoscaling:
+  enabled: false
