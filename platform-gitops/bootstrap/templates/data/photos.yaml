@@ -147,7 +147,7 @@ spec:
                           [ -f "$f" ] && [ ! -L "$f" ] || keep "the old copy has something that is not a plain file"
                           # Immich writes the time into this marker on the share at every
                           # start, so it always differs. It is not a photo.
-                          { [ "$f" = ./.immich ] && [ -s "$NEW/$f" ]; } ||
+                          { [ "$f" = ./.immich ] && [ -f "$NEW/$f" ] && [ ! -L "$NEW/$f" ] && [ -s "$NEW/$f" ]; } ||
                             cmp -s "$f" "$NEW/$f" || keep "a file is missing, different or unreadable"
                           same+=("$f")
                         done < <(find . -mindepth 1 ! -type d -print0)
