@@ -81,9 +81,21 @@ fi
 public=$(tail -c 32 "$dir/pub.der" | base64)
 echo "public key, version $key_version: $public"
 # The proxy refuses what the publisher signs unless it names this very key, and
-# nothing else would say so before the first published call.
+# nothing else would say so before the first published call. 3: it does not.
+# Anything else but 0: it could not be checked.
 proxy=../../../../platform-gitops/infra-components/mctl-platform/mctl-mcp-egress/proxy.yaml
-if ! grep -F '"grants":' "$proxy" | grep -qF "\"$public\""; then
-  echo "mctl-mcp-egress/proxy.yaml does not accept this key: put it in grants.keys there and in GRANT_KEYS of tests/test_mcp_runtime_egress.py, then merge" >&2
-  exit 1
-fi
+checked=0
+python3 -I - "$proxy" "$public" <<'PY' || checked=$?
+import re, sys
+grants = re.findall(r'"grants"\s*:\s*\{[^{}]*?"keys"\s*:\s*\[([^\]]*)\]', open(sys.argv[1]).read())
+if len(grants) != 1:
+    sys.exit("expected one grants.keys, found %d" % len(grants))
+sys.exit(0 if sys.argv[2] in re.findall(r'"([^"]*)"', grants[0]) else 3)
+PY
+case $checked in
+  0) ;;
+  3) echo "mctl-mcp-egress/proxy.yaml does not accept this key: put it in grants.keys there and in GRANT_KEYS of tests/test_mcp_runtime_egress.py, then merge" >&2
+     exit 1 ;;
+  *) echo "could not check this key against mctl-mcp-egress/proxy.yaml" >&2
+     exit 1 ;;
+esac
