@@ -133,23 +133,28 @@ spec:
                         set -uo pipefail
                         OLD=${CLEAR_OLD:-/old/upload}; NEW=${CLEAR_NEW:-/new}
                         keep() { echo "CLEAR_KEPT nothing deleted: $*"; exit 0; }
+                        failed() { echo "CLEAR_FAILED $*"; exit 0; }
+                        LIST=$(mktemp) && REST=$(mktemp) || keep "no temporary file"
                         cd "$OLD" || keep "no old folder"
-                        want=$(find . -type f -printf x | wc -c) || keep "cannot list the old copy"
-                        [ "$want" -gt 0 ] || { echo "CLEAR_SKIPPED the old copy is gone"; exit 0; }
+                        [ ! "$OLD" -ef "$NEW" ] || keep "both paths are the same folder"
+                        find . -mindepth 1 ! -type d -print0 > "$LIST" || keep "cannot read the whole old copy"
+                        if [ ! -s "$LIST" ]; then echo "CLEAR_SKIPPED the old copy is gone"; exit 0; fi
                         # Left by the copy after its checksums matched.
                         [ -s "$NEW/.copied-from-volume" ] || keep "the copy to the share is not confirmed"
-                        [ ! "$OLD" -ef "$NEW" ] || keep "both paths are the same folder"
-                        same=0
+                        count=0
                         while IFS= read -r -d '' f; do
+                          [ -f "$f" ] && [ ! -L "$f" ] || keep "the old copy has something that is not a plain file"
                           cmp -s "$f" "$NEW/$f" || keep "a file is missing or different on the share"
-                          same=$((same + 1))
-                        done < <(find . -type f -print0)
-                        [ "$same" -eq "$want" ] || keep "compared $same of $want files"
-                        bytes=$(du -sb . | cut -f1)
-                        # The folder itself stays: the share is mounted over it.
-                        find . -mindepth 1 -delete || { echo "CLEAR_FAILED while deleting"; exit 0; }
+                          count=$((count + 1))
+                        done < "$LIST"
+                        # Only the files compared above, then the folders they leave empty.
+                        # The top folder stays: the share is mounted over it.
+                        xargs -0 rm -f -- < "$LIST" || failed "while deleting files"
+                        find . -mindepth 1 -depth -type d -empty -delete || failed "while deleting folders"
                         sync
-                        echo "CLEAR_OK files=$want bytes=$bytes left=$(find . -mindepth 1 | wc -l)"
+                        find . -mindepth 1 -print0 > "$REST" || failed "cannot check what is left"
+                        [ ! -s "$REST" ] || failed "something is left in the old copy"
+                        echo "CLEAR_OK files=$count"
                         # clear-old-originals: end
                     securityContext:
                       allowPrivilegeEscalation: false

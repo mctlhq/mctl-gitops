@@ -97,7 +97,7 @@ copy from `photos-media`, after comparing each file with the one on the share.
 It is removed in the next PR.
 
 ```bash
-kubectl -n photos logs deploy/photos-server -c clear-old-originals # CLEAR_OK, CLEAR_SKIPPED or CLEAR_KEPT
+kubectl -n photos logs deploy/photos-server -c clear-old-originals # CLEAR_OK, _SKIPPED, _KEPT or _FAILED
 kubectl -n photos describe pod -l app.kubernetes.io/name=server    # mount errors
 ```
 
