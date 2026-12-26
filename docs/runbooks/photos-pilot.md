@@ -92,14 +92,10 @@ assets; the database dump and the media tree restore into fresh volumes.
 node. Everything else under `/data` is on `photos-media`.
 
 **The move from the volume** ran on 2026-12-25: every file was copied and its
-SHA-256 compared. The init container `clear-old-originals` now deletes the old
-copy from `photos-media`, after comparing each file with the one on the share.
-Only the marker `.immich` may differ: Immich writes the time into it at every
-start.
-It is removed in the next PR.
+SHA-256 compared. The old copy was deleted from `photos-media` on 2026-12-26,
+after comparing each file with the one on the share.
 
 ```bash
-kubectl -n photos logs deploy/photos-server -c clear-old-originals # CLEAR_OK, _SKIPPED, _KEPT or _FAILED
 kubectl -n photos describe pod -l app.kubernetes.io/name=server    # mount errors
 ```
 
@@ -125,10 +121,9 @@ upload.
 
 The free space that Immich shows is that of `photos-media`.
 
-**Going back to the volume.** After `CLEAR_OK` the share holds the
-only copy of the originals. Copy them to `photos-media` first, with a checksum
-of every file. A plain revert of the switch starts a server that finds none of
-its photos.
+**Going back to the volume.** The share holds the only copy of the
+originals. Copy them to `photos-media` first, with a checksum of every file. A
+plain revert of the switch starts a server that finds none of its photos.
 
 ## Public entry
 
