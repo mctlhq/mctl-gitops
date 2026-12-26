@@ -62,3 +62,30 @@ spec:
   tls:
     - hosts:
         - mctl.ai
+---
+# Every published endpoint: /servers/<tenant>/<endpoint>/mcp. No header
+# middleware: the runtime takes the endpoint from the path and drops a header
+# that the client sent.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: published
+  namespace: mctl-mcp-runtime
+  annotations:
+    traefik.ingress.kubernetes.io/router.middlewares: mctl-mcp-runtime-ratelimit@kubernetescrd
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts:
+        - mctl.ai
+  rules:
+    - host: mctl.ai
+      http:
+        paths:
+          - path: /servers/
+            pathType: Prefix
+            backend:
+              service:
+                name: mcp-runtime
+                port:
+                  name: http
