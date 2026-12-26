@@ -12,9 +12,11 @@ The runtime serves one endpoint of our own, `admins/assistants`, at
 | Runtime: config, Deployment, Service | `platform-gitops/infra-components/mctl-platform/mctl-mcp-runtime/runtime.yaml` |
 | Public addresses of the endpoints | `platform-gitops/infra-components/mctl-platform/mctl-mcp-runtime/ingress.yaml` |
 | Proxy side: policies, config, Deployment | `platform-gitops/infra-components/mctl-platform/mctl-mcp-egress/` |
-| Vault policy | `vault-config/vault-policy-mcp-runtime-egress-signer.hcl` |
+| Publisher, store access and its secrets | `mctl-mcp-runtime/publisher.yaml` and `store.yaml` |
+| Store database and roles | `platform-gitops/infra-components/data/cnpg/shared/`, database `mcpdecl` |
+| Vault policies | `vault-config/vault-policy-mcp-runtime-egress-signer.hcl`, `vault-policy-mcp-runtime-grant-signer.hcl`, `vault-policy-mcp-runtime-store.hcl` |
 | Test | `tests/test_mcp_runtime_egress.py` |
-| Source | `cmd/runtime`, `endpoints/` and `cmd/egress-proxy` in mctlhq/mctl-mcp-runtime (private) |
+| Source | `cmd/runtime`, `cmd/publisher`, `endpoints/` and `cmd/egress-proxy` in mctlhq/mctl-mcp-runtime (private) |
 
 A runtime pod reaches cluster DNS and the proxy on port 3128. Every request to
 the proxy carries an assertion, signed with the runtime's Ed25519 key, that
@@ -62,6 +64,40 @@ If the script was killed, its namespace `mctl-mcp-egress-control` and, in
 `mctl-mcp-runtime`, the pods and ConfigMaps with the label
 `mctl.ai/purpose=egress-proof` are left over and can be deleted.
 
+## Publishing without a release
+
+The operator publishes an API that needs no credentials through
+`mcp-publisher`. The request format and the API are described in
+`docs/proposals/self-service.md` of mctlhq/mctl-mcp-runtime. The publisher has
+no login and no Service; the port-forward, with the operator's cluster rights,
+is the only way in. Do not add a Service, an Ingress or a probe that connects to
+it.
+
+```bash
+kubectl -n mctl-mcp-runtime port-forward deploy/mcp-publisher 8099:8080
+```
+
+An endpoint is served at `https://mctl.ai/servers/<tenant>/<endpoint>/mcp` as
+soon as it is published. It needs no entry in `proxy.yaml`: the publisher signs
+a grant for its host, and the proxy accepts grants for the tenants in
+`grants.tenants`.
+
+The Secrets behind it are made once, after a Vault login:
+
+```bash
+VAULT_ADDR=https://secrets.mctl.ai scripts/mcp-runtime-self-service-secrets.sh
+```
+
+To take a published endpoint offline, withdraw it with
+`DELETE /endpoints/<tenant>/<endpoint>`. A grant does not expire: a runtime that
+is taken over can still reach every host that was ever granted. To end all
+grants, write the next version of the grant key in Vault, add an ExternalSecret
+`grant-signer-2` in `store.yaml`, point the volume of `publisher.yaml` at it,
+and replace the key in `grants.keys` of `proxy.yaml` and add it to
+`GRANT_KEYS` in `tests/test_mcp_runtime_egress.py` under its version. The script prints the public key of the
+version given as its argument. Then publish each endpoint
+again.
+
 ## Changes
 
 - **Config.** The proxy reads it at start. The ConfigMap is immutable and
@@ -94,7 +130,8 @@ If the script was killed, its namespace `mctl-mcp-egress-control` and, in
 
 ## Rollback
 
-To take one endpoint offline, remove its Ingress.
+To take one endpoint offline, remove its Ingress, or withdraw it if it was
+published without a release.
 
 For the whole runtime, remove the Ingresses, then scale it to zero in
 `runtime.yaml` (and remove its PodDisruptionBudget), and wait until its pods are

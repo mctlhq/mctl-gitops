@@ -530,6 +530,8 @@ naming another tenant's `remoteRef.key` is enough to read it.
 | `photos-offsite` (photos) | SecretStore | `photos-offsite` | `secret/data/backups/photos-offsite` |
 | `glovo-db-creds` (platform-db) | SecretStore | `glovo-db-creds` | `secret/data/platform/mctl-glovo/database-*` |
 | `egress-signer` (mctl-mcp-runtime) | SecretStore | `mcp-runtime-egress-signer` | `secret/data/mcp-runtime/egress-signer` |
+| `mcp-store` (mctl-mcp-runtime, platform-db) | SecretStore | `mcp-runtime-store` | `secret/data/mcp-runtime/database` |
+| `grant-signer` (mctl-mcp-runtime) | SecretStore | `mcp-runtime-grant-signer` | `secret/data/mcp-runtime/grant-signer` |
 
 **Never add `teams/*` back to `external-secrets-read`** — that single line is
 what made every tenant's secrets readable from every other tenant namespace.
