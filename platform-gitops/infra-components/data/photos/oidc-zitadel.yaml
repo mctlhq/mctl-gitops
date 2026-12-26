@@ -7,6 +7,12 @@
 # (ignoreDifferences in bootstrap/templates/data/photos.yaml), so a sync does
 # not wipe what the Job wrote. The Job may only read and patch this one Secret
 # by name: no create, no list, nothing else in this namespace.
+#
+# `patch` does not let server-side apply create the Secret when it is missing:
+# for an apply on an absent object the apiserver also authorizes `create` and
+# returns 403 without it (k8s.io/apiserver at kubernetes-1.34.12,
+# pkg/endpoints/handlers/patch.go createAuthorizerAttributes, Verb "create",
+# enforced by withAuthorization in update.go). Do not add `create` here.
 apiVersion: v1
 kind: Secret
 metadata:
