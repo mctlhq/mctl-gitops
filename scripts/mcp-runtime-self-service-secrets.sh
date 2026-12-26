@@ -80,3 +80,10 @@ if [ "$(wc -c <"$dir/pub.der")" -ne 44 ] || [ "$header" != 302a300506032b6570032
 fi
 public=$(tail -c 32 "$dir/pub.der" | base64)
 echo "public key, version $key_version: $public"
+# The proxy refuses what the publisher signs unless it names this very key, and
+# nothing else would say so before the first published call.
+proxy=../../../../platform-gitops/infra-components/mctl-platform/mctl-mcp-egress/proxy.yaml
+if ! grep -F '"grants":' "$proxy" | grep -qF "\"$public\""; then
+  echo "mctl-mcp-egress/proxy.yaml does not accept this key: put it in grants.keys there and in GRANT_KEYS of tests/test_mcp_runtime_egress.py, then merge" >&2
+  exit 1
+fi

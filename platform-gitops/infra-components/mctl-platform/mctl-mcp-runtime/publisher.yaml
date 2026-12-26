@@ -43,7 +43,7 @@ spec:
           type: RuntimeDefault
       initContainers:
         - name: migrate
-          image: ghcr.io/mctlhq/mctl-mcp-runtime:runtime-2f9372c3b142@sha256:fd0a05103f18ae8be421e1690d8b44791926a900eba1764fbd3eb47c81904cb7
+          image: ghcr.io/mctlhq/mctl-mcp-runtime:runtime-1643d1370ba7@sha256:bffd707a37f55849bef213c131c1126e8d9526a6d3e7534d3cfcacc6ef0f799d
           command: ["/publisher", "migrate"]
           env:
             - name: STORE_DSN
@@ -65,7 +65,7 @@ spec:
               memory: 128Mi
       containers:
         - name: publisher
-          image: ghcr.io/mctlhq/mctl-mcp-runtime:runtime-2f9372c3b142@sha256:fd0a05103f18ae8be421e1690d8b44791926a900eba1764fbd3eb47c81904cb7
+          image: ghcr.io/mctlhq/mctl-mcp-runtime:runtime-1643d1370ba7@sha256:bffd707a37f55849bef213c131c1126e8d9526a6d3e7534d3cfcacc6ef0f799d
           command: ["/publisher"]
           env:
             - name: STORE_DSN
