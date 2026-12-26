@@ -1,0 +1,288 @@
+"""Egress boundary of the shared MCP runtime (mctlhq/.github#450).
+
+The runtime may reach cluster DNS and its egress proxy; the proxy may reach DNS
+and public port 443, never this cluster's own addresses. The runtime's signing
+key is read through its own Vault role. Each check also runs against the
+MUTANTS below and must fail on every one.
+
+Run: python3 tests/test_mcp_runtime_egress.py
+"""
+import base64
+import copy
+import hashlib
+import ipaddress
+import json
+import pathlib
+import re
+
+import yaml
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+BASE = ROOT / "platform-gitops/infra-components/mctl-platform"
+RUNTIME, PROXY = "mctl-mcp-runtime", "mctl-mcp-egress"
+
+
+def load():
+    objects = {}
+    for ns in (RUNTIME, PROXY):
+        files = sorted((BASE / ns).iterdir())
+        assert files, f"no manifests for {ns}"
+        # Argo CD also deploys .yml and .json, which nothing here would read.
+        assert all(f.is_file() and f.suffix == ".yaml" for f in files), f"{ns}: something else than .yaml files"
+        for f in files:
+            for o in yaml.safe_load_all(f.read_text()):
+                assert o["metadata"]["namespace"] == ns, f"{f}: wrong namespace"
+                key = (ns, o["kind"], o["metadata"]["name"])
+                assert key not in objects, f"duplicate {key}"
+                objects[key] = o
+    return objects
+
+
+def peer(ns, **labels):
+    return {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": ns}},
+            "podSelector": {"matchLabels": {k.replace("__", "/"): v for k, v in labels.items()}}}
+
+
+def name(value):
+    return {"app.kubernetes.io__name": value}
+
+
+DNS = {"to": [peer("kube-system", **{"k8s-app": "kube-dns"})],
+       "ports": [{"port": 53, "protocol": "UDP"}, {"port": 53, "protocol": "TCP"}]}
+TO_PROXY = {"to": [peer(PROXY, **name("mcp-egress-proxy"))], "ports": [{"port": 3128, "protocol": "TCP"}]}
+
+
+def nodes():
+    values = yaml.safe_load((ROOT / "platform-gitops/helm-charts/tenant/values.yaml").read_text())
+    found = []
+
+    def walk(v):
+        if isinstance(v, dict):
+            for k, x in v.items():
+                found.extend(x) if k == "nodePublicCIDRs" else walk(x)
+    walk(values)
+    assert found, "no nodePublicCIDRs"
+    return found
+
+
+def origin_ip(terraform):
+    """The assigned value, not one in a comment."""
+    code = re.sub(r"/\*.*?\*/", "", terraform, flags=re.S)
+    found = re.findall(r'^\s*origin_ip\s*=\s*"([0-9.]+)"[ \t]*$', code, re.M)
+    assert len(found) == 1, f"{len(found)} assignments of origin_ip"
+    return found[0]
+
+
+def load_balancer():
+    return origin_ip((ROOT / "infrastructure/cloudflare/zones/mctl-ai/dns.tf").read_text()) + "/32"
+
+
+def load_balancer_ipv6():
+    """The whole /64: the provider assigns that to one machine."""
+    f = ROOT / "infrastructure/k3s-preview/extra-manifests/cloudflare-origin-allowlist.yaml.tpl"
+    found = set(re.findall(r"public IPv6 \(([0-9a-f:]+)\)", f.read_text()))
+    assert len(found) == 1, f"{len(found)} IPv6 addresses of the load balancer"
+    return ipaddress.ip_network(found.pop() + "/64", strict=False)
+
+
+def digest(text):
+    return hashlib.sha256(text.encode()).hexdigest()[:12]
+
+
+def check(objects):
+    policies = {k: o["spec"] for k, o in objects.items() if k[1] == "NetworkPolicy"}
+    assert set(policies) == {(RUNTIME, "NetworkPolicy", n) for n in ("default-deny", "runtime-ingress", "runtime-egress")} | {
+        (PROXY, "NetworkPolicy", n) for n in ("default-deny", "proxy")}, "unexpected set of policies"
+    for ns in (RUNTIME, PROXY):
+        assert policies[ns, "NetworkPolicy", "default-deny"] == {
+            "podSelector": {}, "policyTypes": ["Ingress", "Egress"]}, f"{ns}: no default-deny"
+    for ns, n, app, types in ((RUNTIME, "runtime-ingress", "mcp-runtime", ["Ingress"]),
+                              (RUNTIME, "runtime-egress", "mcp-runtime", ["Egress"]),
+                              (PROXY, "proxy", "mcp-egress-proxy", ["Ingress", "Egress"])):
+        spec_ = policies[ns, "NetworkPolicy", n]
+        assert spec_["podSelector"] == {"matchLabels": {"app.kubernetes.io/name": app}}, f"{n} applies to other pods"
+        assert spec_["policyTypes"] == types, f"{n}: wrong policyTypes"
+        assert set(spec_) == {"podSelector", "policyTypes"} | {t.lower() for t in types}, f"{n}: unexpected field"
+    egress = policies[RUNTIME, "NetworkPolicy", "runtime-egress"]
+    assert egress["egress"] == [DNS, TO_PROXY], "the runtime has another way out"
+    ingress = policies[RUNTIME, "NetworkPolicy", "runtime-ingress"]
+    assert ingress["ingress"] == [{"from": [peer("traefik", **name("traefik"))],
+                                   "ports": [{"port": 8080, "protocol": "TCP"}]}], "another way into the runtime"
+
+    proxy = policies[PROXY, "NetworkPolicy", "proxy"]
+    assert proxy["ingress"] == [{"from": [peer(RUNTIME, **name("mcp-runtime"))],
+                                 "ports": [{"port": 3128, "protocol": "TCP"}]}], "another client of the proxy"
+    assert proxy["egress"][0] == DNS and len(proxy["egress"]) == 2
+    public = proxy["egress"][1]
+    # The whole rule, so that nothing can stand next to the address block.
+    excepted = public["to"][0]["ipBlock"]["except"]
+    assert public == {"to": [{"ipBlock": {"cidr": "0.0.0.0/0", "except": excepted}}],
+                      "ports": [{"port": 443, "protocol": "TCP"}]}, "another way out of the proxy"
+    own = nodes() + [load_balancer()]
+    closed = [ipaddress.ip_network(c) for c in excepted]
+    for c in own + ["0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
+                    "192.168.0.0/16", "224.0.0.0/4", "240.0.0.0/4"]:
+        assert any(ipaddress.ip_network(c).subnet_of(n) for n in closed), f"the policy lets the proxy reach {c}"
+
+    (config_map_name,) = [k[2] for k in objects if k[:2] == (PROXY, "ConfigMap")]
+    config_map = objects[PROXY, "ConfigMap", config_map_name]
+    volumes = objects[PROXY, "Deployment", "mcp-egress-proxy"]["spec"]["template"]["spec"]["volumes"]
+    want = "mcp-egress-proxy-" + digest(config_map["data"]["config.json"])
+    assert config_map_name == want and volumes == [{"name": "config", "configMap": {"name": want}}], f"name the ConfigMap {want}"
+    assert config_map.get("immutable") is True, "the config can change under a running proxy"
+    raw = objects[PROXY, "ConfigMap", config_map_name]["data"]["config.json"]
+    config = json.loads(raw)
+    refuse = [ipaddress.ip_network(c) for c in config["refuse"]]
+    for c in own:
+        assert any(n.version == 4 and ipaddress.ip_network(c).subnet_of(n) for n in refuse), f"the proxy does not refuse {c}"
+    v6 = load_balancer_ipv6()
+    assert any(n.version == 6 and v6.subnet_of(n) for n in refuse), f"the proxy does not refuse {v6}"
+    assert config["keys"] and all(len(base64.b64decode(k, validate=True)) == 32 for k in config["keys"]), "bad public key"
+    # Network targets stay off until the bypass proof is green on the live
+    # namespace; that is a separate change, with these lines in it.
+    assert config["targets"] == [
+        {"tenant": tenant, "endpoint": "probe", "target": target, "host": host} for tenant, target, host in (
+            ("proof-a", "one", "example.com"), ("proof-a", "two", "www.example.com"), ("proof-b", "one", "www.example.org"))
+    ], "a target that the bypass proof does not need"
+
+    pod = objects[PROXY, "Deployment", "mcp-egress-proxy"]["spec"]["template"]
+    assert pod["metadata"]["labels"]["app.kubernetes.io/name"] == "mcp-egress-proxy"
+    image = pod["spec"]["containers"][0]["image"]
+    assert re.fullmatch(r"ghcr\.io/mctlhq/mctl-mcp-runtime:egress-proxy-[0-9a-f]{12}@sha256:[0-9a-f]{64}", image), image
+    assert pod["spec"]["terminationGracePeriodSeconds"] > 35
+
+    container = pod["spec"]["containers"][0]
+    assert len(pod["spec"]["containers"]) == 1 and "initContainers" not in pod["spec"]
+    assert "command" not in container and "args" not in container, "the proxy is started in another way"
+    assert container["env"] == [{"name": "EGRESS_CONFIG", "value": "/config/config.json"},
+                                {"name": "LISTEN_ADDR", "value": ":3128"}], "the proxy has other settings"
+
+    assert spec(objects, RUNTIME, "SecretStore", "egress-signer") == {"provider": {"vault": {
+        "server": "http://vault.vault.svc.cluster.local:8200", "path": "secret", "version": "v2",
+        "auth": {"kubernetes": {"mountPath": "kubernetes", "role": "mcp-runtime-egress-signer",
+                                "serviceAccountRef": {"name": "egress-signer-eso"}}}}}}, "the key's store has another identity"
+    assert [k for k in objects if k[1] in ("SecretStore", "ClusterSecretStore")] == [(RUNTIME, "SecretStore", "egress-signer")]
+    # The same identity in Vault: the role's name, account and namespace, and
+    # a policy for this one path.
+    script = (ROOT / "scripts/mcp-runtime-egress-key.sh").read_text()
+    for part in ("auth/kubernetes/role/mcp-runtime-egress-signer ", "bound_service_account_names=egress-signer-eso ",
+                 f"bound_service_account_namespaces={RUNTIME} ", "policies=mcp-runtime-egress-signer "):
+        assert part in script, f"the key script does not set {part}"
+    for account in ("mcp-runtime", "egress-signer-eso"):
+        assert objects[RUNTIME, "ServiceAccount", account]["automountServiceAccountToken"] is False
+    signers = [k for k in objects if k[1] == "ExternalSecret" and k[2] != "ghcr-credentials"]
+    assert signers, "no signing key"
+    for k in signers:
+        version = k[2].removeprefix("egress-signer-")
+        assert k[0] == RUNTIME and version.isdigit() and int(version) > 0, f"{k}: not a version of the key"
+        assert objects[k]["spec"] == {
+            "refreshInterval": "1h", "secretStoreRef": {"kind": "SecretStore", "name": "egress-signer"},
+            "target": {"name": k[2], "immutable": True, "creationPolicy": "Owner", "deletionPolicy": "Retain"},
+            "data": [{"secretKey": "key.pem", "remoteRef": {
+                "key": "mcp-runtime/egress-signer", "property": "private_key", "version": version,
+                "conversionStrategy": "Default", "decodingStrategy": "None", "metadataPolicy": "None"}}]}, f"{k}: wrong spec"
+    for ns in (RUNTIME, PROXY):
+        assert "mcp-runtime/" not in json.dumps(objects[ns, "ExternalSecret", "ghcr-credentials"]["spec"])
+
+
+def spec(objects, ns, kind, n):
+    return objects[ns, kind, n]["spec"]
+
+
+def config_name(objects):
+    return next(k for k in objects if k[:2] == (PROXY, "ConfigMap"))
+
+
+def edit_config(objects, change):
+    config_map = objects.pop(config_name(objects))
+    config = json.loads(config_map["data"]["config.json"])
+    change(config)
+    raw = config_map["data"]["config.json"] = json.dumps(config)
+    # Keep the name right, or it would hide what the mutant is about.
+    name_ = "mcp-egress-proxy-" + digest(raw)
+    objects[PROXY, "ConfigMap", name_] = config_map
+    spec(objects, PROXY, "Deployment", "mcp-egress-proxy")["template"]["spec"]["volumes"][0]["configMap"]["name"] = name_
+
+
+def kubernetes_auth(objects):
+    return spec(objects, RUNTIME, "SecretStore", "egress-signer")["provider"]["vault"]["auth"]["kubernetes"]
+
+
+ANY = {"namespaceSelector": {}}
+MUTANTS = {
+    "runtime default-deny gone": lambda o: o.pop((RUNTIME, "NetworkPolicy", "default-deny")),
+    "runtime default-deny without egress": lambda o: spec(o, RUNTIME, "NetworkPolicy", "default-deny").update(policyTypes=["Ingress"]),
+    "additional policy": lambda o: o.update({(RUNTIME, "NetworkPolicy", "x"): {"spec": {"podSelector": {}, "egress": [{}]}}}),
+    "runtime may go anywhere": lambda o: spec(o, RUNTIME, "NetworkPolicy", "runtime-egress")["egress"].append({}),
+    "any pod of the proxy namespace": lambda o: spec(o, RUNTIME, "NetworkPolicy", "runtime-egress")["egress"][1]["to"][0].pop("podSelector"),
+    "every port of the proxy": lambda o: spec(o, RUNTIME, "NetworkPolicy", "runtime-egress")["egress"][1].pop("ports"),
+    "any DNS server": lambda o: spec(o, RUNTIME, "NetworkPolicy", "runtime-egress")["egress"][0].pop("to"),
+    "anyone into the runtime": lambda o: spec(o, RUNTIME, "NetworkPolicy", "runtime-ingress")["ingress"][0]["from"].append(ANY),
+    "anyone into the proxy": lambda o: spec(o, PROXY, "NetworkPolicy", "proxy")["ingress"][0]["from"].append(ANY),
+    "proxy to every port": lambda o: spec(o, PROXY, "NetworkPolicy", "proxy")["egress"][1].pop("ports"),
+    "selector next to the address block": lambda o: spec(o, PROXY, "NetworkPolicy", "proxy")["egress"][1]["to"][0].update(podSelector={}),
+    "unknown field in a policy": lambda o: spec(o, RUNTIME, "NetworkPolicy", "runtime-egress").update(ingress=[{}]),
+    "config edited under its old name": lambda o: o[config_name(o)]["data"].update(
+        {"config.json": o[config_name(o)]["data"]["config.json"] + " "}),
+    "config not immutable": lambda o: o[config_name(o)].pop("immutable"),
+    "proxy with another config": lambda o: spec(o, PROXY, "Deployment", "mcp-egress-proxy")["template"]["spec"][
+        "volumes"][0]["configMap"].update(name="mcp-egress-proxy"),
+    "another target of a synthetic tenant": lambda o: edit_config(o, lambda c: c["targets"].append(
+        {"tenant": "proof-a", "endpoint": "probe", "target": "three", "host": "example.net"})),
+    "target of a tenant": lambda o: edit_config(o, lambda c: c["targets"].append({"tenant": "labs"})),
+    "no key": lambda o: edit_config(o, lambda c: c.update(keys=[])),
+    "refuse without IPv6": lambda o: edit_config(o, lambda c: c.update(refuse=[r for r in c["refuse"] if ":" not in r])),
+    "refuse another IPv6 network": lambda o: edit_config(o, lambda c: c.update(
+        refuse=[r if ":" not in r else "2001:db8::/64" for r in c["refuse"]])),
+    "key from the shared store": lambda o: spec(o, RUNTIME, "ExternalSecret", "egress-signer-1").update(
+        secretStoreRef={"kind": "ClusterSecretStore", "name": "vault-backend"}),
+    "key version not pinned": lambda o: spec(o, RUNTIME, "ExternalSecret", "egress-signer-1")["data"][0]["remoteRef"].pop("version"),
+    "another version than the name says": lambda o: spec(o, RUNTIME, "ExternalSecret", "egress-signer-1")["data"][0]["remoteRef"].update(version="2"),
+    "key not immutable": lambda o: spec(o, RUNTIME, "ExternalSecret", "egress-signer-1")["target"].pop("immutable"),
+    "store with another role": lambda o: kubernetes_auth(o).update(role="external-secrets"),
+    "store with another account": lambda o: kubernetes_auth(o)["serviceAccountRef"].update(name="mcp-runtime"),
+    "another store": lambda o: o.update({(RUNTIME, "SecretStore", "x"): {"spec": {}}}),
+    "proxy with other arguments": lambda o: spec(o, PROXY, "Deployment", "mcp-egress-proxy")["template"]["spec"]["containers"][0].update(args=["x"]),
+    "image without digest": lambda o: spec(o, PROXY, "Deployment", "mcp-egress-proxy")["template"]["spec"]["containers"][0].update(
+        image="ghcr.io/mctlhq/mctl-mcp-runtime:latest"),
+}
+
+
+def without(i):
+    return lambda o: spec(o, PROXY, "NetworkPolicy", "proxy")["egress"][1]["to"][0]["ipBlock"]["except"].pop(i)
+
+
+def main():
+    objects = load()
+    check(objects)
+    mutants = dict(MUTANTS)
+    for i, c in enumerate(spec(objects, PROXY, "NetworkPolicy", "proxy")["egress"][1]["to"][0]["ipBlock"]["except"]):
+        mutants[f"proxy may reach {c}"] = without(i)
+    for ns, n in ((RUNTIME, "runtime-ingress"), (RUNTIME, "runtime-egress"), (PROXY, "proxy")):
+        mutants[f"{n} for every pod"] = lambda o, ns=ns, n=n: spec(o, ns, "NetworkPolicy", n).update(podSelector={})
+        mutants[f"{n} without policyTypes"] = lambda o, ns=ns, n=n: spec(o, ns, "NetworkPolicy", n).update(policyTypes=[])
+    for own in nodes() + [load_balancer()]:
+        mutants[f"proxy does not refuse {own}"] = lambda o, own=own: edit_config(o, lambda c: c.update(
+            refuse=[r for r in c["refuse"] if ":" in r or not ipaddress.ip_network(own).subnet_of(ipaddress.ip_network(r))]))
+    old, new = 'origin_ip = "192.0.2.1"', 'origin_ip = "192.0.2.2"'
+    for comment in (f"# {old}", f"// {old}", f"/*\n{old}\n*/"):
+        assert origin_ip(f"{comment}\n  {new}\n") == "192.0.2.2", f"read from a comment: {comment}"
+    try:
+        origin_ip(f'{old} == "" ? "192.0.2.2" : "192.0.2.1"\n')
+    except AssertionError:
+        pass
+    else:
+        raise SystemExit("read an address from an expression")
+    for label, change in mutants.items():
+        mutant = copy.deepcopy(objects)
+        change(mutant)
+        try:
+            check(mutant)
+        except AssertionError:
+            continue
+        raise SystemExit(f"mutant not noticed: {label}")
+    print(f"ok, {len(mutants)} mutants noticed")
+
+
+if __name__ == "__main__":
+    main()

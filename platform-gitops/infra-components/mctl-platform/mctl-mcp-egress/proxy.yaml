@@ -1,0 +1,139 @@
+# Egress proxy of the MCP runtime: cmd/egress-proxy of mctlhq/mctl-mcp-runtime.
+# Each request carries an assertion, signed by the runtime, that names tenant,
+# endpoint, target and host. The proxy allows the host of exactly that target,
+# resolves it, refuses private and own addresses, and dials what it checked.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  # Named after the hash of its content: the proxy reads it only at start, and
+  # this way a pod cannot start with another config than the one its spec names.
+  # tests/test_mcp_runtime_egress.py prints the name after an edit.
+  name: mcp-egress-proxy-3d8c2e42709a
+  namespace: mctl-mcp-egress
+  annotations:
+    # The old pods need the old one until the rollout is over.
+    argocd.argoproj.io/sync-options: PruneLast=true
+immutable: true
+data:
+  # keys: public halves of the runtime's signing key.
+  # refuse: this cluster's own public addresses, the same as in
+  # networkpolicy.yaml, and the load balancer's IPv6 network.
+  # targets: only the synthetic ones of the bypass proof
+  # (docs/runbooks/mcp-runtime-egress.md).
+  config.json: |
+    {
+      "keys": ["uBBmzPmQJLcy6PpkYjGlzrNj4ra+pv95GpTaQMmQiBI="],
+      "refuse": [
+        "78.47.58.237/32", "91.99.127.137/32", "91.99.152.207/32", "91.99.112.66/32",
+        "91.98.10.188/32", "2a01:4f8:c01e:1b67::/64"
+      ],
+      "maxPending": 256,
+      "maxPerTenant": 64,
+      "targets": [
+        {"tenant": "proof-a", "endpoint": "probe", "target": "one", "host": "example.com"},
+        {"tenant": "proof-a", "endpoint": "probe", "target": "two", "host": "www.example.com"},
+        {"tenant": "proof-b", "endpoint": "probe", "target": "one", "host": "www.example.org"}
+      ]
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mcp-egress-proxy
+  namespace: mctl-mcp-egress
+  labels:
+    app.kubernetes.io/name: mcp-egress-proxy
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mcp-egress-proxy
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mcp-egress-proxy
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      imagePullSecrets:
+        - name: ghcr-credentials
+      # The proxy lets open tunnels finish for up to 35 s.
+      terminationGracePeriodSeconds: 45
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: mcp-egress-proxy
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: proxy
+          # Dockerfile.egress-proxy at the commit in the tag.
+          image: ghcr.io/mctlhq/mctl-mcp-runtime:egress-proxy-56e7a2c5660d@sha256:2f82d0892cb361ab5986fbdb71a6ba14137d999b89f5a1c1c04c8ff1c6a64df9
+          env:
+            - name: EGRESS_CONFIG
+              value: /config/config.json
+            - name: LISTEN_ADDR
+              value: ":3128"
+          ports:
+            - name: proxy
+              containerPort: 3128
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          readinessProbe:
+            tcpSocket:
+              port: proxy
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: proxy
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: mcp-egress-proxy-3d8c2e42709a
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: mcp-egress-proxy
+  namespace: mctl-mcp-egress
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mcp-egress-proxy
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mcp-egress-proxy
+  namespace: mctl-mcp-egress
+spec:
+  selector:
+    app.kubernetes.io/name: mcp-egress-proxy
+  ports:
+    - name: proxy
+      port: 3128
+      targetPort: proxy

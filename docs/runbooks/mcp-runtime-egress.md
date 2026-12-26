@@ -1,0 +1,75 @@
+# Egress boundary of the MCP runtime
+
+The shared MCP runtime calls hosts that tenants choose. This boundary makes its
+egress proxy the only way out (mctlhq/.github#450, "Controlled egress"). The
+runtime itself is not deployed yet, and no tenant target is enabled.
+
+| What | Where |
+|---|---|
+| Namespaces and Applications | `platform-gitops/bootstrap/templates/mctl-platform/mctl-mcp-runtime-egress.yaml` |
+| Runtime side: policies, ServiceAccount, signing key | `platform-gitops/infra-components/mctl-platform/mctl-mcp-runtime/` |
+| Proxy side: policies, config, Deployment | `platform-gitops/infra-components/mctl-platform/mctl-mcp-egress/` |
+| Vault policy | `vault-config/vault-policy-mcp-runtime-egress-signer.hcl` |
+| Test | `tests/test_mcp_runtime_egress.py` |
+| Proxy source | `cmd/egress-proxy` in mctlhq/mctl-mcp-runtime (private) |
+
+A runtime pod reaches cluster DNS and the proxy on port 3128. Every request to
+the proxy carries an assertion, signed with the runtime's Ed25519 key, that
+names tenant, endpoint, target and host. The proxy holds only the public half.
+It refuses a host that is not the one of the asserted target, resolves the name
+itself, and refuses private addresses and this cluster's own public ones.
+
+DNS stays a side channel: a pod can encode data in the names it looks up.
+
+## First deployment
+
+1. The owner logs in to Vault and creates the key. The script applies the Vault
+   policy and role as well, and prints only the version and the public key.
+
+   ```bash
+   VAULT_ADDR=https://secrets.mctl.ai vault login -no-print -method=oidc -path=mctl
+   ```
+
+   ```bash
+   VAULT_ADDR=https://secrets.mctl.ai scripts/mcp-runtime-egress-key.sh
+   ```
+
+2. The public key goes into `keys` in `mctl-mcp-egress/proxy.yaml`. Merge.
+3. Run the bypass proof. Only when it is green may a separate change enable
+   network targets.
+
+## Bypass proof
+
+Not in this repository yet: a script that tries every known way around the
+proxy on the live cluster follows in its own change. The policies and the
+unit test do not replace it. Until it is here and green, no network target may
+be enabled.
+
+## Changes
+
+- **Config.** The proxy reads it at start. The ConfigMap is immutable and
+  named after the hash of its content. After an edit, change its name in both
+  places in `proxy.yaml`; the test prints it.
+- **A new node or load balancer.** Add its public address to
+  `networkpolicy.yaml` and to `refuse` in `proxy.yaml`. The test compares both
+  with the node list of the tenant chart.
+- **Key rotation.** `scripts/mcp-runtime-egress-key.sh <current version>` writes
+  the next version. Add the new public key next to the old one and roll out the
+  proxy. Then add an ExternalSecret `egress-signer-<version>` next to the old one
+  in `mctl-mcp-runtime/identity.yaml`, and run the proof with
+  it. Then let the runtime mount the new Secret. The Secrets are
+  immutable, so a pod signs with the version that its spec names. Remove the old
+  ExternalSecret and the old public key last, when no runtime pod names the old
+  Secret.
+- **Leaked key.** Write the next version of the key and *replace* the old public
+  key in `keys` with the new one, in one change. Do not empty the list: the
+  proxy refuses to start without a key, so the old pods would stay and accept
+  the leaked one. An old pod accepts it until the rollout has replaced it; check
+  that with `kubectl rollout status deployment/mcp-egress-proxy -n mctl-mcp-egress`.
+  The runtime has no egress until it signs with the new version.
+
+## Rollback
+
+Disable network targets first, and wait until no replica reports them enabled
+and no call is in flight. Only then remove or relax the policies. Deleting the
+Applications does not delete their resources.

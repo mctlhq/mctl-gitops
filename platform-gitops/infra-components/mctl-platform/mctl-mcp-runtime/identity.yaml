@@ -1,0 +1,93 @@
+# The runtime's identity. The bypass probe runs under it as well.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mcp-runtime
+  namespace: mctl-mcp-runtime
+automountServiceAccountToken: false
+---
+# Used only by ESO, which mints its token through the TokenRequest API.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: egress-signer-eso
+  namespace: mctl-mcp-runtime
+automountServiceAccountToken: false
+---
+# Its own store and Vault role. Never read this key through the
+# ClusterSecretStore vault-backend: every namespace can use that one.
+apiVersion: external-secrets.io/v1beta1
+kind: SecretStore
+metadata:
+  name: egress-signer
+  namespace: mctl-mcp-runtime
+spec:
+  provider:
+    vault:
+      server: http://vault.vault.svc.cluster.local:8200
+      path: secret
+      version: v2
+      auth:
+        kubernetes:
+          mountPath: kubernetes
+          role: mcp-runtime-egress-signer
+          serviceAccountRef:
+            name: egress-signer-eso
+---
+apiVersion: external-secrets.io/v1beta1
+kind: ExternalSecret
+metadata:
+  # One Secret per version of the key, never changed: a pod that names a version
+  # cannot start with another one.
+  name: egress-signer-1
+  namespace: mctl-mcp-runtime
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: SecretStore
+    name: egress-signer
+  target:
+    name: egress-signer-1
+    immutable: true
+    creationPolicy: Owner
+    deletionPolicy: Retain
+  data:
+    - secretKey: key.pem
+      remoteRef:
+        key: mcp-runtime/egress-signer
+        property: private_key
+        # Pinned: the proxy must trust the public half of a new key before the
+        # runtime signs with it.
+        version: "1"
+        conversionStrategy: Default
+        decodingStrategy: None
+        metadataPolicy: None
+---
+apiVersion: external-secrets.io/v1beta1
+kind: ExternalSecret
+metadata:
+  name: ghcr-credentials
+  namespace: mctl-mcp-runtime
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: vault-backend
+  target:
+    name: ghcr-credentials
+    creationPolicy: Owner
+    deletionPolicy: Retain
+    template:
+      engineVersion: v2
+      mergePolicy: Replace
+      type: kubernetes.io/dockerconfigjson
+      data:
+        .dockerconfigjson: "{{ .dockerconfigjson }}"
+  data:
+    - secretKey: dockerconfigjson
+      remoteRef:
+        key: platform/backstage/ghcr-credentials
+        property: dockerconfigjson
+        conversionStrategy: Default
+        decodingStrategy: None
+        metadataPolicy: None
