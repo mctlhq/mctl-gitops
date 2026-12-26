@@ -962,15 +962,17 @@ retire a tenant, delete its secret.
 
 **A failed Vault read keeps the old Secrets.** ESO leaves the last content in
 place (for a deleted Vault secret it even reports `SecretSynced`), so a change
-in Vault can be missed while the plan stays clean. For the family input the run
-fails once the Secret's `synced_at` is over 20 minutes old (ESO refreshes every
-15), which stops all identity reconciliation until ESO reads Vault again. One
-missed refresh is enough; the next run recovers. The limit: the Job does not
-read Vault, so a change made after the last good read is not seen by a run
-within 20 minutes of that read. After withdrawing `photos`, confirm that the
+in Vault can be missed while the plan stays clean. For the family input every
+run therefore waits for a `synced_at` made at least 90 seconds after it started
+(ESO refreshes this Secret every 30 seconds), so family data is applied only if
+it was read from Vault after the run started: a change written before a run is
+applied by it, or the run fails. A run takes about two to three minutes because
+of this. With no fresh stamp in 6 minutes the run fails and stops all identity
+reconciliation; check `kubectl -n zitadel get externalsecret zitadel-iac-family`
+and ESO. `users`, `admins` (the admins' `photos` opt-in included) and the other
+inputs have no such wait: after withdrawing something there, confirm that the
 ExternalSecret's `status.refreshTime` is later than the Vault write, then that
-a later run planned the destroy. `users` and `admins` have no age check, so the
-same confirmation is the only one there.
+a later run planned the destroy.
 
 **One Photos account per person.** A family e-mail address may already belong
 to another ZITADEL account. Self-registered `customers` accounts are named

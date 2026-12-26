@@ -234,16 +234,6 @@ variable "family_users" {
   }
 }
 
-variable "family_synced_at" {
-  description = <<-EOT
-    When ESO last rendered the family Secret (RFC 3339), written by the
-    template of ExternalSecret zitadel-iac-family next to family.json. ESO
-    keeps the old Secret when it cannot read Vault, so a stamp that stops
-    moving is the only sign the run has of it (photos.tf refuses an old one).
-  EOT
-  type        = string
-}
-
 variable "github_login_client_ids" {
   description = <<-EOT
     OIDC client IDs that receive the mctl:github_login claim

@@ -125,15 +125,6 @@ resource "zitadel_org" "family" {
       condition     = !contains(keys(local.tenants), "family")
       error_message = "A tenant is named \"family\", which is the family organization's name."
     }
-    # A stale family Secret would plan "no changes" while Vault already
-    # withdraws a grant. ESO refreshes every 15 minutes, so 20 minutes means a
-    # refresh is missing. This narrows the window and cannot close it: the Job
-    # does not read Vault, so a change made after the last good read goes
-    # unseen by a run within 20 minutes of that read.
-    precondition {
-      condition     = timecmp(var.family_synced_at, timeadd(plantimestamp(), "-20m")) > 0
-      error_message = "The family Secret was last synced at ${var.family_synced_at}, over 20 minutes ago: ESO cannot read Vault secret/platform/zitadel/family (see ExternalSecret zitadel/zitadel-iac-family)."
-    }
   }
 }
 

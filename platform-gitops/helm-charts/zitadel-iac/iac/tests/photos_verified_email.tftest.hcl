@@ -22,7 +22,6 @@ variables {
       auser = jsonencode({ email = "a@example.com", first_name = "A", last_name = "U" })
     })
   })
-  family_synced_at = "2999-01-01T00:00:00Z"
   family_users = jsonencode({
     p1 = jsonencode({ email = "one@example.com", first_name = "One", last_name = "F", photos = true })
     p2 = jsonencode({ email = "two@example.com", first_name = "Two", last_name = "F", photos = false, preferred_language = "ru" })
