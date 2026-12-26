@@ -43,14 +43,15 @@ spec:
               blackbox-exporter and the VMProbe.
               Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#alerts
         # Space. min by claim: two pods mounting one share report it twice.
-        # A claim that no pod mounts has no series: PhotosVolumeStatsAbsent
-        # reports that as unknown, and a space alert resolving at the same
-        # time is not a recovery.
+        # The last sample of each half bridges short gaps, which would otherwise
+        # restart "for" for ever. A claim that no pod mounts has no series:
+        # PhotosVolumeStatsAbsent reports that as unknown, and a space alert
+        # resolving while it fires is not a recovery.
         - alert: PhotosVolumeSpaceLow
           expr: |
             min by (namespace, persistentvolumeclaim) (
-              kubelet_volume_stats_available_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim=~"photos-media|data-photos-db-0"}
-              / kubelet_volume_stats_capacity_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim=~"photos-media|data-photos-db-0"}
+              last_over_time(kubelet_volume_stats_available_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim=~"photos-media|data-photos-db-0"}[35m])
+              / last_over_time(kubelet_volume_stats_capacity_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim=~"photos-media|data-photos-db-0"}[35m])
             ) < 0.25
           for: 10m
           labels:
@@ -65,8 +66,8 @@ spec:
         - alert: PhotosBoxSpaceLow
           expr: |
             min by (namespace, persistentvolumeclaim) (
-              kubelet_volume_stats_available_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-upload"}
-              / kubelet_volume_stats_capacity_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-upload"}
+              last_over_time(kubelet_volume_stats_available_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-upload"}[35m])
+              / last_over_time(kubelet_volume_stats_capacity_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-upload"}[35m])
             ) < 0.30
           for: 30m
           labels:
@@ -81,8 +82,8 @@ spec:
         - alert: PhotosBoxSpaceCritical
           expr: |
             min by (namespace, persistentvolumeclaim) (
-              kubelet_volume_stats_available_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-upload"}
-              / kubelet_volume_stats_capacity_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-upload"}
+              last_over_time(kubelet_volume_stats_available_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-upload"}[35m])
+              / last_over_time(kubelet_volume_stats_capacity_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-upload"}[35m])
             ) < 0.10
           for: 10m
           labels:
@@ -95,26 +96,40 @@ spec:
               it is full. Stop uploading and enlarge the box.
               Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#alerts
         - alert: PhotosVolumeStatsAbsent
-          # Both halves of the space ratio: losing either one empties it and
-          # resolves a firing space alert.
+          # Unknown means "no usable ratio", not "a metric name is gone": both
+          # halves can exist and not pair (two kubelets), or give NaN or +Inf.
+          # The window here (20m, held 10m) is shorter than the one of the
+          # space rules (35m), so this fires before a space alert that lost its
+          # input resolves.
           expr: |
-            absent(kubelet_volume_stats_capacity_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-upload"}) or
-            absent(kubelet_volume_stats_available_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-upload"}) or
-            absent(kubelet_volume_stats_capacity_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-media"}) or
-            absent(kubelet_volume_stats_available_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-media"}) or
-            absent(kubelet_volume_stats_capacity_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="data-photos-db-0"}) or
-            absent(kubelet_volume_stats_available_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="data-photos-db-0"})
-          for: 30m
+            label_replace(label_replace(absent(
+              (last_over_time(kubelet_volume_stats_available_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-upload"}[20m])
+              / last_over_time(kubelet_volume_stats_capacity_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-upload"}[20m])
+              >= 0) <= 1
+            ), "namespace", "photos", "", ""), "persistentvolumeclaim", "photos-upload", "", "")
+            or
+            label_replace(label_replace(absent(
+              (last_over_time(kubelet_volume_stats_available_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-media"}[20m])
+              / last_over_time(kubelet_volume_stats_capacity_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="photos-media"}[20m])
+              >= 0) <= 1
+            ), "namespace", "photos", "", ""), "persistentvolumeclaim", "photos-media", "", "")
+            or
+            label_replace(label_replace(absent(
+              (last_over_time(kubelet_volume_stats_available_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="data-photos-db-0"}[20m])
+              / last_over_time(kubelet_volume_stats_capacity_bytes{job="kubelet", metrics_path="/metrics", namespace="photos", persistentvolumeclaim="data-photos-db-0"}[20m])
+              >= 0) <= 1
+            ), "namespace", "photos", "", ""), "persistentvolumeclaim", "data-photos-db-0", "", "")
+          for: 10m
           labels:
             severity: warning
             service: photos
           annotations:
             summary: "Free space of photos claim {{ $labels.persistentvolumeclaim }} is unknown"
             description: >-
-              The kubelet reports no size or no free space for this claim: no pod
-              mounts it, the share does not answer, or the kubelet is not
-              scraped. This does not say whether the volume is full. The space
-              alerts are blind while this lasts.
+              No kubelet has reported a usable pair of free space and size for
+              this claim: no pod mounts it, the share does not answer, or the
+              kubelet is not scraped. This does not say whether the volume is
+              full. A space alert that resolves now has not recovered.
               Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#alerts
         # Share canary (data/photos/share-probe.yaml). Same shape as the
         # PhotosBackup* rules: the CronJob's lastSuccessfulTime outlives the

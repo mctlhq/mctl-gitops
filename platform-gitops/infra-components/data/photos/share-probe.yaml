@@ -13,8 +13,13 @@
 # sends every O_DIRECT read of a cache=strict file to the server
 # (fs/smb/client/file.c, cifs_strict_readv).
 #
-# dd exits 0 on an empty file without having read a byte, so success is the
-# bytes that come out of it (grep), not its exit status.
+# A client-side EINVAL would let that retry be served by the cache. BusyBox has
+# no switch to turn the retry off, and this is accepted: the server's own
+# EINVAL is still an answer from the box.
+#
+# Success needs both: dd exits 0 (a read that timeout killed after some bytes
+# fails) and bytes came out (dd also exits 0 on an empty file). No pipe: its
+# status would be that of the last command only.
 #
 # A failed Job of this CronJob is muted in Alertmanager on purpose
 # (bootstrap/templates/observability/monitoring.yaml).
@@ -57,7 +62,7 @@ spec:
               image: docker.io/restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a
               # Immich keeps the file .immich on the share. It is missing on an
               # empty mount point, so that fails too, as does an empty file.
-              command: ["sh", "-c", "timeout 60 dd if=/data/upload/.immich bs=4096 count=1 iflag=direct | grep -q ."]
+              command: ["sh", "-c", "out=$(timeout 60 dd if=/data/upload/.immich bs=4096 count=1 iflag=direct) && [ -n \"$out\" ]"]
               resources:
                 requests:
                   cpu: 10m

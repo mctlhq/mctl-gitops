@@ -20,9 +20,17 @@ COMMAND = CRONJOB["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers
 TARGET = "/data/upload/.immich"
 
 STUBS = {
-    "timeout": 'shift; exec "$@"',
+    # The deadline is one second here, whatever the manifest says.
+    "timeout": """shift
+"$@" & pid=$!
+(sleep 1; kill "$pid") >/dev/null 2>&1 & watcher=$!
+wait "$pid"; status=$?
+kill "$watcher" 2>/dev/null
+exit "$status"
+""",
     "dd": """for a in "$@"; do case "$a" in if=*) f=${a#if=};; of=*) o=${a#of=};; esac; done
 cat "$f" > "${o:-/dev/stdout}" || exit 1
+[ -z "$STUB_HANG" ] || exec sleep "$STUB_HANG"
 exit "${STUB_DD:-0}"
 """,
 }
@@ -54,6 +62,12 @@ class ShareProbe(unittest.TestCase):
 
     def test_failed_read_fails(self):
         self.assertNotEqual(self.run_probe(b"", STUB_DD="1"), 0)
+
+    def test_read_killed_after_some_bytes_fails(self):
+        self.assertNotEqual(self.run_probe(b"1766745600000", STUB_HANG="10"), 0)
+
+    def test_error_after_some_bytes_fails(self):
+        self.assertNotEqual(self.run_probe(b"1766745600000", STUB_DD="1"), 0)
 
     def test_reads_past_the_cache(self):
         self.assertIn("iflag=direct", " ".join(COMMAND))

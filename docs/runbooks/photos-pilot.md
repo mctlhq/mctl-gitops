@@ -341,7 +341,7 @@ Alertmanager is down. Rules: `vm-rules/photos-alerts.yaml` and, for the copy,
 | `PhotosShareProbeMetricAbsent`, `PhotosShareProbeSuspended` | nothing is watching the share | the CronJob and kube-state-metrics |
 | `PhotosVolumeSpaceLow` | `photos-media` or the database volume under 25% free | grow the claim and `requests.storage` |
 | `PhotosBoxSpaceLow`, `PhotosBoxSpaceCritical` | the box under 30% or 10% free | enlarge the box (`storage-box.tf`, costs money) |
-| `PhotosVolumeStatsAbsent` | size or free space of a claim is not reported: unknown | is a pod mounting it, does the share answer |
+| `PhotosVolumeStatsAbsent` | no usable free-space ratio of a claim for about 30 minutes: unknown | is a pod mounting it, does the share answer |
 | `PhotosBackup*` | see "Copy outside Hetzner" | the log of the Job |
 
 A space alert that resolves while `PhotosVolumeStatsAbsent` fires has not
