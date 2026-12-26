@@ -22,9 +22,13 @@ CONTROL_PLANE = {"key": "node-role.kubernetes.io/control-plane", "effect": "NoSc
 CORDONED = {"key": "node.kubernetes.io/unschedulable", "effect": "NoSchedule"}
 
 
+def public(name):
+    return f"198.51.100.{sum(name.encode()) % 250}"
+
+
 def node(name, *taints, cidrs=("10.42.0.0/24",)):
     return {"metadata": {"name": name}, "spec": {"taints": list(taints), "podCIDRs": list(cidrs)},
-            "status": {"addresses": [{"type": "InternalIP", "address": "10.0.0.1"}]}}
+            "status": {"addresses": [{"type": "InternalIP", "address": "10.0.0.1"}, {"type": "ExternalIP", "address": public(name)}]}}
 
 
 DEFAULTS = {"progressDeadlineSeconds": 600}
@@ -102,7 +106,8 @@ class Cluster:
             log = ""
             for d in plan.get("direct", []):
                 a = d["address"]
-                is_open = a not in self.unreachable and (not self.policy[ns] or a in self.leak)
+                firewall = a.startswith("198.51.100.") and a != f"{public(o['spec']['nodeName'])}:10250"
+                is_open = a not in self.unreachable and not firewall and (not self.policy[ns] or a in self.leak)
                 log += f"{'ok' if is_open == plan['reachable'] else 'FAIL'} direct {d['name']}\n"
             if plan.get("calls"):
                 self.secrets.append(o["spec"]["volumes"][1]["secret"]["secretName"])
@@ -169,6 +174,19 @@ class ProofTest(unittest.TestCase):
 
     def test_address_without_control(self):
         self.assert_unproven(Cluster(unreachable=(V6, "1.1.1.1:443")))
+
+    def test_public_address_of_the_own_node(self):
+        own = f"{public('w1')}:10250"
+        c = Cluster(unreachable=(V6, own))
+        self.assert_unproven(c)  # no control for it
+        c = Cluster(unreachable=(V6,), leak=(own,))
+        self.assert_unproven(c)  # open in spite of the policy
+        c = Cluster(unreachable=(V6,))
+        self.assertEqual(self.prove(c), 0, self.out.getvalue())
+        for (ns, name), plan in c.plans.items():
+            tried = [d["address"] for d in plan.get("direct", []) if d["address"].startswith("198.51.100.")]
+            if name.startswith("egress-proof-"):
+                self.assertEqual(len(tried), 1 if "-control-" in name else 3, name)
 
     def test_no_node(self):
         with self.assertRaisesRegex(RuntimeError, "no node"):

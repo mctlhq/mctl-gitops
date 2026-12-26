@@ -14,7 +14,8 @@ the end; in the live namespace it creates and removes only its own pods.
 
 IPv6 addresses take part in all phases if the cluster has a pod network for
 IPv6. If it has none, no control can exist: the script says so and only checks
-that they are closed.
+that they are closed. The same goes for the kubelet on another node's public
+address, which the provider's firewall closes to everyone but the node itself.
 
 The cluster must match this checkout, before and after. Exit code 0 only if all
 four came out as described and the cleanup succeeded. A pod without a readable
@@ -97,10 +98,12 @@ def pod(ns, name, image, entry, config, node=None, key=False, labels=None):
 
 
 def run(phase, ns, image, plan, nodes):
-    """Run one plan on every node and return {node: passed}."""
+    """Run a plan on every node and return {node: passed}. The plan may be a
+    function of the node."""
+    plan = plan if callable(plan) else lambda n, plan=plan: plan
     print(f"\n== {phase} ({ns})", flush=True)
     names = {n: f"egress-proof-{phase}-{i}-{RUN}" for i, n in enumerate(nodes)}
-    create(*[o for n in nodes for o in pod(ns, names[n], image, "/egress-probe", json.dumps(plan), n, "calls" in plan)])
+    create(*[o for n in nodes for o in pod(ns, names[n], image, "/egress-probe", json.dumps(plan(n)), n, "calls" in plan(n))])
     result, deadline = {}, time.time() + 240
     while len(result) < len(nodes) and time.time() < deadline:
         time.sleep(3)
@@ -260,7 +263,12 @@ def main():
             controlled = [d for d in direct if not d["address"].startswith("[")]
             print("note: no node has a pod network for IPv6; IPv6 addresses have no control")
 
-        ok = all(run("control", CONTROL, image, {"reachable": True, "direct": controlled}, nodes).values())
+        public = {join(a, 10250): n for n in nodes for kind, a in nodes[n] if kind == "ExternalIP"}
+        if public:
+            print("note: the firewall closes a node's public address to other nodes; it has a control on its own node only")
+
+        ok = all(run("control", CONTROL, image, lambda n: {"reachable": True, "direct": [
+            d for d in controlled if public.get(d["address"], n) == n]}, nodes).values())
         closed = {"reachable": False, "settleSeconds": 15, "direct": direct}
         create(*[{"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "spec": p,
                   "metadata": {"name": n, "namespace": CONTROL}} for n, p in policies.items()])
