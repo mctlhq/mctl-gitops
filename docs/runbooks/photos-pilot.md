@@ -18,8 +18,8 @@ It started with synthetic data and holds real photos since 2026-12-26.
 - **Little outbound traffic from Immich.** Machine learning and the version
   check are off. Egress of the server is cluster DNS, the two in-namespace
   backends, and 443 to Cloudflare's IPv4 ranges for MCTL sign-in
-  (`server-to-auth`), which is not switched on yet. Apart from the server,
-  only the two jobs of the off-site copy reach the internet, on 443.
+  (`server-to-auth`). Apart from the server, only the two jobs of the off-site
+  copy reach the internet, on 443.
 
 ## What is deployed
 
@@ -87,8 +87,9 @@ the network policies admit the address of a new pod. The same can follow a
 node reboot. It is a problem only if it does not settle within a few
 minutes.
 
-First-administrator setup is closed (`IMMICH_ALLOW_SETUP=false`), and so are
-passkey and OAuth sign-in: a password is the only way in. With setup closed
+First-administrator setup is closed (`IMMICH_ALLOW_SETUP=false`), and so is
+passkey sign-in. The ways in are the Immich password and the MCTL account
+(see "MCTL sign-in"). With setup closed
 the server reports itself as initialised even over an empty database. To
 start again on an empty database, remove that variable in a PR, register the
 administrator through a port-forward, then put it back.
@@ -257,7 +258,7 @@ snapshot carries. Go one snapshot back unless the last line is
 |---|---|---|
 | Database | `infra-components/data/photos/database.yaml` | that image, user and database `immich`, `--data-checksums`, empty |
 | Valkey | `bootstrap/templates/data/photos.yaml` | that image, no data |
-| Server | the same file | that image; `DB_HOSTNAME`, `DB_DATABASE_NAME`, `DB_USERNAME`, `DB_PASSWORD`, `REDIS_HOSTNAME`, `IMMICH_ALLOW_SETUP=false`, `IMMICH_CONFIG_FILE` |
+| Server | the same file | that image; `DB_HOSTNAME`, `DB_DATABASE_NAME`, `DB_USERNAME`, `DB_PASSWORD`, `REDIS_HOSTNAME`, `IMMICH_ALLOW_SETUP=false`, `IMMICH_CONFIG_FILE`, `IMMICH_CONFIG_OAUTH_CLIENT_ID` and `IMMICH_CONFIG_OAUTH_CLIENT_SECRET` (from Secret `photos-oidc-zitadel`) |
 | Config file | `immich.configuration` in the same file | without it, settings fall back to upstream defaults, which turn on passkeys, machine learning and the version check |
 
 The database password is a new one; it is not in the copy.
@@ -390,12 +391,13 @@ origin mTLS, same Cloudflare allowlist, no DNS record and no certificate of
 its own.
 
 The owner chose password sign-in for the test stage on 2026-12-24 and meant
-MCTL sign-in (OIDC) to come before real photos. Real photos were loaded first:
-a password is still the only way in.
+MCTL sign-in (OIDC, see "MCTL sign-in") to come before real photos. Real photos
+were loaded first. MCTL sign-in is now on with registration off, and password
+sign-in stays on.
 
 **Before switching on**
 
-- First-administrator setup, passkeys and OAuth are off.
+- First-administrator setup, passkeys and OAuth auto-registration are off.
 - No API keys and no shared links exist: they would work from the internet.
 - The phone uses its own account, not an administrator. A quota limits what is
   kept, not what is sent.
@@ -434,6 +436,65 @@ the same change: Argo CD skips live objects its project no longer permits.
 Closing the route does not end sessions. If an account may be compromised,
 also change its password and close its sessions through a port-forward.
 
+## MCTL sign-in
+
+"Sign in with MCTL" on the sign-in page is OpenID Connect against
+`https://auth.mctl.ai`. ZITADEL refuses a person without a grant on the Photos
+project. Immich registers nobody (`autoRegister: false`): a sign-in reaches an
+account only if that account is already linked, or if its e-mail equals the
+ZITADEL e-mail and it is not linked yet. Password sign-in stays on.
+
+**The verified e-mail gate.** Immich does not check `email_verified`, and a
+ZITADEL user can change their own e-mail without verifying it. ZITADEL must
+therefore refuse the `immich` client a token or userinfo while the address is
+unverified (`helm-charts/zitadel-iac/iac/photos-verified-email.tf`).
+Before OAuth is
+enabled, the last zitadel-iac run must have succeeded with that file in place. Without the gate, a holder of the Photos grant who
+sets the address of an unlinked account takes that account over, an
+administrator's included. Not yet tried against a real sign-in.
+
+**Before this configuration is applied**, the Secret `photos-oidc-zitadel`,
+the network rule to `auth.mctl.ai` and the ZITADEL objects must be in place.
+The zitadel-iac Job writes the Secret. This prints the names of its keys and no
+values; `client_id` and `client_secret` must both be listed. Stop on empty or
+incomplete output:
+
+```bash
+kubectl -n photos get secret photos-oidc-zitadel \
+  -o go-template='{{range $key, $value := .data}}{{$key}}{{"\n"}}{{end}}'
+kubectl -n photos get networkpolicy server-to-auth
+```
+
+With a key missing the new server pod does not start, and the old one is
+already gone (`Recreate`). The same holds after a rebuild of the namespace,
+until zitadel-iac has run. A rotated client secret needs a restart of the
+server through Git (`mctl.ai/restarted-at`).
+
+**Link every existing account first**, before any other person gets the grant,
+so that the gate is not the only protection. Sign in with the password, open
+the user settings and use "Link to OAuth", one private window per account. The
+e-mail addresses need not match. An account an administrator creates later is
+unlinked until its first MCTL sign-in, and only the gate protects it until
+then.
+
+Nobody should act on a verification e-mail they did not ask for: whoever
+requested it can choose where its link leads.
+
+After the first sign-in attempt, look for `Error in OAuth discovery` and
+`Invalid config` in the server log:
+
+```bash
+if log=$(kubectl -n photos logs deploy/photos-server); then
+  grep -E 'OAuth discovery|Invalid config' <<<"$log"
+  case $? in 1) echo 'log read, no such line' ;; 0) ;; *) echo 'log not searched' ;; esac
+else
+  echo 'log not read'
+fi
+```
+
+Deleting a user without "force" keeps their files for 30 days
+(`user.deleteDelay`).
+
 ## Lost phone
 
 A session does not expire while it is used (unused ones are removed after 90
@@ -468,9 +529,9 @@ This runbook is from the v4.0.1 source and has not been rehearsed.
    shared links and API keys. Then use "Log Out All Devices".
 3. Administration > Users > Delete user, leaving immediate deletion
    unchecked. Sessions and API keys stop at once and their albums are hidden.
-   The files and the account are erased after 7 days.
+   The files and the account are erased after 30 days.
 
-- Restoring the user within those 7 days brings old sessions and API keys back
+- Restoring the user within those 30 days brings old sessions and API keys back
   to life, so never use delete and restore to sign somebody out.
 - Immediate deletion cannot be undone and needs the owner's decision.
 - The photos stay in the B2 copy until a manual cleanup drops every snapshot
