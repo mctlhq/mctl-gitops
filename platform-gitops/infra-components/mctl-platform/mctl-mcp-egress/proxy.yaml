@@ -16,7 +16,7 @@ data:
   # The proxy reads this at start: bump mctl.ai/config-revision with any edit.
   config.json: |
     {
-      "keys": ["__PUBLIC_KEY__"],
+      "keys": ["uBBmzPmQJLcy6PpkYjGlzrNj4ra+pv95GpTaQMmQiBI="],
       "refuse": [
         "78.47.58.237/32", "91.99.127.137/32", "91.99.152.207/32", "91.99.112.66/32",
         "91.98.10.188/32", "2a01:4f8:c01e:1b67::/64"
