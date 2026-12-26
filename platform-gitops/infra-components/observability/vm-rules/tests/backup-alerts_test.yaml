@@ -547,7 +547,7 @@ tests:
         values: '-93600x20 stale'
     alert_rule_test:
       - eval_time: 90m
-        alertname: PhotosBackupNeverSucceeded
+        alertname: PhotosBackupNoSuccessSeen
         exp_alerts: []
       - eval_time: 90m
         alertname: PhotosBackupStale
@@ -562,7 +562,7 @@ tests:
         values: '-100800x20 stale'
     alert_rule_test:
       - eval_time: 90m
-        alertname: PhotosBackupNeverSucceeded
+        alertname: PhotosBackupNoSuccessSeen
         exp_alerts: []
       - eval_time: 90m
         alertname: PhotosBackupStale
@@ -589,7 +589,7 @@ tests:
         values: '-600000x20 stale'
     alert_rule_test:
       - eval_time: 90m
-        alertname: PhotosBackupCheckNeverSucceeded
+        alertname: PhotosBackupCheckNoSuccessSeen
         exp_alerts: []
       - eval_time: 90m
         alertname: PhotosBackupCheckStale
@@ -604,7 +604,7 @@ tests:
         values: '-691200x20 stale'
     alert_rule_test:
       - eval_time: 90m
-        alertname: PhotosBackupCheckNeverSucceeded
+        alertname: PhotosBackupCheckNoSuccessSeen
         exp_alerts: []
       - eval_time: 90m
         alertname: PhotosBackupCheckStale
@@ -636,7 +636,7 @@ tests:
         alertname: PhotosBackupStale
         exp_alerts: []
       - eval_time: 90m
-        alertname: PhotosBackupNeverSucceeded
+        alertname: PhotosBackupNoSuccessSeen
         exp_alerts: []
       - eval_time: 90m
         alertname: PhotosBackupMetricAbsent
@@ -671,7 +671,7 @@ tests:
                 or BACKUP_FAILED. If the Storage Box is down, fix that first.
                 Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#copy-outside-hetzner
       - eval_time: 90m
-        alertname: PhotosBackupNeverSucceeded
+        alertname: PhotosBackupNoSuccessSeen
         exp_alerts: []
       - eval_time: 90m
         alertname: PhotosBackupMetricAbsent
@@ -692,7 +692,7 @@ tests:
         alertname: PhotosBackupStale
         exp_alerts: []
       - eval_time: 90m
-        alertname: PhotosBackupNeverSucceeded
+        alertname: PhotosBackupNoSuccessSeen
         exp_alerts: []
       - eval_time: 90m
         alertname: PhotosBackupMetricAbsent
@@ -713,7 +713,7 @@ tests:
         alertname: PhotosBackupStale
         exp_alerts: []
       - eval_time: 90m
-        alertname: PhotosBackupNeverSucceeded
+        alertname: PhotosBackupNoSuccessSeen
         exp_alerts:
           - exp_labels:
               severity: warning
@@ -721,11 +721,12 @@ tests:
               namespace: photos
               cronjob: photos-offsite-backup
             exp_annotations:
-              summary: "Off-site copy of the photos has never succeeded"
+              summary: "No successful off-site copy of the photos has been seen"
               description: >-
-                photos/photos-offsite-backup has existed for over 28 hours
-                without one successful run, so PhotosBackupStale cannot fire for
-                it.
+                photos/photos-offsite-backup has existed for over 28 hours,
+                and its metrics show no successful run. Either it never succeeded, or
+                the metric is lost: status.lastSuccessfulTime of the CronJob and the
+                log of the last Job tell which.
                 Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#copy-outside-hetzner
       - eval_time: 90m
         alertname: PhotosBackupMetricAbsent
@@ -744,7 +745,7 @@ tests:
         alertname: PhotosBackupStale
         exp_alerts: []
       - eval_time: 90m
-        alertname: PhotosBackupNeverSucceeded
+        alertname: PhotosBackupNoSuccessSeen
         exp_alerts: []
       - eval_time: 90m
         alertname: PhotosBackupMetricAbsent
@@ -779,7 +780,7 @@ tests:
         alertname: PhotosBackupStale
         exp_alerts: []
       - eval_time: 90m
-        alertname: PhotosBackupNeverSucceeded
+        alertname: PhotosBackupNoSuccessSeen
         exp_alerts: []
       - eval_time: 90m
         alertname: PhotosBackupMetricAbsent
@@ -813,7 +814,7 @@ tests:
         alertname: PhotosBackupCheckStale
         exp_alerts: []
       - eval_time: 90m
-        alertname: PhotosBackupCheckNeverSucceeded
+        alertname: PhotosBackupCheckNoSuccessSeen
         exp_alerts: []
       - eval_time: 90m
         alertname: PhotosBackupCheckMetricAbsent
@@ -848,7 +849,7 @@ tests:
                 copy as unproven.
                 Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#copy-outside-hetzner
       - eval_time: 90m
-        alertname: PhotosBackupCheckNeverSucceeded
+        alertname: PhotosBackupCheckNoSuccessSeen
         exp_alerts: []
       - eval_time: 90m
         alertname: PhotosBackupCheckMetricAbsent
@@ -869,7 +870,7 @@ tests:
         alertname: PhotosBackupCheckStale
         exp_alerts: []
       - eval_time: 90m
-        alertname: PhotosBackupCheckNeverSucceeded
+        alertname: PhotosBackupCheckNoSuccessSeen
         exp_alerts: []
       - eval_time: 90m
         alertname: PhotosBackupCheckMetricAbsent
@@ -890,7 +891,7 @@ tests:
         alertname: PhotosBackupCheckStale
         exp_alerts: []
       - eval_time: 90m
-        alertname: PhotosBackupCheckNeverSucceeded
+        alertname: PhotosBackupCheckNoSuccessSeen
         exp_alerts:
           - exp_labels:
               severity: warning
@@ -898,11 +899,12 @@ tests:
               namespace: photos
               cronjob: photos-offsite-check
             exp_annotations:
-              summary: "Read-back check of the photos copy has never succeeded"
+              summary: "No successful read-back check of the photos copy has been seen"
               description: >-
-                photos/photos-offsite-check has existed for over 8 days without
-                one successful run, so PhotosBackupCheckStale cannot fire for
-                it.
+                photos/photos-offsite-check has existed for over 8 days,
+                and its metrics show no successful run. Either it never succeeded, or
+                the metric is lost: status.lastSuccessfulTime of the CronJob and the
+                log of the last Job tell which.
                 Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#copy-outside-hetzner
       - eval_time: 90m
         alertname: PhotosBackupCheckMetricAbsent
@@ -921,7 +923,7 @@ tests:
         alertname: PhotosBackupCheckStale
         exp_alerts: []
       - eval_time: 90m
-        alertname: PhotosBackupCheckNeverSucceeded
+        alertname: PhotosBackupCheckNoSuccessSeen
         exp_alerts: []
       - eval_time: 90m
         alertname: PhotosBackupCheckMetricAbsent
@@ -956,7 +958,7 @@ tests:
         alertname: PhotosBackupCheckStale
         exp_alerts: []
       - eval_time: 90m
-        alertname: PhotosBackupCheckNeverSucceeded
+        alertname: PhotosBackupCheckNoSuccessSeen
         exp_alerts: []
       - eval_time: 90m
         alertname: PhotosBackupCheckMetricAbsent

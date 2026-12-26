@@ -50,7 +50,9 @@ trap cleanup EXIT
 
 fail() { echo "FAILED: $1" >&2; exit 1; }
 ok() { echo "ok: $1"; }
-denied='unauthori[sz]ed|access ?denied|not entitled|not authorized|forbidden|403|retention|object lock'
+# Words of a refusal only. Not "403": a full storage cap answers with that too,
+# and a random bucket name can contain it. Not the option "--...-retention".
+denied='unauthori[sz]ed|access ?denied|not entitled|not authorized|not allowed for this auth token|forbidden|(^|[^-])retention|object lock'
 # The command must be refused, and refused for lack of permission: a typo or a
 # network error is not proof of protection.
 refused() {
@@ -79,6 +81,14 @@ restore_kit() {
 }
 random() { python3 -c 'import secrets; print(secrets.token_hex(int(__import__("sys").argv[1])))' "$1"; }
 
+# A policy or a role that somebody made for something else stays as it is.
+vault_free() {
+  if vault policy read photos-offsite > "$tmp/vault" 2>&1; then fail "the Vault policy photos-offsite exists already"; fi
+  grep -qi 'no policy named' "$tmp/vault" || { cat "$tmp/vault" >&2; fail "cannot tell whether the policy exists"; }
+  if vault read auth/kubernetes/role/photos-offsite > "$tmp/vault" 2>&1; then fail "the Vault role photos-offsite exists already"; fi
+  grep -qi 'no value found' "$tmp/vault" || { cat "$tmp/vault" >&2; fail "cannot tell whether the role exists"; }
+}
+
 if [ "$mode" = prod ]; then
   command -v vault > /dev/null || fail "missing: vault"
   vault token lookup > /dev/null 2>&1 || fail "no Vault session"
@@ -93,11 +103,7 @@ if [ "$mode" = prod ]; then
     fail "secret/backups/photos-offsite exists already"
   fi
   grep -qi 'no value found' "$tmp/vault" || { cat "$tmp/vault" >&2; fail "cannot tell whether the secret exists"; }
-  # Nor a policy or a role that somebody made for something else.
-  if vault policy read photos-offsite > "$tmp/vault" 2>&1; then fail "the Vault policy photos-offsite exists already"; fi
-  grep -qi 'no policy named' "$tmp/vault" || { cat "$tmp/vault" >&2; fail "cannot tell whether the policy exists"; }
-  if vault read auth/kubernetes/role/photos-offsite > "$tmp/vault" 2>&1; then fail "the Vault role photos-offsite exists already"; fi
-  grep -qi 'no value found' "$tmp/vault" || { cat "$tmp/vault" >&2; fail "cannot tell whether the role exists"; }
+  vault_free
   policy=$(cd "$(dirname "$0")/.." && pwd)/infrastructure/k3s-preview/cluster-bootstrap/vault-config/vault-policy-photos-offsite.hcl
   [ -f "$policy" ] || fail "missing: $policy"
 fi
@@ -226,11 +232,9 @@ RESTIC_PASSWORD=$cluster_password as_reader restic snapshots --no-lock --quiet >
 ok "repository: opens with your password and with the one for the cluster"
 
 if [ "$mode" = prod ]; then
-  vault policy write photos-offsite "$policy" > /dev/null
-  vault write auth/kubernetes/role/photos-offsite \
-    bound_service_account_names=photos-offsite \
-    bound_service_account_namespaces=photos \
-    policies=photos-offsite ttl=1h > /dev/null
+  # The secret first: of two runs at once, -cas=0 lets only one go on. Vault has
+  # no such option for a policy or a role, so look again right before writing.
+  vault_free
   BI=$backup_id BK=$backup_key RI=$reader_id RK=$reader_key RG=$region \
     RP=$RESTIC_REPOSITORY PW=$cluster_password python3 -c '
 import json, os
@@ -238,6 +242,12 @@ names = {"backup-key-id": "BI", "backup-key": "BK", "reader-key-id": "RI",
          "reader-key": "RK", "region": "RG", "repository": "RP", "password": "PW"}
 print(json.dumps({k: os.environ[v] for k, v in names.items()}))
 ' | vault kv put -cas=0 secret/backups/photos-offsite - > /dev/null
+  vault_free
+  vault policy write photos-offsite "$policy" > /dev/null
+  vault write auth/kubernetes/role/photos-offsite \
+    bound_service_account_names=photos-offsite \
+    bound_service_account_namespaces=photos \
+    policies=photos-offsite ttl=1h > /dev/null
   finished=1
   ok "Vault: policy, role and secret"
   if command -v pbcopy > /dev/null; then

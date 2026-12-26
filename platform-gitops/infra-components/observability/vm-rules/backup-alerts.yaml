@@ -219,7 +219,7 @@ spec:
               The log of the failed Job names the reason in a line DUMP_FAILED
               or BACKUP_FAILED. If the Storage Box is down, fix that first.
               Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#copy-outside-hetzner
-        - alert: PhotosBackupNeverSucceeded
+        - alert: PhotosBackupNoSuccessSeen
           expr: |
             (time() - kube_cronjob_created{namespace="photos", cronjob="photos-offsite-backup"} > 100800)
             unless on(namespace, cronjob)
@@ -229,10 +229,12 @@ spec:
             severity: warning
             service: photos
           annotations:
-            summary: "Off-site copy of the photos has never succeeded"
+            summary: "No successful off-site copy of the photos has been seen"
             description: >-
-              photos/photos-offsite-backup has existed for over 28 hours without
-              one successful run, so PhotosBackupStale cannot fire for it.
+              photos/photos-offsite-backup has existed for over 28 hours,
+              and its metrics show no successful run. Either it never succeeded, or
+              the metric is lost: status.lastSuccessfulTime of the CronJob and the
+              log of the last Job tell which.
               Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#copy-outside-hetzner
         - alert: PhotosBackupMetricAbsent
           expr: |
@@ -275,7 +277,7 @@ spec:
               reads the copy back every Sunday. Until it passes, treat the copy
               as unproven.
               Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#copy-outside-hetzner
-        - alert: PhotosBackupCheckNeverSucceeded
+        - alert: PhotosBackupCheckNoSuccessSeen
           expr: |
             (time() - kube_cronjob_created{namespace="photos", cronjob="photos-offsite-check"} > 691200)
             unless on(namespace, cronjob)
@@ -285,10 +287,12 @@ spec:
             severity: warning
             service: photos
           annotations:
-            summary: "Read-back check of the photos copy has never succeeded"
+            summary: "No successful read-back check of the photos copy has been seen"
             description: >-
-              photos/photos-offsite-check has existed for over 8 days without
-              one successful run, so PhotosBackupCheckStale cannot fire for it.
+              photos/photos-offsite-check has existed for over 8 days,
+              and its metrics show no successful run. Either it never succeeded, or
+              the metric is lost: status.lastSuccessfulTime of the CronJob and the
+              log of the last Job tell which.
               Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#copy-outside-hetzner
         - alert: PhotosBackupCheckMetricAbsent
           expr: |

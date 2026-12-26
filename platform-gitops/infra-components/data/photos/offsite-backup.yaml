@@ -199,12 +199,13 @@ data:
     id=$(sed -n 's/.*"message_type":"summary".*"snapshot_id":"\([0-9a-f]*\)".*/\1/p' /work/summary.json)
     [ -n "$id" ] || fail "restic reported no snapshot"
     restic ls --quiet --long "$id" /data/upload --recursive > /work/list || fail "the copy cannot be listed"
+    export LC_ALL=C
     sed -n 's/^-[^ ]* *[0-9]* *[0-9]* *[0-9]* [0-9-]* [0-9:]* //p' /work/list | sort > /work/have
+    grep -qxF /data/upload/.immich /work/have || fail "the share went away during the backup"
     sort /dump/originals.txt > /work/want
-    awk 'NR == FNR { have[$0]; next } !($0 in have) { n++ } END { print n + 0 }' \
-      /work/have /work/want > /work/missing
-    [ "$(cat /work/missing)" = 0 ] ||
-      fail "$(cat /work/missing) originals in the database are not in the copy (lost, or deleted during this run: then the next run passes)"
+    comm -13 /work/have /work/want > /work/missing
+    [ ! -s /work/missing ] ||
+      fail "$(wc -l < /work/missing) originals in the database are not in the copy (lost, or deleted during this run: then the next run passes)"
     echo "BACKUP_OK snapshot=$id originals=$(wc -l < /work/want)"
   check.sh: |
     #!/bin/sh
@@ -212,6 +213,9 @@ data:
     # only: no lock file, a key that cannot write.
     set -eu
     fail() { echo "CHECK_FAILED $1"; exit 1; }
+    # An empty repository is consistent too.
+    last=$(restic snapshots --no-lock --json --latest 1) || fail "the snapshots cannot be listed"
+    case "$last" in *'"short_id"'*) ;; *) fail "there is no backup to check" ;; esac
     week=$(date +%V)
     part=$((${week#0} % 26 + 1))
     restic check --no-lock --read-data-subset="$part/26" || fail "restic check, part $part/26"

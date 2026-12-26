@@ -39,9 +39,11 @@ backup)
     echo '{"message_type":"summary","files_new":2,"snapshot_id":"0a1b"}'
   exit "${STUB_BACKUP:-0}";;
 ls)
+  [ -z "${STUB_LS_EMPTY:-}" ] || exit 0
   find "$ORIG" -type f | sed 's/^/-rwxrwxrwx  1000  1000     12 2026-12-26 10:22:11 /'
   find "$ORIG" -type d | sed 's/^/drwxrwxrwx  1000  1000      0 2026-12-26 10:22:11 /'
   exit "${STUB_LS:-0}";;
+snapshots) echo "$STUB_SNAPSHOTS"; exit "${STUB_LIST:-0}";;
 check) echo "$@"; exit "${STUB_CHECK:-0}";;
 esac
 """,
@@ -76,6 +78,7 @@ class Scripts(unittest.TestCase):
         env = {
             "PATH": f"{self.dir}/bin:{os.environ['PATH']}",
             "ORIG": str(self.orig),
+            "STUB_SNAPSHOTS": '[{"short_id":"0a1b"}]',
             "DB_TRIES": "2",
             "DB_WAIT": "0",
             **env,
@@ -121,6 +124,7 @@ class Scripts(unittest.TestCase):
             "restic exit code 3": {"STUB_BACKUP": "3"},
             "no snapshot": {"STUB_NO_ID": "1"},
             "cannot be listed": {"STUB_LS": "1"},
+            "went away": {"STUB_LS_EMPTY": "1"},
         }.items():
             with self.subTest(marker):
                 self.bad("backup.sh", marker, **env)
@@ -174,7 +178,10 @@ class Scripts(unittest.TestCase):
 
     def test_check(self):
         self.good("check.sh", "CHECK_OK")
-        self.bad("check.sh", "CHECK_FAILED", STUB_CHECK="1")
+        self.bad("check.sh", "restic check, part", STUB_CHECK="1")
+        self.bad("check.sh", "cannot be listed", STUB_LIST="1")
+        for empty in ("[]", "null", ""):
+            self.bad("check.sh", "no backup to check", STUB_SNAPSHOTS=empty)
 
     def test_check_part_for_every_week(self):
         stub = self.dir / "bin/date"

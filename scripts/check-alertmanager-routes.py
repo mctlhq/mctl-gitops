@@ -138,7 +138,7 @@ CASES: list[tuple[str, dict[str, str], list[str]]] = [
       "service": "photos", "namespace": "photos"},
      ["telegram"]),
     ("failed read-back of the photos copy pages",
-     {"alertname": "PhotosBackupCheckNeverSucceeded", "severity": "warning",
+     {"alertname": "PhotosBackupCheckNoSuccessSeen", "severity": "warning",
       "service": "photos", "namespace": "photos"},
      ["telegram"]),
     ("critical alert already on a continue:true telegram route pages once",
