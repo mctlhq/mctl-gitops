@@ -912,6 +912,98 @@ After the bump, re-run the in-cluster probe in
 in-cluster discovery and JWKS documents staying byte-identical to the public
 ones.
 
+### Photos sign-in and family accounts
+
+`iac/photos.tf` declares the sign-in of the family photo archive
+(<https://photos.mctl.ai>): the Photos project in MCTL (`project_role_check`
+and `has_project_check`), the role `photos-user`, the confidential web client
+`immich`, the Secret `photos/photos-oidc-zitadel` (keys `client_id`,
+`client_secret`), and the organization `family` with a grant of the project.
+Never grant Photos to `customers`: anyone can create an account there. Immich
+accepts any grant on the project; the role is a label. Family members inherit
+the instance default login policy: a passkey, or a password together with a
+security key, never a password alone. Their login name is their e-mail address.
+
+**Prerequisites.** The `photos` Application must have created the empty Secret
+`photos-oidc-zitadel` and the Role/RoleBinding that lets ServiceAccount
+`zitadel/zitadel-iac` patch it. Without them the apply fails, and every hourly
+run after it, until they exist. The Vault secret below must exist before the
+ExternalSecret `zitadel-iac-family` is synced, or the `zitadel` Application is
+unhealthy and the Job pod does not start.
+
+**Vault input.** `secret/platform/zitadel/family` (not under `users/`, which
+makes tenants). One field per person, named by an opaque handle (`p1`, `p2`,
+...), never a name: the handle appears in this public repository and in plan
+logs. The value is a JSON object:
+
+```json
+{"email": "...", "first_name": "...", "last_name": "...", "preferred_language": "en", "photos": true}
+```
+
+The e-mail is lowercase, unique and not `@mctl.ai`; `preferred_language` is
+`en` (default) or `ru`; `photos` is a JSON boolean. At least one entry must
+remain. Add a field with `vault kv patch`, not `kv put`, which drops the other
+fields. Platform admins hold Photos only with `"photos": true` in their entry
+in `secret/platform/zitadel/admins`; the break-glass `mctl-admin` gets no grant.
+
+**Opt-ins are JSON booleans.** `photos` and `kubectl` of an admin, and
+`argocd`, `vault`, `workflows`, `kubectl` and `anthropic` of a tenant user,
+are `true`, `false` or absent; `kubectl_tenants` is a list of strings. Anything
+else, `"true"` in quotes included, fails the whole plan.
+A `null` is refused too.
+
+**Strings are JSON strings, records are objects.** `email`, `first_name`,
+`last_name`, `preferred_language`, `username`, `github_login`, the
+`kubectl_tenants` items and the IdP `client_id` and `client_secret` are refused
+when they are a boolean, number, `null`, object or list, and the required ones
+when absent or blank. Every user record is a JSON object, and every tenant
+secret holds at least one user: an empty tenant secret fails the plan. To
+retire a tenant, delete its secret.
+
+**A failed Vault read keeps the old Secrets.** ESO leaves the last content in
+place (for a deleted Vault secret it even reports `SecretSynced`), so a change
+in Vault can be missed while the plan stays clean. For the family input every
+run therefore waits for a `synced_at` made at least 90 seconds after it started
+(ESO refreshes this Secret every 30 seconds), so family data is applied only if
+it was read from Vault after the run started: a change written before a run is
+applied by it, or the run fails. A run takes about two to three minutes because
+of this. With no fresh stamp in 6 minutes the run fails and stops all identity
+reconciliation; check `kubectl -n zitadel get externalsecret zitadel-iac-family`
+and ESO. `users`, `admins` (the admins' `photos` opt-in included) and the other
+inputs have no such wait: after withdrawing something there, confirm that the
+ExternalSecret's `status.refreshTime` is later than the Vault write, then that
+a later run planned the destroy.
+
+**One Photos account per person.** A family e-mail address may already belong
+to another ZITADEL account. Self-registered `customers` accounts are named
+`<login>@mctl.ai` or `google.<sub>@mctl.ai`, so they do not collide: the family
+user is a second, separate account, and typing the address on the sign-in page
+finds it (the login name is matched before e-mail addresses). A browser already
+signed in with the other account is refused for Photos and offered the account
+list; choose "add another account". An admin opted in with `"photos": true`
+must not also have a family entry with the same address (the plan refuses it):
+Immich would refuse the second account. An account whose login name is that
+address (only a hand-made one can be) makes ZITADEL refuse the family user on
+every run until one of them is renamed or removed.
+
+**Adding a person sends mail at once** (ESO refreshes in 15 minutes, then the
+hourly run). Its code is an e-mail verification code, valid for 1 hour by
+ZITADEL's default, so agree the time with the person. A new one can be
+requested on the page; that message is the instance's "invite user" text,
+which says to sign in with the login name "not this e-mail address" (written
+for tenant users; for family the two are the same).
+
+**Removing.** `"photos": false` plans a destroy of
+`zitadel_user_grant.photos_family["p1"]`; removing the field also destroys
+`zitadel_human_user.family["p1"]`; for an admin it is
+`zitadel_user_grant.photos_admin["<key>"]`. Merge the PR that lists the exact
+addresses in `allowedDeletes` first, then change Vault: in the other order
+every identity run fails until the PR lands. Removing a grant stops new
+sign-ins only; existing Immich sessions and shared links stay, and are handled
+in Immich. Because the login name is the e-mail address, a destroy or replace
+of a family user prints that address in the Job log (the provider does not
+mark `login_names` sensitive), and the log reaches Loki.
+
 ### Consolidating a tenant login into an existing platform-admin login
 
 Preserve the destination user's ID and existing roles. Add `frappe_access: true` to its Vault entry for grant-only tenant ERP SSO

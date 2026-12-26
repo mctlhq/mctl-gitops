@@ -19,6 +19,7 @@ mock_provider "kubernetes" {}
 variables {
   tenant_users         = "{\"erpact\": \"{\\\"tuser\\\": \\\"{\\\\\\\"email\\\\\\\": \\\\\\\"t@example.com\\\\\\\", \\\\\\\"first_name\\\\\\\": \\\\\\\"T\\\\\\\", \\\\\\\"last_name\\\\\\\": \\\\\\\"U\\\\\\\"}\\\"}\"}"
   smtp_password        = "test"
+  family_users         = jsonencode({ p1 = jsonencode({ email = "f@example.com", first_name = "F", last_name = "M", photos = true }) })
   customers_github_idp = jsonencode({ client_id = "test-id", client_secret = "test-secret" })
 }
 
