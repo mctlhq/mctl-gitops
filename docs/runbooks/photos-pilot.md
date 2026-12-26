@@ -161,25 +161,29 @@ Nothing here runs `restic forget` or `prune`, so the copy only grows.
 
 ### Setting it up
 
-The bucket, the keys and the Vault steps are the owner's.
+The owner runs `scripts/photos-offsite-setup.sh` on a trusted machine. It asks
+for the B2 master key and prints no key and no password.
 
-1. **Bucket:** private, Object Lock on, default retention *compliance*,
-   30 days.
-2. **Lifecycle:** one rule, for the prefix `photos/locks/` only: hide after
-   1 day, delete 1 day after hiding. Never a rule for the whole bucket: it
-   would delete the hidden versions that a recovery needs.
-3. **Backup key**, this bucket only: `listBuckets`, `readBuckets`,
-   `listFiles`, `readFiles`, `writeFiles`. Never `deleteFiles`,
-   `bypassGovernance`, `writeFileRetentions`, `writeBuckets` or `writeKeys`.
-4. **Reader key**, this bucket only: `listBuckets`, `readBuckets`,
-   `listFiles`, `readFiles`.
-5. **Repository:** `restic init` on a trusted machine with the owner's
-   password, then `restic key add` for the cluster's own password. The
-   owner's password never enters the cluster or Vault.
-6. **Vault:** the policy and the role from `vault-policy-photos-offsite.hcl`,
-   then `secret/backups/photos-offsite` with the fields `backup-key-id`,
-   `backup-key`, `reader-key-id`, `reader-key`, `region`, `repository`
-   (`s3:https://<endpoint>/<bucket>/photos`) and `password`.
+1. `photos-offsite-setup.sh test` makes a throwaway bucket and proves on B2
+   itself what this section claims: backup and read-back work, the backup key
+   can delete neither locked nor unlocked versions, and everything it hid comes
+   back byte for byte. Then it removes the bucket.
+2. `photos-offsite-setup.sh prod` makes the real bucket, both keys, the restic
+   repository, and the Vault policy, role and secret
+   (`secret/backups/photos-offsite`). It refuses to replace an existing secret.
+
+What it orders, for a review or a repair by hand:
+
+- **Bucket:** private, Object Lock on, default retention *compliance*, 30 days.
+- **Lifecycle:** one rule, for the prefix `photos/locks/` only. Never a rule for
+  the whole bucket: it would delete the hidden versions that a recovery needs.
+- **Backup key**, this bucket only: `listBuckets`, `readBuckets`, `listFiles`,
+  `readFiles`, `writeFiles`. Never `deleteFiles`, `bypassGovernance`,
+  `writeFileRetentions`, `writeBuckets` or `writeKeys`. The web console cannot
+  make this key: it offers only read, write, or both. Use `b2 key create`.
+- **Reader key**, this bucket only: the same without `writeFiles`.
+- **Two restic passwords:** the owner's, which never enters the cluster or
+  Vault, and one for the cluster.
 
 If the owner's password is lost and Vault is lost too, the copy cannot be
 read by anyone. Keep that password, a reader key and the repository address

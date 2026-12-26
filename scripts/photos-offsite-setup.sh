@@ -1,0 +1,251 @@
+#!/usr/bin/env bash
+# Creates the Backblaze B2 side of the off-site copy of the photos.
+# Run by the owner, on a trusted machine. Needs: b2, restic, rclone, python3,
+# and vault for "prod". See docs/runbooks/photos-pilot.md.
+#
+#   photos-offsite-setup.sh test   a throwaway bucket: proves that the keys
+#                                  allow a backup and a recovery, and do not
+#                                  allow a deletion. Then removes the bucket.
+#   photos-offsite-setup.sh prod   the real bucket, keys, repository, Vault.
+#
+# Asks for the B2 master key without showing it. Prints no key and no password.
+set -euo pipefail
+umask 077
+
+mode=${1:-}
+case "$mode" in test | prod) ;; *) echo "usage: $0 test|prod" >&2; exit 2 ;; esac
+for tool in b2 restic rclone python3; do
+  command -v "$tool" > /dev/null || { echo "missing: $tool" >&2; exit 2; }
+done
+
+tmp=$(mktemp -d)
+# b2 keeps the authorisation in a file. Not in the home directory, and not
+# after this script.
+export B2_ACCOUNT_INFO="$tmp/b2-owner"
+bucket='' backup_id='' reader_id='' finished=''
+cleanup() {
+  rc=$?
+  trap - EXIT
+  if [ "$mode" = test ] && [ -n "$bucket" ]; then
+    echo "Removing the test bucket and its keys"
+    export B2_ACCOUNT_INFO="$tmp/b2-owner"
+    b2 rm --versions --recursive --bypass-governance --no-progress "b2://$bucket" > /dev/null 2>&1 || true
+    b2 bucket delete "$bucket" > /dev/null 2>&1 || echo "LEFT BEHIND: test bucket $bucket" >&2
+    for id in $backup_id $reader_id; do
+      b2 key delete "$id" > /dev/null 2>&1 || echo "LEFT BEHIND: test key $id" >&2
+    done
+  elif [ -n "$bucket" ] && [ -z "$finished" ]; then
+    echo "NOT FINISHED. Left in Backblaze: bucket $bucket, keys: ${backup_id:-none} ${reader_id:-none}" >&2
+  fi
+  rm -rf "$tmp"
+  exit "$rc"
+}
+trap cleanup EXIT
+
+fail() { echo "FAILED: $1" >&2; exit 1; }
+ok() { echo "ok: $1"; }
+# The command must be refused, and refused for lack of permission: a typo or a
+# network error is not proof of protection.
+refused() {
+  what=$1
+  shift
+  if "$@" > "$tmp/out" 2>&1; then fail "$what was allowed"; fi
+  grep -qiE 'unauthori[sz]ed|access ?denied|not entitled|not authorized|forbidden|403|retention|object lock' "$tmp/out" ||
+    { tail -n 5 "$tmp/out" >&2; fail "$what failed, but not for lack of permission"; }
+  ok "refused: $what"
+}
+master_id='' master_key='' again=''
+secret() {
+  # shellcheck disable=SC2229
+  read -rsp "$2: " "$1"
+  echo
+  [ -n "${!1}" ] || fail "empty input"
+}
+random() { python3 -c 'import secrets; print(secrets.token_hex(int(__import__("sys").argv[1])))' "$1"; }
+
+if [ "$mode" = prod ]; then
+  command -v vault > /dev/null || fail "missing: vault"
+  vault token lookup > /dev/null 2>&1 || fail "no Vault session"
+  # Never replace the credentials of an existing copy.
+  if vault kv metadata get secret/backups/photos-offsite > "$tmp/vault" 2>&1; then
+    fail "secret/backups/photos-offsite exists already"
+  fi
+  grep -qi 'no value found' "$tmp/vault" || { cat "$tmp/vault" >&2; fail "cannot tell whether the secret exists"; }
+  policy=$(cd "$(dirname "$0")/.." && pwd)/infrastructure/k3s-preview/cluster-bootstrap/vault-config/vault-policy-photos-offsite.hcl
+  [ -f "$policy" ] || fail "missing: $policy"
+fi
+
+secret master_id "B2 master keyID (not shown)"
+secret master_key "B2 master applicationKey (not shown)"
+B2_APPLICATION_KEY_ID=$master_id B2_APPLICATION_KEY=$master_key b2 account authorize > /dev/null ||
+  fail "Backblaze refused the master key"
+unset master_id master_key
+endpoint=$(b2 account get | python3 -c 'import json,sys; print(json.load(sys.stdin)["s3endpoint"])')
+region=$(printf %s "$endpoint" | sed -E 's#^https?://s3\.([a-z0-9-]+)\..*#\1#')
+case "$region" in
+  eu-central-*) ok "the account is in $region" ;;
+  *) fail "the account is in $region, not in EU Central. The region of an account cannot be changed" ;;
+esac
+
+if [ "$mode" = prod ]; then
+  echo
+  echo "This creates a bucket that keeps every file for 30 days. Nobody can shorten that."
+  read -rp "Type yes to go on: " answer
+  [ "$answer" = yes ] || fail "stopped before any change"
+  retention_mode=compliance retention='30 days'
+  secret owner_password "Your restic password, from your password manager (not shown)"
+  secret again "The same again"
+  [ "$owner_password" = "$again" ] || fail "the two do not match"
+  [ "${#owner_password}" -ge 20 ] || fail "use at least 20 characters"
+else
+  retention_mode=governance retention='1 days'
+  owner_password=$(random 16)
+fi
+cluster_password=$(random 32)
+
+name="mctl-$mode-$(random 8)"
+b2 bucket create --file-lock-enabled \
+  --lifecycle-rule '{"daysFromHidingToDeleting": 1, "daysFromUploadingToHiding": 1, "fileNamePrefix": "photos/locks/"}' \
+  "$name" allPrivate > /dev/null
+bucket=$name
+if [ "$mode" = test ]; then
+  # Two versions from before the retention, so no lock protects them: only the
+  # missing permission can stop the backup key from deleting these.
+  for i in 1 2; do
+    echo "$i" > "$tmp/probe"
+    b2 file upload --no-progress "$bucket" "$tmp/probe" unlocked/probe > /dev/null
+  done
+fi
+b2 bucket update --default-retention-mode "$retention_mode" \
+  --default-retention-period "$retention" "$bucket" > /dev/null
+b2 bucket get "$bucket" | python3 -c '
+import json, sys
+b, mode = json.load(sys.stdin), sys.argv[1]
+days = {"compliance": 30, "governance": 1}[mode]
+r = b["defaultRetention"]
+assert b["bucketType"] == "allPrivate", "the bucket is not private"
+assert b["isFileLockEnabled"] is True, "Object Lock is off"
+assert r["mode"] == mode and r["period"] == {"duration": days, "unit": "days"}, r
+rules = b["lifecycleRules"]
+assert [x["fileNamePrefix"] for x in rules] == ["photos/locks/"], rules
+' "$retention_mode" || fail "the bucket is not as ordered"
+ok "bucket: private, Object Lock, $retention_mode, $retention"
+
+b2 key create --bucket "$bucket" "photos-$mode-backup" \
+  listBuckets,readBuckets,listFiles,readFiles,writeFiles > "$tmp/backup"
+read -r backup_id backup_key < "$tmp/backup"
+b2 key create --bucket "$bucket" "photos-$mode-reader" \
+  listBuckets,readBuckets,listFiles,readFiles > "$tmp/reader"
+read -r reader_id reader_key < "$tmp/reader"
+b2 key list --long | python3 -c '
+import sys
+want = {sys.argv[1]: {"listBuckets", "readBuckets", "listFiles", "readFiles", "writeFiles"},
+        sys.argv[2]: {"listBuckets", "readBuckets", "listFiles", "readFiles"}}
+for line in sys.stdin:
+    f = line.split()
+    if f and f[0] in want:
+        got = set(f[-1].split(","))
+        assert f[2] == sys.argv[3], "the key is not limited to the bucket"
+        assert got == want.pop(f[0]), got
+assert not want, "a key is not listed"
+' "$backup_id" "$reader_id" "$bucket" || fail "the keys do not have the ordered permissions"
+ok "keys: the backup key and the reader key cannot delete"
+
+export RESTIC_REPOSITORY="s3:$endpoint/$bucket/photos" RESTIC_CACHE_DIR="$tmp/cache"
+as_backup() { AWS_DEFAULT_REGION=$region AWS_ACCESS_KEY_ID=$backup_id AWS_SECRET_ACCESS_KEY=$backup_key "$@"; }
+as_reader() { AWS_DEFAULT_REGION=$region AWS_ACCESS_KEY_ID=$reader_id AWS_SECRET_ACCESS_KEY=$reader_key "$@"; }
+RESTIC_PASSWORD=$owner_password as_backup restic init --quiet
+printf %s "$cluster_password" > "$tmp/cluster-password"
+RESTIC_PASSWORD=$owner_password as_backup restic key add --quiet \
+  --user backup --host photos-cluster --new-password-file "$tmp/cluster-password" > /dev/null
+RESTIC_PASSWORD=$cluster_password as_reader restic snapshots --no-lock --quiet > /dev/null ||
+  fail "the cluster password does not open the repository"
+ok "repository: opens with your password and with the one for the cluster"
+
+if [ "$mode" = prod ]; then
+  vault policy write photos-offsite "$policy" > /dev/null
+  vault write auth/kubernetes/role/photos-offsite \
+    bound_service_account_names=photos-offsite \
+    bound_service_account_namespaces=photos \
+    policies=photos-offsite ttl=1h > /dev/null
+  BI=$backup_id BK=$backup_key RI=$reader_id RK=$reader_key RG=$region \
+    RP=$RESTIC_REPOSITORY PW=$cluster_password python3 -c '
+import json, os
+names = {"backup-key-id": "BI", "backup-key": "BK", "reader-key-id": "RI",
+         "reader-key": "RK", "region": "RG", "repository": "RP", "password": "PW"}
+print(json.dumps({k: os.environ[v] for k, v in names.items()}))
+' | vault kv put -cas=0 secret/backups/photos-offsite - > /dev/null
+  finished=1
+  ok "Vault: policy, role and secret"
+  if command -v pbcopy > /dev/null; then
+    printf 'Photos off-site copy: restore kit\nRESTIC_REPOSITORY=%s\nAWS_DEFAULT_REGION=%s\nAWS_ACCESS_KEY_ID=%s\nAWS_SECRET_ACCESS_KEY=%s\nRunbook: mctl-gitops docs/runbooks/photos-pilot.md\n' \
+      "$RESTIC_REPOSITORY" "$region" "$reader_id" "$reader_key" | pbcopy
+    echo
+    echo "The restore kit is in the clipboard. Paste it into your password manager,"
+    read -rp "next to the restic password. Then press Enter to clear the clipboard. " _
+    printf '' | pbcopy
+  else
+    echo "Take the reader key from Vault into your password manager." >&2
+  fi
+  echo "SETUP_OK"
+  exit 0
+fi
+
+# --- test: a backup, an attack with the backup key, a recovery ---
+versions() { B2_ACCOUNT_INFO="$tmp/b2-owner" b2 ls --versions --recursive --json "b2://$bucket/$1" |
+  python3 -c 'import json,sys; print(sum(f["action"] == "upload" for f in json.load(sys.stdin)))'; }
+remote() {
+  RCLONE_CONFIG=/dev/null RCLONE_CONFIG_B_TYPE=s3 RCLONE_CONFIG_B_PROVIDER=Other \
+    RCLONE_CONFIG_B_ENDPOINT=$endpoint RCLONE_CONFIG_B_REGION=$region \
+    RCLONE_CONFIG_B_ENV_AUTH=true RCLONE_CONFIG_B_NO_CHECK_BUCKET=true rclone "$@"
+}
+mkdir "$tmp/files"
+python3 -c '
+import os, sys
+for i in range(8):
+    open(f"{sys.argv[1]}/f{i}", "wb").write(os.urandom(3_000_000))
+' "$tmp/files"
+export RESTIC_PASSWORD=$cluster_password
+as_backup restic backup --quiet --host photos "$tmp/files"
+echo second > "$tmp/files/f8"
+as_backup restic backup --quiet --host photos "$tmp/files"
+as_reader restic check --no-lock --quiet --read-data > /dev/null || fail "the check with the reader key"
+ok "two backups, read back in full with the reader key"
+as_reader remote lsf -R "B:$bucket/photos/locks" > "$tmp/locks" 2> /dev/null || true
+[ ! -s "$tmp/locks" ] || fail "restic could not remove its lock files"
+ok "no lock file is left visible"
+refused "a write with the reader key" as_reader restic backup --quiet "$tmp/files/f8"
+
+before=$(versions photos/data)
+[ "$(versions unlocked)" = 2 ] || fail "the two unlocked versions are not there"
+[ "$before" -gt 0 ] || fail "no stored data is visible"
+sleep 3
+moment=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+sleep 3
+B2_ACCOUNT_INFO="$tmp/b2-backup" B2_APPLICATION_KEY_ID=$backup_id \
+  B2_APPLICATION_KEY=$backup_key b2 account authorize > /dev/null
+b2_backup() { B2_ACCOUNT_INFO="$tmp/b2-backup" b2 "$@"; }
+refused "deleting an unlocked version, B2 API" b2_backup rm --versions --recursive --no-progress --fail-fast "b2://$bucket/unlocked"
+refused "changing the retention" b2_backup bucket update --default-retention-mode none "$bucket"
+refused "changing the lifecycle" b2_backup bucket update --lifecycle-rule '{"daysFromHidingToDeleting": 1, "fileNamePrefix": ""}' "$bucket"
+as_backup remote delete "B:$bucket/photos" || fail "hiding, which restic needs"
+echo junk | as_backup remote rcat "B:$bucket/photos/config"
+# rclone can end with 0 although every single deletion was refused, so the
+# number of versions is the proof, not the exit code.
+for path in unlocked photos; do
+  as_backup remote backend cleanup-hidden "B:$bucket/$path" > /dev/null 2>&1 || true
+done
+[ "$(versions unlocked)" = 2 ] || fail "the backup key can delete an unlocked version, S3 API"
+ok "refused: deleting an unlocked version, S3 API"
+if as_reader restic snapshots --no-lock > /dev/null 2>&1; then fail "the attack changed nothing, so it proves nothing"; fi
+[ "$(versions photos/data)" = "$before" ] || fail "stored data is gone"
+ok "everything hidden with the backup key, no stored version lost"
+refused "deleting a locked version as the account owner" b2 rm --versions --recursive --no-progress --fail-fast "b2://$bucket/photos/data"
+
+as_reader remote copy --s3-version-at "$moment" "B:$bucket/photos" "$tmp/repo"
+export RESTIC_REPOSITORY="$tmp/repo" RESTIC_PASSWORD=$owner_password
+restic check --quiet --read-data > /dev/null || fail "the recovered repository"
+restic restore latest --quiet --target "$tmp/restore" --verify > /dev/null
+diff -r "$tmp/files" "$tmp/restore$tmp/files" || fail "the restored files differ"
+ok "recovered as of $moment and restored, byte for byte"
+echo "TEST_OK"
