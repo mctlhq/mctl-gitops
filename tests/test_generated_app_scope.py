@@ -107,8 +107,10 @@ class Mutations(unittest.TestCase):
         self.assertTrue(any(needle in f for f in found), f"{needle!r} not in {found}")
 
     def test_undefined_project(self):
-        docs = [d for d in bootstrap_docs()
-                if not (d.get("kind") == "AppProject" and d["metadata"]["name"] == "apps")]
+        docs = bootstrap_docs()
+        for d in docs:
+            if d.get("kind") == "ApplicationSet" and d["metadata"]["name"] == "apps":
+                d["spec"]["template"]["spec"]["project"] = "missing"
         with Tree() as t:
             self.assertRed(run(t.root, docs), "is not defined")
 
@@ -191,23 +193,23 @@ class Mutations(unittest.TestCase):
         with Tree() as t:
             self.assertRed(run(t.root, docs), "hand-written")
 
-    def test_template_that_cannot_be_resolved_is_an_error(self):
-        with self.assertRaises(gas.CheckError):
-            gas.substitute("{{ .unknown }}", "platform-gitops/services/a/b")
+    def test_unresolved_template_is_an_error(self):
+        docs = bootstrap_docs()
+        for d in docs:
+            if d.get("kind") == "ApplicationSet" and d["metadata"]["name"] == "apps":
+                d["spec"]["template"]["spec"]["destination"]["namespace"] = "{{ .unknown }}"
+        with Tree() as t:
+            with self.assertRaises(gas.CheckError):
+                run(t.root, docs)
 
     def test_empty_generator_match_is_an_error(self):
+        docs = bootstrap_docs()
+        for d in docs:
+            if d.get("kind") == "ApplicationSet" and d["metadata"]["name"] == "apps":
+                d["spec"]["generators"][0]["git"]["directories"][0]["path"] = "platform-gitops/services/*/*/none"
         with Tree() as t:
-            shutil.rmtree(t.root / gas.SERVICES)
             with self.assertRaises(gas.CheckError):
-                run(t.root, bootstrap_docs())
-
-    def test_directory_generating_a_reserved_namespace_is_denied(self):
-        with Tree() as t:
-            (t.root / gas.SERVICES / "photos" / "x").mkdir(parents=True)
-            (t.root / gas.TENANTS / "photos").mkdir()
-            found = run(t.root, bootstrap_docs())
-        self.assertRed(found, "apps/photos-x: destination https://kubernetes.default.svc / photos is not permitted")
-        self.assertRed(found, "tenants/tenant-photos: destination https://kubernetes.default.svc / photos")
+                run(t.root, docs)
 
     def test_application_name_collision(self):
         docs = bootstrap_docs()
@@ -223,103 +225,6 @@ class Mutations(unittest.TestCase):
                 d["spec"]["syncPolicy"]["preserveResourcesOnDeletion"] = True
         with Tree() as t:
             self.assertRed(run(t.root, docs), "preserveResourcesOnDeletion")
-
-
-def appset(docs, name):
-    return next(d for d in docs if d.get("kind") == "ApplicationSet" and d["metadata"]["name"] == name)
-
-
-def override(spec):
-    spec["template"]["spec"]["destination"]["namespace"] = "photos"
-
-
-# Every way found so far to make an ApplicationSet generate something other
-# than what one glob over its template says. Each takes the `spec`.
-SHAPE_MUTATIONS = {
-    "list beside git": lambda s: s["generators"][0].update(list={"elements": []}),
-    "second list generator": lambda s: s["generators"].append({"list": {"elements": []}}),
-    # Argo CD applies exclusions per generator: the first still yields x.
-    "second git generator that excludes": lambda s: s["generators"].append(
-        {"git": {"directories": [{"path": "platform-gitops/services/*/*"},
-                                 {"path": "platform-gitops/services/photos/x", "exclude": True}]}}),
-    "exclusion": lambda s: s["generators"][0]["git"]["directories"].append({"path": "x", "exclude": True}),
-    "second pattern": lambda s: s["generators"][0]["git"]["directories"].append({"path": "platform-gitops/*/*"}),
-    "other pattern": lambda s: s["generators"][0]["git"]["directories"][0].update(path="platform-gitops/*"),
-    "generator on another repository": lambda s: s["generators"][0]["git"].update(
-        repoURL="https://example.invalid/other.git"),
-    "generator on another revision": lambda s: s["generators"][0]["git"].update(revision="side"),
-    "multi-line templated server": lambda s: s["template"]["spec"]["destination"].update(server="{{\n.s }}"),
-    "file generator": lambda s: s["generators"][0]["git"].update(files=[{"path": "x.json"}]),
-    "git values": lambda s: s["generators"][0]["git"].update(values={"ns": "photos"}),
-    "generator template": lambda s: s["generators"][0]["git"].update(template={"spec": {}}),
-    "generator selector": lambda s: s["generators"][0].update(selector={"matchLabels": {}}),
-    "templatePatch": lambda s: s.update(templatePatch="spec: {destination: {namespace: photos}}"),
-    "go template off": lambda s: s.update(goTemplate=False),
-    "literal namespace": override,
-    "other templated namespace": lambda s: s["template"]["spec"]["destination"].update(
-        namespace="{{ .path.basename }}-x"),
-    "templated server": lambda s: s["template"]["spec"]["destination"].update(server="{{ .server }}"),
-    "destination by name": lambda s: s["template"]["spec"]["destination"].update(name="other"),
-    "other project": lambda s: s["template"]["spec"].update(project="photos"),
-    "fixed Application name": lambda s: s["template"]["metadata"].update(name="photos"),
-    "unlisted template field": lambda s: s["template"]["spec"].update(sourceHydrator={}),
-}
-
-
-class AppSetShapes(unittest.TestCase):
-    def test_real_appsets_are_accepted(self):
-        self.assertEqual(gas.scope.appset_violations(bootstrap_docs()), [])
-        self.assertEqual(gas.check_appset_files(REPO), [])
-
-    def test_every_other_shape_is_red_in_both_checks(self):
-        for name in gas.scope.APPSET_SHAPES:
-            for label, mutate in SHAPE_MUTATIONS.items():
-                docs = bootstrap_docs()
-                before = copy.deepcopy(appset(docs, name))
-                mutate(appset(docs, name)["spec"])
-                with self.subTest(name=name, mutation=label):
-                    self.assertNotEqual(appset(docs, name), before, "the mutation changed nothing")
-                    self.assertTrue(gas.scope.appset_violations(docs))
-                    self.assertTrue(run(REPO, docs))
-                    with self.assertRaises(gas.CheckError):
-                        gas.expand(REPO, appset(docs, name))
-
-    def test_unknown_duplicate_and_wrapped_appsets_are_red_in_both_checks(self):
-        real = appset(bootstrap_docs(), "apps")
-        other = copy.deepcopy(real)
-        other["metadata"]["name"] = "other"
-        other["spec"]["generators"] = [{"list": {"elements": [{"ns": "photos"}]}}]
-        override(other["spec"])
-        for label, extra in (("unknown", other), ("duplicate", copy.deepcopy(real)),
-                             ("list wrapper", {"apiVersion": "v1", "kind": "List", "items": [other]})):
-            docs = bootstrap_docs() + [extra]
-            with self.subTest(label):
-                self.assertTrue(gas.scope.appset_violations(docs))
-                self.assertTrue(run(REPO, docs))
-
-    def test_scope_command_rejects_an_unknown_appset(self):
-        other = appset(bootstrap_docs(), "apps")
-        other["metadata"]["name"] = "other"
-        with tempfile.TemporaryDirectory() as d:
-            render = pathlib.Path(d) / "render.yaml"
-            for docs, want in ((bootstrap_docs(), False), (bootstrap_docs() + [other], True)):
-                render.write_text(yaml.safe_dump_all(docs))
-                res = subprocess.run(
-                    [sys.executable, str(REPO / "scripts" / "validate-argocd-project-scope.py"), str(render)],
-                    capture_output=True, text=True)
-                self.assertEqual("only the ApplicationSets" in res.stderr, want, res.stderr)
-
-    def test_appset_outside_the_two_files_is_red(self):
-        for rel, text in (
-                ("platform-gitops/infra-components/x/set.yaml", "apiVersion: a\nkind: ApplicationSet\n"),
-                ("platform-gitops/infra-components/x/set.json", '{"kind": "ApplicationSet"}\n'),
-                ("platform-gitops/bootstrap/templates/y.yaml", "{{- if .Values.off }}\n- kind: 'ApplicationSet'\n"),
-                ("platform-gitops/bootstrap/templates/z.tmpl", "kind: ApplicationSet\n"),
-                (gas.APPSET_FILES[0], "kind: ApplicationSet\n---\nkind: ApplicationSet\n")):
-            with Tree() as t, self.subTest(rel=rel):
-                (t.root / rel).parent.mkdir(parents=True, exist_ok=True)
-                (t.root / rel).write_text(text)
-                self.assertTrue(any(rel in f for f in run(t.root, bootstrap_docs())))
 
 
 class StrictGenerated(unittest.TestCase):

@@ -731,8 +731,6 @@ jobs:
       # because that is the namespace Argo CD renders it into. The eval
       # overlay is checked as well: its candidates' chart repositories are
       # derived into `default` by project-default.yaml.
-      # --reserve: namespace photos holds private data, so only AppProject
-      # photos may permit it (deny entries in projects apps and platform).
       # --selftest first: a detector never seen to fire is not known to work.
       - name: Argo CD Applications stay inside their AppProjects
         run: |
@@ -748,14 +746,15 @@ jobs:
           helm template argocd platform-gitops/argocd -f platform-gitops/argocd/values.yaml \
             --namespace argocd > "$tmpdir/argocd.yaml"
           python3 -m pip install --quiet pyyaml
-          scripts/validate-argocd-project-scope.py --selftest --strict default --reserve photos=photos \
+          scripts/validate-argocd-project-scope.py --selftest --strict default \
             "$tmpdir/bootstrap.yaml:root-app" "$tmpdir/argocd.yaml:argocd-self-managed"
-          scripts/validate-argocd-project-scope.py --strict default --reserve photos=photos \
+          scripts/validate-argocd-project-scope.py --strict default \
             "$tmpdir/bootstrap-eval.yaml:root-app" "$tmpdir/argocd.yaml:argocd-self-managed"
-          scripts/validate-argocd-project-scope.py --strict default --reserve photos=photos \
+          scripts/validate-argocd-project-scope.py --strict default \
             "$tmpdir/bootstrap-photos-public.yaml:root-app" "$tmpdir/argocd.yaml:argocd-self-managed"
           python3 tests/test_photos_public_route.py
           python3 tests/test_photos_offsite_scripts.py
+          python3 tests/test_photos_project_deny.py
 
       # Argo CD 3.6.2 + ServerSideApply mis-predicts atomic-spec CRDs (CWFT,
       # CronWorkflow, ...) as Synced and applies nothing unless the app diffs

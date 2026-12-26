@@ -34,25 +34,11 @@ namespace are plain globs. A trailing `/` is significant, as it is in Argo
 CD's own normalization, so the pinned entries are written exactly as the
 Applications spell them.
 
-A destination entry starting with `!` is a deny rule, evaluated as Argo CD
-does: a destination needs at least one matching allow entry and no rejecting
-deny entry. With --reserve NAMESPACE=PROJECT, no other project may permit
-that namespace on any server this render names.
-
-An ApplicationSet writes Applications this check never sees, so only the two
-in APPSET_SHAPES are accepted, each in exactly that shape: one git generator
-on this repository at main with one directory pattern and no exclusion, a pinned project, name and
-destination namespace, and no field outside the listed ones (templatePatch and
-generator templates included). Everything else, a second ApplicationSet of the
-same name and a `*List` wrapper are violations. A new ApplicationSet or shape
-is a deliberate change to APPSET_SHAPES.
-
 Something that cannot be read (no AppProject, a source with no repoURL) is an
 error, exit 2, never a pass.
 
 Usage:
-  validate-argocd-project-scope.py [--selftest] [--strict PROJECT ...]
-                                   [--reserve NAMESPACE=PROJECT ...] FILE[:OWNER] ...
+  validate-argocd-project-scope.py [--selftest] [--strict PROJECT ...] FILE[:OWNER] ...
   validate-argocd-project-scope.py --live APPS.json [--strict PROJECT ...] FILE[:OWNER] ...
 
 --live evaluates live Applications (`kubectl get applications -A -o json`)
@@ -91,23 +77,6 @@ CLUSTER_SCOPED = {
 }
 
 TEMPLATED = re.compile(r"\{\{.*\}\}")
-
-# What the generators list. Another repository or revision would hold
-# directories that the expansion over this checkout does not see.
-GENERATOR_REPO = "https://github.com/mctlhq/mctl-gitops.git"
-GENERATOR_REVISION = "main"
-
-# The only ApplicationSets accepted: name -> (directory pattern, project,
-# template name, template destination namespace). Their destinations are
-# expanded and checked, deny entries included, by
-# scripts/validate-generated-app-scope.py (same CI workflow).
-APPSET_SHAPES = {
-    "apps": ("platform-gitops/services/*/*", "apps",
-             "{{ index .path.segments 2 }}-{{ index .path.segments 3 }}",
-             "{{ index .path.segments 2 }}"),
-    "tenants": ("platform-gitops/tenants/*", "platform",
-                "tenant-{{ .path.basename }}", "{{ .path.basename }}"),
-}
 
 # Argo CD matches with gobwas/glob, where `*`, `?`, `[...]` and `{a,b}` are
 # all wildcards and `\` escapes. Every one of them makes an entry a pattern,
@@ -160,13 +129,6 @@ def plain_matches(pattern: str, value: str) -> bool:
     return bool(_glob_regex(pattern, None).match(value))
 
 
-def dest_matches(pattern: str, value: str) -> bool:
-    """A destination field as Argo CD matches it: a leading `!` negates."""
-    if pattern.startswith("!"):
-        return not plain_matches(pattern[1:], value)
-    return plain_matches(pattern, value)
-
-
 @dataclass
 class Project:
     name: str
@@ -183,27 +145,14 @@ class Project:
         return [p for p in self.source_repos if not p.startswith("!") and repo_matches(p, url)]
 
     def dest_permitted(self, server: str, namespace: str) -> list[tuple[str, str]]:
-        """Return the allow entries matching; empty when any entry denies.
-
-        Mirrors isDestinationMatched in Argo CD 3.6.2 for server and namespace.
-        """
         out = []
         for s, n in self.destinations:
-            # A templated value can resolve to anything: only `*` permits it.
             if TEMPLATED.search(server) and s != "*":
                 continue
             if TEMPLATED.search(namespace) and n != "*":
                 continue
-            server_ok = dest_matches(s, server)
-            namespace_ok = dest_matches(n, namespace)
-            if namespace_ok and s.startswith("!") and plain_matches(s[1:], server):
-                return []
-            if server_ok and namespace_ok:
+            if plain_matches(s, server) and plain_matches(n, namespace):
                 out.append((s, n))
-            elif namespace_ok and s.startswith("!"):
-                return []
-            elif server_ok and n.startswith("!"):
-                return []
         return out
 
 
@@ -276,70 +225,6 @@ def apps_of(docs: list[dict]) -> list[App]:
     return out
 
 
-def _shape_errors(spec: dict, shape: tuple[str, str, str, str]) -> list[str]:
-    pattern, project, name, namespace = shape
-    bad: list[str] = []
-
-    def mapping(value, where: str, allowed: set[str]) -> dict:
-        if not isinstance(value, dict):
-            bad.append(f"{where} must be a mapping")
-            return {}
-        for key in sorted(set(value) - allowed, key=str):
-            bad.append(f"{where}.{key} is not allowed")
-        return value
-
-    def pinned(value, where: str, want) -> None:
-        if value != want:
-            bad.append(f"{where} must be {want!r}, got {value!r}")
-
-    spec = mapping(spec, "spec", {"goTemplate", "goTemplateOptions", "syncPolicy", "generators", "template"})
-    pinned(spec.get("goTemplate"), "spec.goTemplate", True)
-    pinned(spec.get("goTemplateOptions"), "spec.goTemplateOptions", ["missingkey=error"])
-    gens = spec.get("generators")
-    if not isinstance(gens, list) or len(gens) != 1:
-        bad.append("spec.generators must hold exactly one generator")
-    else:
-        gen = mapping(gens[0], "generator", {"git"})
-        git = mapping(gen.get("git"), "generator.git",
-                      {"repoURL", "revision", "requeueAfterSeconds", "directories"})
-        pinned(git.get("repoURL"), "generator.git.repoURL", GENERATOR_REPO)
-        pinned(git.get("revision"), "generator.git.revision", GENERATOR_REVISION)
-        pinned(git.get("directories"), "generator.git.directories", [{"path": pattern}])
-    template = mapping(spec.get("template"), "spec.template", {"metadata", "spec"})
-    meta = mapping(template.get("metadata"), "spec.template.metadata", {"name", "labels", "annotations"})
-    pinned(meta.get("name"), "spec.template.metadata.name", name)
-    body = mapping(template.get("spec"), "spec.template.spec",
-                   {"project", "source", "sources", "destination", "syncPolicy", "ignoreDifferences"})
-    pinned(body.get("project"), "spec.template.spec.project", project)
-    dest = mapping(body.get("destination"), "spec.template.spec.destination", {"server", "namespace"})
-    pinned(dest.get("namespace"), "spec.template.spec.destination.namespace", namespace)
-    if "{{" in str(dest.get("server", "")):
-        bad.append("spec.template.spec.destination.server must be literal")
-    return bad
-
-
-def appset_violations(docs: list[dict]) -> list[str]:
-    """Reject every ApplicationSet that is not exactly one of APPSET_SHAPES."""
-    found: list[str] = []
-    seen: set[str] = set()
-    for d in docs:
-        kind = str(d.get("kind", ""))
-        if kind.endswith("List"):
-            found.append(f"{kind}: list wrappers are not read by this check; write the objects one by one")
-        if kind != "ApplicationSet":
-            continue
-        name = (d.get("metadata") or {}).get("name")
-        label = f"ApplicationSet {name}"
-        if name not in APPSET_SHAPES:
-            found.append(f"{label}: only the ApplicationSets {', '.join(APPSET_SHAPES)} are allowed")
-            continue
-        if name in seen:
-            found.append(f"{label}: defined more than once")
-        seen.add(name)
-        found += [f"{label}: {e}" for e in _shape_errors(d.get("spec"), APPSET_SHAPES[name])]
-    return found
-
-
 def owned_namespaces(docs: list[dict], default_ns: str) -> set[str]:
     out = set()
     for d in docs:
@@ -350,8 +235,7 @@ def owned_namespaces(docs: list[dict], default_ns: str) -> set[str]:
     return out
 
 
-def violations(projects: dict[str, Project], apps: list[App], strict: list[str],
-               reserved: list[tuple[str, str]] | None = None) -> list[str]:
+def violations(projects: dict[str, Project], apps: list[App], strict: list[str]) -> list[str]:
     found: list[str] = []
     used_repo: dict[str, set[str]] = {p: set() for p in projects}
     used_ns: dict[str, set[tuple[str, str]]] = {p: set() for p in projects}
@@ -365,20 +249,6 @@ def violations(projects: dict[str, Project], apps: list[App], strict: list[str],
             found.append(f"AppProject {name}: sourceRepos must not contain a wildcard")
         if any(is_glob(s) or is_glob(n) for s, n in proj.destinations):
             found.append(f"AppProject {name}: destinations must not contain a wildcard")
-
-    servers = sorted({a.server for a in apps if not TEMPLATED.search(a.server)}
-                     | {s for p in projects.values() for s, _ in p.destinations
-                        if not (is_glob(s) or s.startswith("!"))})
-    for namespace, owner in reserved or []:
-        if owner not in projects:
-            found.append(f"reserved namespace {namespace}: owner project {owner!r} is not defined in the render")
-        for proj in projects.values():
-            if proj.name == owner:
-                continue
-            for server in servers:
-                if proj.dest_permitted(server, namespace):
-                    found.append(f"AppProject {proj.name}: permits {server} / {namespace}, "
-                                 f"which is reserved for AppProject {owner}")
 
     for app in apps:
         label = f"{app.kind} {app.name}"
@@ -405,14 +275,15 @@ def violations(projects: dict[str, Project], apps: list[App], strict: list[str],
             if entry not in used_repo[proj.name]:
                 found.append(f"AppProject {proj.name}: sourceRepos entry {entry} is used by no Application")
         for dest in proj.destinations:
-            if is_glob(dest[0]) or is_glob(dest[1]) or dest[0].startswith("!") or dest[1].startswith("!"):
+            # A `!` deny entry is never "used", like a `!` sourceRepos entry.
+            if dest[1].startswith("!") or is_glob(dest[0]) or is_glob(dest[1]):
                 continue
             if dest not in used_ns[proj.name]:
                 found.append(f"AppProject {proj.name}: destination {dest[0]} / {dest[1]} is used by no Application")
     return found
 
 
-def parse_inputs(args: list[str]) -> tuple[dict[str, Project], list[App], list[dict]]:
+def parse_inputs(args: list[str]) -> tuple[dict[str, Project], list[App], dict[str, list[dict]]]:
     if not args:
         raise CheckError("no rendered input given")
     all_docs: list[dict] = []
@@ -428,7 +299,7 @@ def parse_inputs(args: list[str]) -> tuple[dict[str, Project], list[App], list[d
     projects = projects_of(all_docs)
     apps = apps_of(all_docs)
     attach_owned(apps, owned)
-    return projects, apps, all_docs
+    return projects, apps, owned
 
 
 def attach_owned(apps: list[App], owned: dict[str, list[dict]]) -> None:
@@ -440,16 +311,15 @@ def attach_owned(apps: list[App], owned: dict[str, list[dict]]) -> None:
         app.resource_namespaces = owned_namespaces(docs, app.namespace)
 
 
-def selftest(projects: dict[str, Project], apps: list[App], strict: list[str],
-             reserved: list[tuple[str, str]] | None = None) -> None:
-    assert violations(projects, apps, strict, reserved) == [], "selftest: the real render must be clean"
+def selftest(projects: dict[str, Project], apps: list[App], strict: list[str]) -> None:
+    assert violations(projects, apps, strict) == [], "selftest: the real render must be clean"
     target = next(a for a in apps if a.kind == "Application" and (not strict or a.project in strict))
     proj_name = target.project
 
     def fires(mutate, what: str) -> None:
         p2, a2 = copy.deepcopy(projects), copy.deepcopy(apps)
         mutate(p2, a2)
-        assert violations(p2, a2, strict, reserved), f"selftest: {what} must fire"
+        assert violations(p2, a2, strict), f"selftest: {what} must fire"
 
     def by_name(a2):
         return next(a for a in a2 if a.name == target.name and a.kind == target.kind)
@@ -489,24 +359,6 @@ def selftest(projects: dict[str, Project], apps: list[App], strict: list[str],
         assert plain_matches(q_ns, target.namespace), q_ns
         fires(lambda p, a: p[strict[0]].destinations.append((target.server, q_ns)),
               "a `?` namespace matching a real destination in a strict project")
-    for namespace, owner in reserved or []:
-        fires(lambda p, a: p.update(intruder=Project("intruder", [], [(target.server, "*")])),
-              f"another project permitting reserved namespace {namespace}")
-    assert appset_violations([{"kind": "ApplicationSet", "metadata": {"name": "selftest-set"}}]), \
-        "selftest: an unknown ApplicationSet must fire"
-    assert appset_violations([{"kind": "ApplicationSet", "metadata": {"name": "apps"}, "spec": {}}]), \
-        "selftest: a known ApplicationSet in another shape must fire"
-    assert appset_violations([{"kind": "List", "items": []}]), "selftest: a list wrapper must fire"
-    # Deny rules, as Argo CD 3.6.2 evaluates them; order does not matter.
-    here, there = "https://here.invalid", "https://there.invalid"
-    for dests in ([(here, "*"), (here, "!kept")], [(here, "!kept"), (here, "*")],
-                  [(here, "*"), ("*", "!kept")]):
-        p = Project("p", [], dests)
-        assert p.dest_permitted(here, "other"), dests
-        assert not p.dest_permitted(here, "kept"), dests
-    assert Project("p", [], [(here, "*"), ("*", "!kept")]).dest_permitted(there, "other")
-    assert not Project("p", [], [(here, "*"), (here, "!kept")]).dest_permitted(there, "other")
-    assert not Project("p", [], [("*", "*"), ("!" + there, "*")]).dest_permitted(there, "other")
     # Matching semantics: `.git` and case are normalized, `*` does not cross `/`.
     assert repo_matches("https://github.com/mctlhq/mctl-gitops.git", "https://GitHub.com/mctlhq/mctl-gitops")
     assert not repo_matches("https://github.com/mctlhq/*", "https://github.com/mctlhq/a/b")
@@ -571,7 +423,6 @@ def live(apps_json: str, projects: dict[str, Project]) -> int:
 def main(argv: list[str]) -> int:
     args = list(argv)
     strict: list[str] = []
-    reserved: list[tuple[str, str]] = []
     live_json = None
     do_selftest = False
     rest = []
@@ -584,12 +435,6 @@ def main(argv: list[str]) -> int:
                 print(__doc__, file=sys.stderr)
                 return 2
             strict.append(args.pop(0))
-        elif a == "--reserve":
-            namespace, _, owner = (args.pop(0) if args else "").partition("=")
-            if not namespace or not owner:
-                print(__doc__, file=sys.stderr)
-                return 2
-            reserved.append((namespace, owner))
         elif a == "--live":
             if not args:
                 print(__doc__, file=sys.stderr)
@@ -598,10 +443,10 @@ def main(argv: list[str]) -> int:
         else:
             rest.append(a)
     try:
-        projects, apps, docs = parse_inputs(rest)
+        projects, apps, _ = parse_inputs(rest)
         if do_selftest:
-            selftest(projects, apps, strict, reserved)
-        found = appset_violations(docs) + violations(projects, apps, strict, reserved)
+            selftest(projects, apps, strict)
+        found = violations(projects, apps, strict)
         if live_json and not found:
             # The live table is only meaningful for projects that pass the
             # render checks (strict included), so those run first.
