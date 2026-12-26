@@ -172,6 +172,10 @@ for the B2 master key and prints no key and no password.
    repository, and the Vault policy, role and secret
    (`secret/backups/photos-offsite`). It refuses to replace an existing secret.
 
+If the owner's password is lost while Vault still works, run
+`photos-offsite-setup.sh owner-password`: it adds a new one and goes on only
+after the password came back out of the password manager.
+
 What it orders, for a review or a repair by hand:
 
 - **Bucket:** private, Object Lock on, default retention *compliance*, 30 days.

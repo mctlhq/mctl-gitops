@@ -7,13 +7,19 @@
 #                                  allow a backup and a recovery, and do not
 #                                  allow a deletion. Then removes the bucket.
 #   photos-offsite-setup.sh prod   the real bucket, keys, repository, Vault.
+#   photos-offsite-setup.sh owner-password
+#                                  a new restic password for the owner, when the
+#                                  old one is lost and Vault still works.
 #
 # Asks for the B2 master key without showing it. Prints no key and no password.
 set -euo pipefail
 umask 077
 
 mode=${1:-}
-case "$mode" in test | prod) ;; *) echo "usage: $0 test|prod" >&2; exit 2 ;; esac
+case "$mode" in
+  test | prod | owner-password) ;;
+  *) echo "usage: $0 test|prod|owner-password" >&2; exit 2 ;;
+esac
 for tool in b2 restic rclone python3; do
   command -v "$tool" > /dev/null || { echo "missing: $tool" >&2; exit 2; }
 done
@@ -61,6 +67,15 @@ secret() {
   echo
   [ -n "${!1}" ] || fail "empty input"
 }
+# Puts what a restore needs, except the password, into the clipboard.
+restore_kit() {
+  printf 'Photos off-site copy: restore kit\nRESTIC_REPOSITORY=%s\nAWS_DEFAULT_REGION=%s\nAWS_ACCESS_KEY_ID=%s\nAWS_SECRET_ACCESS_KEY=%s\nRunbook: mctl-gitops docs/runbooks/photos-pilot.md\n' \
+    "$RESTIC_REPOSITORY" "$region" "$reader_id" "$reader_key" | pbcopy
+  echo
+  echo "The restore kit is in the clipboard. Paste it into your password manager,"
+  read -rp "next to the restic password. Then press Enter to clear the clipboard. " _
+  printf '' | pbcopy
+}
 random() { python3 -c 'import secrets; print(secrets.token_hex(int(__import__("sys").argv[1])))' "$1"; }
 
 if [ "$mode" = prod ]; then
@@ -79,6 +94,42 @@ if [ "$mode" = prod ]; then
   grep -qi 'no value found' "$tmp/vault" || { cat "$tmp/vault" >&2; fail "cannot tell whether the secret exists"; }
   policy=$(cd "$(dirname "$0")/.." && pwd)/infrastructure/k3s-preview/cluster-bootstrap/vault-config/vault-policy-photos-offsite.hcl
   [ -f "$policy" ] || fail "missing: $policy"
+fi
+
+if [ "$mode" = owner-password ]; then
+  command -v pbcopy > /dev/null || fail "missing: pbcopy"
+  field() { vault kv get -field="$1" secret/backups/photos-offsite; }
+  reader_id=$(field reader-key-id) reader_key=$(field reader-key)
+  region=$(field region) RESTIC_REPOSITORY=$(field repository)
+  cluster_password=$(field password)
+  AWS_ACCESS_KEY_ID=$(field backup-key-id) AWS_SECRET_ACCESS_KEY=$(field backup-key)
+  for value in "$reader_id" "$reader_key" "$region" "$RESTIC_REPOSITORY" \
+    "$cluster_password" "$AWS_ACCESS_KEY_ID" "$AWS_SECRET_ACCESS_KEY"; do
+    [ -n "$value" ] || fail "cannot read secret/backups/photos-offsite. Is the Vault session valid?"
+  done
+  export RESTIC_REPOSITORY AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
+  export AWS_DEFAULT_REGION=$region RESTIC_CACHE_DIR="$tmp/cache"
+  owner_password=$(random 20)
+  printf %s "$owner_password" | pbcopy
+  echo "A new restic password is in the clipboard."
+  read -rp "Save it in your password manager, then press Enter to clear the clipboard. " _
+  printf '' | pbcopy
+  # Only a password that comes back out of the password manager is a saved one.
+  again=''
+  while [ "$again" != "$owner_password" ]; do
+    read -rsp "Now copy it from the password manager and paste it here (not shown): " again
+    echo
+    [ "$again" = "$owner_password" ] || echo "That is not the saved password. Try again, or stop with Ctrl-C."
+  done
+  printf %s "$owner_password" > "$tmp/owner-password"
+  RESTIC_PASSWORD=$cluster_password restic key add --quiet \
+    --user owner --host owner --new-password-file "$tmp/owner-password" > /dev/null
+  RESTIC_PASSWORD=$owner_password restic snapshots --no-lock --quiet > /dev/null ||
+    fail "the new password does not open the repository"
+  ok "the new password opens the repository"
+  restore_kit
+  echo "OWNER_PASSWORD_OK"
+  exit 0
 fi
 
 secret master_id "B2 master keyID (not shown)"
@@ -184,12 +235,7 @@ print(json.dumps({k: os.environ[v] for k, v in names.items()}))
   finished=1
   ok "Vault: policy, role and secret"
   if command -v pbcopy > /dev/null; then
-    printf 'Photos off-site copy: restore kit\nRESTIC_REPOSITORY=%s\nAWS_DEFAULT_REGION=%s\nAWS_ACCESS_KEY_ID=%s\nAWS_SECRET_ACCESS_KEY=%s\nRunbook: mctl-gitops docs/runbooks/photos-pilot.md\n' \
-      "$RESTIC_REPOSITORY" "$region" "$reader_id" "$reader_key" | pbcopy
-    echo
-    echo "The restore kit is in the clipboard. Paste it into your password manager,"
-    read -rp "next to the restic password. Then press Enter to clear the clipboard. " _
-    printf '' | pbcopy
+    restore_kit
   else
     echo "Take the reader key from Vault into your password manager." >&2
   fi
