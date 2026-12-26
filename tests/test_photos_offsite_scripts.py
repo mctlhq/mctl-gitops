@@ -27,8 +27,10 @@ echo "CREATE TABLE asset();" > "$f"
 [ -n "${STUB_CUT:-}" ] || echo "-- PostgreSQL database dump complete" >> "$f"
 exit "${STUB_DUMP:-0}"
 """,
-    "psql": """while [ $# -gt 0 ]; do [ "$1" = -o ] && f=$2; shift; done
-printf '%s\\n' "$ORIG/a b.jpg" "$ORIG/c.jpg" > "$f"
+    # Runs the shell line of dump.sql, as psql does, and writes the list.
+    "psql": """while [ $# -gt 0 ]; do [ "$1" = -f ] && f=$2; shift; done
+sed -n 's/^\\\\! //p' "$f" | sh
+printf '%s\\n' "$ORIG/a b.jpg" "$ORIG/c.jpg" > "$(sed -n 's/^\\\\o \\(.*\\)/\\1/p' "$f")"
 exit "${STUB_PSQL:-0}"
 """,
     "restic": """case "$1" in
@@ -36,7 +38,10 @@ backup)
   [ -n "${STUB_NO_ID:-}" ] ||
     echo '{"message_type":"summary","files_new":2,"snapshot_id":"0a1b"}'
   exit "${STUB_BACKUP:-0}";;
-ls) find "$ORIG" -type f; exit "${STUB_LS:-0}";;
+ls)
+  find "$ORIG" -type f | sed 's/^/-rwxrwxrwx  1000  1000     12 2026-12-26 10:22:11 /'
+  find "$ORIG" -type d | sed 's/^/drwxrwxrwx  1000  1000      0 2026-12-26 10:22:11 /'
+  exit "${STUB_LS:-0}";;
 check) echo "$@"; exit "${STUB_CHECK:-0}";;
 esac
 """,
@@ -59,10 +64,15 @@ class Scripts(unittest.TestCase):
         (self.orig / "a b.jpg").write_text("a")
         (self.orig / "c.jpg").write_text("c")
 
-    def run_script(self, name, **env):
-        text = SCRIPTS[name]
-        for path in ("/dump", "/work", "/data/upload"):
+    def local(self, name):
+        text = SCRIPTS[name].replace("/scripts/dump.sql", f"{self.dir}/dump-local.sql")
+        for path in ("/dump/", "/work/", "/data/upload"):
             text = text.replace(path, f"{self.dir}{path}")
+        return text
+
+    def run_script(self, name, **env):
+        (self.dir / "dump-local.sql").write_text(self.local("dump.sql"))
+        text = self.local(name)
         env = {
             "PATH": f"{self.dir}/bin:{os.environ['PATH']}",
             "ORIG": str(self.orig),
@@ -94,7 +104,7 @@ class Scripts(unittest.TestCase):
             "does not answer": {"STUB_READY": "2"},
             "pg_dump": {"STUB_DUMP": "1"},
             "not complete": {"STUB_CUT": "1"},
-            "list of originals": {"STUB_PSQL": "1"},
+            "psql": {"STUB_PSQL": "1"},
         }.items():
             with self.subTest(marker):
                 self.bad("dump.sh", marker, **env)
@@ -120,17 +130,32 @@ class Scripts(unittest.TestCase):
         (self.orig / "a b.jpg").unlink()
         self.bad("backup.sh", "1 originals in the database are not in the copy")
 
-    def test_backup_of_an_empty_mount_point(self):
+    def test_backup_with_a_directory_in_place_of_an_original(self):
+        self.good("dump.sh", "DUMP_OK")
+        (self.orig / "c.jpg").unlink()
+        (self.orig / "c.jpg").mkdir()
+        self.bad("backup.sh", "1 originals in the database are not in the copy")
+
+    def test_backup_with_an_empty_marker(self):
         self.good("dump.sh", "DUMP_OK")
         (self.orig / ".immich").write_text("")
+        self.good("backup.sh", "BACKUP_OK")
+
+    def test_the_dump_and_the_list_share_a_snapshot(self):
+        sql = SCRIPTS["dump.sql"]
+        order = ["REPEATABLE READ", "pg_export_snapshot", '--snapshot="$SNAPSHOT"', "SELECT \"orig", "COMMIT"]
+        self.assertEqual(sorted(order, key=sql.index), order)
+
+    def test_backup_of_an_empty_mount_point(self):
+        self.good("dump.sh", "DUMP_OK")
+        (self.orig / ".immich").unlink()
         self.bad("backup.sh", "share is not mounted")
 
     def test_the_list_leaves_out_only_external_and_derived_files(self):
         # An Android motion photo has a second row under /data/encoded-video,
         # outside the share. Counting it would fail every run.
-        query = SCRIPTS["dump.sh"].split("-c '")[1].split(" ||")[0]
-        where = query.replace("'\\''", "'").rstrip("'")
-        where = where.split("WHERE ")[1].split(" ORDER")[0]
+        sql = SCRIPTS["dump.sql"]
+        query = sql[sql.index('SELECT "originalPath"') :].split(";")[0]
         db = sqlite3.connect(":memory:")
         db.execute('CREATE TABLE asset ("originalPath" TEXT, "isExternal" BOOL)')
         db.executemany(
@@ -142,7 +167,7 @@ class Scripts(unittest.TestCase):
                 ("/mnt/external/c.jpg", 1),
             ],
         )
-        rows = db.execute(f'SELECT "originalPath" FROM asset WHERE {where} ORDER BY 1')
+        rows = db.execute(query)
         self.assertEqual(
             [r[0] for r in rows], ["/data/library/u/b.jpg", "/data/upload/u/a.jpg"]
         )

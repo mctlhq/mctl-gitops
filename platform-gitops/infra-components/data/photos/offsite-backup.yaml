@@ -156,24 +156,37 @@ data:
       [ "$i" -lt "${DB_TRIES:-24}" ] || fail "the database does not answer"
       sleep "${DB_WAIT:-5}"
     done
-    pg_dump --clean --if-exists --file=/dump/immich.sql.tmp || fail "pg_dump"
+    rm -f /dump/dumped
+    psql -X -q -At -v ON_ERROR_STOP=1 -f /scripts/dump.sql || fail "psql"
+    [ -f /dump/dumped ] || fail "pg_dump"
     tail -n 5 /dump/immich.sql.tmp | grep -q 'PostgreSQL database dump complete' ||
       fail "the dump is not complete"
-    # The files that the copy must hold. The video part of an Android motion
-    # photo is a row too, but Immich cuts it out of the photo and keeps it with
-    # the transcoded video, outside the share. Any other path must be there.
-    psql -X -v ON_ERROR_STOP=1 -At -o /dump/originals.txt \
-      -c 'SELECT "originalPath" FROM asset WHERE NOT "isExternal" AND "originalPath" NOT LIKE '\''/data/encoded-video/%'\'' ORDER BY 1' ||
-      fail "the list of originals"
     mv /dump/immich.sql.tmp /dump/immich.sql
     echo "DUMP_OK bytes=$(wc -c < /dump/immich.sql) originals=$(wc -l < /dump/originals.txt)"
+  dump.sql: |
+    -- The dump and the list come from one snapshot of the database, so an asset
+    -- that is deleted meanwhile is in both or in neither.
+    BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ;
+    SELECT pg_export_snapshot() AS snapshot \gset
+    \setenv SNAPSHOT :snapshot
+    \! pg_dump --snapshot="$SNAPSHOT" --clean --if-exists --file=/dump/immich.sql.tmp && : > /dump/dumped
+    -- The files that the copy must hold. The video part of an Android motion
+    -- photo is a row too, but Immich cuts it out of the photo and keeps it with
+    -- the transcoded video, outside the share. Any other path must be there.
+    \o /dump/originals.txt
+    SELECT "originalPath" FROM asset
+    WHERE NOT "isExternal" AND "originalPath" NOT LIKE '/data/encoded-video/%'
+    ORDER BY 1;
+    \o
+    COMMIT;
   backup.sh: |
     #!/bin/sh
     set -eu
     umask 077
     fail() { echo "BACKUP_FAILED $1"; exit 1; }
-    # An empty mount point must not become a good copy.
-    [ -s /data/upload/.immich ] || fail "the share is not mounted"
+    # An empty mount point must not become a good copy. Immich keeps this file
+    # on the share; what is in it does not matter.
+    [ -f /data/upload/.immich ] || fail "the share is not mounted"
     [ -s /dump/immich.sql ] || fail "there is no database dump"
     # Exit code 3 means that some files could not be read: also a failure.
     rc=0
@@ -181,16 +194,17 @@ data:
       /dump /data/upload > /work/summary.json || rc=$?
     cat /work/summary.json
     [ "$rc" = 0 ] || fail "restic exit code $rc"
-    # Every original that the database knows must be in the copy just made.
+    # Every original that the database knows must be in the copy just made, as a
+    # regular file: a directory of the same name is not a photo.
     id=$(sed -n 's/.*"message_type":"summary".*"snapshot_id":"\([0-9a-f]*\)".*/\1/p' /work/summary.json)
     [ -n "$id" ] || fail "restic reported no snapshot"
-    restic ls --quiet "$id" /data/upload --recursive > /work/list || fail "the copy cannot be listed"
-    sort /work/list > /work/have
+    restic ls --quiet --long "$id" /data/upload --recursive > /work/list || fail "the copy cannot be listed"
+    sed -n 's/^-[^ ]* *[0-9]* *[0-9]* *[0-9]* [0-9-]* [0-9:]* //p' /work/list | sort > /work/have
     sort /dump/originals.txt > /work/want
     awk 'NR == FNR { have[$0]; next } !($0 in have) { n++ } END { print n + 0 }' \
       /work/have /work/want > /work/missing
     [ "$(cat /work/missing)" = 0 ] ||
-      fail "$(cat /work/missing) originals in the database are not in the copy"
+      fail "$(cat /work/missing) originals in the database are not in the copy (lost, or deleted during this run: then the next run passes)"
     echo "BACKUP_OK snapshot=$id originals=$(wc -l < /work/want)"
   check.sh: |
     #!/bin/sh
@@ -359,7 +373,6 @@ spec:
           enableServiceLinks: false
           securityContext:
             runAsNonRoot: true
-            # The share is mounted for uid 1000 only.
             runAsUser: 1000
             runAsGroup: 1000
             seccompProfile:

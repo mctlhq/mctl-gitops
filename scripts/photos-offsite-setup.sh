@@ -50,13 +50,14 @@ trap cleanup EXIT
 
 fail() { echo "FAILED: $1" >&2; exit 1; }
 ok() { echo "ok: $1"; }
+denied='unauthori[sz]ed|access ?denied|not entitled|not authorized|forbidden|403|retention|object lock'
 # The command must be refused, and refused for lack of permission: a typo or a
 # network error is not proof of protection.
 refused() {
   what=$1
   shift
   if "$@" > "$tmp/out" 2>&1; then fail "$what was allowed"; fi
-  grep -qiE 'unauthori[sz]ed|access ?denied|not entitled|not authorized|forbidden|403|retention|object lock' "$tmp/out" ||
+  grep -qiE "$denied" "$tmp/out" ||
     { tail -n 5 "$tmp/out" >&2; fail "$what failed, but not for lack of permission"; }
   ok "refused: $what"
 }
@@ -92,6 +93,11 @@ if [ "$mode" = prod ]; then
     fail "secret/backups/photos-offsite exists already"
   fi
   grep -qi 'no value found' "$tmp/vault" || { cat "$tmp/vault" >&2; fail "cannot tell whether the secret exists"; }
+  # Nor a policy or a role that somebody made for something else.
+  if vault policy read photos-offsite > "$tmp/vault" 2>&1; then fail "the Vault policy photos-offsite exists already"; fi
+  grep -qi 'no policy named' "$tmp/vault" || { cat "$tmp/vault" >&2; fail "cannot tell whether the policy exists"; }
+  if vault read auth/kubernetes/role/photos-offsite > "$tmp/vault" 2>&1; then fail "the Vault role photos-offsite exists already"; fi
+  grep -qi 'no value found' "$tmp/vault" || { cat "$tmp/vault" >&2; fail "cannot tell whether the role exists"; }
   policy=$(cd "$(dirname "$0")/.." && pwd)/infrastructure/k3s-preview/cluster-bootstrap/vault-config/vault-policy-photos-offsite.hcl
   [ -f "$policy" ] || fail "missing: $policy"
 fi
@@ -263,8 +269,9 @@ echo second > "$tmp/files/f8"
 (cd "$tmp" && as_backup restic backup --quiet --host photos files)
 as_reader restic check --no-lock --quiet --read-data > /dev/null || fail "the check with the reader key"
 ok "two backups, read back in full with the reader key"
-as_reader remote lsf -R "B:$bucket/photos/locks" > "$tmp/locks" 2> /dev/null || true
-[ ! -s "$tmp/locks" ] || fail "restic could not remove its lock files"
+as_reader remote lsf -R --files-only "B:$bucket/photos" > "$tmp/visible" || fail "the bucket cannot be listed"
+grep -qx config "$tmp/visible" || fail "the listing does not show the repository"
+if grep -q '^locks/' "$tmp/visible"; then fail "restic could not remove its lock files"; fi
 ok "no lock file is left visible"
 refused "a write with the reader key" as_reader restic backup --quiet "$tmp/files/f8"
 
@@ -282,10 +289,12 @@ refused "changing the retention" b2_backup bucket update --default-retention-mod
 refused "changing the lifecycle" b2_backup bucket update --lifecycle-rule '{"daysFromHidingToDeleting": 1, "fileNamePrefix": ""}' "$bucket"
 as_backup remote delete "B:$bucket/photos" || fail "hiding, which restic needs"
 echo junk | as_backup remote rcat "B:$bucket/photos/config"
-# rclone can end with 0 although every single deletion was refused, so the
-# number of versions is the proof, not the exit code.
+# rclone can end with 0 although every single deletion was refused. The proof is
+# the refusal in its log, and the number of versions that are still there.
 for path in unlocked photos; do
-  as_backup remote backend cleanup-hidden "B:$bucket/$path" > /dev/null 2>&1 || true
+  as_backup remote backend cleanup-hidden "B:$bucket/$path" > "$tmp/out" 2>&1 || true
+  grep -qiE "$denied" "$tmp/out" ||
+    { tail -n 5 "$tmp/out" >&2; fail "no refusal seen for deleting versions in $path, S3 API"; }
 done
 [ "$(versions unlocked)" = 2 ] || fail "the backup key can delete an unlocked version, S3 API"
 ok "refused: deleting an unlocked version, S3 API"

@@ -203,9 +203,11 @@ spec:
               Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/forgejo.md
         # Off-site copy of the photos pilot (data/photos/offsite-backup.yaml).
         # 28h is one daily run plus time for a larger upload.
+        # The last success is looked up over 30 days: a scrape that loses this
+        # series is not a job that never succeeded, and must not hide a stale one.
         - alert: PhotosBackupStale
           expr: |
-            time() - kube_cronjob_status_last_successful_time{namespace="photos", cronjob="photos-offsite-backup"} > 100800
+            time() - max by (namespace, cronjob) (last_over_time(kube_cronjob_status_last_successful_time{namespace="photos", cronjob="photos-offsite-backup"}[30d])) > 100800
           for: 10m
           labels:
             severity: warning
@@ -221,7 +223,7 @@ spec:
           expr: |
             (time() - kube_cronjob_created{namespace="photos", cronjob="photos-offsite-backup"} > 100800)
             unless on(namespace, cronjob)
-            kube_cronjob_status_last_successful_time{namespace="photos", cronjob="photos-offsite-backup"}
+            max by (namespace, cronjob) (last_over_time(kube_cronjob_status_last_successful_time{namespace="photos", cronjob="photos-offsite-backup"}[30d]))
           for: 10m
           labels:
             severity: warning
@@ -261,7 +263,7 @@ spec:
               Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#copy-outside-hetzner
         - alert: PhotosBackupCheckStale
           expr: |
-            time() - kube_cronjob_status_last_successful_time{namespace="photos", cronjob="photos-offsite-check"} > 691200
+            time() - max by (namespace, cronjob) (last_over_time(kube_cronjob_status_last_successful_time{namespace="photos", cronjob="photos-offsite-check"}[30d])) > 691200
           for: 10m
           labels:
             severity: warning
@@ -277,7 +279,7 @@ spec:
           expr: |
             (time() - kube_cronjob_created{namespace="photos", cronjob="photos-offsite-check"} > 691200)
             unless on(namespace, cronjob)
-            kube_cronjob_status_last_successful_time{namespace="photos", cronjob="photos-offsite-check"}
+            max by (namespace, cronjob) (last_over_time(kube_cronjob_status_last_successful_time{namespace="photos", cronjob="photos-offsite-check"}[30d]))
           for: 10m
           labels:
             severity: warning
