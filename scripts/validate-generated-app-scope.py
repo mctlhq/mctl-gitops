@@ -141,10 +141,18 @@ def directories(root: pathlib.Path, appset: dict) -> list[str]:
     gens = (appset.get("spec") or {}).get("generators") or []
     if not gens:
         raise CheckError(f"ApplicationSet {name}: no generators")
+    # templatePatch and a generator's own template can replace the destination
+    # that is expanded here, so neither is accepted.
+    if (appset.get("spec") or {}).get("templatePatch"):
+        raise CheckError(f"ApplicationSet {name}: templatePatch is not supported")
     include: set[str] = set()
     exclude: set[str] = set()
     for g in gens:
         git = g.get("git")
+        # Argo CD runs every generator type set on one entry, so `git` beside
+        # `list` would add Applications this function never sees.
+        if set(g) != {"git"} or "template" in (git or {}):
+            raise CheckError(f"ApplicationSet {name}: only git directory generators are supported")
         if git is None or "directories" not in git:
             raise CheckError(f"ApplicationSet {name}: only git directory generators are supported")
         for d in git["directories"]:

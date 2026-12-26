@@ -37,7 +37,10 @@ Applications spell them.
 A destination entry starting with `!` is a deny rule, evaluated as Argo CD
 does: a destination needs at least one matching allow entry and no rejecting
 deny entry. With --reserve NAMESPACE=PROJECT, no other project may permit
-that namespace on any server this render names.
+that namespace on any server this render names. A templated destination
+namespace could resolve to a reserved one and `*` admits it, so outside the
+owner it is a violation except in the ApplicationSets that
+validate-generated-app-scope.py expands over the real directories.
 
 Something that cannot be read (no AppProject, a source with no repoURL) is an
 error, exit 2, never a pass.
@@ -83,6 +86,11 @@ CLUSTER_SCOPED = {
 }
 
 TEMPLATED = re.compile(r"\{\{.*\}\}")
+
+# The ApplicationSets whose templated destinations are resolved and checked,
+# deny entries included, by scripts/validate-generated-app-scope.py (same CI
+# workflow). It accepts only plain git directory generators for them.
+EXPANDED_APPSETS = ("apps", "tenants")
 
 # Argo CD matches with gobwas/glob, where `*`, `?`, `[...]` and `{a,b}` are
 # all wildcards and `\` escapes. Every one of them makes an entry a pattern,
@@ -297,6 +305,13 @@ def violations(projects: dict[str, Project], apps: list[App], strict: list[str],
         if proj is None:
             found.append(f"{label}: project {app.project!r} is not defined in the render")
             continue
+        # dest_permitted lets a templated namespace through `*` without
+        # consulting `!` entries: it has no value to compare them with.
+        if app.kind == "ApplicationSet" and app.name not in EXPANDED_APPSETS and TEMPLATED.search(app.namespace):
+            for namespace, owner in reserved or []:
+                if proj.name != owner:
+                    found.append(f"{label}: templated destination namespace {app.namespace} could resolve to "
+                                 f"{namespace}, reserved for AppProject {owner}; nothing expands this ApplicationSet")
         for url in app.sources:
             hits = proj.repo_permitted(url)
             if not hits:
@@ -403,6 +418,12 @@ def selftest(projects: dict[str, Project], apps: list[App], strict: list[str],
     for namespace, owner in reserved or []:
         fires(lambda p, a: p.update(intruder=Project("intruder", [], [(target.server, "*")])),
               f"another project permitting reserved namespace {namespace}")
+        # The project denies the namespace, so only the templated field is at fault.
+        fires(lambda p, a: (p.update(wide=Project("wide", ["*"], [(target.server, "*"),
+                                                                  (target.server, "!" + namespace)])),
+                            a.append(App("selftest-set", "ApplicationSet", "wide", list(target.sources),
+                                         target.server, "{{ .name }}"))),
+              f"an unexpanded ApplicationSet with a templated namespace beside reserved {namespace}")
     # Deny rules, as Argo CD 3.6.2 evaluates them; order does not matter.
     here, there = "https://here.invalid", "https://there.invalid"
     for dests in ([(here, "*"), (here, "!kept")], [(here, "!kept"), (here, "*")],

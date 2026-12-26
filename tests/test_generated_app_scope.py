@@ -211,6 +211,30 @@ class Mutations(unittest.TestCase):
             with self.assertRaises(gas.CheckError):
                 run(t.root, docs)
 
+    def test_extra_generator_shapes_are_errors(self):
+        extra = {"elements": [{"name": "photos"}]}
+        mutations = [
+            lambda s: s["generators"][0].update(list=extra),
+            lambda s: s["generators"].append({"list": extra}),
+            lambda s: s["generators"][0]["git"].update(template={"spec": {}}),
+            lambda s: s.update(templatePatch="spec: {destination: {namespace: photos}}"),
+        ]
+        for name in ("apps", "tenants"):
+            for i, mutate in enumerate(mutations):
+                docs = bootstrap_docs()
+                mutate(next(d for d in docs if d.get("kind") == "ApplicationSet"
+                            and d["metadata"]["name"] == name)["spec"])
+                with self.subTest(name=name, mutation=i), self.assertRaises(gas.CheckError):
+                    run(REPO, docs)
+
+    def test_directory_generating_a_reserved_namespace_is_denied(self):
+        with Tree() as t:
+            (t.root / gas.SERVICES / "photos" / "x").mkdir(parents=True)
+            (t.root / gas.TENANTS / "photos").mkdir()
+            found = run(t.root, bootstrap_docs())
+        self.assertRed(found, "apps/photos-x: destination https://kubernetes.default.svc / photos is not permitted")
+        self.assertRed(found, "tenants/tenant-photos: destination https://kubernetes.default.svc / photos")
+
     def test_application_name_collision(self):
         docs = bootstrap_docs()
         docs.append({"apiVersion": "argoproj.io/v1alpha1", "kind": "Application",
