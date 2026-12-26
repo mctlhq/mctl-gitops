@@ -724,11 +724,41 @@ spec:
                   - receiver: telegram
                     matchers:
                       - alertname =~ "EtcdSnapshot.*"
-                  # The same for the off-site copy of the photos (PhotosBackup*):
-                  # the share, the B2 account and its keys are the operator's.
+                  # The photos pilot (vm-rules/backup-alerts.yaml PhotosBackup*,
+                  # vm-rules/photos-alerts.yaml). The share, the box, the B2
+                  # account and the public entry are the operator's, so these
+                  # go to Telegram only, without an agent ticket. Prefix match
+                  # so the next photos alert is not agent-only by default.
                   - receiver: telegram
                     matchers:
-                      - alertname =~ "PhotosBackup.*"
+                      - alertname =~ "Photos.*"
+                  # The certificate alert (vm-rules/blackbox-alerts.yaml) has no
+                  # job filter, so it covers the photos.mctl.ai probe too.
+                  - receiver: telegram
+                    matchers:
+                      - alertname = "PublicEndpointCertificateExpiringSoon"
+                      - job = "photos-public"
+                  # The share canary replaces its Job every 10 minutes, so its
+                  # KubeJobFailed would flap with each one while the box is
+                  # down. PhotosShareProbeStale is the signal. Keep this above
+                  # the namespace="photos" route below.
+                  - receiver: "null"
+                    matchers:
+                      - alertname = "KubeJobFailed"
+                      - namespace = "photos"
+                      - job_name =~ "photos-share-probe-.*"
+                  # Stock and platform alerts about the pilot's own workloads
+                  # and volumes. Above the severity="critical" route, so a
+                  # critical one pages once and opens no ticket.
+                  - receiver: telegram
+                    matchers:
+                      - namespace = "photos"
+                      - alertname =~ "KubeJobFailed|KubePodCrashLooping|KubePodNotReady|KubeDeploymentReplicasMismatch|KubeDeploymentRolloutStuck|KubeStatefulSetReplicasMismatch|KubeContainerWaiting|KubePersistentVolumeFillingUp|KubePersistentVolumeInodesFillingUp|ContainerOOMKilled"
+                  # The Argo CD alerts carry the project, not a namespace.
+                  - receiver: telegram
+                    matchers:
+                      - alertname =~ "ArgoCDApplicationDegraded|ArgoCDApplicationOutOfSyncLong|ArgoCDApplicationSyncUnknown"
+                      - project = "photos"
                   # The same for the audit trail (vm-rules/vault-audit-alerts.yaml):
                   # re-enabling an audit device or replacing a Vault pod that
                   # cannot write one is an operator's job.
