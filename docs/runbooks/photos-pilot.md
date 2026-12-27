@@ -111,8 +111,20 @@ Everything else under `/data` is on `photos-media`.
 copies, compares every SHA-256 and writes a marker on the share. Its log ends in
 `COPY_OK`. The old files stay on the volume, hidden under the mount, until a
 later PR removes the init container. It is derived data: the off-site copy
-leaves it out, and after a restore Immich makes it again. To go back, copy it to
-the volume first, or run the video conversion job again.
+leaves it out, and after a restore Immich makes it again.
+
+An empty read-only directory covers `/data/upload/encoded-video` in the server.
+Without it the integrity check would list every video as untracked, and
+deleting from that list removes the real file.
+
+**To go back** revert only the mounts and the init container in `photos.yaml`.
+Keep `media-pvc.yaml` and `quota.yaml` as they are: a volume cannot shrink, and
+a revert that tries it does not sync at all. Then copy the videos back, or run
+the video conversion job with "All".
+
+**Restoring the share itself** from the off-site copy also needs
+`encoded-video/.immich` on it (any content): the folder is not in the copy, and
+the server does not start without that file.
 
 ```bash
 kubectl -n photos logs deploy/photos-server -c copy-video

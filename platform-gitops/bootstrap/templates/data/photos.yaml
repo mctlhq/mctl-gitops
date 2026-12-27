@@ -127,6 +127,18 @@ spec:
                     copy-video:
                       - path: /new
                         subPath: encoded-video
+              # Hides the same folder where the server would see it a second
+              # time, under the originals. Immich's integrity check would report
+              # every video there as untracked, and deleting from that report
+              # removes the real file. Do not remove it while the video is a
+              # folder of this share.
+              video-alias:
+                type: emptyDir
+                advancedMounts:
+                  main:
+                    main:
+                      - path: /data/upload/encoded-video
+                        readOnly: true
               config:
                 type: configMap
                 name: photos-immich-config
