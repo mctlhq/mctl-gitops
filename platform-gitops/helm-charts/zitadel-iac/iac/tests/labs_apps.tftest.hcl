@@ -174,7 +174,7 @@ run "each_client_reaches_its_own_secret_in_labs" {
     error_message = "Exactly the two apps have a Secret."
   }
   # infra-components/labs/oidc-zitadel.yaml grants the Job patch on these two
-  # names alongside the separate Streamline client.
+  # names.
   assert {
     condition = (
       kubernetes_secret_v1_data.labs_app_oidc["coolify-mcp"].metadata[0].name == "coolify-mcp-oidc-zitadel" &&

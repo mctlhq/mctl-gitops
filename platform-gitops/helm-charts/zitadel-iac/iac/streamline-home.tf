@@ -1,5 +1,4 @@
 # Sign-in for the media server at home (Streamline, https://stream.mctl.ai).
-# Not the Streamline Pilot of streamline.tf, which is the relay in this cluster.
 #
 # One personal account holds the grant, and both checks are on, so ZITADEL
 # refuses everybody else before the server hears of them. The server opens no

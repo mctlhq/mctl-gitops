@@ -1,0 +1,18 @@
+# What is left of the Streamline authority, retired on 2026-12-27: the empty
+# namespace, closed. Its Secrets and SecretStore have no other owner and go with
+# it. Remove this file and the destination in project-default.yaml together.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: mctl-streamline-authority
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: relay-only
+  namespace: mctl-streamline-authority
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]

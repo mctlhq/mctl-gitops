@@ -92,8 +92,7 @@
       "vault-human-auth-iac"
       "zitadel"
 }}
-{{- /* Streamline relay, retired 2026-12-27: root-app needs the destination until
-       it has pruned the namespace. Remove this line after that. */}}
+{{- /* Retired 2026-12-27; goes together with streamline-authority.yaml. */}}
 {{- $namespaces = append $namespaces "mctl-streamline-authority" }}
 {{- if .Values.tracing.enabled }}
 {{- $namespaces = append $namespaces "tracing" }}
