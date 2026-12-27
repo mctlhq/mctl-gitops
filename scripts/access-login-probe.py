@@ -16,7 +16,7 @@ endpoint, so this follows a browser's first steps without one:
      login UI), not with an error such as an unknown client.
 
 Two IdPs are probed: ZITADEL through the test application, and Google through
-media.mctl.ai, an application that still offers Google only. Google's client
+jellyfin.mctl.ai, an application that still offers Google only. Google's client
 id is not declared in Git (the provider is managed in the Cloudflare
 dashboard, see infrastructure/cloudflare/README.md), so for it the probe cannot
 pin the id; it still requires the Access callback, a code flow and a Google
@@ -85,8 +85,8 @@ TARGETS = [
         client_id_source=ZITADEL_IDP_TF,
     ),
     Target(
-        name="Google (media.mctl.ai)",
-        app_url="https://media.mctl.ai/",
+        name="Google (jellyfin.mctl.ai)",
+        app_url="https://jellyfin.mctl.ai/",
         authorize_url="https://accounts.google.com/o/oauth2/auth",
         login_ui_path="/v3/signin/identifier",
         client_id_source="",

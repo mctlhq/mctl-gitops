@@ -572,11 +572,11 @@ entries:
   - source: platform-gitops/infra-components/observability/blackbox/access-login-probe-script.yaml
     workload: ConfigMap/access-login-probe-script
     variable: configmap.access-login-probe.py
-    destination: https://media.mctl.ai
+    destination: https://jellyfin.mctl.ai
     class: pending-migration
     owner: platform
     tracked_by: mctlhq/mctl-gitops#3279
-    reason: 'Baseline: configmap.access-login-probe.py points at public https://media.mctl.ai; owner to move it to an internal <DEP>_INTERNAL_URL under #3279, or reclassify with evidence (link generation, audience, issuer never fetched).'
+    reason: 'Baseline: configmap.access-login-probe.py points at public https://jellyfin.mctl.ai; owner to move it to an internal <DEP>_INTERNAL_URL under #3279, or reclassify with evidence (link generation, audience, issuer never fetched).'
   - source: platform-gitops/infra-components/observability/blackbox/vmprobes.yaml
     workload: VMProbe/photos-public
     variable: probe.targets[0]

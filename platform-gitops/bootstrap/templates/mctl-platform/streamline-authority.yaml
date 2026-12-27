@@ -13,6 +13,8 @@
 # namespace to the `default` AppProject; root-app checks that permission against
 # the project as it was when the sync started, so turning both on at once fails
 # the whole root-app sync.
+# The namespace and the two claims are no longer kept by Prune=false: the next
+# change removes them, and Argo CD then deletes the volumes.
 # The digest must name an mctl-api release that has --streamline-authority
 # (4.190.0 or later). Older images ignore the flag and start the ordinary API.
 # The ordinary API runs multiple replicas. Its listener and migration
@@ -21,8 +23,6 @@ apiVersion: v1
 kind: Namespace
 metadata:
   name: mctl-streamline-authority
-  annotations:
-    argocd.argoproj.io/sync-options: Prune=false,Delete=false
   labels:
     pod-security.kubernetes.io/enforce: restricted
 ---
@@ -30,8 +30,6 @@ apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: owner-history
-  annotations:
-    argocd.argoproj.io/sync-options: Prune=false,Delete=false
   namespace: mctl-streamline-authority
 spec:
   # Require a CSI driver with pod-exclusive mounts, including during termination.
@@ -181,8 +179,6 @@ kind: PersistentVolumeClaim
 metadata:
   name: streamline-grants
   namespace: labs
-  annotations:
-    argocd.argoproj.io/sync-options: Prune=false,Delete=false
 spec:
   accessModes: [ReadWriteOncePod]
   resources:
