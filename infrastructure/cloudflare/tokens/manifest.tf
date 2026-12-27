@@ -224,6 +224,26 @@ locals {
       policies = [{ permission_groups = [local.pg.r2_bucket_item_write], resources = { "${local.r2_bucket}mctl-cloudflare-state" = "*" } }]
     },
 
+    # The tunnel mac-mini-mctl, its DNS records and the cache bypass rule belong
+    # to the private repository mashkovd/mac-mini-infra (ownership table in
+    # ../README.md), which is applied by hand from the operator's computer. The
+    # value lives in that computer's Keychain only. Nothing on other zones, and
+    # no Access: that stays in ../account.
+    {
+      name = "mac-mini-infra-apply (mashkovd/mac-mini-infra tunnel, DNS, cache rule)"
+      policies = [
+        { permission_groups = [local.pg.tunnel_write], resources = { (local.account) = "*" } },
+        {
+          permission_groups = [
+            local.pg.cache_settings_write,
+            local.pg.dns_write,
+            local.pg.zone_read,
+          ]
+          resources = { (local.zone.mctl_ai) = "*" }
+        },
+      ]
+    },
+
     # --- Other R2 state and backup buckets -----------------------------------
 
     {
