@@ -344,3 +344,36 @@ resource "cloudflare_zero_trust_access_ai_controls_mcp_server" "grafana" {
     ignore_changes = [updated_tools, updated_prompts]
   }
 }
+
+# The ninth upstream: the owner's media server at home (Streamline with the
+# extension mashkovd/streamline-mcp-ext). No auth_credentials and no
+# client_secret, as for the servers above. The extension is an OAuth server of
+# its own, outside Access (../account/access-stream.tf), and sends codes only to
+# addresses on its list, so its setting `oauth_callbacks` must name both of the
+# portal's: the shared one for "Authenticate server" and, while the shared
+# callback is off here, https://mcp.mctl.ai/servers-callback for each user.
+#
+# Only its owner may see it: portal_member_streamline in
+# ../account/portal-mcp-apps.tf.
+#
+# NOT in mapping.json / catalogue.json until an admin has completed "Authenticate
+# server" once and the first sync has run, as for argocd above. Until then it sits
+# in `waiting` and the portal is unchanged.
+resource "cloudflare_zero_trust_access_ai_controls_mcp_server" "streamline" {
+  account_id = var.account_id
+  id         = "streamline"
+  name       = "Streamline at home (stream.mctl.ai)"
+  hostname   = "https://stream.mctl.ai/extensions/mcp"
+  auth_type  = "oauth"
+
+  description = "The owner's media server at home: search titles and releases, follow and manage downloads. Private to its owner. OAuth of its own with an exact list of callback addresses."
+
+  secure_web_gateway               = false
+  is_shared_oauth_callback_enabled = false
+
+  lifecycle {
+    # mcp-portal.tf writes the mapping; declaring updated_tools here too would give
+    # this root two writers of one mapping.
+    ignore_changes = [updated_tools, updated_prompts]
+  }
+}
