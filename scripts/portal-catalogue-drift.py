@@ -134,7 +134,9 @@ PRIVATE_OWNERS = {"projects"}
 # to change how it is checked, and a vendored server must never silently fall
 # back to the weaker, in-repo statement.
 # `grafana` is the second: the upstream grafana/mcp-grafana image, unmodified.
-MAPPING_OWNED = {"argocd", "grafana"}
+# `streamline` is the third: the owner's media server at home, whose extension
+# lives in a personal repository.
+MAPPING_OWNED = {"argocd", "grafana", "streamline"}
 
 # Every upstream this check expects to find on the portal.
 KNOWN_SERVERS = set(OWNERS) | MAPPING_OWNED
@@ -589,6 +591,22 @@ KNOWN_STALE = {
                   "list_applications", "list_clusters"],
         "why": "closed upstream in a third-party server; a re-snapshot "
                "captures them closed again",
+    },
+    ("streamline", "closed-input-schemas"): {
+        "until": "2027-03-31",
+        # Deliberate upstream: mashkovd/streamline-mcp-ext refuses an unknown
+        # argument of any tool (all 16, measured on the first sync,
+        # 2026-12-27). A new argument needs a release there and a re-sync.
+        "tools": ["add_movie_to_library", "add_series_to_library",
+                  "cancel_download", "control_download",
+                  "download_alternatives", "download_queue",
+                  "download_status", "get_playback_status",
+                  "get_series_details", "replace_download",
+                  "search_movie_releases", "search_movie_titles",
+                  "search_series_releases", "search_series_titles",
+                  "start_movie_download", "start_series_download"],
+        "why": "closed on purpose upstream: the extension refuses unknown "
+               "arguments",
     },
     ("grafana", "closed-input-schemas"): {
         "until": "2027-03-31",

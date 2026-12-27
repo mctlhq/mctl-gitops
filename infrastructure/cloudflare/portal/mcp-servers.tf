@@ -356,9 +356,9 @@ resource "cloudflare_zero_trust_access_ai_controls_mcp_server" "grafana" {
 # Only its owner may see it: portal_member_streamline in
 # ../account/portal-mcp-apps.tf.
 #
-# NOT in mapping.json / catalogue.json until an admin has completed "Authenticate
-# server" once and the first sync has run, as for argocd above. Until then it sits
-# in `waiting` and the portal is unchanged.
+# Cloudflare registered it by a client ID metadata document, not by DCR, so the
+# extension must also list the host of that document. First synced on 2026-12-27.
+# Its allowlist is the literal list in mapping.json, as for argocd and grafana.
 resource "cloudflare_zero_trust_access_ai_controls_mcp_server" "streamline" {
   account_id = var.account_id
   id         = "streamline"

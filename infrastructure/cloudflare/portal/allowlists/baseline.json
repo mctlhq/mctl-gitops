@@ -302,6 +302,31 @@
       "prompts_total": 0,
       "prompts_enabled": 0,
       "recorded": "2026-12-23"
+    },
+    "streamline": {
+      "tools_total": 16,
+      "tools_enabled": 16,
+      "enabled_tools": [
+        "add_movie_to_library",
+        "add_series_to_library",
+        "cancel_download",
+        "control_download",
+        "download_alternatives",
+        "download_queue",
+        "download_status",
+        "get_playback_status",
+        "get_series_details",
+        "replace_download",
+        "search_movie_releases",
+        "search_movie_titles",
+        "search_series_releases",
+        "search_series_titles",
+        "start_movie_download",
+        "start_series_download"
+      ],
+      "prompts_total": 0,
+      "prompts_enabled": 0,
+      "recorded": "2026-12-27"
     }
   }
 }
