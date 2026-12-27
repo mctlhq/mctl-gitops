@@ -146,8 +146,8 @@ class AuthorityTest(unittest.TestCase):
             if obj["kind"] == "PersistentVolumeClaim":
                 self.assertEqual(obj["spec"]["accessModes"], ["ReadWriteOncePod"])
             if obj["kind"] in ("Namespace", "PersistentVolumeClaim"):
-                self.assertEqual(obj["metadata"]["annotations"]["argocd.argoproj.io/sync-options"],
-                                 "Prune=false,Delete=false")
+                # Being retired: Argo CD may prune them with the manifests.
+                self.assertNotIn("annotations", obj["metadata"])
 
     def test_relay_grants_claim_has_its_own_switch(self):
         base = ON

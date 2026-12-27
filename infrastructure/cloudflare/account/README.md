@@ -38,7 +38,7 @@ this repository, and the root only references both providers by id
 `access-idps-read.tf` fails every plan if the plan identity cannot see them, so
 a vanished or unreadable provider is an error, not an empty list. Their
 settings are therefore not drift-checked; the Access login probe
-(`scripts/access-login-probe.py`) watches Google through `media.mctl.ai` and
+(`scripts/access-login-probe.py`) watches Google through `jellyfin.mctl.ai` and
 ZITADEL through its test application. Keep-alive decision: Google stays on
 `media`, `jellyfin` and `projects` and keeps being probed; if it is retired,
 remove the Google target from the probe and the id from `allowed_idps` in the
