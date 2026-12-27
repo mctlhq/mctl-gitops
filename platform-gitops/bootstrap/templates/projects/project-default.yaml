@@ -92,8 +92,6 @@
       "vault-human-auth-iac"
       "zitadel"
 }}
-{{- /* Retired 2026-12-27; goes together with streamline-authority.yaml. */}}
-{{- $namespaces = append $namespaces "mctl-streamline-authority" }}
 {{- if .Values.tracing.enabled }}
 {{- $namespaces = append $namespaces "tracing" }}
 {{- $sourceRepos = append $sourceRepos .Values.tracing.tempo.repoURL }}

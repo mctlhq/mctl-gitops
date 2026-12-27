@@ -33,10 +33,6 @@ spec:
       name: mctl-academy-oidc-zitadel
       jsonPointers:
         - /data
-    - kind: Secret
-      name: streamline-pilot-oidc-zitadel
-      jsonPointers:
-        - /data
   syncPolicy:
     automated:
       prune: true

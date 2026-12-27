@@ -35,17 +35,6 @@ metadata:
     app.kubernetes.io/component: oidc-zitadel
 type: Opaque
 ---
-# Streamline uses a public PKCE client. The identity job will supply
-# only a client ID and a subject digest in a separate rollout.
-apiVersion: v1
-kind: Secret
-metadata:
-  name: streamline-pilot-oidc-zitadel
-  labels:
-    app.kubernetes.io/name: streamline-pilot
-    app.kubernetes.io/component: oidc-zitadel
-type: Opaque
----
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -58,7 +47,6 @@ rules:
     resourceNames:
       - coolify-mcp-oidc-zitadel
       - mctl-academy-oidc-zitadel
-      - streamline-pilot-oidc-zitadel
     verbs: ["get", "patch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

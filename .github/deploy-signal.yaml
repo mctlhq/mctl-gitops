@@ -137,7 +137,7 @@ services:
     unmapped: "mctlhq/mctl-libertex-mcp publishes git tags but no GitHub releases"
   # Added 2026-12-27: onboarded the same day without an entry.
   - path: platform-gitops/services/labs/libertex-predictions/values.yaml
-    unmapped: "no source repository recorded"
+    unmapped: "source repository is outside mctlhq (see catalog-info.yaml); its releases are not compared"
 
 # First-party images deployed from platform-gitops/bootstrap/templates/mctl-platform/
 # with the tag inline in the Argo CD Application (#1292, option 3). The checker
