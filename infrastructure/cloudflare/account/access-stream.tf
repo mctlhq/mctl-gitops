@@ -32,7 +32,7 @@ resource "cloudflare_zero_trust_access_application" "stream_sign_in" {
     },
   ]
 
-  allowed_idps               = [var.projects_mcp_google_idp_id]
+  allowed_idps               = [cloudflare_zero_trust_access_identity_provider.zitadel.id]
   app_launcher_visible       = false
   auto_redirect_to_identity  = true
   session_duration           = "24h"
@@ -40,9 +40,10 @@ resource "cloudflare_zero_trust_access_application" "stream_sign_in" {
   http_only_cookie_attribute = true
   options_preflight_bypass   = false
 
-  # The policy admits any Google account. It keeps password guessing away; who
-  # may do what is decided by the account of the media server behind it.
+  # Platform admins only: ZITADEL hands Access nobody else (portal-zitadel.tf).
+  # The media server signs in with the same MCTL account and narrows it to one
+  # person (zitadel-iac iac/streamline-home.tf), so it is one sign-in for both.
   policies = [
-    { id = cloudflare_zero_trust_access_policy.google.id, precedence = 1 },
+    { id = cloudflare_zero_trust_access_policy.zitadel_access_role.id, precedence = 1 },
   ]
 }
