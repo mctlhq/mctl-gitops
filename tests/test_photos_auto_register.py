@@ -4,6 +4,7 @@ With autoRegister on, every sign-in that ZITADEL lets through gets an account,
 so the settings that decide who gets through are checked together with it.
 """
 
+import json
 import pathlib
 import re
 import subprocess
@@ -14,6 +15,24 @@ import yaml
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 BOOTSTRAP = ROOT / "platform-gitops/bootstrap"
 TF = ROOT / "platform-gitops/helm-charts/zitadel-iac/iac/photos.tf"
+GATE = TF.with_name("photos-verified-email.tf")
+
+# Runs the action as ZITADEL would and prints whether the token was refused.
+HARNESS = """
+const user = JSON.parse(process.argv[1]), client = process.argv[2];
+const ctx = {v1: {application: {getClientId: () => client}, getUser: () => user}};
+try { photosVerifiedEmail(ctx, {}); console.log("allowed"); }
+catch (e) { console.log("refused"); }
+"""
+
+
+def gate(user, client="immich-id"):
+    match = re.search(r"script\s*=\s*<<-EOT\n(.*?)\n\s*EOT\n", GATE.read_text(), re.S)
+    script = match.group(1).replace("${zitadel_application_oidc.immich.client_id}", "immich-id")
+    return subprocess.run(
+        ["node", "-e", script + HARNESS, json.dumps(user), client],
+        check=True, capture_output=True, text=True,
+    ).stdout.strip()
 
 
 def oauth_block():
@@ -83,6 +102,18 @@ class AutoRegister(unittest.TestCase):
         ):
             self.assertIn(old, self.tf)
             self.assertTrue(problems(self.oauth, self.tf.replace(old, new)), old)
+
+    def test_only_a_verified_address_reaches_registration(self):
+        self.assertEqual("allowed", gate({"human": {"isEmailVerified": True}}))
+        for user in (
+            {"human": {"isEmailVerified": False}},
+            {"human": {"isEmailVerified": "true"}},
+            {"human": {}},
+            {},
+            None,
+        ):
+            self.assertEqual("refused", gate(user), user)
+        self.assertEqual("allowed", gate({"human": {}}, "another-client"))
 
 
 if __name__ == "__main__":
