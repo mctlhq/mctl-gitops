@@ -3,6 +3,9 @@
 # {{ if not (and (kindIs "bool" $cfg.enabled) (regexMatch "^sha256:[0-9a-f]{64}$" ($cfg.digest | default ""))) }}
 # {{ fail "streamlineAuthority requires explicit enablement and a pinned API digest" }}
 # {{ end }}
+# {{ if and (hasKey $cfg "stopped") (not (kindIs "bool" $cfg.stopped)) }}
+# {{ fail "streamlineAuthority.stopped must be a boolean" }}
+# {{ end }}
 # {{ if not $cfg.secrets }}
 # {{ fail "streamlineAuthority.enabled requires streamlineAuthority.secrets, merged and synced earlier" }}
 # {{ end }}
@@ -95,6 +98,7 @@ spec:
   selector: {app: authority}
   ports:
     - {name: mtls, port: 9443, targetPort: 9443, protocol: TCP}
+# {{ if not $cfg.stopped }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -161,6 +165,7 @@ spec:
                     - {key: enrollment.json, path: enrollment.json}
         - name: scratch
           emptyDir: {sizeLimit: 64Mi}
+# {{ end }}
 # {{ if hasKey $cfg "relayGrants" }}
 # {{ if not (kindIs "bool" $cfg.relayGrants) }}
 # {{ fail "streamlineAuthority.relayGrants must be a boolean" }}

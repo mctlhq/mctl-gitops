@@ -154,7 +154,10 @@ class PilotTest(unittest.TestCase):
 
     def test_single_session_owner_and_internal_probes(self):
         deployment = self.one("Deployment")["spec"]
-        self.assertEqual(deployment["replicas"], 1)
+        # Stopped, together with the authority it depends on.
+        self.assertEqual(deployment["replicas"], 0)
+        with open("platform-gitops/bootstrap/values.yaml", encoding="utf-8") as f:
+            self.assertIs(yaml.safe_load(f)["streamlineAuthority"]["stopped"], True)
         self.assertEqual(deployment["strategy"], {"type": "Recreate"})
         template = deployment["template"]
         selector = self.one("Service")["spec"]["selector"]

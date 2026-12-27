@@ -71,6 +71,22 @@ class AuthorityTest(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("pinned API digest", result.stderr)
 
+    def test_stopped_keeps_the_volumes_and_runs_no_pod(self):
+        only = ["--show-only", "templates/mctl-platform/streamline-authority.yaml"]
+        result = render("--set", ON + ",streamlineAuthority.relayGrants=true,streamlineAuthority.stopped=true", *only)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        objects = list(yaml.safe_load_all(result.stdout))
+        self.assertCountEqual([o["kind"] for o in objects], [
+            "Namespace", "NetworkPolicy", "NetworkPolicy", "Service",
+            "PersistentVolumeClaim", "PersistentVolumeClaim",
+        ])
+        self.assertCountEqual(
+            [o["metadata"]["name"] for o in objects if o["kind"] == "PersistentVolumeClaim"],
+            ["owner-history", "streamline-grants"])
+        result = render("--set", ON, "--set-string", "streamlineAuthority.stopped=false", *only)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("stopped must be a boolean", result.stderr)
+
     def test_single_writer_and_private_ingress(self):
         result = render("--set", ON,
                         "--show-only", "templates/mctl-platform/streamline-authority.yaml")
