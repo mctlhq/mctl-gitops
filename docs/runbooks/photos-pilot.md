@@ -38,7 +38,7 @@ It started with synthetic data and holds real photos since 2026-12-26.
 
 | Workload | Image, pinned by digest | State |
 | --- | --- | --- |
-| `photos-server` | `ghcr.io/immich-app/immich-server:v4.0.1` | `photos-upload` on the Storage Box: originals. `photos-media`, 10Gi: thumbnails, transcoded video |
+| `photos-server` | `ghcr.io/immich-app/immich-server:v4.0.1` | `photos-upload` on the Storage Box: originals, transcoded video. `photos-media`, 20Gi: thumbnails |
 | `photos-valkey` | `docker.io/valkey/valkey:9.2.2-alpine` | none, `emptyDir` |
 | `photos-db` | `ghcr.io/immich-app/postgres:19-vectorchord1.5.0` | `data-photos-db-0`, 10Gi |
 
@@ -46,16 +46,19 @@ All three run as a non-root user with every capability dropped.
 
 ## Storage and cost
 
-Two 10Gi `hcloud-volumes` volumes, about EUR 1.14 a month together, and a
+Two `hcloud-volumes` volumes, 20Gi for media and 10Gi for the database, about
+EUR 1.71 a month together, and a
 Storage Box BX11 (1 TB), EUR 3.20 a month. Prices without VAT.
 
 - **Why not shared-pg.** Immich needs the VectorChord extension, and the
   pilot has to restore on its own, without touching the platform database.
 - **Why not the node disk.** A volume has a hard size and follows the pod.
   A node directory would need a privileged helper pod and has no limit.
-- **Growth.** Originals go to the Storage Box, but thumbnails and transcoded
-  video grow on `photos-media`: about 40% of the size of the originals on
-  2026-12-26. Check the room before a large upload or import. The
+- **Growth.** Originals and transcoded video go to the Storage Box; thumbnails
+  grow on `photos-media`. With the video still on the volume it held about 40%
+  of the size of the originals (2026-12-26); how much of that was video is not
+  measured. A volume can be enlarged and never shrunk, and every increase needs
+  the owner's decision. Check the room before a large upload or import. The
   ResourceQuota admits exactly the three claims in use, so a fourth
   needs a quota change in a PR. It leaves 4Gi to grow a volume. The media
   claim grows through `media-pvc.yaml`. The database claim grows by
@@ -101,7 +104,35 @@ assets; the database dump and the media tree restore into fresh volumes.
 ## Originals on the Storage Box
 
 `/data/upload` is an SMB share on the Hetzner Storage Box, mounted by the
-node. Everything else under `/data` is on `photos-media`.
+node. `/data/encoded-video` is the folder `encoded-video` of the same share.
+Everything else under `/data` is on `photos-media`.
+
+**The transcoded video** moves once, by the init container `copy-video`: it
+copies, compares every SHA-256 and writes a marker on the share. Its log ends in
+`COPY_OK`. The old files stay on the volume, hidden under the mount, until a
+later PR removes the init container. It is derived data: the off-site copy
+leaves it out, and after a restore Immich makes it again.
+
+An empty read-only directory covers `/data/upload/encoded-video` in the server.
+Without it the integrity check would list every video as untracked, and
+deleting from that list removes the real file.
+
+**To go back** revert only the mounts and the init container in `photos.yaml`.
+Keep `media-pvc.yaml` and `quota.yaml` as they are: a volume cannot shrink, and
+a revert that tries it does not sync at all. Then copy the videos back, or run
+the video conversion job with "All".
+
+**Restoring the share itself** from the off-site copy: first, in a PR, remove the
+init container `copy-video` (and its `/old` and `/new` mounts) if it is still in
+`photos.yaml`. The restored share has no copy marker, so it would copy the old
+files of the volume back, including videos deleted since the move, or stop on a
+`.immich` that differs. Then create an empty `encoded-video/.immich` on the
+share: the folder is not in the copy, and the server does not start without
+that file. Run the video conversion and metadata jobs with "All" afterwards.
+
+```bash
+kubectl -n photos logs deploy/photos-server -c copy-video
+```
 
 **The move from the volume** ran on 2026-12-25: every file was copied and its
 SHA-256 compared. The old copy was deleted from `photos-media` on 2026-12-26,

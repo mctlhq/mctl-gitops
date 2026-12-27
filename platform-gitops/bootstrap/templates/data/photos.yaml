@@ -99,8 +99,8 @@ spec:
               passkey:
                 enabled: false
           server:
-            # The originals are on the Storage Box, everything else is on the
-            # media volume. The chart mounts a volume into every container of
+            # The originals and the transcoded video are on the Storage Box,
+            # everything else is on the media volume. The chart mounts a volume into every container of
             # the pod, so each mount is spelled out here.
             persistence:
               data:
@@ -110,6 +110,9 @@ spec:
                   main:
                     main:
                       - path: /data
+                    copy-video:
+                      - path: /old
+                        readOnly: true
               upload:
                 type: persistentVolumeClaim
                 existingClaim: photos-upload
@@ -117,6 +120,26 @@ spec:
                   main:
                     main:
                       - path: /data/upload
+                      # A folder of the same share. It is large and read in one
+                      # piece, so the network does not slow it down as it would
+                      # thumbnails.
+                      - path: /data/encoded-video
+                        subPath: encoded-video
+                    copy-video:
+                      - path: /new
+                        subPath: encoded-video
+              # Hides the same folder where the server would see it a second
+              # time, under the originals. Immich's integrity check would report
+              # every video there as untracked, and deleting from that report
+              # removes the real file. Do not remove it while the video is a
+              # folder of this share.
+              video-alias:
+                type: emptyDir
+                advancedMounts:
+                  main:
+                    main:
+                      - path: /data/upload/encoded-video
+                        readOnly: true
               config:
                 type: configMap
                 name: photos-immich-config
@@ -132,6 +155,72 @@ spec:
                       - path: /cache
             controllers:
               main:
+                # Copies the transcoded video from the media volume to the Storage
+                # Box once, before the server starts. It never deletes or replaces
+                # a file. On any error the server does not start: without the
+                # .immich marker on the new folder it could not. Temporary,
+                # removed once the copy is accepted (runbook).
+                initContainers:
+                  copy-video:
+                    image:
+                      repository: ghcr.io/immich-app/immich-server
+                      tag: v4.0.1@sha256:f77527b0defb6cb2a031913d654664096258383d80888cae77c15661b9593907
+                    command: ["/bin/bash", "-c"]
+                    args:
+                      - |
+                        # copy-video: start
+                        set -euo pipefail
+                        OLD=${COPY_OLD:-/old/encoded-video}; NEW=${COPY_NEW:-/new}
+                        DONE=$NEW/.copied-from-volume; PART=$NEW/.copying
+                        fail() { echo "COPY_FAILED $*"; exit 1; }
+                        if [ -s "$DONE" ]; then
+                          n=$(wc -l < "$DONE") || fail "cannot read the marker"
+                          echo "COPY_SKIPPED done before, files=$n"; exit 0
+                        fi
+                        # Immich keeps this file in every folder it owns. Without
+                        # it this is not the folder we think it is.
+                        [ -f "$OLD/.immich" ] || fail "no .immich in the source"
+                        SUMS=$(mktemp)
+                        cd "$OLD"
+                        find . -type f -print0 | sort -z | xargs -0 sha256sum > "$SUMS"
+                        want=$(find . -type f -printf x | wc -c)
+                        [ "$(wc -l < "$SUMS")" -eq "$want" ] || fail "hashed fewer files than the source has"
+                        while IFS= read -r -d '' f; do
+                          if [ -e "$NEW/$f" ]; then
+                            cmp -s "$f" "$NEW/$f" || fail "a different file is already on the share"
+                            continue
+                          fi
+                          mkdir -p "$NEW/$(dirname "$f")"
+                          cp --preserve=timestamps "$f" "$PART"
+                          mv -n "$PART" "$NEW/$f"
+                        done < <(find . -type f -print0)
+                        rm -f "$PART"
+                        sync
+                        cd "$NEW"
+                        # Drop the cached pages, so that the check reads the box.
+                        find . -type f -print0 > "$SUMS.files" || fail "cannot list the share"
+                        while IFS= read -r -d '' f; do
+                          dd if="$f" iflag=nocache count=0 status=none || fail "cannot drop the cache"
+                        done < "$SUMS.files"
+                        sha256sum -c --quiet "$SUMS" || fail "checksums differ"
+                        have=$(find . -type f -printf x | wc -c)
+                        [ "$have" -eq "$want" ] || fail "share has $have files, source has $want"
+                        cp "$SUMS" "$PART"
+                        mv -n "$PART" "$DONE"
+                        sync
+                        echo "COPY_OK files=$want bytes=$(du -sb "$OLD" | cut -f1)"
+                        # copy-video: end
+                    securityContext:
+                      allowPrivilegeEscalation: false
+                      capabilities:
+                        drop: ["ALL"]
+                    resources:
+                      requests:
+                        cpu: 300m
+                        memory: 1Gi
+                      limits:
+                        cpu: "2"
+                        memory: 3Gi
                 # Changing this value restarts the server through Git.
                 # Set for the restart check of the pilot acceptance.
                 pod:

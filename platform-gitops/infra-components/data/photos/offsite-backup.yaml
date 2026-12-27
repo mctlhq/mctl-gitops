@@ -194,7 +194,9 @@ data:
     [ -s /dump/immich.sql ] || fail "there is no database dump"
     # Exit code 3 means that some files could not be read: also a failure.
     rc=0
+    # The transcoded video is made again from the originals: not copied.
     restic backup --host photos --ignore-inode --no-scan --quiet --json \
+      --exclude /data/upload/encoded-video \
       /dump /data/upload > /work/summary.json || rc=$?
     cat /work/summary.json
     [ "$rc" = 0 ] || fail "restic exit code $rc"
