@@ -43,7 +43,7 @@ OpenTofu state** and must not be imported here until #1090 transfers them:
 | Object | Owner |
 | --- | --- |
 | Tunnel `mac-mini-mctl` (`2e60e134-…`) and its config | `mashkovd/mac-mini-infra` |
-| DNS `jellyfin.mctl.ai`, `media.mctl.ai` | `mashkovd/mac-mini-infra` |
+| DNS `jellyfin.mctl.ai`, `media.mctl.ai`, `stream.mctl.ai` | `mashkovd/mac-mini-infra` |
 | Zone ruleset `mac-mini media cache policy` (`mctl.ai`) | `mashkovd/mac-mini-infra` |
 
 The DNS records carry the comment `Managed by mac-mini-infra OpenTofu`. **The
