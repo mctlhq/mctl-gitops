@@ -1,0 +1,36 @@
+# Service: libertex-predictions
+# Team: labs
+
+# Chart: base-service
+
+image:
+  repository: ghcr.io/mctlhq/libertex-predictions
+  tag: "0.1.0"
+imagePullSecrets:
+  - name: ghcr-credentials
+service:
+  port: 8080
+backstage:
+  kubernetesId: libertex-predictions
+resources:
+  requests:
+    cpu: 200m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+env:
+  APP_ENV: production
+ingress:
+  enabled: true
+  hosts:
+    - labs-libertex-predictions.mctl.ai
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+  tls:
+    - secretName: libertex-predictions-tls
+      hosts:
+        - labs-libertex-predictions.mctl.ai
+containerSecurityContext:
+  runAsUser: 10001
+  runAsGroup: 10001
