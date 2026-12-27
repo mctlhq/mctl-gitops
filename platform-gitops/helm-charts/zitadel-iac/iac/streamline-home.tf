@@ -47,6 +47,15 @@ resource "zitadel_project_role" "streamline_home" {
   project_id   = zitadel_project.streamline_home.id
   role_key     = "owner"
   display_name = "Owner of the media server"
+
+  lifecycle {
+    # Without the account the grant would go in silence, and nobody could sign
+    # in. The check is here because a resource without instances checks nothing.
+    precondition {
+      condition     = length(local.streamline_home_users) == 1
+      error_message = "platform_admins has no \"dmitrii\", so nobody could sign in to the media server at home. Name its new owner in streamline_home_users."
+    }
+  }
 }
 
 resource "zitadel_user_grant" "streamline_home" {

@@ -70,3 +70,17 @@ run "a_public_client_with_one_callback" {
     error_message = "The client must stay a PKCE-only code client that returns to stream.mctl.ai and nowhere else."
   }
 }
+
+run "a_missing_owner_stops_the_plan" {
+  command = plan
+  plan_options {
+    target = [zitadel_project_role.streamline_home]
+  }
+  variables {
+    platform_admins = jsonencode({
+      other = jsonencode({ email = "q@example.com", first_name = "Q", last_name = "A" })
+    })
+  }
+
+  expect_failures = [zitadel_project_role.streamline_home]
+}
