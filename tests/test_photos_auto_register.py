@@ -22,7 +22,7 @@ HARNESS = """
 const user = JSON.parse(process.argv[1]), client = process.argv[2];
 const ctx = {v1: {application: {getClientId: () => client}, getUser: () => user}};
 try { photosVerifiedEmail(ctx, {}); console.log("allowed"); }
-catch (e) { console.log("refused"); }
+catch (e) { console.log(e === "e-mail not verified" ? "refused" : "error: " + e); }
 """
 
 
@@ -69,6 +69,8 @@ def resource(tf, kind, name):
 
 def problems(oauth, tf):
     found = []
+    tf = re.sub(r"/\*.*?\*/", "", tf, flags=re.S)
+    tf = re.sub(r"(?m)(#|//).*$", "", tf) if tf else tf
     if oauth.get("autoRegister") is not True:
         found.append("autoRegister is not true")
     if oauth.get("defaultStorageQuota") != 20:
@@ -102,6 +104,11 @@ class AutoRegister(unittest.TestCase):
         ):
             self.assertIn(old, self.tf)
             self.assertTrue(problems(self.oauth, self.tf.replace(old, new)), old)
+        for dep in ("photos_verified_email_family", "argocd_groups"):
+            line = f"    zitadel_trigger_actions.{dep},"
+            self.assertIn(line, self.tf)
+            for commented in (f"    # {line.strip()}", f"    // {line.strip()}", f"    /* {line.strip()} */"):
+                self.assertTrue(problems(self.oauth, self.tf.replace(line, commented)), commented)
 
     def test_only_a_verified_address_reaches_registration(self):
         self.assertEqual("allowed", gate({"human": {"isEmailVerified": True}}))
