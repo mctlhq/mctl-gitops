@@ -76,8 +76,10 @@ class AuthorityTest(unittest.TestCase):
         result = render("--set", ON + ",streamlineAuthority.relayGrants=true,streamlineAuthority.stopped=true", *only)
         self.assertEqual(result.returncode, 0, result.stderr)
         objects = list(yaml.safe_load_all(result.stdout))
-        deploy, = [o for o in objects if o["kind"] == "Deployment"]
-        self.assertEqual(deploy["spec"]["replicas"], 0)
+        self.assertCountEqual([o["kind"] for o in objects], [
+            "Namespace", "NetworkPolicy", "NetworkPolicy", "Service",
+            "PersistentVolumeClaim", "PersistentVolumeClaim",
+        ])
         self.assertCountEqual(
             [o["metadata"]["name"] for o in objects if o["kind"] == "PersistentVolumeClaim"],
             ["owner-history", "streamline-grants"])

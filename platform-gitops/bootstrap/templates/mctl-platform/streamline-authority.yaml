@@ -98,6 +98,7 @@ spec:
   selector: {app: authority}
   ports:
     - {name: mtls, port: 9443, targetPort: 9443, protocol: TCP}
+# {{ if not $cfg.stopped }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -105,7 +106,7 @@ metadata:
   name: authority
   namespace: mctl-streamline-authority
 spec:
-  replicas: {{ if $cfg.stopped }}0{{ else }}1{{ end }}
+  replicas: 1
   strategy: {type: Recreate}
   selector:
     matchLabels: {app: authority}
@@ -164,6 +165,7 @@ spec:
                     - {key: enrollment.json, path: enrollment.json}
         - name: scratch
           emptyDir: {sizeLimit: 64Mi}
+# {{ end }}
 # {{ if hasKey $cfg "relayGrants" }}
 # {{ if not (kindIs "bool" $cfg.relayGrants) }}
 # {{ fail "streamlineAuthority.relayGrants must be a boolean" }}
