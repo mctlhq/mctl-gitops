@@ -122,12 +122,13 @@ Keep `media-pvc.yaml` and `quota.yaml` as they are: a volume cannot shrink, and
 a revert that tries it does not sync at all. Then copy the videos back, or run
 the video conversion job with "All".
 
-**Restoring the share itself** from the off-site copy also needs
-`encoded-video/.immich` on it, an empty file: the folder is not in the copy, and
-the server does not start without that file. While the init container
-`copy-video` is still in the manifest, `photos-media` needs
-`encoded-video/.immich` as well (step 3 of "Restore" creates it): without it the
-init container stops with `COPY_FAILED` and the server does not start.
+**Restoring the share itself** from the off-site copy: first, in a PR, remove the
+init container `copy-video` (and its `/old` and `/new` mounts) if it is still in
+`photos.yaml`. The restored share has no copy marker, so it would copy the old
+files of the volume back, including videos deleted since the move, or stop on a
+`.immich` that differs. Then create an empty `encoded-video/.immich` on the
+share: the folder is not in the copy, and the server does not start without
+that file. Run the video conversion and metadata jobs with "All" afterwards.
 
 ```bash
 kubectl -n photos logs deploy/photos-server -c copy-video
