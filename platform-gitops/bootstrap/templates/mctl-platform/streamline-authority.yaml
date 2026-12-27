@@ -1,6 +1,7 @@
-# What is left of the Streamline authority, retired on 2026-12-27: the empty
-# namespace, closed. Its Secrets and SecretStore have no other owner and go with
-# it. Remove this file and the destination in project-default.yaml together.
+# What is left of the Streamline authority, retired on 2026-12-27: the
+# namespace, and the Application that prunes the SecretStore and the Secrets in
+# it. Remove this file, infra-components/data/streamline-authority-secrets and
+# the destination in project-default.yaml together, once they are gone.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -8,11 +9,21 @@ metadata:
   labels:
     pod-security.kubernetes.io/enforce: restricted
 ---
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
+apiVersion: argoproj.io/v1alpha1
+kind: Application
 metadata:
-  name: relay-only
-  namespace: mctl-streamline-authority
+  name: streamline-authority-secrets
+  namespace: argocd
 spec:
-  podSelector: {}
-  policyTypes: [Ingress, Egress]
+  project: default
+  source:
+    repoURL: {{ .Values.spec.source.repoURL }}
+    targetRevision: main
+    path: platform-gitops/infra-components/data/streamline-authority-secrets
+  destination:
+    server: {{ .Values.spec.destination.server }}
+    namespace: mctl-streamline-authority
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
