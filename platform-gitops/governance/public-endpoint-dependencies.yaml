@@ -870,6 +870,14 @@ entries:
   - source: platform-gitops/services/labs/mctl-alice/values.yaml
     workload: Deployment/labs-mctl-alice-base-service
     variable: containers.base-service.env.OAUTH_ALLOWED_REDIRECT_HOSTS
+    destination: mcp.mctl.ai
+    class: justified-exception
+    owner: labs/mctl-alice
+    tracked_by: mctlhq/mctl-gitops#3279
+    reason: 'CIMD host allowlist entry for the MCP portal: the server fetches the portal client metadata document from mcp.mctl.ai, which Cloudflare serves (not this cluster), so there is no internal Service URL.'
+  - source: platform-gitops/services/labs/mctl-alice/values.yaml
+    workload: Deployment/labs-mctl-alice-base-service
+    variable: containers.base-service.env.OAUTH_ALLOWED_REDIRECT_HOSTS
     destination: https://tg-preview.mctl.ai/pa/oauth/callback/alice
     class: oauth-redirect
     owner: labs/mctl-alice
