@@ -62,14 +62,6 @@ spec:
           podSelector:
             matchLabels:
               app.kubernetes.io/name: mctl-glovo
-        # Private Streamline access-decision process (read-only role). The
-        # namespace exists only once streamlineAuthority is enabled.
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: mctl-streamline-authority
-          podSelector:
-            matchLabels:
-              app: authority
         # Shared MCP runtime and its publisher: the revision store.
         - namespaceSelector:
             matchLabels:

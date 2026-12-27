@@ -168,7 +168,8 @@ allowedActions: "no-op read update create"
 #   2026-11-21, emptied again here.
 #   The Photos grant of family entry p1 was listed for a move to a platform
 #   admin entry. The move did not need it (2026-12-27), emptied again here.
-allowedDeletes: ""
+# The sign-in client of the retired Streamline relay. Clear after it applied.
+allowedDeletes: "zitadel_project.streamline zitadel_application_oidc.streamline kubernetes_secret_v1.streamline_oidc kubernetes_secret_v1_data.streamline_owner terraform_data.streamline_pin"
 
 # The CronJob's schedule. Users come from Vault, which no sync observes, so
 # this is how a user added there reaches ZITADEL.

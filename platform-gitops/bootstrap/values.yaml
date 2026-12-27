@@ -829,20 +829,6 @@ mctlGlovo:
   # by the pod through its environment, so changing it rolls the pod.
   keepaliveInterval: "12h"
 
-# Private Streamline access-decision process. Switched on one step at a time:
-# secrets, then migrate, then enabled.
-streamlineAuthority:
-  secrets: true
-  migrate: false
-  enabled: true
-  # Superseded by streamline-mcp-ext at home (2026-12-27): no pod runs, the
-  # volumes stay. Turning `enabled` off instead would leave them out of sync.
-  # Start the authority again before the relay.
-  stopped: true
-  # Claim for the relay's refresh grants, mounted by streamline-pilot in labs.
-  relayGrants: true
-  digest: sha256:08a8f4c18e34755221d9bf113d77a342b928072d223e41a8241ce00fd0eac0e4  # mctl-api 4.190.0
-
 # Egress proxy for mctl-agents step pods (mctlhq/mctl-gitops#2159). The proxy
 # manifests are plain files, so the stage is chosen by which directory the
 # mctl-agents-egress-proxy Application syncs:
