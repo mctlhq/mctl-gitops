@@ -835,6 +835,10 @@ streamlineAuthority:
   secrets: true
   migrate: false
   enabled: true
+  # Superseded by streamline-mcp-ext at home (2026-12-27): no pod runs, the
+  # volumes stay. Turning `enabled` off instead would leave them out of sync.
+  # Start the authority again before the relay.
+  stopped: true
   # Claim for the relay's refresh grants, mounted by streamline-pilot in labs.
   relayGrants: true
   digest: sha256:08a8f4c18e34755221d9bf113d77a342b928072d223e41a8241ce00fd0eac0e4  # mctl-api 4.190.0

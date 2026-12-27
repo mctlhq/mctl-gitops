@@ -3,6 +3,9 @@
 # {{ if not (and (kindIs "bool" $cfg.enabled) (regexMatch "^sha256:[0-9a-f]{64}$" ($cfg.digest | default ""))) }}
 # {{ fail "streamlineAuthority requires explicit enablement and a pinned API digest" }}
 # {{ end }}
+# {{ if and (hasKey $cfg "stopped") (not (kindIs "bool" $cfg.stopped)) }}
+# {{ fail "streamlineAuthority.stopped must be a boolean" }}
+# {{ end }}
 # {{ if not $cfg.secrets }}
 # {{ fail "streamlineAuthority.enabled requires streamlineAuthority.secrets, merged and synced earlier" }}
 # {{ end }}
@@ -102,7 +105,7 @@ metadata:
   name: authority
   namespace: mctl-streamline-authority
 spec:
-  replicas: 1
+  replicas: {{ if $cfg.stopped }}0{{ else }}1{{ end }}
   strategy: {type: Recreate}
   selector:
     matchLabels: {app: authority}

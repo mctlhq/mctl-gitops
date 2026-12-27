@@ -24,8 +24,9 @@ envValueFrom:
       key: MCTL_OWNER_BINDING
 imagePullSecrets:
   - name: ghcr-credentials
-# One process owns this pilot's ephemeral sessions and approvals.
-replicaCount: 1
+# Stopped on 2026-12-27: the home uses streamline-mcp-ext instead. Never more
+# than 1: one process owns this pilot's ephemeral sessions and approvals.
+replicaCount: 0
 strategy:
   type: Recreate
 ingress:
