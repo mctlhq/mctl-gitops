@@ -123,7 +123,7 @@ a revert that tries it does not sync at all. Then copy the videos back, or run
 the video conversion job with "All".
 
 **Restoring the share itself** from the off-site copy also needs
-`encoded-video/.immich` on it (any content): the folder is not in the copy, and
+`encoded-video/.immich` on it, an empty file: the folder is not in the copy, and
 the server does not start without that file. While the init container
 `copy-video` is still in the manifest, `photos-media` needs
 `encoded-video/.immich` as well (step 3 of "Restore" creates it): without it the

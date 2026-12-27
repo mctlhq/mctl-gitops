@@ -173,7 +173,8 @@ spec:
                         DONE=$NEW/.copied-from-volume; PART=$NEW/.copying
                         fail() { echo "COPY_FAILED $*"; exit 1; }
                         if [ -s "$DONE" ]; then
-                          echo "COPY_SKIPPED done before, files=$(wc -l < "$DONE")"; exit 0
+                          n=$(wc -l < "$DONE") || fail "cannot read the marker"
+                          echo "COPY_SKIPPED done before, files=$n"; exit 0
                         fi
                         # Immich keeps this file in every folder it owns. Without
                         # it this is not the folder we think it is.
