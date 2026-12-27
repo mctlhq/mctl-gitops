@@ -92,9 +92,9 @@
       "vault-human-auth-iac"
       "zitadel"
 }}
-{{- if (default dict .Values.streamlineAuthority).secrets }}
+{{- /* Streamline relay, retired 2026-12-27: root-app needs the destination until
+       it has pruned the namespace. Remove this line after that. */}}
 {{- $namespaces = append $namespaces "mctl-streamline-authority" }}
-{{- end }}
 {{- if .Values.tracing.enabled }}
 {{- $namespaces = append $namespaces "tracing" }}
 {{- $sourceRepos = append $sourceRepos .Values.tracing.tempo.repoURL }}
