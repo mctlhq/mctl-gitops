@@ -30,10 +30,10 @@ class CopyVideo(unittest.TestCase):
         (self.old / ".immich").write_text("1")
         (self.old / "u/ab/a video.mp4").write_text("video")
 
-    def run_script(self):
+    def run_script(self, path="/usr/bin:/bin"):
         return subprocess.run(
             ["bash", "-c", SCRIPT], capture_output=True, text=True,
-            env={"PATH": "/usr/bin:/bin", "COPY_OLD": str(self.old), "COPY_NEW": str(self.new)},
+            env={"PATH": path, "COPY_OLD": str(self.old), "COPY_NEW": str(self.new)},
         )
 
     def test_copies_everything_once(self):
@@ -57,6 +57,16 @@ class CopyVideo(unittest.TestCase):
         (self.new / "u/ab/a video.mp4").write_text("other")
         self.assertNotEqual(0, self.run_script().returncode)
         self.assertEqual("other", (self.new / "u/ab/a video.mp4").read_text())
+
+    def test_no_marker_when_the_cache_cannot_be_dropped(self):
+        stubs = self.old.parent / "bin"
+        stubs.mkdir()
+        (stubs / "dd").write_text("#!/bin/sh\nexit 1\n")
+        (stubs / "dd").chmod(0o755)
+        done = self.run_script(f"{stubs}:/usr/bin:/bin")
+        self.assertNotEqual(0, done.returncode)
+        self.assertIn("COPY_FAILED cannot drop the cache", done.stdout)
+        self.assertFalse((self.new / ".copied-from-volume").exists())
 
 
 if __name__ == "__main__":

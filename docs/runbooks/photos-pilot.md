@@ -124,7 +124,10 @@ the video conversion job with "All".
 
 **Restoring the share itself** from the off-site copy also needs
 `encoded-video/.immich` on it (any content): the folder is not in the copy, and
-the server does not start without that file.
+the server does not start without that file. While the init container
+`copy-video` is still in the manifest, `photos-media` needs
+`encoded-video/.immich` as well (step 3 of "Restore" creates it): without it the
+init container stops with `COPY_FAILED` and the server does not start.
 
 ```bash
 kubectl -n photos logs deploy/photos-server -c copy-video

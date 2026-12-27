@@ -196,7 +196,10 @@ spec:
                         sync
                         cd "$NEW"
                         # Drop the cached pages, so that the check reads the box.
-                        find . -type f -exec dd if={} iflag=nocache count=0 status=none \; || true
+                        find . -type f -print0 > "$SUMS.files" || fail "cannot list the share"
+                        while IFS= read -r -d '' f; do
+                          dd if="$f" iflag=nocache count=0 status=none || fail "cannot drop the cache"
+                        done < "$SUMS.files"
                         sha256sum -c --quiet "$SUMS" || fail "checksums differ"
                         have=$(find . -type f -printf x | wc -c)
                         [ "$have" -eq "$want" ] || fail "share has $have files, source has $want"
