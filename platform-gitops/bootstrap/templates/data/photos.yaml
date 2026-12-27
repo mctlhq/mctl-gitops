@@ -80,9 +80,10 @@ spec:
                 tokenEndpointAuthMethod: client_secret_basic
                 scope: openid email profile
                 signingAlgorithm: RS256
-                # Must be set: the upstream default is true. A sign-in with no
-                # account to link to by sub or e-mail is refused.
-                autoRegister: false
+                # A sign-in with no account to link to by sub or e-mail creates
+                # one, not an administrator. Who can get this far is decided in
+                # ZITADEL: the Photos grant and a verified e-mail address.
+                autoRegister: true
                 autoLaunch: false
                 prompt: select_account
                 buttonText: Sign in with MCTL

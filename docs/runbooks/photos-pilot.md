@@ -440,9 +440,12 @@ also change its password and close its sessions through a port-forward.
 
 "Sign in with MCTL" on the sign-in page is OpenID Connect against
 `https://auth.mctl.ai`. ZITADEL refuses a person without a grant on the Photos
-project. Immich registers nobody (`autoRegister: false`): a sign-in reaches an
-account only if that account is already linked, or if its e-mail equals the
-ZITADEL e-mail and it is not linked yet. Password sign-in stays on.
+project. A sign-in reaches the account that is already linked, or one whose
+e-mail equals the ZITADEL e-mail and is not linked yet; with neither, Immich
+creates an account (`autoRegister: true`) with a quota of 20 GiB. So a person
+who already has an account under another e-mail links it first ("Link to
+OAuth") and only then uses the button, or gets a second, empty account.
+Password sign-in stays on.
 
 **The verified e-mail gate.** Immich does not check `email_verified`, and a
 ZITADEL user can change their own e-mail without verifying it. ZITADEL must
