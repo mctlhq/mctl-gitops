@@ -38,7 +38,7 @@ It started with synthetic data and holds real photos since 2026-12-26.
 
 | Workload | Image, pinned by digest | State |
 | --- | --- | --- |
-| `photos-server` | `ghcr.io/immich-app/immich-server:v4.0.1` | `photos-upload` on the Storage Box: originals, transcoded video. `photos-media`, 20Gi: thumbnails |
+| `photos-server` | `ghcr.io/immich-app/immich-server:v4.0.1` | `photos-upload` on the Storage Box: originals, transcoded video. `photos-media`, 30Gi: thumbnails |
 | `photos-valkey` | `docker.io/valkey/valkey:9.2.2-alpine` | none, `emptyDir` |
 | `photos-db` | `ghcr.io/immich-app/postgres:19-vectorchord1.5.0` | `data-photos-db-0`, 10Gi |
 
@@ -46,8 +46,8 @@ All three run as a non-root user with every capability dropped.
 
 ## Storage and cost
 
-Two `hcloud-volumes` volumes, 20Gi for media and 10Gi for the database, about
-EUR 1.71 a month together, and a
+Two `hcloud-volumes` volumes, 30Gi for media and 10Gi for the database, about
+EUR 2.29 a month together, and a
 Storage Box BX11 (1 TB), EUR 3.20 a month. Prices without VAT.
 
 - **Why not shared-pg.** Immich needs the VectorChord extension, and the
@@ -60,7 +60,8 @@ Storage Box BX11 (1 TB), EUR 3.20 a month. Prices without VAT.
   measured. A volume can be enlarged and never shrunk, and every increase needs
   the owner's decision. Check the room before a large upload or import. The
   ResourceQuota admits exactly the three claims in use, so a fourth
-  needs a quota change in a PR. It leaves 4Gi to grow a volume. The media
+  needs a quota change in a PR. The claims take 41Gi of its 50Gi (media 30,
+  database 10, share 1), which leaves 9Gi to grow a volume. The media
   claim grows through `media-pvc.yaml`. The database claim grows by
   patching `data-photos-db-0` itself; leave the size in the StatefulSet
   template as it is, because Kubernetes refuses a change to
