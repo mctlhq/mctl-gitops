@@ -16,4 +16,4 @@ spec:
   storageClassName: hcloud-volumes
   resources:
     requests:
-      storage: 10Gi
+      storage: 30Gi
