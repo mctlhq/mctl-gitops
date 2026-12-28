@@ -27,7 +27,7 @@ locals {
     "http.host eq \"docs.mctl.ai\"",
     "(http.host eq \"academy.mctl.ai\" and (http.request.uri.path in {\"/\" \"/practice\" \"/mcp-guide\" \"/privacy\" \"/support\" \"/terms\" \"/robots.txt\" \"/sitemap.xml\"} or starts_with(http.request.uri.path, \"/courses/\")))",
     "(http.host eq \"tg.mctl.ai\" and (http.request.uri.path in {\"/\" \"/platforms\" \"/assistants\" \"/demo\" \"/examples\" \"/security\" \"/limits\" \"/privacy\" \"/terms\" \"/docs\" \"/robots.txt\" \"/sitemap.xml\"} or starts_with(http.request.uri.path, \"/docs/\")))",
-    "(http.host eq \"alice.mctl.ai\" and http.request.uri.path in {\"/\" \"/setup\" \"/about\" \"/security\" \"/privacy\" \"/terms\" \"/en/\" \"/en/setup\" \"/en/about\" \"/en/security\" \"/en/privacy\" \"/en/terms\" \"/robots.txt\" \"/sitemap.xml\"})",
+    "(http.host eq \"alice.mctl.ai\" and http.request.uri.path in {\"/\" \"/setup\" \"/ru/setup\" \"/about\" \"/security\" \"/privacy\" \"/terms\" \"/en/\" \"/en/setup\" \"/en/about\" \"/en/security\" \"/en/privacy\" \"/en/terms\" \"/robots.txt\" \"/sitemap.xml\"})",
     "(http.host eq \"seerrsense.mctl.ai\" and http.request.uri.path in {\"/\" \"/setup\" \"/support\" \"/privacy\" \"/terms\" \"/robots.txt\" \"/sitemap.xml\"})",
     "(http.host in {\"coolify.mctl.ai\" \"rewards.mctl.ai\"} and http.request.uri.path in {\"/\" \"/privacy\" \"/terms\" \"/robots.txt\" \"/sitemap.xml\"})",
     # Single public page each; the rest is sign-in, MCP and linking.
