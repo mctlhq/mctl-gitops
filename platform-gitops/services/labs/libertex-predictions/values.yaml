@@ -5,7 +5,7 @@
 
 image:
   repository: ghcr.io/mctlhq/libertex-predictions
-  tag: "0.1.8"
+  tag: "0.1.9"
 imagePullSecrets:
   - name: ghcr-credentials
 service:
@@ -21,6 +21,7 @@ resources:
     memory: 512Mi
 env:
   APP_ENV: production
+  GOOGLE_CLIENT_ID: 509726463121-4sf6pi2h939nv9dlus8h2cfqhtuc2a9m.apps.googleusercontent.com
 ingress:
   enabled: true
   hosts:
