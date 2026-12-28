@@ -46,6 +46,11 @@ resource "cloudflare_zero_trust_access_application" "argocd_mcp" {
       allowed_uris = [
         "https://mcp.mctl.ai/servers-callback",
         "https://dash.cloudflare.com/${var.account_id}/one/access-controls/ai-controls/mcp-server/oauth-callback/argocd",
+        # The callback Cloudflare uses since 2026-12-15 when an admin runs
+        # "Authenticate server", as in grafana-mcp.tf. It is shared by all
+        # Cloudflare accounts, so it does not prove the client is our portal; the
+        # policy below still decides who can sign in.
+        "https://oauth-callbacks.cloudflareaccess.com/cdn-cgi/access/outbound-oauth-callback",
       ]
       allow_any_on_loopback  = false
       allow_any_on_localhost = false
