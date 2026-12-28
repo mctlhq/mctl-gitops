@@ -35,3 +35,9 @@ containerSecurityContext:
   runAsUser: 10001
   runAsGroup: 10001
 extraContainers: []
+envFrom:
+  - secretRef:
+      name: labs-libertex-predictions-db-creds
+dbSecret:
+  vaultPath: teams/labs/libertex-predictions/database
+  secretName: labs-libertex-predictions-db-creds

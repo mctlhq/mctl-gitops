@@ -180,6 +180,7 @@ spec:
       - host mcpdecl mcpdecl-owner all scram-sha-256
       - host mcpdecl mcp-runtime all scram-sha-256
       - host mcpdecl mcp-publisher all scram-sha-256
+      - host labs-libertex-predictions labs-libertex-predictions all scram-sha-256
       - host all all 0.0.0.0/0 reject
 
   managed:
@@ -337,6 +338,12 @@ spec:
         ensure: present
         disablePassword: true
       # Team app roles
+      - name: labs-libertex-predictions
+        login: true
+        connectionLimit: 10
+        ensure: present
+        passwordSecret:
+          name: labs-libertex-predictions-db-creds
       - name: admins-libertex-mcp
         login: true
         connectionLimit: 10

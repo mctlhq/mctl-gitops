@@ -348,3 +348,14 @@ spec:
   cluster:
     name: shared-pg
   databaseReclaimPolicy: retain
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: labs-libertex-predictions-db
+spec:
+  name: "labs-libertex-predictions"
+  owner: "labs-libertex-predictions"
+  cluster:
+    name: shared-pg
+  databaseReclaimPolicy: retain
