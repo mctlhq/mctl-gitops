@@ -289,13 +289,15 @@ spec:
                       startup:
                         spec:
                           timeoutSeconds: 5
+                    # The limits are part of the sum that the ResourceQuota
+                    # is sized for: change them together with quota.yaml.
                     resources:
                       requests:
                         cpu: 300m
                         memory: 1Gi
                       limits:
-                        cpu: "2"
-                        memory: 3Gi
+                        cpu: "4"
+                        memory: 4Gi
           machine-learning:
             enabled: false
           valkey:
