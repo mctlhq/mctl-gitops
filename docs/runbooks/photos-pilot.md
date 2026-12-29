@@ -720,9 +720,13 @@ To change it later, in this order:
   failure; `ContainerOOMKilled` has no delay.
 - The claim-count quota is fully used by design, so `KubeQuotaFullyUsed`
   (info) fires for this namespace, as it does for `labs`.
-- The memory limits are estimates. The server limit (3Gi) is not measured:
-  a local start passed 650 MiB before it was stopped. The database limit
-  (2Gi) is the minimum upstream states for Postgres under a limit.
+- The memory limits are estimates. The server reached 2.76 GiB of its former
+  3Gi limit while it worked through its job queues (2026-12-29), so the limit is
+  now 4Gi; it has not been tried under a full import. The database limit (2Gi)
+  is the minimum upstream states for Postgres under a limit.
+- The server's CPU limit (4) is burst capacity on a shared node, not a
+  reservation: the request stays 300m. The limits of the server count towards
+  the ResourceQuota, so raise them together with `quota.yaml`.
 - The tenant name `photos` is reserved in the two workflow templates here.
   The matching list in mctl-api (`internal/operations/reserved_tenant.go`)
   needs the same entry.

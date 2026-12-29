@@ -7,7 +7,8 @@
 # media-pvc.yaml, the database claim by patching data-photos-db-0 itself,
 # because a StatefulSet's volumeClaimTemplates cannot be changed. The compute
 # limits have room for both jobs of the off-site copy at once and keep usage
-# under 90%, the threshold of KubeQuotaAlmostFull. The seventh pod is spare:
+# under 90%, the threshold of KubeQuotaAlmostFull: with everything running it
+# is 7.2 CPU and 8512Mi. The seventh pod is spare:
 # the server, database, valkey, both jobs of the copy and the share canary are
 # six, and one canary pod stuck in Terminating must not block the backup.
 apiVersion: v1
@@ -23,8 +24,8 @@ spec:
     pods: "7"
     requests.cpu: "1"
     requests.memory: 2560Mi
-    limits.cpu: "6"
-    limits.memory: 9Gi
+    limits.cpu: 8500m
+    limits.memory: 10Gi
     persistentvolumeclaims: "3"
     requests.storage: 50Gi
     services.loadbalancers: "0"
