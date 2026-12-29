@@ -245,13 +245,28 @@ configMaps:
       $bb mkdir -p /data/lib/music /data/lib/books /data/lib/audiobooks /data/downloads
     indexer.sh: |
       #!/bin/sh
+      # param <name>: the decoded value of a query parameter, empty if absent.
+      param() {
+        printf '%s' "$QUERY_STRING" | /bin/tr '&' '\n' | while IFS= read -r pair || [ -n "$pair" ]; do
+          [ "${pair%%=*}" = "$1" ] && { /bin/httpd -d "${pair#*=}"; break; }
+        done
+      }
+      t=$(param t)
+      cat=$(param cat)
+      q=$(param q | /bin/tr 'A-Z' 'a-z')
       printf 'Content-Type: application/rss+xml\r\n\r\n'
       printf '<?xml version="1.0" encoding="UTF-8"?>\n'
-      case "&$QUERY_STRING&" in
-        *"&t=caps&"*)
-          printf '<caps><server title="test-indexer"/><limits max="100" default="100"/><searching><search available="yes" supportedParams="q"/><tv-search available="no"/><movie-search available="yes" supportedParams="q"/></searching><categories><category id="2000" name="Movies"/></categories></caps>\n'
-          exit 0 ;;
+      if [ "$t" = caps ]; then
+        printf '<caps><server title="test-indexer"/><limits max="100" default="100"/><searching><search available="yes" supportedParams="q"/><tv-search available="no"/><movie-search available="yes" supportedParams="q"/></searching><categories><category id="2000" name="Movies"/></categories></caps>\n'
+        exit 0
+      fi
+      # Films only: a series search finds nothing, and neither does a list of
+      # categories without one of 2000 to 2999.
+      case ",$cat," in
+        ,,|*,2[0-9][0-9][0-9],*) ;;
+        *) q= ;;
       esac
+      [ "$t" = tvsearch ] && q=
       # item <title> <torrent name> <size in bytes> <seeders>
       n=0
       item() {
@@ -260,22 +275,13 @@ configMaps:
           "$1" "$2" "$n" "$2" "$n" "$3" "$4" "$4"
       }
       printf '<rss version="2.0" xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel><title>test-indexer</title>\n'
-      # Films only: a series search finds nothing, and neither does a list of
-      # categories (cat=, commas possibly escaped) without one of 2000 to 2999.
-      cats=$(printf '%s' "$QUERY_STRING" | /bin/sed -n 's/^\(.*&\)\{0,1\}cat=\([^&]*\).*$/\2/p' | /bin/sed 's/%2[Cc]/,/g')
-      films=yes
-      case ",$cats," in
-        ,,|*,2[0-9][0-9][0-9],*) ;;
-        *) films=no ;;
-      esac
-      case "$films&$QUERY_STRING&" in
-        no*|*"&t=tvsearch&"*) ;;
-        *[Ss]intel*)
+      case "$q" in
+        *sintel*)
           item "Sintel.2010.720p.BluRay.x264-OPEN" sintel 129302391 40
           item "Sintel.2010.720p.WEB-DL.x264-OPEN" sintel 129302391 25
           item "Sintel.2010.480p.DVDRip.x264-OPEN" sintel 129302391 60
           item "Sintel.2010.HDCAM.x264-OPEN" sintel 129302391 90 ;;
-        *[Bb]ig*[Bb]uck*[Bb]unny*)
+        *big*buck*bunny*)
           item "Big.Buck.Bunny.2008.1080p.BluRay.x264-OPEN" big-buck-bunny 276445467 80
           item "Big.Buck.Bunny.2008.720p.WEB-DL.x264-OPEN" big-buck-bunny 276445467 30
           item "Big.Buck.Bunny.2008.HDCAM.x264-OPEN" big-buck-bunny 276445467 99 ;;
