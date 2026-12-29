@@ -249,7 +249,7 @@ configMaps:
       printf '<?xml version="1.0" encoding="UTF-8"?>\n'
       case "&$QUERY_STRING&" in
         *"&t=caps&"*)
-          printf '<caps><server title="test-indexer"/><limits max="100" default="100"/><searching><search available="yes" supportedParams="q"/><tv-search available="yes" supportedParams="q,season,ep"/><movie-search available="yes" supportedParams="q"/></searching><categories><category id="2000" name="Movies"/></categories></caps>\n'
+          printf '<caps><server title="test-indexer"/><limits max="100" default="100"/><searching><search available="yes" supportedParams="q"/><tv-search available="no"/><movie-search available="yes" supportedParams="q"/></searching><categories><category id="2000" name="Movies"/></categories></caps>\n'
           exit 0 ;;
       esac
       # item <title> <torrent name> <size in bytes> <seeders>
@@ -260,7 +260,9 @@ configMaps:
           "$1" "$2" "$n" "$2" "$n" "$3" "$4" "$4"
       }
       printf '<rss version="2.0" xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel><title>test-indexer</title>\n'
-      case "$QUERY_STRING" in
+      # Films only: a series, music or book search finds nothing.
+      case "&$QUERY_STRING&" in
+        *"&t=tvsearch&"*|*"&cat=3"*|*"&cat=5"*|*"&cat=7"*) ;;
         *[Ss]intel*)
           item "Sintel.2010.720p.BluRay.x264-OPEN" sintel 129302391 40
           item "Sintel.2010.720p.WEB-DL.x264-OPEN" sintel 129302391 25
