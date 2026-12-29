@@ -204,24 +204,74 @@ carries them with their class.
 | M2 | runtime-request | mctl-agents Temporal workers (admins) -> api | mctl-agents `orchestrator/temporal/mctl_client.py:15`, `orchestrator/work_context/client.py:89`, https-only at `:172@f7df0f8d8` | api line | **blocked: code-first** (https-only clients). Covered by the owner decision once the code ships. |
 | M3 | runtime-request | mctl-agents Argo pods -> api | `argo-workflows/cluster-templates/wft-lifecycle-bootstrap.yaml:289` (deliberately unset), same code defaults as M2 | api line | **blocked: code-first** (as M2) |
 | M4 | runtime-request | mctl-agents usage collector -> api | `argo-workflows/cluster-templates/cwft-mctl-agents-usage-collector.yaml:167`; mctl-agents `orchestrator/usage_ledger.py:121,505@f7df0f8d8` | api line | **blocked: code-first** (the usage ledger refuses a non-https base URL when it holds a token) |
-| M5 | runtime-request | Argo exit-handler `curl` -> api `/api/v1/incidents`, `/incidents/resolve-by-fingerprint` | `argo-workflows/cluster-templates/cwft-mctl-agents-implement.yaml:1533,1548`, `cwft-mctl-agents-investigate.yaml:1584,1594`, `cwft-mctl-agents-run.yaml:1604,1614`, `cwft-mctl-agents-shepherd.yaml:2000,2034` | api line | **migrated in PR A (#3308)**; Cloudflare counts to be added after merge |
+| M5 | runtime-request | Argo exit-handler `curl` -> api `/api/v1/incidents`, `/incidents/resolve-by-fingerprint` | `argo-workflows/cluster-templates/cwft-mctl-agents-implement.yaml:1533,1548`, `cwft-mctl-agents-investigate.yaml:1584,1594`, `cwft-mctl-agents-run.yaml:1604,1614`, `cwft-mctl-agents-shepherd.yaml:2000,2034` | api line | **migrated in PR A (#3308)**; Cloudflare, 7 days before -> after: 1,790 -> 0 (see below) |
 | M6 | runtime-request | Claude Agent SDK sessions in mctl-agents -> api `/mcp` | mctl-agents `config/settings.py:223@f7df0f8d8` (constant, no env override) | api line | **blocked: code-first** (make the constant configurable) |
-| M7 | runtime-request | mctl-telegram prod (labs) work context and assistant registry -> api | `services/labs/mctl-telegram/values.yaml:581`; mctl-telegram `internal/config/config.go:880`, `cmd/server/main.go:338,663@51d980908` | api line | **migrated in PR F (#3310)**; Cloudflare counts to be added after merge |
-| M8 | runtime-request | mctl-telegram-preview (labs) -> api | `services/labs/mctl-telegram-preview/values.yaml:474`; code as M7 | api line | **migrated in PR F (#3310)**; Cloudflare counts to be added after merge |
+| M7 | runtime-request | mctl-telegram prod (labs) work context and assistant registry -> api | `services/labs/mctl-telegram/values.yaml:581`; mctl-telegram `internal/config/config.go:880`, `cmd/server/main.go:338,663@51d980908` | api line | **migrated in PR F (#3310)**; Cloudflare, 7 days before -> after, M7 and M8 together: `human-input` 20,620 -> 0, `assistant-catalog` 5,200 -> 0 (see below) |
+| M8 | runtime-request | mctl-telegram-preview (labs) -> api | `services/labs/mctl-telegram-preview/values.yaml:474`; code as M7 | api line | **migrated in PR F (#3310)**; Cloudflare counts are not separable from M7 (see the M7 row and below) |
 | M9 | runtime-request | mctl-glovo C2 server JWKS -> api | mctl-glovo `internal/config/config.go:19@11fed9a88` (constant) | api line | **blocked: code-first** (make the JWKS URL configurable; the issuer stays public) |
 | M10 | runtime-request | ZITADEL Actions v2 targets -> api `/api/v1/webhooks/zitadel/*` | `helm-charts/zitadel-iac/iac/customers.tf:37,256,265,274` | api line | **migrate later in its own PR**. The target is mctl-api, so the owner decision covers it, but it is not in the first wave. Replacing a target rotates its signing key (two-key procedure in `customers.tf:245-250`). It also needs an egress rule from the ZITADEL pod to mctl-api:8080 (`zitadel` runs `default-deny-egress`) and an mctl-api ingress rule for that pod. The calls show up as about 0.4k `POST /api/v1/webhooks/zitadel/*` a week from cluster egress. |
 | M11 | runtime-request | mctl-api support A2A client -> support | `bootstrap/templates/mctl-platform/mctl-api.yaml:216`; mctl-api `internal/mcp/support.go:108@654514096` (https unless loopback) | support line | **blocked: owner decision** (support A2A) and code-first |
-| M12 | runtime-request | mctl-support (admins) REST and MCP clients -> api | `services/admins/mctl-support/values.yaml:86`; mctl-support `src/mctl_support/config.py:310`, `__main__.py:32`, `app.py:87@f16c86589` | api line | **migrated in PR E (#3309)**; Cloudflare counts to be added after merge (`MCTL_AUTH_ISSUER` stays: identifier) |
+| M12 | runtime-request | mctl-support (admins) REST and MCP clients -> api | `services/admins/mctl-support/values.yaml:86`; mctl-support `src/mctl_support/config.py:310`, `__main__.py:32`, `app.py:87@f16c86589` | api line | **migrated in PR E (#3309)**; Cloudflare shows no request attributable to it either before or after, so the counts do not prove the migration (see below) (`MCTL_AUTH_ISSUER` stays: identifier) |
 | M13 | runtime-request | Backstage Vault client -> secrets | `bootstrap/templates/mctl-platform/mctl-portal.yaml:53,528` | secrets line | **blocked: owner decision** (Vault) |
 | M14 | runtime-request | coolify-mcp (labs) Vault client -> secrets | `services/labs/coolify-mcp/values.yaml:61`; mctl-coolify-mcp `src/lib/vault.ts:83@d32af522a` | secrets line | **blocked: owner decision** (Vault) |
-| M15 | runtime-request | Backstage work-items, tenant-backend and customer sign-in resolution -> api | `bootstrap/templates/mctl-platform/mctl-portal.yaml:606`; mctl-portal `plugins/work-items-backend/src/plugin.ts:24`, `plugins/tenant-backend/src/plugin.ts:137`, `packages/backend/src/zitadelAuthModule.ts:496@504adbf87` | api line | **migrated in PR C1 (#3311)**; Cloudflare counts to be added after merge |
-| M16 | runtime-request | Backstage custom-domains plugin -> api | unset in gitops; mctl-portal `plugins/custom-domains-backend/src/plugin.ts:21,56@504adbf87` | api line | **migrated in PR C1 (#3311)** (`customDomains.baseUrl` set explicitly); Cloudflare counts to be added after merge |
+| M15 | runtime-request | Backstage work-items, tenant-backend and customer sign-in resolution -> api | `bootstrap/templates/mctl-platform/mctl-portal.yaml:606`; mctl-portal `plugins/work-items-backend/src/plugin.ts:24`, `plugins/tenant-backend/src/plugin.ts:137`, `packages/backend/src/zitadelAuthModule.ts:496@504adbf87` | api line | **migrated in PR C1 (#3311)**; Cloudflare shows no Backstage request either before or after, so the counts do not prove the migration (see below) |
+| M16 | runtime-request | Backstage custom-domains plugin -> api | unset in gitops; mctl-portal `plugins/custom-domains-backend/src/plugin.ts:21,56@504adbf87` | api line | **migrated in PR C1 (#3311)** (`customDomains.baseUrl` set explicitly); Cloudflare shows no Backstage request either before or after, so the counts do not prove the migration (see below) |
 | M17 | runtime-request | Backstage scaffolder Argo Workflows module -> workflows | `bootstrap/templates/mctl-platform/mctl-portal.yaml:540` | workflows line | **blocked: owner decision** (not mctl-api; the backend is TLS today) |
 | M18 | runtime-request | mctl-getmatch (labs) feed poller -> tg `/mcp` | unset in `services/labs/mctl-getmatch/values.yaml`; mctl-getmatch `src/config.ts:50@eaf8618f6` | tg line | **blocked: owner decision** (tg MCP); verify U5 first |
 | M19 | runtime-request | pa-server (labs) -> tg token, revoke, MCP | `services/labs/pa-server/values.yaml:136-140`; mctl-telegram `internal/config/config_pa_tools.go:298,309@51d980908` | tg line | **blocked: owner decision** and code-first (https-only, host allowlist) |
 | M20 | runtime-request | pa-server (labs) -> alice token, revoke, MCP | `services/labs/pa-server/values.yaml:124-128`; code as M19 | alice line | **blocked: owner decision** and code-first |
 | M21 | runtime-request | mctl-telegram-preview PA -> its own tg-preview host | `services/labs/mctl-telegram-preview/values.yaml:407-411`; code as M19 | tg-preview line | **blocked: owner decision** and code-first |
 | M22 | runtime-request | mctl-telegram-preview PA -> alice | `services/labs/mctl-telegram-preview/values.yaml:389-393`; code as M19 | alice line | **blocked: owner decision** and code-first |
+
+### Wave 1 before and after (Cloudflare, read 2026-12-28 UTC)
+
+Method:
+- Cloudflare GraphQL `httpRequestsAdaptiveGroups` on zone `mctl.ai`, host
+  `api.mctl.ai`, filtered to the cluster node egress and grouped by date, user
+  agent, method, path and status. All four nodes are older than every window used here.
+- The figures are sampled estimates. In the "before" window the sample
+  interval was about 10, so counts come in steps of 10 and a few calls can be
+  missed entirely. In the 7-day "after" window it was about 1.
+- Before: 2026-11-29 00:00Z to 2026-12-06 00:00Z (7 days), still retained at
+  the time of the query (about 31 days are kept).
+- After: 2026-12-21 23:00Z to 2026-12-28 23:00Z (7 days). A wider window,
+  2026-12-11 00:00Z to 2026-12-28 23:00Z, which starts after the last of the
+  four merges, gives the same zeros.
+- Merged (UTC): PR C1 #3315 on 12-06 21:33, PR A #3317 on 12-06 21:39, PR E
+  #3318 on 12-06 21:45, PR F #3316 on 12-10 20:44. The last hours with a
+  matching request were 12-06 21:00 for M5 and 12-10 20:00 for M7 and M8.
+
+The request counters of mctl-api itself (`http_requests_total`, 7 days to
+2026-12-28 23:00Z) are given as the activity check. They count requests by
+route and do not name the caller.
+
+| rows | traffic counted | before | after | what the zero is worth |
+| --- | --- | --- | --- | --- |
+| M5 | `curl`, `/api/v1/incidents*` | 1,790 (all `resolve-by-fingerprint`) | 0 | The route is still in use: mctl-api counted 982 `resolve-by-fingerprint` requests. Exit-handler logs with a 2xx answer on the internal URL are recorded on #3308 (2026-12-13). |
+| M7, M8 | `Go-http-client`, `/api/v1/human-input*` | 20,620 | 0 | The poll continued: mctl-api counted 20,158 `GET /api/v1/human-input`. |
+| M7, M8 | `Go-http-client`, `/api/v1/assistant-catalog*` | 5,200 | 0 | mctl-api counted 8,092 definition reads. |
+| M12 | `python-httpx`, `/api/v1/whoami` and `/mcp` | 0 | 0 | Not proof. No activity of this caller was visible before or after. |
+| M12 | `python-httpx`, `/api/v1/agent-run-tokens*` | 320 | 7 | Not attributable: mctl-agents uses the same paths and user agent. |
+| M15, M16 | any user agent on `/api/v1/work-items*`, `/api/v1/domains*`, `/api/v1/surface-*`, excluding the Python clients | 0 | 0 | Not proof. No Backstage request was seen before or after. |
+
+Notes:
+- M7 and M8 share the node egress, the user agent and the paths, so
+  Cloudflare cannot tell prod from preview.
+- The "before" figures of M5 and M7/M8 are a new query of the window of the
+  2026-12-06 table below. They do not match that table exactly (about 1,975,
+  20.2k and 5.7k): both are sampled, and the table gives its window by date
+  only.
+- M12: there is no usable "before" value. Of the paths #3309 names for this
+  count, the only one with traffic is shared with mctl-agents.
+- M15, M16: the pre-merge zero was checked over 2026-11-28 00:00Z to
+  2026-12-06 21:30Z. The custom-domains status codes that #3311 asked to
+  record before the merge were not recorded, and with no request at Cloudflare
+  they cannot be recovered from it. mctl-api counted 248
+  `GET /api/v1/domains` in the after week, but the counter does not say who
+  sent them, so it is not evidence for M16.
+- Outside these rows' callers, the after week also has 9
+  `/api/v1/assistant-catalog*` requests from the node egress with user agent
+  `mctl-mcp-runtime` (2026-12-26), a caller that section 5 does not list.
 
 ### Cluster egress traffic by user agent (Cloudflare, 2026-11-29 to 2026-12-06)
 
