@@ -1,0 +1,274 @@
+# Service: streamline-pr482
+# Team: labs
+#
+# Temporary test copy of DataHearth/streamline PR 482, the built-in MCP server,
+# to try it from ChatGPT over a public address. It starts from an empty
+# database: nothing of the home instance is here. Delete this directory when
+# the test is over; Argo CD prunes the volume with it.
+
+# Chart: base-service
+
+image:
+  repository: ghcr.io/datahearth/streamline-pr
+  # A pull request build, unsigned, and removed from the registry when the PR
+  # closes. The tag names the commit (94871cc), so a new push does not move it.
+  tag: "pr-482-94871cc"
+  digest: "sha256:4eb933db8911dbe61819e669d0b576660d8cdb31e321ca5486a413442d19375c"
+service:
+  port: 8080
+backstage:
+  kubernetesId: streamline-pr482
+
+# SQLite takes a single writer and the volume is ReadWriteOnce, so the old pod
+# has to be gone before the new one starts.
+replicaCount: 1
+strategy:
+  type: Recreate
+terminationGracePeriodSeconds: 60
+
+# The image runs as 1000:1000; fsGroup makes the new volume writable for it.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000
+automountServiceAccountToken: false
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: "1"
+    memory: 1Gi
+
+env:
+  # Apps can sign in (OAuth) only when this is https with no path. The server
+  # writes it into its discovery documents and never fetches it.
+  STREAMLINE_PUBLIC_URL: https://labs-streamline-pr482.mctl.ai
+
+envFrom:
+  - secretRef:
+      name: streamline-pr482-secrets
+externalSecret:
+  targetSecret: streamline-pr482-secrets
+  data:
+    # Password of the only account, admin@streamline.local. Read once, when the
+    # database is created.
+    - secretKey: STREAMLINE_AUTH__SEED_ADMIN__PASSWORD
+      remoteKey: teams/labs/streamline-pr482
+      property: ADMIN_PASSWORD
+    # Signs sessions. With read_only the server cannot store one it generates.
+    - secretKey: STREAMLINE_AUTH__SESSION_SECRET
+      remoteKey: teams/labs/streamline-pr482
+      property: SESSION_SECRET
+    - secretKey: STREAMLINE_METADATA__TMDB_API_KEY
+      remoteKey: teams/labs/streamline-pr482
+      property: TMDB_API_KEY
+    - secretKey: STREAMLINE_METADATA__TVDB_API_KEY
+      remoteKey: teams/labs/streamline-pr482
+      property: TVDB_API_KEY
+
+ingress:
+  enabled: true
+  hosts:
+    - labs-streamline-pr482.mctl.ai
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+  tls:
+    - secretName: streamline-pr482-tls
+      hosts:
+        - labs-streamline-pr482.mctl.ai
+
+# /health answers once the database is migrated and every service is up. The
+# startup probe keeps liveness off until then, 5 minutes at most.
+probes:
+  startup:
+    path: /health
+    port: http
+    initialDelaySeconds: 5
+    periodSeconds: 5
+    failureThreshold: 60
+  liveness:
+    path: /health
+    port: http
+    initialDelaySeconds: 10
+    periodSeconds: 15
+  readiness:
+    path: /health
+    port: http
+    initialDelaySeconds: 5
+    periodSeconds: 10
+
+# The database, the sample library and one or two test downloads.
+persistence:
+  data:
+    size: 10Gi
+extraVolumeMounts:
+  - name: pvc-data
+    mountPath: /data
+  - name: config
+    mountPath: /etc/streamline/config.yaml
+    subPath: config.yaml
+    readOnly: true
+extraVolumes:
+  - name: config
+    configMap:
+      name: streamline-pr482-config
+  - name: test-files
+    configMap:
+      name: streamline-pr482-test-files
+      defaultMode: 0555
+  - name: tools
+    emptyDir: {}
+
+# Sample library: 10 second colour bars under the names of freely licensed and
+# public domain titles, padded to a believable size, so that counts, sizes and
+# qualities have something to count. The Streamline image has ffmpeg but no
+# shell, so the first container lends it a static busybox. Files that are
+# already there are left alone.
+initContainers:
+  - name: tools
+    image: docker.io/library/busybox:1.36-musl@sha256:3c6ae8008e2c2eedd141725c30b20d9c36b026eb796688f88205845ef17aa213
+    command: ["/bin/cp", "/bin/busybox", "/tools/busybox"]
+    securityContext:
+      readOnlyRootFilesystem: true
+    resources:
+      requests: {cpu: 10m, memory: 16Mi}
+      limits: {cpu: 100m, memory: 32Mi}
+    volumeMounts:
+      - name: tools
+        mountPath: /tools
+  - name: sample-library
+    image: ghcr.io/datahearth/streamline-pr:pr-482-94871cc@sha256:4eb933db8911dbe61819e669d0b576660d8cdb31e321ca5486a413442d19375c
+    command: ["/tools/busybox", "sh", "/test-files/seed.sh"]
+    securityContext:
+      readOnlyRootFilesystem: true
+    resources:
+      requests: {cpu: 50m, memory: 128Mi}
+      limits: {cpu: "1", memory: 1Gi}
+    volumeMounts:
+      - name: tools
+        mountPath: /tools
+      - name: test-files
+        mountPath: /test-files
+      - name: pvc-data
+        mountPath: /data
+
+# A Torznab indexer that only Streamline can reach (loopback). It lists two
+# Blender open movies, whose torrents are published by webtorrent.io, plus
+# entries that the quality profile has to reject.
+extraContainers:
+  - name: test-indexer
+    image: docker.io/library/busybox:1.36-musl@sha256:3c6ae8008e2c2eedd141725c30b20d9c36b026eb796688f88205845ef17aa213
+    command: ["/bin/httpd", "-f", "-p", "127.0.0.1:8099", "-h", "/www"]
+    securityContext:
+      readOnlyRootFilesystem: true
+    resources:
+      requests: {cpu: 10m, memory: 16Mi}
+      limits: {cpu: 100m, memory: 32Mi}
+    volumeMounts:
+      - name: test-files
+        mountPath: /www/cgi-bin/api
+        subPath: indexer.sh
+        readOnly: true
+
+configMaps:
+  streamline-pr482-config:
+    config.yaml: |
+      read_only: true
+      data_dir: /data
+      auth:
+        mode: full
+        registration_mode: disabled
+        seed_admin:
+          email: admin@streamline.local
+      library:
+        movie_path: /data/lib/movies
+        series_path: /data/lib/series
+        music_path: /data/lib/music
+        ebook_path: /data/lib/books
+        audiobook_path: /data/lib/audiobooks
+        download_path: /data/downloads
+      # The default reserve is 10 GB, the size of this whole volume.
+      download:
+        space_reserve_gb: 1
+      # The stock profile takes 1080p only, and Sintel is a 720p file.
+      quality_profiles:
+        - name: default
+          min_resolution: 720p
+          preferred_resolution: 1080p
+          upgrade_allowed: false
+      download_clients:
+        - name: builtin
+          client_type: builtin
+          enabled: true
+          download_dir: /data/downloads
+          max_upload_kbps: 256
+      indexers:
+        - name: test-indexer
+          protocol: torznab
+          host: 127.0.0.1
+          port: 8099
+          path: /cgi-bin/api
+          api_key: unused
+          enabled: true
+      # Changes are on for the server from the start. The connection decides:
+      # Read only for the reading steps, Full access for the changes.
+      mcp:
+        enabled: true
+        writes: true
+  streamline-pr482-test-files:
+    seed.sh: |
+      set -eu
+      bb=/tools/busybox
+      # clip <file> <width>x<height> <size in MB>
+      clip() {
+        [ -e "$1" ] && return 0
+        $bb mkdir -p "$($bb dirname "$1")"
+        /usr/local/bin/ffmpeg -nostdin -loglevel error -y -threads 1 \
+          -f lavfi -i "testsrc=size=$2:rate=5:duration=10" \
+          -c:v libx264 -preset ultrafast -pix_fmt yuv420p -f matroska "$1.part"
+        $bb truncate -s "$3M" "$1.part"
+        $bb mv "$1.part" "$1"
+      }
+      m=/data/lib/movies
+      clip "$m/Tears of Steel (2012)/Tears.of.Steel.2012.2160p.WEB-DL.x264.mkv" 3840x2160 180
+      clip "$m/Elephants Dream (2006)/Elephants.Dream.2006.1080p.BluRay.x264.mkv" 1920x1080 120
+      clip "$m/Cosmos Laundromat (2015)/Cosmos.Laundromat.2015.1080p.WEB-DL.x264.mkv" 1920x1080 100
+      clip "$m/Night of the Living Dead (1968)/Night.of.the.Living.Dead.1968.720p.BluRay.x264.mkv" 1280x720 80
+      # A Creative Commons series of six episodes. Three are left out.
+      s="/data/lib/series/Pioneer One (2010)/Season 1"
+      for e in 1 2 4; do
+        clip "$s/Pioneer.One.S01E0$e.720p.WEB-DL.x264.mkv" 1280x720 20
+      done
+      $bb mkdir -p /data/lib/music /data/lib/books /data/lib/audiobooks /data/downloads
+    indexer.sh: |
+      #!/bin/sh
+      printf 'Content-Type: application/rss+xml\r\n\r\n'
+      printf '<?xml version="1.0" encoding="UTF-8"?>\n'
+      case "&$QUERY_STRING&" in
+        *"&t=caps&"*)
+          printf '<caps><server title="test-indexer"/><limits max="100" default="100"/><searching><search available="yes" supportedParams="q"/><tv-search available="yes" supportedParams="q,season,ep"/><movie-search available="yes" supportedParams="q"/></searching><categories><category id="2000" name="Movies"/></categories></caps>\n'
+          exit 0 ;;
+      esac
+      # item <title> <torrent name> <size in bytes> <seeders>
+      n=0
+      item() {
+        n=$((n + 1))
+        printf '<item><title>%s</title><guid>https://webtorrent.io/free-torrents#%s-%s</guid><pubDate>Mon, 01 Jun 2026 10:00:00 +0000</pubDate><enclosure url="https://webtorrent.io/torrents/%s.torrent?r=%s" length="%s" type="application/x-bittorrent"/><torznab:attr name="category" value="2000"/><torznab:attr name="seeders" value="%s"/><torznab:attr name="peers" value="%s"/></item>\n' \
+          "$1" "$2" "$n" "$2" "$n" "$3" "$4" "$4"
+      }
+      printf '<rss version="2.0" xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel><title>test-indexer</title>\n'
+      case "$QUERY_STRING" in
+        *[Ss]intel*)
+          item "Sintel.2010.720p.BluRay.x264-OPEN" sintel 129302391 40
+          item "Sintel.2010.720p.WEB-DL.x264-OPEN" sintel 129302391 25
+          item "Sintel.2010.480p.DVDRip.x264-OPEN" sintel 129302391 60
+          item "Sintel.2010.HDCAM.x264-OPEN" sintel 129302391 90 ;;
+        *[Bb]ig*[Bb]uck*[Bb]unny*)
+          item "Big.Buck.Bunny.2008.1080p.BluRay.x264-OPEN" big-buck-bunny 276445467 80
+          item "Big.Buck.Bunny.2008.720p.WEB-DL.x264-OPEN" big-buck-bunny 276445467 30
+          item "Big.Buck.Bunny.2008.HDCAM.x264-OPEN" big-buck-bunny 276445467 99 ;;
+      esac
+      printf '</channel></rss>\n'
