@@ -260,9 +260,16 @@ configMaps:
           "$1" "$2" "$n" "$2" "$n" "$3" "$4" "$4"
       }
       printf '<rss version="2.0" xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel><title>test-indexer</title>\n'
-      # Films only: a series, music or book search finds nothing.
-      case "&$QUERY_STRING&" in
-        *"&t=tvsearch&"*|*"&cat=3"*|*"&cat=5"*|*"&cat=7"*) ;;
+      # Films only: a series search finds nothing, and neither does a list of
+      # categories (cat=, commas possibly escaped) without one of 2000 to 2999.
+      cats=$(printf '%s' "$QUERY_STRING" | /bin/sed -n 's/^\(.*&\)\{0,1\}cat=\([^&]*\).*$/\2/p' | /bin/sed 's/%2[Cc]/,/g')
+      films=yes
+      case ",$cats," in
+        ,,|*,2[0-9][0-9][0-9],*) ;;
+        *) films=no ;;
+      esac
+      case "$films&$QUERY_STRING&" in
+        no*|*"&t=tvsearch&"*) ;;
         *[Ss]intel*)
           item "Sintel.2010.720p.BluRay.x264-OPEN" sintel 129302391 40
           item "Sintel.2010.720p.WEB-DL.x264-OPEN" sintel 129302391 25
