@@ -556,6 +556,10 @@ spec:
                 pvcs: "2"
                 services: "5"
               maxTeamsPerTenant: 1
+              # MCP address shown to customers on the workspace access page and
+              # in the ready email. Public on purpose: never derive it from
+              # workItems.baseUrl, which is the in-cluster Service URL.
+              mcpUrl: https://api.mctl.ai/mcp
               workspaceReady:
                 enabled: true
                 resendApiKey: ${WORKSPACE_READY_RESEND_API_KEY}

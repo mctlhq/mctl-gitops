@@ -343,6 +343,14 @@ entries:
     reason: 'Baseline: values.backstage.appConfig.app.baseUrl points at public https://app.mctl.ai; owner to move it to an internal <DEP>_INTERNAL_URL under #3279, or reclassify with evidence (link generation, audience, issuer never fetched).'
   - source: platform-gitops/bootstrap/values.yaml
     workload: Application/admins-mctl-portal
+    variable: values.backstage.appConfig.tenantManagement.mcpUrl
+    destination: https://api.mctl.ai/mcp
+    class: link-generation
+    owner: platform
+    evidence: 'mctl-portal plugins/tenant-backend/src/workspaceAccess.ts@4.32.0 only copies the MCP URL into the capability list of the workspace access response and the ready email; platform access is observed through workItems.baseUrl.'
+    reason: MCP endpoint shown to customers, whose clients connect from outside the cluster; the pod never fetches it.
+  - source: platform-gitops/bootstrap/values.yaml
+    workload: Application/admins-mctl-portal
     variable: values.backstage.appConfig.argoWorkflows.baseUrl
     destination: https://workflows.mctl.ai
     class: pending-migration
