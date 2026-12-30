@@ -5,6 +5,8 @@ import sys
 import yaml
 from render import render
 
+if len(sys.argv) > 2:
+    sys.exit("usage: python3 check.py [job-schema.json]")
 if not __debug__:
     sys.exit("run without -O")
 digest = "sha256:" + "a" * 64
@@ -33,8 +35,8 @@ assert ref["name"] == owner["spec"]["target"]["name"] == "mctl-api-alerts-owner"
 data, = owner["spec"]["data"]
 assert ref["key"] == data["secretKey"] == "url"
 assert owner["spec"]["secretStoreRef"]["name"] == "vault-backend"
-print("PASS digest, suspension, command, isolation and secret binding")
 if len(sys.argv) == 2:
     import jsonschema
     jsonschema.validate(job, json.loads(Path(sys.argv[1]).read_text()))
     print("PASS Job schema")
+print("PASS digest, suspension, command, isolation and secret binding")
