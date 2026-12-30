@@ -3,8 +3,8 @@
 # volume, not the node disk: it has a hard size and moves with the pod. Cost
 # and the other reasons are in docs/runbooks/photos-pilot.md.
 # Prune=false,Delete=false: only a deliberate delete removes the volume.
-# With the 10Gi database claim and the 1Gi share claim this makes 41Gi of the
-# 50Gi that quota.yaml admits.
+# With the 10Gi database claim and the 1Gi share claim this makes 51Gi of the
+# 60Gi that quota.yaml admits.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -18,4 +18,4 @@ spec:
   storageClassName: hcloud-volumes
   resources:
     requests:
-      storage: 30Gi
+      storage: 40Gi
