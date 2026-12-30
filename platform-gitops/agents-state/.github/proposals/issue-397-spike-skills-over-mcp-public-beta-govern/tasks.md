@@ -24,6 +24,7 @@
 - [ ] T8. Elicitation answer or tasks/update never produces an approval; input_required without inputRequests rejected.
 - [ ] T9. Two upstreams with the same skill name stay distinct and resolve deterministically.
 - [ ] T10. One upstream's grant or tenant cannot list or read another upstream's skills or supporting files, including by direct URI.
+- [ ] T10a. Two tenants of the same upstream: one cannot list or directly read the other's skills or supporting files.
 - [ ] T11. A revoked upstream grant removes its skills on the next fetch.
 
 ## Rollback
