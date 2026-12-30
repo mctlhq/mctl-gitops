@@ -351,6 +351,22 @@ entries:
     reason: MCP endpoint shown to customers, whose clients connect from outside the cluster; the pod never fetches it.
   - source: platform-gitops/bootstrap/values.yaml
     workload: Application/admins-mctl-portal
+    variable: values.backstage.appConfig.app.support.url
+    destination: https://mctl.ai
+    class: link-generation
+    owner: platform
+    evidence: '@backstage/core-components useSupportConfig (mctl-portal@4.32.1) only renders app.support as browser links on error pages and support buttons.'
+    reason: Support link the user's browser follows; the pod never fetches it.
+  - source: platform-gitops/bootstrap/values.yaml
+    workload: Application/admins-mctl-portal
+    variable: values.backstage.appConfig.app.support.items[0].links[0].url
+    destination: https://mctl.ai
+    class: link-generation
+    owner: platform
+    evidence: '@backstage/core-components useSupportConfig (mctl-portal@4.32.1) only renders app.support as browser links on error pages and support buttons.'
+    reason: Support link the user's browser follows; the pod never fetches it.
+  - source: platform-gitops/bootstrap/values.yaml
+    workload: Application/admins-mctl-portal
     variable: values.backstage.appConfig.argoWorkflows.baseUrl
     destination: https://workflows.mctl.ai
     class: pending-migration
