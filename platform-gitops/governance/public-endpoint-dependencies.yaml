@@ -1516,6 +1516,14 @@ entries:
     owner: labs/seerrsense
     tracked_by: mctlhq/mctl-gitops#3279
     reason: 'Baseline: containers.base-service.env.SEERR_URL points at public https://media.mctl.ai; owner to move it to an internal <DEP>_INTERNAL_URL under #3279, or reclassify with evidence (link generation, audience, issuer never fetched).'
+  - source: platform-gitops/services/labs/streamline-pr482/values.yaml
+    workload: Deployment/labs-streamline-pr482-base-service
+    variable: containers.base-service.env.STREAMLINE_PUBLIC_URL
+    destination: https://labs-streamline-pr482.mctl.ai
+    class: link-generation
+    owner: labs/streamline-pr482
+    evidence: 'DataHearth/streamline internal/config/public_url.go@94871cc returns the value; internal/oauth and internal/server use it as the issuer, for links and for the same-origin check.'
+    reason: Issuer and links of the OAuth server that ChatGPT signs in through; ChatGPT and the browser follow them from outside the cluster and the pod never fetches the address.
   - source: platform-gitops/services/admins/mctl-mcp-runtime/values.yaml
     workload: ConfigMap/mctl-products-s1b
     variable: configmap.definition.yaml
