@@ -3,7 +3,7 @@
 # fourth needs a change here. photos-upload is on the Storage Box and counts
 # 1Gi whatever it holds. A fully used count fires KubeQuotaFullyUsed
 # (info), as it already does for the labs namespace; that is the intended
-# state. requests.storage leaves 9Gi to grow a volume: the media claim through
+# state. requests.storage leaves 19Gi to grow a volume: the media claim through
 # media-pvc.yaml, the database claim by patching data-photos-db-0 itself,
 # because a StatefulSet's volumeClaimTemplates cannot be changed. The compute
 # limits have room for both jobs of the off-site copy at once and keep usage
@@ -27,6 +27,6 @@ spec:
     limits.cpu: 8500m
     limits.memory: 10Gi
     persistentvolumeclaims: "3"
-    requests.storage: 50Gi
+    requests.storage: 60Gi
     services.loadbalancers: "0"
     services.nodeports: "0"
