@@ -8,7 +8,9 @@
 - [ ] 6. Map Elicitation form/URL/task input to HumanInputRequest/Response; verify #42, mctl-agents#333, mctl-api#261, mctl-telegram#571 implementation state; write approval-vs-input boundary (depends 1, 2) — DoD: boundary table, evidence per row.
 - [ ] 7. Host/runtime matrix, Direct vs Portal separated (depends 1) — DoD: every cell documented/fixture/real/unknown.
 - [ ] 8. Bridge keep/replace matrix vs mctl-claude-remote #107/#127/#130/#188 — DoD: matrix, no rewrite proposed.
-- [ ] 9. Write ADR with per-extension verdicts, ownership boundaries, #1260 scope recommendation and gates (depends 3-8) — DoD: verdicts use only ADOPT_THIN_ADAPTER/BOUNDED_PILOT/DEFER; references #41/#284/#393/#42/#376.
+- [ ] 8a. Verify the 2026-12-14 Cloudflare MCP Portals Skills announcement and inventory current gateway/portal routing and authorization (depends 1, 2) — DoD: dated primary-source facts and a routing table, `unknown` only with a recorded failed read.
+- [ ] 8b. Compare no aggregation, portal passthrough and thin adapter across the criteria in design step 9; define synthetic multi-upstream fixtures (depends 3, 8a) — DoD: comparison table, every criterion filled or marked with the failed check.
+- [ ] 9. Write ADR with evidence-based per-extension verdicts, ownership boundaries, #1260 scope recommendation and gates (depends 3-8b) — DoD: verdicts use only ADOPT_THIN_ADAPTER/BOUNDED_PILOT/DEFER; references #41/#284/#393/#42/#376.
 - [ ] 10. Open the report PR, stop at proposed, request independent review (depends 9) — DoD: no implementer started.
 
 ## Tests
@@ -20,6 +22,9 @@
 - [ ] T6. Path traversal in reference rejected.
 - [ ] T7. Disabled skill absent on next fetch; stale cache behavior documented.
 - [ ] T8. Elicitation answer or tasks/update never produces an approval; input_required without inputRequests rejected.
+- [ ] T9. Two upstreams with the same skill name stay distinct and resolve deterministically.
+- [ ] T10. One upstream's grant or tenant cannot list or read another upstream's skills or supporting files, including by direct URI.
+- [ ] T11. A revoked upstream grant removes its skills on the next fetch.
 
 ## Rollback
 Docs and fixtures only: revert the report PR. No runtime, flag or deployment state to undo.

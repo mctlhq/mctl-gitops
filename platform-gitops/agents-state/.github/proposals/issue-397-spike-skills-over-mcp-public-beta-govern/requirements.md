@@ -1,7 +1,7 @@
 # Skills over MCP and Elicitation: governed research and PoC scope recommendation (spike #397)
 
 ## Context
-Issue #397 asks for a research-only spike on whether server-delivered Skills over MCP (SEP-2640, ext-skills, public beta in Claude) and MCP Elicitation (form/URL modes, task input) can be adopted by mctl without a second registry, executor, queue or UI platform. It aligns with #393 (Agent-Native, UI-Optional MCTL), must not duplicate Tasks spike #41 or pilot mctlhq/mctl-api#284, and keeps their review, digest and MFA gates. Owner granted GO_RESEARCH on 2026-12-04; the downstream executable PoC is mctlhq/mctl-api#1260, blocked until this research is independently reviewed and explicitly authorized.
+Issue #397 asks for a research-only spike on whether server-delivered Skills over MCP (SEP-2640, ext-skills, public beta in Claude) and MCP Elicitation (form/URL modes, task input) can be adopted by mctl without a second registry, executor, queue or UI platform. It aligns with #393 (Agent-Native, UI-Optional MCTL), must not duplicate Tasks spike #41 or pilot mctlhq/mctl-api#284, and keeps their review, digest and MFA gates. Owner granted GO_RESEARCH on 2026-12-04 and on 2026-12-16 extended it (GO_RESEARCH + AMEND) with upstream MCP Skills aggregation and passthrough through a gateway, benchmarked against Cloudflare MCP Portals (https://developers.cloudflare.com/changelog/post/2026-12-14-mcp-portals-skills/); the downstream executable PoC is mctlhq/mctl-api#1260, blocked until this research is independently reviewed and explicitly authorized.
 
 The output is a pinned, evidence-based report (ADR-style), capability matrix, fixture/negative-test plan, one minimal read-only Telegram digest skill candidate, a per-extension verdict (ADOPT_THIN_ADAPTER | BOUNDED_PILOT | DEFER), the approval-vs-input boundary, a bridge keep/replace matrix, and a scope recommendation for #1260. The proposal stops at `proposed`.
 
@@ -9,6 +9,7 @@ The output is a pinned, evidence-based report (ADR-style), capability matrix, fi
 - AS the platform owner I WANT a per-extension verdict with evidence SO THAT I can authorize or defer #1260 without guessing.
 - AS a security reviewer I WANT tenant isolation, integrity, revocation and no-extra-authority rules specified and testable offline SO THAT a skill cannot widen tool grants.
 - AS an mctl-api maintainer I WANT a thin adapter feasibility finding over the existing /mcp, GitOps catalog and platform-skill tools SO THAT no second registry is built.
+- AS the platform owner I WANT to know whether upstream Skills can be aggregated or passed through a gateway without a second catalog or policy plane SO THAT I can compare that with the thin native adapter.
 - AS an operator I WANT a host/runtime matrix separating documented, fixture-tested and real-host-proven SO THAT product GA is not read as SDK or host compatibility.
 
 ## Acceptance criteria (EARS)
@@ -26,6 +27,11 @@ The output is a pinned, evidence-based report (ADR-style), capability matrix, fi
 - WHEN the bridge comparison is written THE SYSTEM SHALL produce a keep/replace matrix for mctl-claude-remote (#107/#127/#130/#188) listing status/result polling as replaceable candidates and process/session/PTY/context, artifact handoff, credential isolation and approvals as kept; no bridge rewrite.
 - WHEN verdicts are given THE SYSTEM SHALL use only ADOPT_THIN_ADAPTER, BOUNDED_PILOT or DEFER per extension (Skills, Tasks reuse, Elicitation) and keep #41's canonical vocabulary.
 - WHEN #1260 scope is recommended THE SYSTEM SHALL list the adapter methods (capability advertisement, skills/list, skills/get, resources/read, optional directory read only if needed), gates, and explicit non-goals.
+- WHEN aggregation or passthrough is researched THE SYSTEM SHALL verify the 2026-12-14 Cloudflare announcement against primary documentation and pin what it actually provides, inventory the existing MCTL gateway and portal routing and authorization, and reuse the existing catalog and policy plane.
+- WHEN aggregation or passthrough is specified THE SYSTEM SHALL cover capability negotiation, deterministic namespaces and collision handling, upstream OAuth grants and tenant isolation, supporting-file URI routing, provenance and digests, cache and revocation, direct URI authorization, malicious instructions and unsupported-host fallback, with synthetic multi-upstream tests.
+- WHEN verdicts are given THE SYSTEM SHALL compare thin adapter, bounded pilot and defer for both the native catalog and the aggregation case, and SHALL reach each verdict only from evidence recorded in the report.
+- WHEN a fact concerns another MCTL repository THE SYSTEM SHALL read that repository at a pinned commit; `unknown` is allowed only when the read was attempted and failed, with the failure recorded.
+- WHEN #1260 is discussed THE SYSTEM SHALL keep it limited to the native catalog PoC with its existing approval gates; aggregation is not added to it.
 - WHILE this spike is open THE SYSTEM SHALL make no code, deployment, runtime flag, account-linking, real Telegram data, credential, paid test or implementer change, and SHALL leave File Uploads to #423.
 
 ## Out of scope
