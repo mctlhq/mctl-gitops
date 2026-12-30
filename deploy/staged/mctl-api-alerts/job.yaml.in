@@ -1,0 +1,49 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: mctl-api-alerts-migrate-__SUFFIX__
+  namespace: mctl-api
+  labels:
+    app.kubernetes.io/name: mctl-api-alerts-migrate
+spec:
+  suspend: true
+  backoffLimit: 0
+  activeDeadlineSeconds: 180
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mctl-api-alerts-migrate
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migrate
+          image: ghcr.io/mctlhq/mctl-api@sha256:__DIGEST__
+          imagePullPolicy: IfNotPresent
+          command: ["/usr/local/bin/alerts-migrate"]
+          env:
+            - name: ALERTS_MIGRATION_URL
+              valueFrom:
+                secretKeyRef:
+                  name: mctl-api-alerts-owner
+                  key: url
+                  optional: false
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi

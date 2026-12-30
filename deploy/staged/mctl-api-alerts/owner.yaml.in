@@ -1,0 +1,18 @@
+apiVersion: external-secrets.io/v1beta1
+kind: ExternalSecret
+metadata:
+  name: mctl-api-alerts-owner
+  namespace: mctl-api
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: vault-backend
+  target:
+    name: mctl-api-alerts-owner
+    creationPolicy: Owner
+  data:
+    - secretKey: url
+      remoteRef:
+        key: platform/mctl-api/alerts-migration
+        property: url
