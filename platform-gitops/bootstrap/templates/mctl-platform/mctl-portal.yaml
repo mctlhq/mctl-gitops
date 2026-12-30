@@ -366,6 +366,16 @@ spec:
             app:
               title: mctl.ai User Portal
               baseUrl: https://app.mctl.ai
+              # Without this the 404 and error pages send users to the Backstage
+              # issue tracker.
+              support:
+                url: https://mctl.ai/#contact
+                items:
+                  - title: Support
+                    icon: email
+                    links:
+                      - url: https://mctl.ai/#contact
+                        title: Contact MCTL
             organization:
               name: MCTL
             backend:
