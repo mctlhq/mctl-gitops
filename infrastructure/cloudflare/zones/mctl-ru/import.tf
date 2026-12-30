@@ -55,6 +55,11 @@ import {
   id = "${local.zone_id}/ssl"
 }
 
+import {
+  to = module.baseline.cloudflare_zone_setting.site_insights_sharing
+  id = "${local.zone_id}/site_insights_sharing"
+}
+
 # Worker routes (#1179), ids from a read-only GET /zones/{zone_id}/workers/routes
 # on 2026-09-25. Resources in workers.tf.
 import {

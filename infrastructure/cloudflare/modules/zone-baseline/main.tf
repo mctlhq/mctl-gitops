@@ -159,3 +159,13 @@ resource "cloudflare_zone_setting" "ssl" {
   setting_id = "ssl"
   value      = "strict"
 }
+
+# Page insights sharing (mctlhq/.github#518, owner decision 2026-12-30): off.
+# Both zones only redirect to mctl.ai and have no pages of their own to share.
+# Cloudflare starts sending insights for existing zones on 2027-01-15 unless the
+# setting is off before then.
+resource "cloudflare_zone_setting" "site_insights_sharing" {
+  zone_id    = var.zone_id
+  setting_id = "site_insights_sharing"
+  value      = "off"
+}
