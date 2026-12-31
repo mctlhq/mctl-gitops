@@ -160,6 +160,10 @@ edge, capacity, the owner's Vault steps), see `docs/runbooks/glovo-c2-cutover.md
 For the CI check that rejects new in-cluster dependencies on public MCTL
 hostnames and its allowlist, see `docs/runbooks/public-endpoint-dependencies.md`.
 
+For the gate that keeps unpublished and cluster-internal hostnames out of
+public agents-state inbox and digest notes, see
+`docs/runbooks/agents-state-public-notes.md`.
+
 For how an in-cluster caller reaches another platform service by its Service
 URL instead of a public `*.mctl.ai` host (convention, plaintext threat model,
 per-caller contract, the #3279 caller table), see

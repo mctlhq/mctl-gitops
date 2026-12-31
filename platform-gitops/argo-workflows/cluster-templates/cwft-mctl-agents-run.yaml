@@ -1243,7 +1243,7 @@ spec:
             value: "{{workflow.parameters.service}}"
         source: |
           set -e
-          apk add --no-cache openssh-client ca-certificates socat
+          apk add --no-cache openssh-client ca-certificates socat python3
           mkdir -p ~/.ssh
           cp /secrets/deploy-key/ssh-privatekey ~/.ssh/id_ed25519
           chmod 600 ~/.ssh/id_ed25519
@@ -1356,6 +1356,15 @@ spec:
             exit 1
           fi
           git add platform-gitops/agents-state/
+
+          # Inbox and digest notes land on public main with no pull request.
+          # Refuse unpublished hosts, cluster.local names and RFC1918
+          # addresses before the commit. python3 is installed above; the
+          # script is stdlib-only so this image does not need PyYAML.
+          if ! python3 scripts/validate-agents-state-note-hosts.py; then
+            echo "❌ Refusing to publish agents-state notes that name unpublished or internal hosts" >&2
+            exit 1
+          fi
 
           if git diff --cached --quiet; then
             echo "ℹ️  No new proposals or digest changes — nothing to commit."

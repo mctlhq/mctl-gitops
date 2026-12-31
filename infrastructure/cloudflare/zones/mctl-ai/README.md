@@ -52,10 +52,26 @@ The landing site serves none, and its HTML is never cached at the edge, so a
 backup-file scanner's burst used to reach Traefik in full: on 2026-10-06 one
 client sent 3,223 such requests in a minute and every Traefik replica restarted.
 
-The rule names the apex host only. `git.mctl.ai` serves repository archives and
-tenant apps serve downloads with the same extensions; widening the host match
-to the zone would break them. If the landing site ever publishes a downloadable
-archive, remove its extension from the list in the same change.
+The archive-extension match names the apex host only. `git.mctl.ai` serves
+repository archives and tenant apps serve downloads with the same extensions;
+widening that host match to the zone would break them. If the landing site
+ever publishes a downloadable archive, remove its extension from the list in
+the same change.
+
+The same rule also blocks secret-file probes on every host in the zone:
+`/.env`, `/.git/`, `/.svn/`, `/.aws/`, SSH private-key names, `wp-config.php`,
+`terraform.tfstate` and similar scanner paths. Live checks on 2026-12-31
+found those paths answering 404 or SPA fallback HTML; none of the probed
+hosts served the file. `/.git/` is matched with a leading slash so Forgejo
+clone URLs such as `/owner/repo.git/info/refs` stay reachable.
+
+It also blocks AS53587 on `/oauth/register` and `/oauth/authorize` at
+`api.mctl.ai` and `auth.mctl.ai`. That ASN is AZURE TECHNOLOGY CO., LIMITED
+(Singapore hosting), not Microsoft Azure. Legitimate MCP clients do not
+register from it. The Free plan allows five custom rules and every slot is
+already used, so these checks share this block rule. The Free plan's single
+rate-limit rule can match Path only, over a 10-second window, and cannot
+name a host or an ASN, so it is not used here.
 
 ## The page insights block
 

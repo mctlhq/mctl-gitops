@@ -1349,6 +1349,17 @@ jobs:
           scripts/validate-agents-state-approval.py --selftest
           scripts/validate-agents-state-approval.py
 
+      # Inbox and digest notes are committed straight to main by
+      # cwft-mctl-agents-run. A host that is not published elsewhere in this
+      # public repo, a cluster.local name, or an RFC1918 address in those
+      # notes is a disclosure. --selftest first: a guard never seen to fail
+      # is not known to work. Git history still holds past mentions.
+      - name: Validate agents-state notes omit unpublished hosts
+        run: |
+          set -euo pipefail
+          scripts/validate-agents-state-note-hosts.py --selftest
+          scripts/validate-agents-state-note-hosts.py
+
       - name: Check GitHub Actions run steps for expression injection
         run: |
           set -euo pipefail
