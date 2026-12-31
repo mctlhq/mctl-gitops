@@ -79,11 +79,19 @@ STOP_CHARS = str.maketrans({"\u3002": ".", "\uff0e": ".", "\uff61": "."})
 
 
 def canonical_host(name: str) -> str:
+    # Punycode each label directly. Python's IDNA codec maps `ß` to `ss`,
+    # but browsers keep `faß` as `xn--fa-hia`.
     name = name.lower().rstrip(".")
-    try:
-        return name.encode("idna").decode("ascii")
-    except UnicodeError:
-        return name
+    labels: list[str] = []
+    for label in name.split("."):
+        if not label or label.isascii():
+            labels.append(label)
+            continue
+        try:
+            labels.append("xn--" + label.encode("punycode").decode("ascii"))
+        except UnicodeError:
+            labels.append(label)
+    return ".".join(labels)
 
 
 def normalize(text: str) -> str:
@@ -97,6 +105,12 @@ def normalize(text: str) -> str:
     # Soft hyphen and other format characters are ignored by IDNA, so
     # `mc\u00adtl.ai` is `mctl.ai` to a browser.
     return "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
+
+
+def _host_neighbour(ch: str) -> bool:
+    # Letters, digits, marks and symbols can belong to a distinct hostname.
+    # Punctuation such as `」` or `—` is a boundary.
+    return unicodedata.category(ch)[0] in "LMN" or unicodedata.category(ch) == "So"
 
 
 def strip_marks(text: str) -> str:
@@ -114,14 +128,14 @@ def iter_names(
         if end < len(text) and unicodedata.category(text[end]).startswith("M"):
             continue
         if ascii_host:
-            if start > 0 and ord(text[start - 1]) > 127:
+            if start > 0 and _host_neighbour(text[start - 1]):
                 continue
-            if end < len(text) and ord(text[end]) > 127:
+            if end < len(text) and _host_neighbour(text[end]):
                 continue
             if (
                 end + 1 < len(text)
                 and text[end] == "."
-                and ord(text[end + 1]) > 127
+                and _host_neighbour(text[end + 1])
             ):
                 continue
         names.append(match.group(1))
@@ -370,7 +384,7 @@ def userinfo_of(raw: str) -> str:
 def findings_for(text: str, allowed: set[str]) -> list[str]:
     # Markdown escapes `\/` in links. Drop those slashes' backslashes
     # before URL matching so `http:\/\/10.1024/` is still a URL.
-    text = text.replace("\\/", "/")
+    text = re.sub(r"\\([!\"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~])", r"\1", text)
     allowed = {canonical_host(name) for name in allowed}
     # Locate URLs before document-wide unquote: `%23` in userinfo is `#`,
     # and unquoting first would hide the authority from the parser.
@@ -414,7 +428,7 @@ def findings_for(text: str, allowed: set[str]) -> list[str]:
                 hits.append(f"private address {private}")
     # HTML entities hide short hosts from the raw parser (`&#46;` contains
     # `#`). Decode entities only, so `%23` in userinfo stays encoded.
-    if "&#" in text:
+    if "&" in text:
         for host, _rest in url_hosts(html.unescape(text)):
             if not host:
                 continue
@@ -1119,6 +1133,36 @@ def selftest() -> int:
             print("self-test FAILED: flagged DNS name in URL path", file=sys.stderr)
             failures += 1
         path_dns.unlink()
+
+        sharp = notes / "sharp-s.md"
+        sharp.write_text("See https://fa\u00df.mctl.ai/\n")
+        sharp_found = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/mctl-docs/inbox/sharp-s.md",
+            "unpublished host xn--fa-hia.mctl.ai",
+        ) not in sharp_found:
+            print("self-test FAILED: mapped sharp-s host onto ss", file=sys.stderr)
+            failures += 1
+        sharp.unlink()
+
+        escaped_dot = notes / "escaped-dot.md"
+        escaped_dot.write_text("origin(http://10\\.1024/)\n")
+        escaped_dot_found = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/mctl-docs/inbox/escaped-dot.md",
+            "private address 10.0.4.0",
+        ) not in escaped_dot_found:
+            print("self-test FAILED: missed Markdown-escaped dotted address", file=sys.stderr)
+            failures += 1
+        escaped_dot.unlink()
+
+        (docs / "cjk-quote.md").write_text("The endpoint is api.mctl.ai\u300d\n")
+        quote_note = notes / "quote-note.md"
+        quote_note.write_text("Public API is api.mctl.ai.\n")
+        if any(p.name == "quote-note.md" for p, _ in check(root)):
+            print("self-test FAILED: CJK punctuation hid a published host", file=sys.stderr)
+            failures += 1
+        quote_note.unlink()
 
         (docs / "unicode.md").write_text(
             "See https://hidden.mctl.ai.éxample.org/docs for the lookalike.\n"
