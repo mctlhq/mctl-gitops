@@ -72,7 +72,7 @@ IPV4_TOKEN_RE = re.compile(
 # percent-encoded `#` in userinfo cannot hide the authority. Bare `10.5`
 # in prose stays a version.
 URL_RE = re.compile(
-    r"(?:[a-z][a-z0-9+.-]*:)?//[^\s<>\"']+",
+    r"(?:[a-z][a-z0-9+.-]*:)?//[^\s<>\"]+",
     re.I,
 )
 STOP_CHARS = str.maketrans({"\u3002": ".", "\uff0e": ".", "\uff61": "."})
@@ -192,7 +192,11 @@ def public_hosts(root: Path) -> set[str]:
             continue
         if path.is_symlink():
             continue
-        text = normalize(read_utf8(path))
+        text = re.sub(
+            r"\\([!\"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~])",
+            r"\1",
+            normalize(read_utf8(path)),
+        )
         hosts.update(
             canonical_host(h) for h in iter_names(HOST_ALLOW_RE, text, ascii_host=True)
         )
@@ -419,8 +423,15 @@ def findings_for(text: str, allowed: set[str]) -> list[str]:
     # Parse the original URLs only. Document-wide unquote turns `%23` in
     # userinfo into `#`, which would make the parser treat a userinfo
     # prefix as the host.
-    for raw in iter_urls(text):
+    pending = list(iter_urls(text))
+    seen_raw: set[str] = set()
+    while pending:
+        raw = pending.pop()
+        if raw in seen_raw:
+            continue
+        seen_raw.add(raw)
         host, rest = authority_host(raw)
+        pending.extend(iter_urls(rest))
         if host:
             name = normalize(host).lower()
             private = private_from_host(name)
@@ -470,21 +481,27 @@ def findings_for(text: str, allowed: set[str]) -> list[str]:
     # hide `hidden.mctl.ai`. Allowlisting does not strip marks: that would
     # invent a different published name.
     scan = strip_marks(text)
-    for host in iter_names(HOST_RE, text):
-        name = canonical_host(host)
-        if name not in allowed:
-            hits.append(f"unpublished host {name}")
-    for host in iter_names(HOST_RE, scan):
-        name = canonical_host(host)
-        if name not in allowed:
-            hits.append(f"unpublished host {name}")
-    # A combining mark makes a distinct name. Do not accept the stripped
-    # ASCII spelling just because that published host is allowed.
+    for pattern in (HOST_RE, HOST_ALLOW_RE):
+        for host in iter_names(pattern, text):
+            name = canonical_host(host)
+            if name not in allowed:
+                hits.append(f"unpublished host {name}")
+        for host in iter_names(pattern, scan):
+            name = canonical_host(host)
+            if name not in allowed:
+                hits.append(f"unpublished host {name}")
+    # A combining mark makes a distinct name even when the same note also
+    # spells the published ASCII host.
     if scan != text:
-        for host in iter_names(HOST_RE, scan):
-            marked = canonical_host(host)
-            if marked in allowed and host.lower() not in text.lower():
-                hits.append(f"unpublished host {marked}")
+        index_map: list[int] = []
+        for index, ch in enumerate(text):
+            if not unicodedata.category(ch).startswith("M"):
+                index_map.append(index)
+        for match in HOST_RE.finditer(scan):
+            start = index_map[match.start(1)]
+            end = index_map[match.end(1) - 1] + 1
+            if text[start:end] != match.group(1):
+                hits.append(f"unpublished host {canonical_host(match.group(1))}")
     for name in iter_names(CLUSTER_RE, scan):
         hits.append(f"cluster-internal name {name.lower()}")
     for match in IPV4_TOKEN_RE.finditer(scan):
@@ -1242,6 +1259,62 @@ def selftest() -> int:
             print("self-test FAILED: .markdown publication was ignored", file=sys.stderr)
             failures += 1
         markdown_note.unlink()
+
+        both = notes / "marked-and-plain.md"
+        both.write_text("See cafe.mctl.ai and cafe\u0338.mctl.ai\n")
+        (docs / "cafe.md").write_text("Published cafe.mctl.ai\n")
+        both_found = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/mctl-docs/inbox/marked-and-plain.md",
+            "unpublished host cafe.mctl.ai",
+        ) not in both_found:
+            print("self-test FAILED: marked host passed beside its ASCII spelling", file=sys.stderr)
+            failures += 1
+        both.unlink()
+
+        under_plain = notes / "under-plain.md"
+        under_plain.write_text("Internal backup_api.mctl.ai\n")
+        under_plain_found = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/mctl-docs/inbox/under-plain.md",
+            "unpublished host backup_api.mctl.ai",
+        ) not in under_plain_found:
+            print("self-test FAILED: missed underscore host in prose", file=sys.stderr)
+            failures += 1
+        under_plain.unlink()
+
+        (docs / "escaped-dot-host.md").write_text(
+            "See https://hidden.mctl.ai\\.example.org/\n"
+        )
+        escaped_host = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/mctl-docs/inbox/host.md",
+            "unpublished host hidden.mctl.ai",
+        ) not in escaped_host:
+            print("self-test FAILED: escaped dot published hidden.mctl.ai", file=sys.stderr)
+            failures += 1
+
+        nested = notes / "nested-url.md"
+        nested.write_text("See https://example.org/nexthttp://10.1024/\n")
+        nested_found = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/mctl-docs/inbox/nested-url.md",
+            "private address 10.0.4.0",
+        ) not in nested_found:
+            print("self-test FAILED: missed nested short address", file=sys.stderr)
+            failures += 1
+        nested.unlink()
+
+        apostrophe = notes / "apostrophe-user.md"
+        apostrophe.write_text("Origin(http://o'connor@10.1024/)\n")
+        apostrophe_found = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/mctl-docs/inbox/apostrophe-user.md",
+            "private address 10.0.4.0",
+        ) not in apostrophe_found:
+            print("self-test FAILED: missed address after apostrophe userinfo", file=sys.stderr)
+            failures += 1
+        apostrophe.unlink()
 
         (docs / "unicode.md").write_text(
             "See https://hidden.mctl.ai.éxample.org/docs for the lookalike.\n"
