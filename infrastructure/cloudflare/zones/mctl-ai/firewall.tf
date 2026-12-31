@@ -65,8 +65,7 @@ locals {
     "ends_with(lower(http.request.uri.path), \"wp-config.php.bak\")",
     "ends_with(lower(http.request.uri.path), \"/phpinfo.php\")",
     "ends_with(lower(http.request.uri.path), \"/terraform.tfstate\")",
-    "ends_with(lower(http.request.uri.path), \"/credentials.json\")",
-    "ends_with(lower(http.request.uri.path), \"/secrets.json\")",
+    "(http.host ne \"git.mctl.ai\" and (ends_with(lower(http.request.uri.path), \"/credentials.json\") or ends_with(lower(http.request.uri.path), \"/secrets.json\")))",
     "ends_with(lower(http.request.uri.path), \"/.ds_store\")",
   ])
 

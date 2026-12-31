@@ -40,17 +40,19 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 AGENTS_STATE = ROOT / "platform-gitops" / "agents-state"
 
-# Require a DNS boundary on both sides. `\b` treats the dot in
-# `mctl.ai.example.org` as a boundary and would publish the prefix.
+# Underscore is Markdown emphasis, not a hostname character. `\w` would
+# hide `_hidden.mctl.ai_`. Ideographic and fullwidth stops are normalised
+# to `.` before matching so `mctl.ai。example.org` cannot publish the prefix.
 HOST_RE = re.compile(
-    r"(?<![\w.-])((?:[A-Za-z0-9-]+\.)*mctl\.ai)(?![\w-])(?!\.[\w])",
+    r"(?<![A-Za-z0-9.-])((?:[A-Za-z0-9-]+\.)*mctl\.ai)(?![A-Za-z0-9-])(?!\.\w)",
     re.I,
 )
 CLUSTER_RE = re.compile(
-    r"(?<![\w.-])([A-Za-z0-9.-]+\.cluster\.local)(?![\w-])(?!\.[\w])",
+    r"(?<![A-Za-z0-9.-])([A-Za-z0-9.-]+\.cluster\.local)(?![A-Za-z0-9-])(?!\.\w)",
     re.I,
 )
-IPV4_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+IPV4_RE = re.compile(r"(?<![0-9])(?:\d{1,3}\.){3}\d{1,3}(?![0-9])")
+STOP_CHARS = str.maketrans({"\u3002": ".", "\uff0e": ".", "\uff61": "."})
 
 PUBLIC_SKIP_DIR_NAMES = {".git", "agents-state", "node_modules", ".worktrees"}
 NOTE_SKIP_DIR_NAMES = {".git"}
@@ -79,7 +81,15 @@ def walk_files(root: Path, skip_dir_names: set[str]) -> list[Path]:
         raise RuntimeError(f"unreadable directory {exc.filename}: {exc}") from exc
 
     for dirpath, dirnames, filenames in os.walk(root, onerror=onerror, followlinks=False):
-        dirnames[:] = [name for name in dirnames if name not in skip_dir_names]
+        kept: list[str] = []
+        for name in dirnames:
+            path = Path(dirpath) / name
+            if path.is_symlink():
+                # A symlink to a directory lands in dirnames, not filenames.
+                files.append(path)
+            elif name not in skip_dir_names:
+                kept.append(name)
+        dirnames[:] = kept
         for name in filenames:
             files.append(Path(dirpath) / name)
     return files
@@ -94,7 +104,7 @@ def public_hosts(root: Path) -> set[str]:
             continue
         if path.is_symlink():
             continue
-        text = read_utf8(path)
+        text = read_utf8(path).translate(STOP_CHARS)
         hosts.update(h.lower() for h in HOST_RE.findall(text))
     return hosts
 
@@ -102,8 +112,6 @@ def public_hosts(root: Path) -> set[str]:
 def note_paths(agents_state: Path) -> list[Path]:
     found: list[Path] = []
     for path in walk_files(agents_state, NOTE_SKIP_DIR_NAMES):
-        if path.suffix.lower() != ".md":
-            continue
         rel = path.relative_to(agents_state)
         parts = rel.parts
         if len(parts) >= 3 and parts[1] == "inbox":
@@ -129,6 +137,7 @@ def rfc1918(value: str) -> bool:
 
 
 def findings_for(text: str, allowed: set[str]) -> list[str]:
+    text = text.translate(STOP_CHARS)
     hits: list[str] = []
     for host in HOST_RE.findall(text):
         name = host.lower().rstrip(".")
@@ -244,6 +253,57 @@ def selftest() -> int:
             print("self-test FAILED: flagged cluster.local.example.org", file=sys.stderr)
             failures += 1
         lookalike.unlink()
+
+        emphasised = notes / "emph.md"
+        emphasised.write_text("Host _hidden.mctl.ai_ and _10.42.0.12_.\n")
+        emph_found = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/mctl-docs/inbox/emph.md",
+            "unpublished host hidden.mctl.ai",
+        ) not in emph_found or (
+            "platform-gitops/agents-state/mctl-docs/inbox/emph.md",
+            "private address 10.42.0.12",
+        ) not in emph_found:
+            print("self-test FAILED: missed Markdown-emphasised host or address", file=sys.stderr)
+            failures += 1
+        emphasised.unlink()
+
+        (docs / "ideo.md").write_text(
+            "See https://hidden.mctl.ai。example.org/docs for the lookalike.\n"
+        )
+        ideo_found = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/mctl-docs/inbox/host.md",
+            "unpublished host hidden.mctl.ai",
+        ) not in ideo_found:
+            print("self-test FAILED: ideographic stop published hidden.mctl.ai", file=sys.stderr)
+            failures += 1
+
+        other = notes / "report.markdown"
+        other.write_text("Origin 10.42.0.12 answered.\n")
+        other_found = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/mctl-docs/inbox/report.markdown",
+            "private address 10.42.0.12",
+        ) not in other_found:
+            print("self-test FAILED: skipped a .markdown note", file=sys.stderr)
+            failures += 1
+        other.unlink()
+
+        target_dir = root / "platform-gitops" / "agents-state" / "mctl-docs" / "10.42.0.12"
+        target_dir.mkdir()
+        dir_link = notes / "dirlink.md"
+        dir_link.symlink_to(target_dir)
+        try:
+            check(root)
+            print("self-test FAILED: symlink-to-directory note was accepted", file=sys.stderr)
+            failures += 1
+        except RuntimeError as exc:
+            if "symlink" not in str(exc):
+                print(f"self-test FAILED: symlink-to-directory raised {exc}", file=sys.stderr)
+                failures += 1
+        dir_link.unlink()
+        target_dir.rmdir()
 
         (docs / "unicode.md").write_text(
             "See https://hidden.mctl.ai.éxample.org/docs for the lookalike.\n"

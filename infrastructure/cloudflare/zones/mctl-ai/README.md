@@ -67,7 +67,9 @@ clone URLs such as `/owner/repo.git/info/refs` stay reachable. `.env` is
 matched as a path segment, so `/.envoy` is left alone. On `git.mctl.ai`
 only the root probes `/.env` and `/.env.*` are blocked, because Forgejo
 file views such as `/owner/repo/src/branch/main/.env.example` are
-legitimate and answered 200 on 2026-12-31.
+legitimate and answered 200 on 2026-12-31. The same host is excluded from
+the `/credentials.json` and `/secrets.json` suffix blocks so a repository
+file view is not mistaken for a root probe.
 
 It also blocks AS53587 on `/oauth/register` and `/oauth/authorize` at
 `api.mctl.ai` and `auth.mctl.ai`. That ASN is AZURE TECHNOLOGY CO., LIMITED
