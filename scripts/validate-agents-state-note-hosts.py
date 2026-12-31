@@ -30,6 +30,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import html
 import ipaddress
 import os
 import re
@@ -44,11 +45,11 @@ AGENTS_STATE = ROOT / "platform-gitops" / "agents-state"
 # hide `_hidden.mctl.ai_`. Ideographic and fullwidth stops are normalised
 # to `.` before matching so `mctl.ai。example.org` cannot publish the prefix.
 HOST_RE = re.compile(
-    r"(?<![A-Za-z0-9.-])((?:[A-Za-z0-9-]+\.)*mctl\.ai)(?![A-Za-z0-9-])(?!\.\w)",
+    r"(?<![A-Za-z0-9.-])((?:[A-Za-z0-9-]+\.)*mctl\.ai)(?![A-Za-z0-9-])(?![^\W_])(?!\.\w)",
     re.I,
 )
 CLUSTER_RE = re.compile(
-    r"(?<![A-Za-z0-9.-])([A-Za-z0-9.-]+\.cluster\.local)(?![A-Za-z0-9-])(?!\.\w)",
+    r"(?<![A-Za-z0-9.-])((?:[A-Za-z0-9-]+\.)*cluster\.local)(?![A-Za-z0-9-])(?![^\W_])(?!\.\w)",
     re.I,
 )
 IPV4_RE = re.compile(r"(?<![0-9])(?:\d{1,3}\.){3}\d{1,3}(?![0-9])")
@@ -114,9 +115,9 @@ def note_paths(agents_state: Path) -> list[Path]:
     for path in walk_files(agents_state, NOTE_SKIP_DIR_NAMES):
         rel = path.relative_to(agents_state)
         parts = rel.parts
-        if len(parts) >= 3 and parts[1] == "inbox":
+        if len(parts) >= 2 and parts[1] == "inbox":
             found.append(path)
-        elif len(parts) >= 3 and parts[0] == "_mentor" and parts[1] == "digest":
+        elif len(parts) >= 2 and parts[0] == "_mentor" and parts[1] == "digest":
             found.append(path)
     return sorted(found)
 
@@ -137,7 +138,7 @@ def rfc1918(value: str) -> bool:
 
 
 def findings_for(text: str, allowed: set[str]) -> list[str]:
-    text = text.translate(STOP_CHARS)
+    text = html.unescape(text.translate(STOP_CHARS))
     hits: list[str] = []
     for host in HOST_RE.findall(text):
         name = host.lower().rstrip(".")
@@ -304,6 +305,70 @@ def selftest() -> int:
                 failures += 1
         dir_link.unlink()
         target_dir.rmdir()
+
+        inbox_target = root / "platform-gitops" / "agents-state" / "mctl-docs" / "10.42.0.12"
+        inbox_target.mkdir()
+        inbox_path = notes
+        # Replace the real inbox directory with a symlink.
+        for child in list(notes.iterdir()):
+            if child.is_file() or child.is_symlink():
+                child.unlink()
+            elif child.is_dir():
+                for nested in child.rglob("*"):
+                    if nested.is_file() or nested.is_symlink():
+                        nested.unlink()
+                child.rmdir()
+        notes.rmdir()
+        notes.symlink_to(inbox_target)
+        try:
+            check(root)
+            print("self-test FAILED: inbox directory symlink was accepted", file=sys.stderr)
+            failures += 1
+        except RuntimeError as exc:
+            if "symlink" not in str(exc):
+                print(f"self-test FAILED: inbox directory symlink raised {exc}", file=sys.stderr)
+                failures += 1
+        notes.unlink()
+        inbox_target.rmdir()
+        notes.mkdir()
+        (notes / "ok.md").write_text("Public API is api.mctl.ai.\n")
+        (notes / "host.md").write_text("Internal service at hidden.mctl.ai.\n")
+        (notes / "cluster.md").write_text(
+            "Call http://mctl-api.mctl-api.svc.cluster.local:8080.\n"
+        )
+
+        (docs / "letter.md").write_text(
+            "See https://hidden.mctl.aié.example.org/docs for the lookalike.\n"
+        )
+        letter_found = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/mctl-docs/inbox/host.md",
+            "unpublished host hidden.mctl.ai",
+        ) not in letter_found:
+            print("self-test FAILED: unicode letter suffix published hidden.mctl.ai", file=sys.stderr)
+            failures += 1
+
+        entity = notes / "entity.md"
+        entity.write_text("Origin http://10&#46;42&#46;0&#46;12/\n")
+        entity_found = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/mctl-docs/inbox/entity.md",
+            "private address 10.42.0.12",
+        ) not in entity_found:
+            print("self-test FAILED: missed HTML-entity address", file=sys.stderr)
+            failures += 1
+        entity.unlink()
+
+        bare = digest / "search.md"
+        bare.write_text("Use cluster.local as the DNS search domain.\n")
+        bare_found = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/_mentor/digest/search.md",
+            "cluster-internal name cluster.local",
+        ) not in bare_found:
+            print("self-test FAILED: missed bare cluster.local", file=sys.stderr)
+            failures += 1
+        bare.unlink()
 
         (docs / "unicode.md").write_text(
             "See https://hidden.mctl.ai.éxample.org/docs for the lookalike.\n"
