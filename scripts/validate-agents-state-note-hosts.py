@@ -51,11 +51,11 @@ AGENTS_STATE = ROOT / "platform-gitops" / "agents-state"
 # matches. Allowlisting uses HOST_ALLOW_RE, where `_` stays inside the
 # label: `backup_hidden.mctl.ai` must not publish `hidden.mctl.ai`.
 HOST_RE = re.compile(
-    r"(?<![A-Za-z0-9.-])(?<![^\W_])((?:[A-Za-z0-9-]+\.)*mctl\.ai)(?![A-Za-z0-9-])(?![^\W_])(?!\.[^\W_])",
+    r"(?<![A-Za-z0-9.-])(?<![^\W_])((?:[^\W_]+(?:-[^\W_]+)*\.)*mctl\.ai)(?![A-Za-z0-9-])(?![^\W_])(?!\.[^\W_])",
     re.I,
 )
 HOST_ALLOW_RE = re.compile(
-    r"(?<![A-Za-z0-9._-])(?<![^\W])((?:[A-Za-z0-9_-]+\.)*mctl\.ai)(?![A-Za-z0-9_-])(?![^\W])(?!\.[^\W])",
+    r"(?<![A-Za-z0-9._-])(?<![^\W])((?:[^\W_]+(?:[-_][^\W_]+)*\.)*mctl\.ai)(?![A-Za-z0-9_-])(?![^\W])(?!\.[^\W])",
     re.I,
 )
 CLUSTER_RE = re.compile(
@@ -378,16 +378,38 @@ def findings_for(text: str, allowed: set[str]) -> list[str]:
                     hits.append(f"unpublished host {name}")
             if name == "cluster.local" or name.endswith(".cluster.local"):
                 hits.append(f"cluster-internal name {name}")
-        for blob in (userinfo_of(raw), rest):
-            for found in re.finditer(
-                r"(?:0[xX][0-9A-Fa-f]+|\d+)(?:\.(?:0[xX][0-9A-Fa-f]+|\d+)){1,3}",
-                blob,
-            ):
-                if hostname_continues(blob, found.end(), found.start()):
-                    continue
-                private = private_from_host(found.group(0))
-                if private:
-                    hits.append(f"private address {private}")
+        userinfo = userinfo_of(raw)
+        for found in re.finditer(
+            r"(?:0[xX][0-9A-Fa-f]+|\d+)(?:\.(?:0[xX][0-9A-Fa-f]+|\d+)){1,3}",
+            userinfo,
+        ):
+            if hostname_continues(userinfo, found.end(), found.start()):
+                continue
+            private = private_from_host(found.group(0))
+            if private:
+                hits.append(f"private address {private}")
+        # Paths use four-part addresses only. `/releases/10.5` is a version.
+        for found in re.finditer(
+            r"(?:0[xX][0-9A-Fa-f]+|\d+)(?:\.(?:0[xX][0-9A-Fa-f]+|\d+)){3}",
+            rest,
+        ):
+            private = private_from_host(found.group(0))
+            if private:
+                hits.append(f"private address {private}")
+    # HTML entities hide short hosts from the raw parser (`&#46;` contains
+    # `#`). Reparse after decode, but skip authorities whose raw form kept
+    # an encoded `#` in userinfo.
+    if "&#" in text or "%2e" in text.lower():
+        for host, _rest in url_hosts(normalize(text)):
+            if not host:
+                continue
+            private = private_from_host(normalize(host).lower())
+            if private:
+                hits.append(f"private address {private}")
+    for found in re.finditer(r"\[([0-9A-Fa-f:.]+)\]", text):
+        private = private_from_host(found.group(1))
+        if private:
+            hits.append(f"private address {private}")
     text = normalize(text)
     # Notes also match with combining marks removed, so an overlay cannot
     # hide `hidden.mctl.ai`. Allowlisting does not strip marks: that would
@@ -998,6 +1020,46 @@ def selftest() -> int:
             print("self-test FAILED: flagged encoded hash userinfo as private host", file=sys.stderr)
             failures += 1
         hash_user.unlink()
+
+        entity_short = notes / "entity-short.md"
+        entity_short.write_text("See http://10&#46;1024/\n")
+        entity_short_found = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/mctl-docs/inbox/entity-short.md",
+            "private address 10.0.4.0",
+        ) not in entity_short_found:
+            print("self-test FAILED: missed entity-encoded short address", file=sys.stderr)
+            failures += 1
+        entity_short.unlink()
+
+        mapped_hex = notes / "mapped-hex.md"
+        mapped_hex.write_text("See http://[::ffff:a2a:c]/\n")
+        mapped_hex_found = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/mctl-docs/inbox/mapped-hex.md",
+            "private address 10.42.0.12",
+        ) not in mapped_hex_found:
+            print("self-test FAILED: missed hexadecimal mapped address", file=sys.stderr)
+            failures += 1
+        mapped_hex.unlink()
+
+        idn = notes / "idn-host.md"
+        idn.write_text("Internal caf\u00e9.mctl.ai\n")
+        idn_found = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/mctl-docs/inbox/idn-host.md",
+            "unpublished host caf\u00e9.mctl.ai",
+        ) not in idn_found:
+            print("self-test FAILED: missed unpublished IDN host", file=sys.stderr)
+            failures += 1
+        idn.unlink()
+
+        version_path = notes / "version-path.md"
+        version_path.write_text("See https://example.org/releases/10.5\n")
+        if any(p.name == "version-path.md" for p, _ in check(root)):
+            print("self-test FAILED: flagged release version as private address", file=sys.stderr)
+            failures += 1
+        version_path.unlink()
 
         (docs / "unicode.md").write_text(
             "See https://hidden.mctl.ai.éxample.org/docs for the lookalike.\n"
