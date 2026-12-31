@@ -16,9 +16,12 @@ This check scans those notes for:
 Proposal directories are out of scope: they are the implementer's contract
 and already discuss hosts that this public GitOps repo publishes.
 
-Unreadable paths and non-UTF-8 notes fail closed (exit 2). A host match
-requires a DNS boundary, so `hidden.mctl.ai.example.org` does not publish
-`hidden.mctl.ai`.
+Unreadable paths, non-UTF-8 notes and symlinks under `agents-state/` fail
+closed (exit 2). A host match requires a DNS boundary, so
+`hidden.mctl.ai.example.org` does not publish `hidden.mctl.ai`. Combining
+marks are folded so they cannot split a published prefix out of a longer
+label. URL hosts are parsed with inet_aton, so `http://10.1024/` is
+`10.0.4.0`.
 
 Exit codes: 0 pass, 1 violation, 2 input error.
 
@@ -36,6 +39,7 @@ import os
 import re
 import sys
 import tempfile
+import unicodedata
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -53,13 +57,17 @@ CLUSTER_RE = re.compile(
     r"(?<![A-Za-z0-9.-])(?<![^\W_])((?:[A-Za-z0-9-]+\.)*cluster\.local)(?![A-Za-z0-9-])(?![^\W_])(?!\.[^\W_])",
     re.I,
 )
+# A dotted quad is an address only when the host ends there.
+# `10.42.0.12.example.org` is a DNS name, not RFC1918.
 IPV4_RE = re.compile(
-    r"(?<![0-9])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![0-9])"
+    r"(?<![0-9])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![0-9])(?!\.[A-Za-z0-9-])"
 )
 # Short forms are private only as URL hosts: browsers resolve
-# http://10.42.12/ to 10.42.0.12. Bare `10.5` in prose is a version.
+# http://10.42.12/ to 10.42.0.12 and http://10.1024/ to 10.0.4.0.
+# Components are not capped at three digits; inet_aton accepts the
+# overflow. Bare `10.5` in prose is a version.
 URL_IP_RE = re.compile(
-    r"https?://(\d{1,3}(?:\.\d{1,3}){1,3})(?![0-9A-Za-z.-])",
+    r"https?://(\d+(?:\.\d+){0,3})(?![0-9A-Za-z.-])",
     re.I,
 )
 STOP_CHARS = str.maketrans({"\u3002": ".", "\uff0e": ".", "\uff61": "."})
@@ -67,9 +75,14 @@ STOP_CHARS = str.maketrans({"\u3002": ".", "\uff0e": ".", "\uff61": "."})
 
 def normalize(text: str) -> str:
     # Unescape before translating stops: `&#x3002;` becomes an ideographic
-    # dot only after html.unescape.
+    # dot only after html.unescape. NFC first so a decomposed letter is one
+    # code point; leftover combining marks are folded to a letter so they
+    # cannot split `hidden.mctl.ai` out of `caféhidden.mctl.ai`.
     text = unquote(html.unescape(text))
-    return text.translate(STOP_CHARS)
+    text = unicodedata.normalize("NFC", text.translate(STOP_CHARS))
+    return "".join(
+        "x" if unicodedata.category(ch).startswith("M") else ch for ch in text
+    )
 
 PUBLIC_SKIP_DIR_NAMES = {".git", "agents-state", "node_modules", ".worktrees"}
 NOTE_SKIP_DIR_NAMES = {".git"}
@@ -127,11 +140,17 @@ def public_hosts(root: Path) -> set[str]:
 
 
 def note_paths(agents_state: Path) -> list[Path]:
+    if agents_state.is_symlink():
+        raise RuntimeError(f"{agents_state} is a symlink")
     found: list[Path] = []
     for path in walk_files(agents_state, NOTE_SKIP_DIR_NAMES):
+        if path.is_symlink():
+            # A tenant directory replaced by a symlink would otherwise hide
+            # notes under the target, which walk_files does not enter.
+            raise RuntimeError(f"{path} is a symlink")
         rel = path.relative_to(agents_state)
         parts = rel.parts
-        if len(parts) >= 2 and parts[1] == "inbox":
+        if "inbox" in parts[:-1]:
             found.append(path)
         elif len(parts) >= 2 and parts[0] == "_mentor" and parts[1] == "digest":
             found.append(path)
@@ -155,8 +174,11 @@ def rfc1918(value: str) -> bool:
 
 def dotted_private(parts: list[int]) -> str | None:
     # Browser inet_aton: 10.1 -> 10.0.0.1, 10.42.12 -> 10.42.0.12,
-    # 10.42.256 -> 10.42.1.0. Only the final component may exceed 255.
-    if len(parts) == 2 and parts[0] <= 255 and parts[1] <= 0xFFFFFF:
+    # 10.42.256 -> 10.42.1.0, 10.1024 -> 10.0.4.0. Only the final
+    # component may exceed 255. A single decimal is the 32-bit form.
+    if len(parts) == 1 and parts[0] <= 0xFFFFFFFF:
+        packed = parts[0]
+    elif len(parts) == 2 and parts[0] <= 255 and parts[1] <= 0xFFFFFF:
         packed = (parts[0] << 24) | parts[1]
     elif len(parts) == 3 and parts[0] <= 255 and parts[1] <= 255 and parts[2] <= 0xFFFF:
         packed = (parts[0] << 24) | (parts[1] << 16) | parts[2]
@@ -480,6 +502,62 @@ def selftest() -> int:
             print("self-test FAILED: flagged numeric DNS prefix", file=sys.stderr)
             failures += 1
         dns_ip.unlink()
+
+        wide_short = notes / "wide-short-ip.md"
+        wide_short.write_text("Origin http://10.1024/\n")
+        wide_found = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/mctl-docs/inbox/wide-short-ip.md",
+            "private address 10.0.4.0",
+        ) not in wide_found:
+            print("self-test FAILED: missed two-part overflow address", file=sys.stderr)
+            failures += 1
+        wide_short.unlink()
+
+        dns_quad = notes / "dns-quad.md"
+        dns_quad.write_text("See https://10.42.0.12.example.org/.\n")
+        if any(p.name == "dns-quad.md" for p, _ in check(root)):
+            print("self-test FAILED: flagged dotted-quad DNS prefix", file=sys.stderr)
+            failures += 1
+        dns_quad.unlink()
+
+        (docs / "decomposed-prefix.md").write_text(
+            "See https://cafe\u0301hidden.mctl.ai/docs for the lookalike.\n"
+        )
+        decomposed_found = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/mctl-docs/inbox/host.md",
+            "unpublished host hidden.mctl.ai",
+        ) not in decomposed_found:
+            print(
+                "self-test FAILED: combining-mark prefix published hidden.mctl.ai",
+                file=sys.stderr,
+            )
+            failures += 1
+
+        tenant = root / "platform-gitops" / "agents-state" / "mctl-docs"
+        archive_inbox = (
+            root / "platform-gitops" / "agents-state" / "archive" / "mctl-docs" / "inbox"
+        )
+        archive_inbox.mkdir(parents=True)
+        (archive_inbox / "leak.md").write_text("Origin 10.42.0.12 answered.\n")
+        moved = root / "platform-gitops" / "agents-state" / "mctl-docs.real"
+        tenant.rename(moved)
+        tenant.symlink_to(archive_inbox.parent)
+        try:
+            check(root)
+            print("self-test FAILED: tenant directory symlink was accepted", file=sys.stderr)
+            failures += 1
+        except RuntimeError as exc:
+            if "symlink" not in str(exc):
+                print(f"self-test FAILED: tenant directory symlink raised {exc}", file=sys.stderr)
+                failures += 1
+        tenant.unlink()
+        moved.rename(tenant)
+        (archive_inbox / "leak.md").unlink()
+        archive_inbox.rmdir()
+        archive_inbox.parent.rmdir()
+        archive_inbox.parent.parent.rmdir()
 
         (docs / "unicode.md").write_text(
             "See https://hidden.mctl.ai.éxample.org/docs for the lookalike.\n"

@@ -14,7 +14,10 @@ and fails when a note names:
 
 - a `*.mctl.ai` host that does not appear elsewhere in this repository;
 - a `cluster.local` name;
-- an RFC1918 address.
+- an RFC1918 address, including browser short forms such as `http://10.1024/`.
+
+The scan fails closed on symlinks under `agents-state/`, including a tenant
+directory replaced by a symlink.
 
 The same script runs in `validate-manifests.yml` and, before the direct
 push, in `cwft-mctl-agents-run` `commit-and-push`. Proposal files are out
