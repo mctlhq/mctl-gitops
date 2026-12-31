@@ -936,13 +936,6 @@ entries:
     class: oauth-redirect
     owner: labs/mctl-getmatch
     reason: Served fallback host kept for existing MCP clients; the app only matches the Host header of inbound requests and the pod never fetches gm.mctl.ai.
-  - source: platform-gitops/services/labs/mctl-getmatch/values.yaml
-    workload: Deployment/labs-mctl-getmatch-base-service
-    variable: containers.base-service.env.REDIRECT_HOSTS
-    destination: getmatch.mctl.ai
-    class: oauth-redirect
-    owner: labs/mctl-getmatch
-    reason: OAuth redirect/callback URI registered with the identity provider; the browser follows it, the pod never fetches getmatch.mctl.ai.
   - source: platform-gitops/services/labs/mctl-pairdesk/values.yaml
     workload: Deployment/labs-mctl-pairdesk-base-service
     variable: containers.base-service.env.MINI_APP_URL
