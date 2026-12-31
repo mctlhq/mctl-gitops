@@ -63,7 +63,11 @@ The same rule also blocks secret-file probes on every host in the zone:
 `terraform.tfstate` and similar scanner paths. Live checks on 2026-12-31
 found those paths answering 404 or SPA fallback HTML; none of the probed
 hosts served the file. `/.git/` is matched with a leading slash so Forgejo
-clone URLs such as `/owner/repo.git/info/refs` stay reachable.
+clone URLs such as `/owner/repo.git/info/refs` stay reachable. `.env` is
+matched as a path segment, so `/.envoy` is left alone. On `git.mctl.ai`
+only the root probes `/.env` and `/.env.*` are blocked, because Forgejo
+file views such as `/owner/repo/src/branch/main/.env.example` are
+legitimate and answered 200 on 2026-12-31.
 
 It also blocks AS53587 on `/oauth/register` and `/oauth/authorize` at
 `api.mctl.ai` and `auth.mctl.ai`. That ASN is AZURE TECHNOLOGY CO., LIMITED

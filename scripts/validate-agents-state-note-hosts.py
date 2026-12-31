@@ -43,35 +43,43 @@ AGENTS_STATE = ROOT / "platform-gitops" / "agents-state"
 # Require a DNS boundary on both sides. `\b` treats the dot in
 # `mctl.ai.example.org` as a boundary and would publish the prefix.
 HOST_RE = re.compile(
-    r"(?<![A-Za-z0-9.-])((?:[A-Za-z0-9-]+\.)*mctl\.ai)(?![A-Za-z0-9-])(?!\.[A-Za-z0-9-])",
+    r"(?<![\w.-])((?:[A-Za-z0-9-]+\.)*mctl\.ai)(?![\w-])(?!\.[\w])",
     re.I,
 )
-CLUSTER_RE = re.compile(r"\b[a-z0-9.-]+\.cluster\.local\b", re.I)
+CLUSTER_RE = re.compile(
+    r"(?<![\w.-])([A-Za-z0-9.-]+\.cluster\.local)(?![\w-])(?!\.[\w])",
+    re.I,
+)
 IPV4_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 
-SKIP_DIR_NAMES = {".git", "agents-state", "node_modules", ".worktrees"}
+PUBLIC_SKIP_DIR_NAMES = {".git", "agents-state", "node_modules", ".worktrees"}
+NOTE_SKIP_DIR_NAMES = {".git"}
 PUBLIC_SUFFIXES = {".md", ".yaml", ".yml", ".tf", ".json"}
 
 
 def read_utf8(path: Path) -> str:
+    if path.is_symlink():
+        raise RuntimeError(f"{path} is a symlink")
     try:
         data = path.read_bytes()
     except OSError as exc:
         raise RuntimeError(f"unreadable {path}: {exc}") from exc
+    if b"\x00" in data:
+        raise RuntimeError(f"{path} contains NUL bytes")
     try:
         return data.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise RuntimeError(f"{path} is not UTF-8: {exc}") from exc
 
 
-def walk_files(root: Path) -> list[Path]:
+def walk_files(root: Path, skip_dir_names: set[str]) -> list[Path]:
     files: list[Path] = []
 
     def onerror(exc: OSError) -> None:
         raise RuntimeError(f"unreadable directory {exc.filename}: {exc}") from exc
 
-    for dirpath, dirnames, filenames in os.walk(root, onerror=onerror):
-        dirnames[:] = [name for name in dirnames if name not in SKIP_DIR_NAMES]
+    for dirpath, dirnames, filenames in os.walk(root, onerror=onerror, followlinks=False):
+        dirnames[:] = [name for name in dirnames if name not in skip_dir_names]
         for name in filenames:
             files.append(Path(dirpath) / name)
     return files
@@ -79,10 +87,12 @@ def walk_files(root: Path) -> list[Path]:
 
 def public_hosts(root: Path) -> set[str]:
     hosts = {"mctl.ai", "www.mctl.ai"}
-    for path in walk_files(root):
+    for path in walk_files(root, PUBLIC_SKIP_DIR_NAMES):
         if path.suffix.lower() not in PUBLIC_SUFFIXES:
             continue
-        if any(part in SKIP_DIR_NAMES for part in path.parts):
+        if any(part in PUBLIC_SKIP_DIR_NAMES for part in path.parts):
+            continue
+        if path.is_symlink():
             continue
         text = read_utf8(path)
         hosts.update(h.lower() for h in HOST_RE.findall(text))
@@ -91,7 +101,7 @@ def public_hosts(root: Path) -> set[str]:
 
 def note_paths(agents_state: Path) -> list[Path]:
     found: list[Path] = []
-    for path in walk_files(agents_state):
+    for path in walk_files(agents_state, NOTE_SKIP_DIR_NAMES):
         if path.suffix.lower() != ".md":
             continue
         rel = path.relative_to(agents_state)
@@ -183,10 +193,71 @@ def selftest() -> int:
             print("self-test FAILED: UTF-16 note was accepted", file=sys.stderr)
             failures += 1
         except RuntimeError as exc:
-            if "not UTF-8" not in str(exc):
+            if "not UTF-8" not in str(exc) and "NUL" not in str(exc):
                 print(f"self-test FAILED: UTF-16 note raised {exc}", file=sys.stderr)
                 failures += 1
         utf16.unlink()
+
+        utf16le = notes / "utf16le.md"
+        utf16le.write_bytes("Origin 10.42.0.12 answered.\n".encode("utf-16-le"))
+        try:
+            check(root)
+            print("self-test FAILED: UTF-16LE note was accepted", file=sys.stderr)
+            failures += 1
+        except RuntimeError as exc:
+            if "NUL" not in str(exc):
+                print(f"self-test FAILED: UTF-16LE note raised {exc}", file=sys.stderr)
+                failures += 1
+        utf16le.unlink()
+
+        hidden_dir = notes / ".worktrees"
+        hidden_dir.mkdir()
+        (hidden_dir / "note.md").write_text("Origin 10.42.0.12 answered.\n")
+        nested = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/mctl-docs/inbox/.worktrees/note.md",
+            "private address 10.42.0.12",
+        ) not in nested:
+            print("self-test FAILED: skipped a readable .worktrees note", file=sys.stderr)
+            failures += 1
+        (hidden_dir / "note.md").unlink()
+        hidden_dir.rmdir()
+
+        clean = notes / "clean.md"
+        clean.write_text("Public API is api.mctl.ai.\n")
+        link = notes / "alias.md"
+        link.symlink_to("clean.md")
+        try:
+            check(root)
+            print("self-test FAILED: symlink note was accepted", file=sys.stderr)
+            failures += 1
+        except RuntimeError as exc:
+            if "symlink" not in str(exc):
+                print(f"self-test FAILED: symlink note raised {exc}", file=sys.stderr)
+                failures += 1
+        link.unlink()
+        clean.unlink()
+
+        lookalike = notes / "lookalike.md"
+        lookalike.write_text("See https://foo.cluster.local.example.org/.\n")
+        if any(p.name == "lookalike.md" for p, _ in check(root)):
+            print("self-test FAILED: flagged cluster.local.example.org", file=sys.stderr)
+            failures += 1
+        lookalike.unlink()
+
+        (docs / "unicode.md").write_text(
+            "See https://hidden.mctl.ai.éxample.org/docs for the lookalike.\n"
+        )
+        unicode_found = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/mctl-docs/inbox/host.md",
+            "unpublished host hidden.mctl.ai",
+        ) not in unicode_found:
+            print(
+                "self-test FAILED: unicode suffix published hidden.mctl.ai",
+                file=sys.stderr,
+            )
+            failures += 1
 
         blocked = root / "platform-gitops" / "agents-state" / "mctl-api" / "inbox"
         blocked.mkdir(parents=True)

@@ -42,9 +42,13 @@ locals {
   #
   # Live check 2026-12-31: `/.env` and `/.git/config` currently 404 or SPA
   # fallback HTML on every probed host; none of them serve the file.
+  # `.env` is matched as a path segment, not a substring: `/.envoy` is not
+  # a probe, and git.mctl.ai serves repository files such as
+  # `/owner/repo/src/branch/main/.env.example` (HTTP 200 on 2026-12-31).
+  # On git.mctl.ai only the root probes `/.env` and `/.env.*` are blocked.
   secret_probe = join(" or ", [
-    "starts_with(lower(http.request.uri.path), \"/.env\")",
-    "lower(http.request.uri.path) contains \"/.env\"",
+    "(http.host ne \"git.mctl.ai\" and (lower(http.request.uri.path) eq \"/.env\" or starts_with(lower(http.request.uri.path), \"/.env.\") or ends_with(lower(http.request.uri.path), \"/.env\") or lower(http.request.uri.path) contains \"/.env.\" or lower(http.request.uri.path) contains \"/.env/\"))",
+    "(http.host eq \"git.mctl.ai\" and (lower(http.request.uri.path) eq \"/.env\" or starts_with(lower(http.request.uri.path), \"/.env.\")))",
     "lower(http.request.uri.path) eq \"/.git\"",
     "starts_with(lower(http.request.uri.path), \"/.git/\")",
     "lower(http.request.uri.path) contains \"/.git/\"",
