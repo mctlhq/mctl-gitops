@@ -46,11 +46,11 @@ AGENTS_STATE = ROOT / "platform-gitops" / "agents-state"
 # hide `_hidden.mctl.ai_`. Ideographic and fullwidth stops are normalised
 # to `.` before matching so `mctl.ai。example.org` cannot publish the prefix.
 HOST_RE = re.compile(
-    r"(?<![A-Za-z0-9.-])((?:[A-Za-z0-9-]+\.)*mctl\.ai)(?![A-Za-z0-9-])(?![^\W_])(?!\.\w)",
+    r"(?<![A-Za-z0-9.-])(?<![^\W_])((?:[A-Za-z0-9-]+\.)*mctl\.ai)(?![A-Za-z0-9-])(?![^\W_])(?!\.[^\W_])",
     re.I,
 )
 CLUSTER_RE = re.compile(
-    r"(?<![A-Za-z0-9.-])((?:[A-Za-z0-9-]+\.)*cluster\.local)(?![A-Za-z0-9-])(?![^\W_])(?!\.\w)",
+    r"(?<![A-Za-z0-9.-])(?<![^\W_])((?:[A-Za-z0-9-]+\.)*cluster\.local)(?![A-Za-z0-9-])(?![^\W_])(?!\.[^\W_])",
     re.I,
 )
 IPV4_RE = re.compile(
@@ -59,7 +59,7 @@ IPV4_RE = re.compile(
 # Short forms are private only as URL hosts: browsers resolve
 # http://10.42.12/ to 10.42.0.12. Bare `10.5` in prose is a version.
 URL_IP_RE = re.compile(
-    r"https?://(\d{1,3}(?:\.\d{1,3}){1,3})(?![0-9])",
+    r"https?://(\d{1,3}(?:\.\d{1,3}){1,3})(?![0-9A-Za-z.-])",
     re.I,
 )
 STOP_CHARS = str.maketrans({"\u3002": ".", "\uff0e": ".", "\uff61": "."})
@@ -154,14 +154,13 @@ def rfc1918(value: str) -> bool:
 
 
 def dotted_private(parts: list[int]) -> str | None:
-    if any(p > 255 for p in parts):
-        return None
-    # Browser inet_aton: 10.1 -> 10.0.0.1, 10.42.12 -> 10.42.0.12.
-    if len(parts) == 2:
+    # Browser inet_aton: 10.1 -> 10.0.0.1, 10.42.12 -> 10.42.0.12,
+    # 10.42.256 -> 10.42.1.0. Only the final component may exceed 255.
+    if len(parts) == 2 and parts[0] <= 255 and parts[1] <= 0xFFFFFF:
         packed = (parts[0] << 24) | parts[1]
-    elif len(parts) == 3:
+    elif len(parts) == 3 and parts[0] <= 255 and parts[1] <= 255 and parts[2] <= 0xFFFF:
         packed = (parts[0] << 24) | (parts[1] << 16) | parts[2]
-    elif len(parts) == 4:
+    elif len(parts) == 4 and all(p <= 255 for p in parts):
         packed = (parts[0] << 24) | (parts[1] << 16) | (parts[2] << 8) | parts[3]
     else:
         return None
@@ -441,6 +440,46 @@ def selftest() -> int:
             print("self-test FAILED: missed short private address", file=sys.stderr)
             failures += 1
         short_ip.unlink()
+
+        (docs / "unicode-prefix.md").write_text(
+            "See https://caféhidden.mctl.ai/docs for the lookalike.\n"
+        )
+        prefix_found = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/mctl-docs/inbox/host.md",
+            "unpublished host hidden.mctl.ai",
+        ) not in prefix_found:
+            print("self-test FAILED: unicode prefix published hidden.mctl.ai", file=sys.stderr)
+            failures += 1
+
+        emph_cluster = notes / "emph-cluster.md"
+        emph_cluster.write_text("Use _svc.cluster.local._ internally.\n")
+        emph_cluster_found = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/mctl-docs/inbox/emph-cluster.md",
+            "cluster-internal name svc.cluster.local",
+        ) not in emph_cluster_found:
+            print("self-test FAILED: missed emphasised cluster.local", file=sys.stderr)
+            failures += 1
+        emph_cluster.unlink()
+
+        overflow = notes / "overflow-ip.md"
+        overflow.write_text("Origin http://10.42.256/\n")
+        overflow_found = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/mctl-docs/inbox/overflow-ip.md",
+            "private address 10.42.1.0",
+        ) not in overflow_found:
+            print("self-test FAILED: missed overflow short address", file=sys.stderr)
+            failures += 1
+        overflow.unlink()
+
+        dns_ip = notes / "dns-ip.md"
+        dns_ip.write_text("See https://10.42.example.org/.\n")
+        if any(p.name == "dns-ip.md" for p, _ in check(root)):
+            print("self-test FAILED: flagged numeric DNS prefix", file=sys.stderr)
+            failures += 1
+        dns_ip.unlink()
 
         (docs / "unicode.md").write_text(
             "See https://hidden.mctl.ai.éxample.org/docs for the lookalike.\n"
