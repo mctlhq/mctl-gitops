@@ -14,7 +14,8 @@ and fails when a note names:
 
 - a `*.mctl.ai` host that does not appear elsewhere in this repository;
 - a `cluster.local` name;
-- an RFC1918 address, including browser short forms such as `http://10.1024/`.
+- an RFC1918 address, including browser forms such as `http://10.1024/`
+  and `http://012.0.0.1/`.
 
 The scan fails closed on symlinks under `agents-state/`, including a tenant
 directory replaced by a symlink.

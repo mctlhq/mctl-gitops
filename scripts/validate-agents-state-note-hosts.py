@@ -18,10 +18,11 @@ and already discuss hosts that this public GitOps repo publishes.
 
 Unreadable paths, non-UTF-8 notes and symlinks under `agents-state/` fail
 closed (exit 2). A host match requires a DNS boundary, so
-`hidden.mctl.ai.example.org` does not publish `hidden.mctl.ai`. Combining
-marks are folded so they cannot split a published prefix out of a longer
-label. URL hosts are parsed with inet_aton, so `http://10.1024/` is
-`10.0.4.0`.
+`hidden.mctl.ai.example.org` does not publish `hidden.mctl.ai`. NFKC maps
+fullwidth letters to ASCII. Combining marks stay attached to their label
+during allowlisting so they cannot invent a different published name.
+URL hosts are parsed with inet_aton, so `http://10.1024/` is `10.0.4.0`
+and `http://012.0.0.1/` is `10.0.0.1`.
 
 Exit codes: 0 pass, 1 violation, 2 input error.
 
@@ -57,17 +58,16 @@ CLUSTER_RE = re.compile(
     r"(?<![A-Za-z0-9.-])(?<![^\W_])((?:[A-Za-z0-9-]+\.)*cluster\.local)(?![A-Za-z0-9-])(?![^\W_])(?!\.[^\W_])",
     re.I,
 )
-# A dotted quad is an address only when the host ends there.
-# `10.42.0.12.example.org` is a DNS name, not RFC1918.
-IPV4_RE = re.compile(
-    r"(?<![0-9])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![0-9])(?!\.[A-Za-z0-9-])"
+# A dotted numeric host is an address only when the name ends there.
+# `10.42.0.12.example.org` and `10.42.0.12-backup.example.org` are DNS.
+IPV4_TOKEN_RE = re.compile(
+    r"(?<![A-Za-z0-9.-])((?:0[xX][0-9A-Fa-f]+|\d+)(?:\.(?:0[xX][0-9A-Fa-f]+|\d+)){3})"
+    r"(?!\.?[A-Za-z0-9-])"
 )
-# Short forms are private only as URL hosts: browsers resolve
-# http://10.42.12/ to 10.42.0.12 and http://10.1024/ to 10.0.4.0.
-# Components are not capped at three digits; inet_aton accepts the
-# overflow. Bare `10.5` in prose is a version.
-URL_IP_RE = re.compile(
-    r"https?://(\d+(?:\.\d+){0,3})(?![0-9A-Za-z.-])",
+# URL hosts are parsed with inet_aton, including octal, hex, short forms
+# and a trailing DNS root dot. Bare `10.5` in prose stays a version.
+URL_HOST_RE = re.compile(
+    r"https?://(?:[^/\s?#]*@)?(\[[^\]]+\]|[^:/\s?#]+)",
     re.I,
 )
 STOP_CHARS = str.maketrans({"\u3002": ".", "\uff0e": ".", "\uff61": "."})
@@ -75,14 +75,28 @@ STOP_CHARS = str.maketrans({"\u3002": ".", "\uff0e": ".", "\uff61": "."})
 
 def normalize(text: str) -> str:
     # Unescape before translating stops: `&#x3002;` becomes an ideographic
-    # dot only after html.unescape. NFC first so a decomposed letter is one
-    # code point; leftover combining marks are folded to a letter so they
-    # cannot split `hidden.mctl.ai` out of `caféhidden.mctl.ai`.
+    # dot only after html.unescape. NFKC maps fullwidth letters to ASCII
+    # and composes `e` + acute into `é`, so a longer label cannot publish
+    # its ASCII tail. Combining marks stay in the text: replacing them
+    # would invent a different hostname.
     text = unquote(html.unescape(text))
-    text = unicodedata.normalize("NFC", text.translate(STOP_CHARS))
-    return "".join(
-        "x" if unicodedata.category(ch).startswith("M") else ch for ch in text
-    )
+    return unicodedata.normalize("NFKC", text.translate(STOP_CHARS))
+
+
+def strip_marks(text: str) -> str:
+    return "".join(ch for ch in text if not unicodedata.category(ch).startswith("M"))
+
+
+def iter_names(pattern: re.Pattern[str], text: str) -> list[str]:
+    names: list[str] = []
+    for match in pattern.finditer(text):
+        start, end = match.start(1), match.end(1)
+        if start > 0 and unicodedata.category(text[start - 1]).startswith("M"):
+            continue
+        if end < len(text) and unicodedata.category(text[end]).startswith("M"):
+            continue
+        names.append(match.group(1))
+    return names
 
 PUBLIC_SKIP_DIR_NAMES = {".git", "agents-state", "node_modules", ".worktrees"}
 NOTE_SKIP_DIR_NAMES = {".git"}
@@ -135,7 +149,7 @@ def public_hosts(root: Path) -> set[str]:
         if path.is_symlink():
             continue
         text = normalize(read_utf8(path))
-        hosts.update(h.lower() for h in HOST_RE.findall(text))
+        hosts.update(h.lower() for h in iter_names(HOST_RE, text))
     return hosts
 
 
@@ -164,18 +178,45 @@ RFC1918 = (
 )
 
 
-def rfc1918(value: str) -> bool:
-    try:
-        addr = ipaddress.ip_address(value)
-    except ValueError:
-        return False
-    return any(addr in net for net in RFC1918)
+def parse_ipv4_part(part: str) -> int | None:
+    # WHATWG / inet_aton: 0x hex, leading 0 octal, otherwise decimal.
+    if not part:
+        return None
+    if part.lower().startswith("0x"):
+        digits = part[2:]
+        if not digits or any(ch not in "0123456789abcdefABCDEF" for ch in digits):
+            return None
+        return int(digits, 16)
+    if part.startswith("0") and len(part) > 1:
+        if any(ch not in "01234567" for ch in part):
+            return None
+        return int(part, 8)
+    if not part.isdigit():
+        return None
+    return int(part, 10)
+
+
+def parse_ipv4_host(host: str) -> list[int] | None:
+    host = host.rstrip(".")
+    if not host or host.startswith("["):
+        return None
+    parts = host.split(".")
+    if not 1 <= len(parts) <= 4:
+        return None
+    parsed: list[int] = []
+    for part in parts:
+        value = parse_ipv4_part(part)
+        if value is None:
+            return None
+        parsed.append(value)
+    return parsed
 
 
 def dotted_private(parts: list[int]) -> str | None:
     # Browser inet_aton: 10.1 -> 10.0.0.1, 10.42.12 -> 10.42.0.12,
-    # 10.42.256 -> 10.42.1.0, 10.1024 -> 10.0.4.0. Only the final
-    # component may exceed 255. A single decimal is the 32-bit form.
+    # 10.42.256 -> 10.42.1.0, 10.1024 -> 10.0.4.0, 012.0.0.1 -> 10.0.0.1.
+    # Only the final component may exceed 255. A single decimal is the
+    # 32-bit form.
     if len(parts) == 1 and parts[0] <= 0xFFFFFFFF:
         packed = parts[0]
     elif len(parts) == 2 and parts[0] <= 255 and parts[1] <= 0xFFFFFF:
@@ -192,21 +233,32 @@ def dotted_private(parts: list[int]) -> str | None:
     return None
 
 
+def private_from_host(host: str) -> str | None:
+    parts = parse_ipv4_host(host)
+    if parts is None:
+        return None
+    return dotted_private(parts)
+
+
 def findings_for(text: str, allowed: set[str]) -> list[str]:
     text = normalize(text)
+    # Notes also match with combining marks removed, so an overlay cannot
+    # hide `hidden.mctl.ai`. Allowlisting does not strip marks: that would
+    # invent a different published name.
+    scan = strip_marks(text)
     hits: list[str] = []
-    for host in HOST_RE.findall(text):
+    for host in iter_names(HOST_RE, scan):
         name = host.lower().rstrip(".")
         if name not in allowed:
             hits.append(f"unpublished host {name}")
-    for name in CLUSTER_RE.findall(text):
+    for name in iter_names(CLUSTER_RE, scan):
         hits.append(f"cluster-internal name {name.lower()}")
-    for match in IPV4_RE.finditer(text):
-        private = dotted_private([int(p) for p in match.groups()])
+    for match in IPV4_TOKEN_RE.finditer(scan):
+        private = private_from_host(match.group(1))
         if private:
             hits.append(f"private address {private}")
-    for match in URL_IP_RE.finditer(text):
-        private = dotted_private([int(p) for p in match.group(1).split(".")])
+    for match in URL_HOST_RE.finditer(scan):
+        private = private_from_host(match.group(1).rstrip(").,;]>\"'"))
         if private:
             hits.append(f"private address {private}")
     seen: set[str] = set()
@@ -558,6 +610,63 @@ def selftest() -> int:
         archive_inbox.rmdir()
         archive_inbox.parent.rmdir()
         archive_inbox.parent.parent.rmdir()
+
+        octal_ip = notes / "octal-ip.md"
+        octal_ip.write_text("Origin http://012.0.0.1/\n")
+        octal_found = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/mctl-docs/inbox/octal-ip.md",
+            "private address 10.0.0.1",
+        ) not in octal_found:
+            print("self-test FAILED: missed octal private address", file=sys.stderr)
+            failures += 1
+        octal_ip.unlink()
+
+        trailing_dot = notes / "trailing-dot-ip.md"
+        trailing_dot.write_text("Origin http://10.1024./\n")
+        trailing_found = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/mctl-docs/inbox/trailing-dot-ip.md",
+            "private address 10.0.4.0",
+        ) not in trailing_found:
+            print("self-test FAILED: missed trailing-dot short address", file=sys.stderr)
+            failures += 1
+        trailing_dot.unlink()
+
+        hyphen_dns = notes / "hyphen-dns.md"
+        hyphen_dns.write_text("See https://10.42.0.12-backup.example.org/.\n")
+        if any(p.name == "hyphen-dns.md" for p, _ in check(root)):
+            print("self-test FAILED: flagged hyphenated DNS prefix", file=sys.stderr)
+            failures += 1
+        hyphen_dns.unlink()
+
+        fullwidth = notes / "fullwidth.md"
+        fullwidth.write_text("Internal https://ｈｉｄｄｅｎ.mctl.ai/\n")
+        fullwidth_found = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/mctl-docs/inbox/fullwidth.md",
+            "unpublished host hidden.mctl.ai",
+        ) not in fullwidth_found:
+            print("self-test FAILED: missed fullwidth unpublished host", file=sys.stderr)
+            failures += 1
+        fullwidth.unlink()
+
+        (docs / "overlay.md").write_text(
+            "See https://demo\u0338.mctl.ai/docs for the lookalike.\n"
+        )
+        overlay_note = notes / "overlay-note.md"
+        overlay_note.write_text("Internal service at demox.mctl.ai.\n")
+        overlay_found = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/mctl-docs/inbox/overlay-note.md",
+            "unpublished host demox.mctl.ai",
+        ) not in overlay_found:
+            print(
+                "self-test FAILED: combining overlay published demox.mctl.ai",
+                file=sys.stderr,
+            )
+            failures += 1
+        overlay_note.unlink()
 
         (docs / "unicode.md").write_text(
             "See https://hidden.mctl.ai.éxample.org/docs for the lookalike.\n"
