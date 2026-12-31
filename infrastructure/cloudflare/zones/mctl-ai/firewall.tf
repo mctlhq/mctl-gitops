@@ -33,6 +33,54 @@ locals {
     # Single public page each; the rest is sign-in, MCP and linking.
     "(http.host in {\"jf.mctl.ai\" \"gm.mctl.ai\" \"glovo.mctl.ai\"} and http.request.uri.path in {\"/\" \"/robots.txt\"})",
   ]
+
+  # Secret-file probes on every host but git.mctl.ai, whose file views serve
+  # repository paths with any of these names. Free plan custom rules have no
+  # regex, so each entry is an exact file name (ends_with) or an exact
+  # directory segment (contains): `/.env.example` and `/.envoy` pass. The
+  # trailing slash on `/.git/` keeps `/owner/repo.git/...` reachable. Archive
+  # extensions stay on the apex: tenant apps serve those files.
+  #
+  # tests/test_mctl_ai_secret_probe.py evaluates this list.
+  secret_probe_fragments = [
+    "ends_with(lower(http.request.uri.path), \"/.env\")",
+    "ends_with(lower(http.request.uri.path), \"/.env.local\")",
+    "ends_with(lower(http.request.uri.path), \"/.env.production\")",
+    "ends_with(lower(http.request.uri.path), \"/.env.prod\")",
+    "ends_with(lower(http.request.uri.path), \"/.env.development\")",
+    "ends_with(lower(http.request.uri.path), \"/.env.dev\")",
+    "ends_with(lower(http.request.uri.path), \"/.env.staging\")",
+    "ends_with(lower(http.request.uri.path), \"/.env.backup\")",
+    "ends_with(lower(http.request.uri.path), \"/.env.bak\")",
+    "ends_with(lower(http.request.uri.path), \"/.env.old\")",
+    "ends_with(lower(http.request.uri.path), \"/.env.save\")",
+    "ends_with(lower(http.request.uri.path), \"/.git\")",
+    "lower(http.request.uri.path) contains \"/.git/\"",
+    "lower(http.request.uri.path) contains \"/.svn/\"",
+    "lower(http.request.uri.path) contains \"/.hg/\"",
+    "lower(http.request.uri.path) contains \"/.aws/\"",
+    "lower(http.request.uri.path) contains \"/.ssh/\"",
+    "ends_with(lower(http.request.uri.path), \"/id_rsa\")",
+    "ends_with(lower(http.request.uri.path), \"/id_ed25519\")",
+    "ends_with(lower(http.request.uri.path), \"wp-config.php\")",
+    "ends_with(lower(http.request.uri.path), \"wp-config.php.bak\")",
+    "ends_with(lower(http.request.uri.path), \"/phpinfo.php\")",
+    "ends_with(lower(http.request.uri.path), \"/terraform.tfstate\")",
+    "ends_with(lower(http.request.uri.path), \"/credentials.json\")",
+    "ends_with(lower(http.request.uri.path), \"/secrets.json\")",
+    "ends_with(lower(http.request.uri.path), \"/.ds_store\")",
+  ]
+  secret_probe = "http.host ne \"git.mctl.ai\" and (${join(" or ", local.secret_probe_fragments)})"
+
+  # AS53587 is AZURE TECHNOLOGY CO., LIMITED (ARIN; not Microsoft Azure), the
+  # network of the already-blocked 168.235.253.156. Anything behind it, a
+  # person's browser on a VPN or a client hosted there, cannot register or
+  # authorize either; the rest of the zone stays reachable.
+  as53587_oauth = join(" and ", [
+    "ip.src.asnum eq 53587",
+    "http.host in {\"api.mctl.ai\" \"auth.mctl.ai\"}",
+    "(http.request.uri.path eq \"/oauth/register\" or starts_with(http.request.uri.path, \"/oauth/register/\") or http.request.uri.path eq \"/oauth/authorize\" or starts_with(http.request.uri.path, \"/oauth/authorize/\"))",
+  ])
 }
 
 resource "cloudflare_ruleset" "firewall_custom" {
@@ -62,14 +110,22 @@ resource "cloudflare_ruleset" "firewall_custom" {
     # a minute and all three Traefik replicas restarted. Blocking at the edge
     # keeps that traffic out of the cluster.
     #
-    # Scoped to the apex host on purpose. Other hosts in this zone serve these
-    # extensions legitimately -- git.mctl.ai repository archives, tenant
-    # downloads -- and must not be caught by it.
+    # Archive extensions stay scoped to the apex host on purpose. Other hosts
+    # in this zone serve these extensions legitimately -- git.mctl.ai
+    # repository archives, tenant downloads -- and must not be caught by it.
+    #
+    # The same rule also blocks secret-file probes (`/.env`, `/.git/`, ...) on
+    # every host but git.mctl.ai, and AS53587 on `/oauth/register` and `/oauth/authorize` at
+    # api.mctl.ai and auth.mctl.ai. The Free plan allows five custom rules and
+    # all five slots are already used, so these checks share this block rule
+    # rather than adding a sixth. Rate limiting is unused: the Free plan's
+    # single rate-limit rule can match Path only, counts a 10-second window,
+    # and cannot name a host or an ASN.
     {
       action      = "block"
-      description = "mctl.ai: block archive and dump probes (the site serves none)"
+      description = "mctl.ai: block archive probes on the apex, secret-file probes outside git.mctl.ai, and AS53587 OAuth register/authorize"
       enabled     = true
-      expression  = "(http.host eq \"mctl.ai\" and http.request.uri.path.extension in {\"7z\" \"bak\" \"bz2\" \"dump\" \"gz\" \"rar\" \"sql\" \"tar\" \"tgz\" \"xz\" \"zip\" \"zst\"})"
+      expression  = "((http.host eq \"mctl.ai\" and http.request.uri.path.extension in {\"7z\" \"bak\" \"bz2\" \"dump\" \"gz\" \"rar\" \"sql\" \"tar\" \"tgz\" \"xz\" \"zip\" \"zst\"}) or (${local.secret_probe}) or (${local.as53587_oauth}))"
       ref         = "block_archive_probes_apex"
     },
     # The scanner that worked through *.mctl.me on 2026-10-22 (see

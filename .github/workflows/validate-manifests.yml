@@ -1349,6 +1349,9 @@ jobs:
           scripts/validate-agents-state-approval.py --selftest
           scripts/validate-agents-state-approval.py
 
+      - name: Test the mctl.ai secret-file probe rule
+        run: python3 tests/test_mctl_ai_secret_probe.py
+
       - name: Check GitHub Actions run steps for expression injection
         run: |
           set -euo pipefail

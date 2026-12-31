@@ -52,10 +52,28 @@ The landing site serves none, and its HTML is never cached at the edge, so a
 backup-file scanner's burst used to reach Traefik in full: on 2026-10-06 one
 client sent 3,223 such requests in a minute and every Traefik replica restarted.
 
-The rule names the apex host only. `git.mctl.ai` serves repository archives and
-tenant apps serve downloads with the same extensions; widening the host match
-to the zone would break them. If the landing site ever publishes a downloadable
-archive, remove its extension from the list in the same change.
+The archive-extension match names the apex host only. `git.mctl.ai` serves
+repository archives and tenant apps serve downloads with the same extensions;
+widening that host match to the zone would break them. If the landing site
+ever publishes a downloadable archive, remove its extension from the list in
+the same change.
+
+The same rule also blocks secret-file probes on every host in the zone except
+`git.mctl.ai`, whose file views serve repository paths with any name: exact
+file names such as `/.env`, `/.env.production`, `wp-config.php`,
+`terraform.tfstate` and SSH private-key names, and the directories `/.git/`,
+`/.svn/`, `/.hg/`, `/.aws/`, `/.ssh/`. `/.env.example` is not matched. Live
+checks on 2026-12-31 found the probed paths answering 404 or SPA fallback
+HTML; none of the probed hosts served the file.
+
+It also blocks AS53587 on `/oauth/register` and `/oauth/authorize` at
+`api.mctl.ai` and `auth.mctl.ai`. That is AZURE TECHNOLOGY CO., LIMITED (not
+Microsoft Azure), the network of the address that probed those endpoints.
+Anyone browsing or hosting a client behind it is blocked there too. The Free
+plan allows five custom rules and every slot is already used, so these checks
+share this block rule. The Free plan's single rate-limit rule can match Path
+only, over a 10-second window, and cannot name a host or an ASN, so it is not
+used here.
 
 ## The page insights block
 
