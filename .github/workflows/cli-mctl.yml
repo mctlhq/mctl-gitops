@@ -6,10 +6,9 @@ name: cli-mctl
 # someone cut a release by hand.
 #
 # GOTOOLCHAIN is pinned to an exact patch release on purpose. go.mod's `go`
-# line is only a floor (1.26.9, which govulncheck reports as vulnerable in the
-# standard library: GO-2026-6809 and one more); the toolchain that actually
-# compiles and is scanned must be at or above the fixed release. Raise it here
-# when govulncheck starts failing on a newer standard-library advisory.
+# line is only a floor; the toolchain that actually compiles and is scanned
+# must be at or above the fixed release. Raise both together when govulncheck
+# starts failing on a newer standard-library advisory.
 #
 # There is intentionally no required-check wiring: the paths filter means the
 # workflow does not run on unrelated PRs, and a skipped required check would
@@ -34,8 +33,8 @@ permissions:
   contents: read
 
 env:
-  GO_VERSION: "1.26.11"
-  GOTOOLCHAIN: "go1.26.11"
+  GO_VERSION: "1.26.12"
+  GOTOOLCHAIN: "go1.26.12"
   GOVULNCHECK_VERSION: "v1.7.0"
 
 jobs:

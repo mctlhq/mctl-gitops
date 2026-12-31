@@ -1,6 +1,6 @@
 module github.com/mctlhq/mctl-gitops/cli/mctl
 
-go 1.26.9
+go 1.26.12
 
 require (
 	github.com/coreos/go-oidc/v3 v3.21.0
