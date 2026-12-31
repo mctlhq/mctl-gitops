@@ -72,7 +72,7 @@ IPV4_TOKEN_RE = re.compile(
 # percent-encoded `#` in userinfo cannot hide the authority. Bare `10.5`
 # in prose stays a version.
 URL_RE = re.compile(
-    r"(?:[a-z][a-z0-9+.-]*:)?//[^\s<>\"']+",
+    r"(?:[a-z][a-z0-9+.-]*:)?//[^\s<>\"'()]+",
     re.I,
 )
 STOP_CHARS = str.maketrans({"\u3002": ".", "\uff0e": ".", "\uff61": "."})
@@ -256,15 +256,19 @@ def dotted_private(parts: list[int]) -> str | None:
     return None
 
 
-def hostname_continues(text: str, end: int) -> bool:
+def hostname_continues(text: str, end: int, start: int = 0) -> bool:
     if end >= len(text):
         return False
     ch = text[end]
-    if ch.isalnum() or ch == "-":
+    if ch.isalnum() or ch in "-%":
         return True
     # Trailing `_` is Markdown emphasis (`_10.42.0.12_`), not a DNS label.
-    if ch == "_" and end + 1 < len(text) and text[end + 1].isalnum():
-        return True
+    if ch == "_":
+        if start > 0 and text[start - 1] == "_":
+            return False
+        return end + 1 < len(text) and (
+            text[end + 1].isalnum() or text[end + 1] in ".-_"
+        )
     if ch == "." and end + 1 < len(text):
         nxt = text[end + 1]
         return nxt.isalnum() or nxt in "-_"
@@ -292,8 +296,10 @@ def authority_host(raw: str) -> tuple[str | None, str]:
         rest = "/" + tail if tail else ""
     if not host and rest.startswith("/"):
         # `https:///10.1024/` leaves netloc empty; browsers still use the
-        # first path segment as the host.
+        # first path segment as the host. Query and fragment are not part
+        # of that segment.
         segment = rest.lstrip("/").split("/", 1)[0]
+        segment = segment.split("?", 1)[0].split("#", 1)[0]
         if segment:
             host = segment
     if host:
@@ -329,19 +335,39 @@ def url_hosts(text: str) -> list[tuple[str | None, str]]:
 
 def private_from_host(host: str) -> str | None:
     parts = parse_ipv4_host(host)
-    if parts is None:
+    if parts is not None:
+        return dotted_private(parts)
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
         return None
-    return dotted_private(parts)
+    mapped = addr.ipv4_mapped if isinstance(addr, ipaddress.IPv6Address) else None
+    if mapped is not None and any(mapped in net for net in RFC1918):
+        return str(mapped)
+    return None
+
+
+def userinfo_of(raw: str) -> str:
+    rest = raw.split("://", 1)[-1]
+    if rest.startswith("//"):
+        rest = rest[2:]
+    authority = rest.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
+    if "@" not in authority:
+        return ""
+    # Keep percent-encoding: `%23` is not a fragment delimiter in userinfo.
+    return authority.rsplit("@", 1)[0]
 
 
 def findings_for(text: str, allowed: set[str]) -> list[str]:
     # Locate URLs before document-wide unquote: `%23` in userinfo is `#`,
     # and unquoting first would hide the authority from the parser.
     hits: list[str] = []
-    seen_urls: set[tuple[str | None, str]] = set()
-    for raw in (text, normalize(text)):
-        seen_urls.update(url_hosts(raw))
-    for host, rest in seen_urls:
+    # Parse the original URLs only. Document-wide unquote turns `%23` in
+    # userinfo into `#`, which would make the parser treat a userinfo
+    # prefix as the host.
+    for match in URL_RE.finditer(text):
+        raw = match.group(0).rstrip(").,;]>\"'")
+        host, rest = authority_host(raw)
         if host:
             name = normalize(host).lower()
             private = private_from_host(name)
@@ -352,14 +378,16 @@ def findings_for(text: str, allowed: set[str]) -> list[str]:
                     hits.append(f"unpublished host {name}")
             if name == "cluster.local" or name.endswith(".cluster.local"):
                 hits.append(f"cluster-internal name {name}")
-        # Path, query and fragment can still name a literal address.
-        for match in re.finditer(
-            r"(?:0[xX][0-9A-Fa-f]+|\d+)(?:\.(?:0[xX][0-9A-Fa-f]+|\d+)){3}",
-            rest,
-        ):
-            private = private_from_host(match.group(0))
-            if private:
-                hits.append(f"private address {private}")
+        for blob in (userinfo_of(raw), rest):
+            for found in re.finditer(
+                r"(?:0[xX][0-9A-Fa-f]+|\d+)(?:\.(?:0[xX][0-9A-Fa-f]+|\d+)){1,3}",
+                blob,
+            ):
+                if hostname_continues(blob, found.end(), found.start()):
+                    continue
+                private = private_from_host(found.group(0))
+                if private:
+                    hits.append(f"private address {private}")
     text = normalize(text)
     # Notes also match with combining marks removed, so an overlay cannot
     # hide `hidden.mctl.ai`. Allowlisting does not strip marks: that would
@@ -371,11 +399,8 @@ def findings_for(text: str, allowed: set[str]) -> list[str]:
             hits.append(f"unpublished host {name}")
     for name in iter_names(CLUSTER_RE, scan):
         hits.append(f"cluster-internal name {name.lower()}")
-    authorities = url_authority_spans(scan)
     for match in IPV4_TOKEN_RE.finditer(scan):
-        if hostname_continues(scan, match.end(1)):
-            continue
-        if any(start <= match.start(1) < end for start, end in authorities):
+        if hostname_continues(scan, match.end(1), match.start(1)):
             continue
         private = private_from_host(match.group(1))
         if private:
@@ -922,6 +947,57 @@ def selftest() -> int:
             print(f"self-test FAILED: bracket userinfo raised {exc}", file=sys.stderr)
             failures += 1
         bracket.unlink()
+
+        userinfo_ip = notes / "userinfo-literal.md"
+        userinfo_ip.write_text("See https://10.42.0.12@example.org/\n")
+        userinfo_ip_found = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/mctl-docs/inbox/userinfo-literal.md",
+            "private address 10.42.0.12",
+        ) not in userinfo_ip_found:
+            print("self-test FAILED: missed userinfo literal address", file=sys.stderr)
+            failures += 1
+        userinfo_ip.unlink()
+
+        mapped = notes / "mapped-ip.md"
+        mapped.write_text("See http://[::ffff:10.42.0.12]/\n")
+        mapped_found = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/mctl-docs/inbox/mapped-ip.md",
+            "private address 10.42.0.12",
+        ) not in mapped_found:
+            print("self-test FAILED: missed IPv4-mapped address", file=sys.stderr)
+            failures += 1
+        mapped.unlink()
+
+        glued = notes / "glued-links.md"
+        glued.write_text("public(https://example.org/)origin(http://10.1024/)\n")
+        glued_found = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/mctl-docs/inbox/glued-links.md",
+            "private address 10.0.4.0",
+        ) not in glued_found:
+            print("self-test FAILED: missed address in adjacent Markdown link", file=sys.stderr)
+            failures += 1
+        glued.unlink()
+
+        triple_query = notes / "triple-query.md"
+        triple_query.write_text("See https:///10.1024?probe=1\n")
+        triple_query_found = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/mctl-docs/inbox/triple-query.md",
+            "private address 10.0.4.0",
+        ) not in triple_query_found:
+            print("self-test FAILED: missed triple-slash query address", file=sys.stderr)
+            failures += 1
+        triple_query.unlink()
+
+        hash_user = notes / "hash-userinfo.md"
+        hash_user.write_text("See https://10.1024%23build@example.org/\n")
+        if any(p.name == "hash-userinfo.md" for p, _ in check(root)):
+            print("self-test FAILED: flagged encoded hash userinfo as private host", file=sys.stderr)
+            failures += 1
+        hash_user.unlink()
 
         (docs / "unicode.md").write_text(
             "See https://hidden.mctl.ai.éxample.org/docs for the lookalike.\n"
