@@ -59,14 +59,8 @@ locals {
     "starts_with(lower(http.request.uri.path), \"/.aws/\")",
     "lower(http.request.uri.path) contains \"/.aws/\"",
     "lower(http.request.uri.path) contains \"/.ssh/\"",
-    "ends_with(lower(http.request.uri.path), \"/id_rsa\")",
-    "ends_with(lower(http.request.uri.path), \"/id_ed25519\")",
-    "ends_with(lower(http.request.uri.path), \"wp-config.php\")",
-    "ends_with(lower(http.request.uri.path), \"wp-config.php.bak\")",
-    "ends_with(lower(http.request.uri.path), \"/phpinfo.php\")",
-    "ends_with(lower(http.request.uri.path), \"/terraform.tfstate\")",
-    "(http.host ne \"git.mctl.ai\" and (ends_with(lower(http.request.uri.path), \"/credentials.json\") or ends_with(lower(http.request.uri.path), \"/secrets.json\")))",
-    "ends_with(lower(http.request.uri.path), \"/.ds_store\")",
+    "(http.host ne \"git.mctl.ai\" and (ends_with(lower(http.request.uri.path), \"/id_rsa\") or ends_with(lower(http.request.uri.path), \"/id_ed25519\") or ends_with(lower(http.request.uri.path), \"wp-config.php\") or ends_with(lower(http.request.uri.path), \"wp-config.php.bak\") or ends_with(lower(http.request.uri.path), \"/phpinfo.php\") or ends_with(lower(http.request.uri.path), \"/terraform.tfstate\") or ends_with(lower(http.request.uri.path), \"/credentials.json\") or ends_with(lower(http.request.uri.path), \"/secrets.json\") or ends_with(lower(http.request.uri.path), \"/.ds_store\")))",
+    "(http.host eq \"git.mctl.ai\" and (lower(http.request.uri.path) in {\"/id_rsa\" \"/id_ed25519\" \"/wp-config.php\" \"/wp-config.php.bak\" \"/phpinfo.php\" \"/terraform.tfstate\" \"/credentials.json\" \"/secrets.json\" \"/.ds_store\"}))",
   ])
 
   # AS53587 is AZURE TECHNOLOGY CO., LIMITED (Singapore hosting), not

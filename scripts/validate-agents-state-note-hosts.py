@@ -37,6 +37,7 @@ import re
 import sys
 import tempfile
 from pathlib import Path
+from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parent.parent
 AGENTS_STATE = ROOT / "platform-gitops" / "agents-state"
@@ -52,8 +53,23 @@ CLUSTER_RE = re.compile(
     r"(?<![A-Za-z0-9.-])((?:[A-Za-z0-9-]+\.)*cluster\.local)(?![A-Za-z0-9-])(?![^\W_])(?!\.\w)",
     re.I,
 )
-IPV4_RE = re.compile(r"(?<![0-9])(?:\d{1,3}\.){3}\d{1,3}(?![0-9])")
+IPV4_RE = re.compile(
+    r"(?<![0-9])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![0-9])"
+)
+# Short forms are private only as URL hosts: browsers resolve
+# http://10.42.12/ to 10.42.0.12. Bare `10.5` in prose is a version.
+URL_IP_RE = re.compile(
+    r"https?://(\d{1,3}(?:\.\d{1,3}){1,3})(?![0-9])",
+    re.I,
+)
 STOP_CHARS = str.maketrans({"\u3002": ".", "\uff0e": ".", "\uff61": "."})
+
+
+def normalize(text: str) -> str:
+    # Unescape before translating stops: `&#x3002;` becomes an ideographic
+    # dot only after html.unescape.
+    text = unquote(html.unescape(text))
+    return text.translate(STOP_CHARS)
 
 PUBLIC_SKIP_DIR_NAMES = {".git", "agents-state", "node_modules", ".worktrees"}
 NOTE_SKIP_DIR_NAMES = {".git"}
@@ -105,7 +121,7 @@ def public_hosts(root: Path) -> set[str]:
             continue
         if path.is_symlink():
             continue
-        text = read_utf8(path).translate(STOP_CHARS)
+        text = normalize(read_utf8(path))
         hosts.update(h.lower() for h in HOST_RE.findall(text))
     return hosts
 
@@ -137,8 +153,26 @@ def rfc1918(value: str) -> bool:
     return any(addr in net for net in RFC1918)
 
 
+def dotted_private(parts: list[int]) -> str | None:
+    if any(p > 255 for p in parts):
+        return None
+    # Browser inet_aton: 10.1 -> 10.0.0.1, 10.42.12 -> 10.42.0.12.
+    if len(parts) == 2:
+        packed = (parts[0] << 24) | parts[1]
+    elif len(parts) == 3:
+        packed = (parts[0] << 24) | (parts[1] << 16) | parts[2]
+    elif len(parts) == 4:
+        packed = (parts[0] << 24) | (parts[1] << 16) | (parts[2] << 8) | parts[3]
+    else:
+        return None
+    addr = ipaddress.IPv4Address(packed)
+    if any(addr in net for net in RFC1918):
+        return str(addr)
+    return None
+
+
 def findings_for(text: str, allowed: set[str]) -> list[str]:
-    text = html.unescape(text.translate(STOP_CHARS))
+    text = normalize(text)
     hits: list[str] = []
     for host in HOST_RE.findall(text):
         name = host.lower().rstrip(".")
@@ -146,9 +180,14 @@ def findings_for(text: str, allowed: set[str]) -> list[str]:
             hits.append(f"unpublished host {name}")
     for name in CLUSTER_RE.findall(text):
         hits.append(f"cluster-internal name {name.lower()}")
-    for raw in IPV4_RE.findall(text):
-        if rfc1918(raw):
-            hits.append(f"private address {raw}")
+    for match in IPV4_RE.finditer(text):
+        private = dotted_private([int(p) for p in match.groups()])
+        if private:
+            hits.append(f"private address {private}")
+    for match in URL_IP_RE.finditer(text):
+        private = dotted_private([int(p) for p in match.group(1).split(".")])
+        if private:
+            hits.append(f"private address {private}")
     seen: set[str] = set()
     ordered: list[str] = []
     for hit in hits:
@@ -369,6 +408,39 @@ def selftest() -> int:
             print("self-test FAILED: missed bare cluster.local", file=sys.stderr)
             failures += 1
         bare.unlink()
+
+        (docs / "entity-host.md").write_text(
+            "See https://hidden.mctl.ai&#46;example.org/docs for the lookalike.\n"
+        )
+        entity_host = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/mctl-docs/inbox/host.md",
+            "unpublished host hidden.mctl.ai",
+        ) not in entity_host:
+            print("self-test FAILED: entity suffix published hidden.mctl.ai", file=sys.stderr)
+            failures += 1
+
+        encoded_cluster = notes / "encoded-cluster.md"
+        encoded_cluster.write_text("See https://svc.cluster&#x3002;local/.\n")
+        encoded_found = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/mctl-docs/inbox/encoded-cluster.md",
+            "cluster-internal name svc.cluster.local",
+        ) not in encoded_found:
+            print("self-test FAILED: missed entity-encoded cluster.local", file=sys.stderr)
+            failures += 1
+        encoded_cluster.unlink()
+
+        short_ip = notes / "short-ip.md"
+        short_ip.write_text("Origin http://10.42.12/\n")
+        short_found = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/mctl-docs/inbox/short-ip.md",
+            "private address 10.42.0.12",
+        ) not in short_found:
+            print("self-test FAILED: missed short private address", file=sys.stderr)
+            failures += 1
+        short_ip.unlink()
 
         (docs / "unicode.md").write_text(
             "See https://hidden.mctl.ai.éxample.org/docs for the lookalike.\n"
