@@ -42,7 +42,7 @@ import sys
 import tempfile
 import unicodedata
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import unquote, urlparse
 
 ROOT = Path(__file__).resolve().parent.parent
 AGENTS_STATE = ROOT / "platform-gitops" / "agents-state"
@@ -68,11 +68,11 @@ CLUSTER_RE = re.compile(
 IPV4_TOKEN_RE = re.compile(
     r"(?<![A-Za-z0-9.-])((?:0[xX][0-9A-Fa-f]+|\d+)(?:\.(?:0[xX][0-9A-Fa-f]+|\d+)){3})"
 )
-# URL hosts are parsed with inet_aton, including octal, hex, short forms,
-# scheme-relative `//10.1024/`, and a trailing DNS root dot. Bare `10.5`
+# URL hosts are parsed with urllib after the raw URL is located, so a
+# percent-encoded `#` in userinfo cannot hide the authority. Bare `10.5`
 # in prose stays a version.
-URL_HOST_RE = re.compile(
-    r"(?:[a-z][a-z0-9+.-]*:)?//(?:[^/\s?#]*@)?(\[[^\]]+\]|[^:/\s?#]+)",
+URL_RE = re.compile(
+    r"(?:[a-z][a-z0-9+.-]*:)?//[^\s<>\"']+",
     re.I,
 )
 STOP_CHARS = str.maketrans({"\u3002": ".", "\uff0e": ".", "\uff61": "."})
@@ -95,7 +95,9 @@ def strip_marks(text: str) -> str:
     return "".join(ch for ch in text if not unicodedata.category(ch).startswith("M"))
 
 
-def iter_names(pattern: re.Pattern[str], text: str) -> list[str]:
+def iter_names(
+    pattern: re.Pattern[str], text: str, *, ascii_host: bool = False
+) -> list[str]:
     names: list[str] = []
     for match in pattern.finditer(text):
         start, end = match.start(1), match.end(1)
@@ -103,6 +105,11 @@ def iter_names(pattern: re.Pattern[str], text: str) -> list[str]:
             continue
         if end < len(text) and unicodedata.category(text[end]).startswith("M"):
             continue
+        if ascii_host:
+            if start > 0 and ord(text[start - 1]) > 127:
+                continue
+            if end < len(text) and ord(text[end]) > 127:
+                continue
         names.append(match.group(1))
     return names
 
@@ -157,7 +164,9 @@ def public_hosts(root: Path) -> set[str]:
         if path.is_symlink():
             continue
         text = normalize(read_utf8(path))
-        hosts.update(h.lower() for h in iter_names(HOST_ALLOW_RE, text))
+        hosts.update(
+            h.lower() for h in iter_names(HOST_ALLOW_RE, text, ascii_host=True)
+        )
     return hosts
 
 
@@ -199,7 +208,7 @@ def parse_ipv4_part(part: str) -> int | None:
         if any(ch not in "01234567" for ch in part):
             return None
         return int(part, 8)
-    if not part.isdigit():
+    if not part.isascii() or not part.isdigit():
         return None
     return int(part, 10)
 
@@ -256,6 +265,22 @@ def hostname_continues(text: str, end: int) -> bool:
     return False
 
 
+def url_hosts(text: str) -> list[str]:
+    hosts: list[str] = []
+    for match in URL_RE.finditer(text):
+        raw = match.group(0).rstrip(").,;]>\"'")
+        parsed = urlparse(raw)
+        host = parsed.hostname
+        if not host:
+            continue
+        hosts.append(unquote(host).rstrip("."))
+    return hosts
+
+
+def blank_urls(text: str) -> str:
+    return URL_RE.sub(" ", text)
+
+
 def private_from_host(host: str) -> str | None:
     parts = parse_ipv4_host(host)
     if parts is None:
@@ -264,12 +289,29 @@ def private_from_host(host: str) -> str | None:
 
 
 def findings_for(text: str, allowed: set[str]) -> list[str]:
+    # Locate URLs before document-wide unquote: `%23` in userinfo is `#`,
+    # and unquoting first would hide the authority from the parser.
+    hits: list[str] = []
+    seen_hosts: set[str] = set()
+    for raw in (text, normalize(text)):
+        for host in url_hosts(raw):
+            seen_hosts.add(host)
+    for host in seen_hosts:
+        name = normalize(host).lower()
+        private = private_from_host(name)
+        if private:
+            hits.append(f"private address {private}")
+        if name == "mctl.ai" or name.endswith(".mctl.ai"):
+            if name not in allowed:
+                hits.append(f"unpublished host {name}")
+        if name == "cluster.local" or name.endswith(".cluster.local"):
+            hits.append(f"cluster-internal name {name}")
     text = normalize(text)
     # Notes also match with combining marks removed, so an overlay cannot
     # hide `hidden.mctl.ai`. Allowlisting does not strip marks: that would
-    # invent a different published name.
-    scan = strip_marks(text)
-    hits: list[str] = []
+    # invent a different published name. URL spans are blanked so an
+    # underscore inside a hostname is not treated as Markdown emphasis.
+    scan = blank_urls(strip_marks(text))
     for host in iter_names(HOST_RE, scan):
         name = host.lower().rstrip(".")
         if name not in allowed:
@@ -280,10 +322,6 @@ def findings_for(text: str, allowed: set[str]) -> list[str]:
         if hostname_continues(scan, match.end(1)):
             continue
         private = private_from_host(match.group(1))
-        if private:
-            hits.append(f"private address {private}")
-    for match in URL_HOST_RE.finditer(scan):
-        private = private_from_host(match.group(1).rstrip(").,;]>\"'"))
         if private:
             hits.append(f"private address {private}")
     seen: set[str] = set()
@@ -735,6 +773,57 @@ def selftest() -> int:
             print("self-test FAILED: flagged Unicode DNS suffix after IPv4", file=sys.stderr)
             failures += 1
         unicode_dns.unlink()
+
+        userinfo = notes / "userinfo-ip.md"
+        userinfo.write_text("See https://name%23tag@10.1024/\n")
+        userinfo_found = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/mctl-docs/inbox/userinfo-ip.md",
+            "private address 10.0.4.0",
+        ) not in userinfo_found:
+            print("self-test FAILED: missed userinfo short address", file=sys.stderr)
+            failures += 1
+        userinfo.unlink()
+
+        under_host = notes / "under-host.md"
+        under_host.write_text("See https://backup_api.mctl.ai/\n")
+        under_found = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/mctl-docs/inbox/under-host.md",
+            "unpublished host backup_api.mctl.ai",
+        ) not in under_found:
+            print("self-test FAILED: missed underscore URL hostname", file=sys.stderr)
+            failures += 1
+        under_host.unlink()
+
+        (docs / "snowman.md").write_text(
+            "See https://\u2603hidden.mctl.ai/docs for the lookalike.\n"
+        )
+        snowman_found = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/mctl-docs/inbox/host.md",
+            "unpublished host hidden.mctl.ai",
+        ) not in snowman_found:
+            print("self-test FAILED: snowman prefix published hidden.mctl.ai", file=sys.stderr)
+            failures += 1
+
+        under_dns = notes / "under-dns-ip.md"
+        under_dns.write_text("See https://10.42.0.12_.example.org/\n")
+        if any(p.name == "under-dns-ip.md" for p, _ in check(root)):
+            print("self-test FAILED: flagged underscore DNS suffix after IPv4", file=sys.stderr)
+            failures += 1
+        under_dns.unlink()
+
+        ethiopic = notes / "ethiopic-dns.md"
+        ethiopic.write_text("See https://\u1369.example.org/\n")
+        try:
+            if any(p.name == "ethiopic-dns.md" for p, _ in check(root)):
+                print("self-test FAILED: flagged Ethiopic DNS label", file=sys.stderr)
+                failures += 1
+        except Exception as exc:
+            print(f"self-test FAILED: Ethiopic DNS label raised {exc}", file=sys.stderr)
+            failures += 1
+        ethiopic.unlink()
 
         (docs / "unicode.md").write_text(
             "See https://hidden.mctl.ai.éxample.org/docs for the lookalike.\n"
