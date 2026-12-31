@@ -51,11 +51,11 @@ AGENTS_STATE = ROOT / "platform-gitops" / "agents-state"
 # matches. Allowlisting uses HOST_ALLOW_RE, where `_` stays inside the
 # label: `backup_hidden.mctl.ai` must not publish `hidden.mctl.ai`.
 HOST_RE = re.compile(
-    r"(?<![A-Za-z0-9.-])(?<![^\W_])((?:[^\W_]+(?:-[^\W_]+)*\.)*mctl\.ai)(?![A-Za-z0-9-])(?![^\W_])(?!\.[^\W_])",
+    r"(?<![A-Za-z0-9.-])(?<![^\W_])((?:[^\W_]+(?:-+[^\W_]+)*\.)*mctl\.ai)(?![A-Za-z0-9-])(?![^\W_])(?!\.[^\W_])",
     re.I,
 )
 HOST_ALLOW_RE = re.compile(
-    r"(?<![A-Za-z0-9._-])(?<![^\W])((?:[^\W_]+(?:[-_][^\W_]+)*\.)*mctl\.ai)(?![A-Za-z0-9_-])(?![^\W])(?!\.[^\W])",
+    r"(?<![A-Za-z0-9._-])(?<![^\W])((?:[^\W_]+(?:[-_]+[^\W_]+)*\.)*mctl\.ai)(?![A-Za-z0-9_-])(?![^\W])(?!\.[^\W])",
     re.I,
 )
 CLUSTER_RE = re.compile(
@@ -76,6 +76,14 @@ URL_RE = re.compile(
     re.I,
 )
 STOP_CHARS = str.maketrans({"\u3002": ".", "\uff0e": ".", "\uff61": "."})
+
+
+def canonical_host(name: str) -> str:
+    name = name.lower().rstrip(".")
+    try:
+        return name.encode("idna").decode("ascii")
+    except UnicodeError:
+        return name
 
 
 def normalize(text: str) -> str:
@@ -165,13 +173,14 @@ def public_hosts(root: Path) -> set[str]:
     for path in walk_files(root, PUBLIC_SKIP_DIR_NAMES):
         if path.suffix.lower() not in PUBLIC_SUFFIXES:
             continue
-        if any(part in PUBLIC_SKIP_DIR_NAMES for part in path.parts):
+        rel = path.relative_to(root)
+        if any(part in PUBLIC_SKIP_DIR_NAMES for part in rel.parts):
             continue
         if path.is_symlink():
             continue
         text = normalize(read_utf8(path))
         hosts.update(
-            h.lower() for h in iter_names(HOST_ALLOW_RE, text, ascii_host=True)
+            canonical_host(h) for h in iter_names(HOST_ALLOW_RE, text, ascii_host=True)
         )
     return hosts
 
@@ -359,6 +368,10 @@ def userinfo_of(raw: str) -> str:
 
 
 def findings_for(text: str, allowed: set[str]) -> list[str]:
+    # Markdown escapes `\/` in links. Drop those slashes' backslashes
+    # before URL matching so `http:\/\/10.1024/` is still a URL.
+    text = text.replace("\\/", "/")
+    allowed = {canonical_host(name) for name in allowed}
     # Locate URLs before document-wide unquote: `%23` in userinfo is `#`,
     # and unquoting first would hide the authority from the parser.
     hits: list[str] = []
@@ -374,8 +387,9 @@ def findings_for(text: str, allowed: set[str]) -> list[str]:
             if private:
                 hits.append(f"private address {private}")
             if name == "mctl.ai" or name.endswith(".mctl.ai"):
-                if name not in allowed:
-                    hits.append(f"unpublished host {name}")
+                canon = canonical_host(name)
+                if canon not in allowed:
+                    hits.append(f"unpublished host {canon}")
             if name == "cluster.local" or name.endswith(".cluster.local"):
                 hits.append(f"cluster-internal name {name}")
         userinfo = userinfo_of(raw)
@@ -393,14 +407,15 @@ def findings_for(text: str, allowed: set[str]) -> list[str]:
             r"(?:0[xX][0-9A-Fa-f]+|\d+)(?:\.(?:0[xX][0-9A-Fa-f]+|\d+)){3}",
             rest,
         ):
+            if hostname_continues(rest, found.end(), found.start()):
+                continue
             private = private_from_host(found.group(0))
             if private:
                 hits.append(f"private address {private}")
     # HTML entities hide short hosts from the raw parser (`&#46;` contains
-    # `#`). Reparse after decode, but skip authorities whose raw form kept
-    # an encoded `#` in userinfo.
-    if "&#" in text or "%2e" in text.lower():
-        for host, _rest in url_hosts(normalize(text)):
+    # `#`). Decode entities only, so `%23` in userinfo stays encoded.
+    if "&#" in text:
+        for host, _rest in url_hosts(html.unescape(text)):
             if not host:
                 continue
             private = private_from_host(normalize(host).lower())
@@ -416,7 +431,7 @@ def findings_for(text: str, allowed: set[str]) -> list[str]:
     # invent a different published name.
     scan = strip_marks(text)
     for host in iter_names(HOST_RE, scan):
-        name = host.lower().rstrip(".")
+        name = canonical_host(host)
         if name not in allowed:
             hits.append(f"unpublished host {name}")
     for name in iter_names(CLUSTER_RE, scan):
@@ -1048,7 +1063,7 @@ def selftest() -> int:
         idn_found = {(str(p), hit) for p, hit in check(root)}
         if (
             "platform-gitops/agents-state/mctl-docs/inbox/idn-host.md",
-            "unpublished host caf\u00e9.mctl.ai",
+            "unpublished host xn--caf-dma.mctl.ai",
         ) not in idn_found:
             print("self-test FAILED: missed unpublished IDN host", file=sys.stderr)
             failures += 1
@@ -1060,6 +1075,50 @@ def selftest() -> int:
             print("self-test FAILED: flagged release version as private address", file=sys.stderr)
             failures += 1
         version_path.unlink()
+
+        dbl = notes / "double-hyphen.md"
+        dbl.write_text("Internal service--preview.mctl.ai\n")
+        dbl_found = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/mctl-docs/inbox/double-hyphen.md",
+            "unpublished host service--preview.mctl.ai",
+        ) not in dbl_found:
+            print("self-test FAILED: missed double-hyphen unpublished host", file=sys.stderr)
+            failures += 1
+        dbl.unlink()
+
+        (docs / "puny.md").write_text("Published xn--caf-dma.mctl.ai\n")
+        puny_note = notes / "puny-note.md"
+        puny_note.write_text("See caf\u00e9.mctl.ai\n")
+        if any(p.name == "puny-note.md" for p, _ in check(root)):
+            print("self-test FAILED: Unicode spelling of a published IDN host was rejected", file=sys.stderr)
+            failures += 1
+        puny_note.unlink()
+
+        escaped = notes / "escaped-url.md"
+        escaped.write_text("origin(http:\\/\\/10.1024/)\n")
+        escaped_found = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/mctl-docs/inbox/escaped-url.md",
+            "private address 10.0.4.0",
+        ) not in escaped_found:
+            print("self-test FAILED: missed Markdown-escaped short address", file=sys.stderr)
+            failures += 1
+        escaped.unlink()
+
+        hash_entity = notes / "hash-entity.md"
+        hash_entity.write_text("See https://10.1024%23build@example.org/ and &#169;\n")
+        if any(p.name == "hash-entity.md" for p, _ in check(root)):
+            print("self-test FAILED: unrelated entity reparsed encoded userinfo", file=sys.stderr)
+            failures += 1
+        hash_entity.unlink()
+
+        path_dns = notes / "path-dns-ip.md"
+        path_dns.write_text("See https://example.org/docs/10.42.0.12.example.org/\n")
+        if any(p.name == "path-dns-ip.md" for p, _ in check(root)):
+            print("self-test FAILED: flagged DNS name in URL path", file=sys.stderr)
+            failures += 1
+        path_dns.unlink()
 
         (docs / "unicode.md").write_text(
             "See https://hidden.mctl.ai.éxample.org/docs for the lookalike.\n"
