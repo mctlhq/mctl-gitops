@@ -16,6 +16,10 @@ This check scans those notes for:
 Proposal directories are out of scope: they are the implementer's contract
 and already discuss hosts that this public GitOps repo publishes.
 
+Unreadable paths and non-UTF-8 notes fail closed (exit 2). A host match
+requires a DNS boundary, so `hidden.mctl.ai.example.org` does not publish
+`hidden.mctl.ai`.
+
 Exit codes: 0 pass, 1 violation, 2 input error.
 
 Usage:
@@ -27,6 +31,7 @@ from __future__ import annotations
 
 import argparse
 import ipaddress
+import os
 import re
 import sys
 import tempfile
@@ -35,40 +40,66 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 AGENTS_STATE = ROOT / "platform-gitops" / "agents-state"
 
-HOST_RE = re.compile(r"\b((?:[a-z0-9-]+\.)*mctl\.ai)\b", re.I)
+# Require a DNS boundary on both sides. `\b` treats the dot in
+# `mctl.ai.example.org` as a boundary and would publish the prefix.
+HOST_RE = re.compile(
+    r"(?<![A-Za-z0-9.-])((?:[A-Za-z0-9-]+\.)*mctl\.ai)(?![A-Za-z0-9-])(?!\.[A-Za-z0-9-])",
+    re.I,
+)
 CLUSTER_RE = re.compile(r"\b[a-z0-9.-]+\.cluster\.local\b", re.I)
 IPV4_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
-
-NOTE_GLOBS = (
-    "*/inbox/**/*.md",
-    "*/inbox/*.md",
-    "_mentor/digest/**/*.md",
-    "_mentor/digest/*.md",
-)
 
 SKIP_DIR_NAMES = {".git", "agents-state", "node_modules", ".worktrees"}
 PUBLIC_SUFFIXES = {".md", ".yaml", ".yml", ".tf", ".json"}
 
 
+def read_utf8(path: Path) -> str:
+    try:
+        data = path.read_bytes()
+    except OSError as exc:
+        raise RuntimeError(f"unreadable {path}: {exc}") from exc
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise RuntimeError(f"{path} is not UTF-8: {exc}") from exc
+
+
+def walk_files(root: Path) -> list[Path]:
+    files: list[Path] = []
+
+    def onerror(exc: OSError) -> None:
+        raise RuntimeError(f"unreadable directory {exc.filename}: {exc}") from exc
+
+    for dirpath, dirnames, filenames in os.walk(root, onerror=onerror):
+        dirnames[:] = [name for name in dirnames if name not in SKIP_DIR_NAMES]
+        for name in filenames:
+            files.append(Path(dirpath) / name)
+    return files
+
+
 def public_hosts(root: Path) -> set[str]:
     hosts = {"mctl.ai", "www.mctl.ai"}
-    for path in root.rglob("*"):
-        if not path.is_file() or path.suffix.lower() not in PUBLIC_SUFFIXES:
+    for path in walk_files(root):
+        if path.suffix.lower() not in PUBLIC_SUFFIXES:
             continue
         if any(part in SKIP_DIR_NAMES for part in path.parts):
             continue
-        try:
-            text = path.read_text(encoding="utf-8", errors="replace")
-        except OSError as exc:
-            raise RuntimeError(f"unreadable {path}: {exc}") from exc
+        text = read_utf8(path)
         hosts.update(h.lower() for h in HOST_RE.findall(text))
     return hosts
 
 
 def note_paths(agents_state: Path) -> list[Path]:
-    found: set[Path] = set()
-    for pattern in NOTE_GLOBS:
-        found.update(p for p in agents_state.glob(pattern) if p.is_file())
+    found: list[Path] = []
+    for path in walk_files(agents_state):
+        if path.suffix.lower() != ".md":
+            continue
+        rel = path.relative_to(agents_state)
+        parts = rel.parts
+        if len(parts) >= 3 and parts[1] == "inbox":
+            found.append(path)
+        elif len(parts) >= 3 and parts[0] == "_mentor" and parts[1] == "digest":
+            found.append(path)
     return sorted(found)
 
 
@@ -98,7 +129,6 @@ def findings_for(text: str, allowed: set[str]) -> list[str]:
     for raw in IPV4_RE.findall(text):
         if rfc1918(raw):
             hits.append(f"private address {raw}")
-    # Preserve order, drop duplicates.
     seen: set[str] = set()
     ordered: list[str] = []
     for hit in hits:
@@ -115,10 +145,7 @@ def check(root: Path) -> list[tuple[Path, str]]:
     allowed = public_hosts(root)
     out: list[tuple[Path, str]] = []
     for path in note_paths(agents_state):
-        try:
-            text = path.read_text(encoding="utf-8", errors="replace")
-        except OSError as exc:
-            raise RuntimeError(f"unreadable {path}: {exc}") from exc
+        text = read_utf8(path)
         for hit in findings_for(text, allowed):
             out.append((path.relative_to(root), hit))
     return out
@@ -132,6 +159,11 @@ def selftest() -> int:
         (root / "platform-gitops" / "services" / "labs" / "demo" / "values.yaml").write_text(
             "ingress:\n  hosts:\n    - api.mctl.ai\n"
         )
+        docs = root / "docs"
+        docs.mkdir()
+        (docs / "suffix.md").write_text(
+            "See https://hidden.mctl.ai.example.org/docs for the lookalike.\n"
+        )
         notes = root / "platform-gitops" / "agents-state" / "mctl-docs" / "inbox"
         notes.mkdir(parents=True)
         digest = root / "platform-gitops" / "agents-state" / "_mentor" / "digest"
@@ -143,6 +175,33 @@ def selftest() -> int:
         )
         (digest / "priv.md").write_text("Origin 10.42.0.12 answered.\n")
         found = {(str(p), hit) for p, hit in check(root)}
+
+        utf16 = notes / "utf16.md"
+        utf16.write_bytes("Origin 10.42.0.12 answered.\n".encode("utf-16"))
+        try:
+            check(root)
+            print("self-test FAILED: UTF-16 note was accepted", file=sys.stderr)
+            failures += 1
+        except RuntimeError as exc:
+            if "not UTF-8" not in str(exc):
+                print(f"self-test FAILED: UTF-16 note raised {exc}", file=sys.stderr)
+                failures += 1
+        utf16.unlink()
+
+        blocked = root / "platform-gitops" / "agents-state" / "mctl-api" / "inbox"
+        blocked.mkdir(parents=True)
+        (blocked / "secret.md").write_text("Internal service at hidden.mctl.ai.\n")
+        os.chmod(blocked, 0)
+        try:
+            check(root)
+            print("self-test FAILED: unreadable inbox was skipped", file=sys.stderr)
+            failures += 1
+        except RuntimeError as exc:
+            if "unreadable" not in str(exc):
+                print(f"self-test FAILED: unreadable inbox raised {exc}", file=sys.stderr)
+                failures += 1
+        finally:
+            os.chmod(blocked, 0o755)
 
     expect_ok = ("platform-gitops/agents-state/mctl-docs/inbox/ok.md",)
     if any(p == expect_ok[0] for p, _ in found):
@@ -172,7 +231,8 @@ def selftest() -> int:
     print(
         "validate-agents-state-note-hosts.py self-test: "
         "accepts a published host, rejects an unpublished host, "
-        "a cluster.local name and an RFC1918 address"
+        "a cluster.local name and an RFC1918 address, and fails closed "
+        "on UTF-16 notes, unreadable inboxes and lookalike suffixes"
     )
     return 0
 
