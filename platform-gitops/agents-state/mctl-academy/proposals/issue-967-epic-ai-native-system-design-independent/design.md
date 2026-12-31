@@ -132,7 +132,7 @@ use.
 | domain-4 Context and tool contracts | 20 | 6 | 18 | `ands-retrieval-provenance`. `ands-tenant-isolation`. `ands-context-freshness`. `ands-least-privilege-tool-contract`: narrow write tools, schema-constrained arguments |
 | domain-5 Durable agent orchestration | 20 | 6 | 18 | `ands-resume-after-interruption`. `ands-approval-expiry-on-change`: an approval bound to an input digest. `ands-single-vs-multi-agent` |
 | domain-6 Evaluation and economics | 10 | 3 | 9 | `ands-cost-per-successful-task`. `ands-tail-latency-quality`. `ands-rollback-thresholds` |
-| **Total** | **100** | **30** | **90** | 20 objectives |
+| **Total** | **100** | **30** | **90** | 21 objectives |
 
 Arithmetic check: the weights sum to 100 and the mock quotas sum to 30, so both lint rules pass. A bank of 3x the
 mock gives each item about a 33% chance of appearing in a given mock. FDE plans 2x for its MVP.
@@ -167,7 +167,7 @@ objective `partial` or downgrade it to held.
 | ands-tail-latency-quality | open-candidate (partial) | `src-recovery-best-practice` | |
 | ands-rollback-thresholds | held | none | sre.google (C5) |
 
-Totals: 9 open-candidate and 11 held. By domain:
+Totals: 9 open-candidate and 12 held. By domain:
 
 | Domain | Open objectives | Held objectives |
 |---|---:|---:|
@@ -184,7 +184,7 @@ here.
 
 ### 3. Mock feasibility on today's allowlist
 
-| Domain | Mock need | Openable objectives | Feasible today? |
+| Domain | Mock need | Openable objectives | Potential after excerpt verification and authoring? |
 |---|---:|---:|---|
 | domain-1 | 3 | 0 | No: shortfall 3 |
 | domain-2 | 6 | 0 | No: shortfall 6 |
@@ -193,9 +193,8 @@ here.
 | domain-5 | 6 | 0 | No: shortfall 6 |
 | domain-6 | 3 | 2 | Possible (volatile figures; test logic only) |
 
-`selectMockQuestions` and `mock-availability.mjs` would therefore report deficits for domains 1, 2 and 5. That is
-correct, intended behaviour, and no quota may be relaxed. A mock is infeasible until at least one vendor-neutral
-host is admitted. Practice is feasible for domains 3, 4 and 6 only. Publishing even one question makes the course
+With zero eligible questions all six domains have deficits. Even after successful candidate checks, domains 1, 2 and 5 lack candidates. Keep every quota fixed. A mock is infeasible until at least one vendor-neutral
+host is admitted. Only domains 3, 4 and 6 have practice candidates. Publishing even one question makes the course
 public with three empty domains, so the first publication should wait for a coverage decision, as the FDE plan does.
 
 ### 4. Overlap map
@@ -221,15 +220,15 @@ public with three empty domains, so the first publication should wait for a cove
 | ands-tail-latency-quality | `fde-model-comparison`, `fde-multi-model-routing` | Partial overlap |
 | ands-rollback-thresholds | `fde-progressive-rollout`, `fde-eval-regression` | Merge candidate |
 
-Summary: 8 of 20 objectives (domain 2, load shedding, approval expiry, resume, cost per success) have no existing
-equivalent. About 5 are merge candidates. Together, the distinct objectives would fit as one or two FDE domains.
+Summary: 8 of 21 objectives (domain 2, load shedding, approval expiry, resume, cost per success) have no existing
+equivalent. Section 11 below proposes two prerequisite transfers. Together, the distinct objectives would fit as one or two FDE domains.
 
 ### 5. Standalone versus FDE decision criteria
 
 Choose **standalone** only if all of the following hold:
 
 - **(a)** The pilot meets the continuation threshold.
-- **(b)** At least 8 of the 20 objectives remain distinct after review.
+- **(b)** At least 8 of the 21 objectives remain distinct after review.
 - **(c)** A vendor-neutral source is admitted that opens domain 2 and domain 5.
 - **(d)** Screening shows a distinct audience: senior backend and platform engineers who would not pick FDE's
   customer-delivery framing.
@@ -315,7 +314,7 @@ Record verbatim notes. Do not prompt toward the answer.
 The curriculum is coherent, fits the schema without code change, and has a distinct core (domain 2, approval
 expiry, resume). But it cannot become a course yet:
 
-- 11 of 20 objectives are held because the allowlist is vendor-specific;
+- 12 of 21 objectives are held because the allowlist is vendor-specific;
 - three of the six mock domains are infeasible;
 - about a quarter of the objectives duplicate FDE.
 
@@ -343,7 +342,7 @@ Upgrade to GO_PILOT when the owner authorizes (2). Downgrade to HOLD if no sourc
 ## Alternatives
 
 1. **Implement now, as FDE-1 did (course YAML plus coverage plan, hidden).** Dropped for now. It is cheap and safe,
-   because zero questions keeps it hidden. But it commits 20 objective ids before the overlap and source decisions,
+   because zero questions keeps it hidden. But it commits 21 objective ids before the overlap and source decisions,
    and the issue forbids implementation in this spike.
 2. **Fold everything into FDE immediately** as a new FDE domain or as #761 cases. Dropped as a default because it
    would pre-empt the demand test the owner asked for. It is kept as the below-threshold fallback.
@@ -377,7 +376,7 @@ Optional implementation illustration: DSPy signatures/modules/metrics and GEPA r
 
 Proposed original synthetic Domain 6 practice scenario (extends 6B only, retains the p99 decision, facilitator rubric only, no MCQ or extra slot): a procurement assistant obtains better development scores after an instruction rewrite but an independently evaluated held-out case reveals unsafe replay or stale approval. The learner compares measured p99 with a predeclared limit and selects HOLD/rollback, explains grouped/temporal split and leakage prevention, compares cost and quality and states the release gate. Use fabricated fixtures, not MCTL data or real provider pricing; no model calls required. Proposed rubric 0–2 each: split/exposure integrity, all-in cost calculation, independent semantic evaluation, deterministic effect/authority safety, and release/rollback decision. No unsafe replay or stale authorization may pass; capstone and original pilot thresholds are unchanged. This is a candidate design, not an authorized exercise or published lesson. The rubric is diagnostic and does not contribute to mock scores. Keep generic evidence/coverage feasibility and no-new-UI constraints unchanged.
 
-### Curriculum amendment for owner review, 2026-12-31
+### 11. Curriculum amendment for owner review, 2026-12-31
 
 Retain the standalone design hypothesis. The decision criteria in section 5 still apply. Use the following proposed dispositions for section 4. IDs below omit the ands- prefix. Preserve the original evidence map as a baseline.
 
@@ -386,8 +385,8 @@ Retain the standalone design hypothesis. The decision criteria in section 5 stil
 - D3 keep all four. Score bounded amplification across tiers, queue delay against the SLO, explicit shedding order and recovery verification.
 - D4 keep all four. Require provenance in an action record, prevent cross-tenant context reuse, invalidate stale inputs and restrict write effects. Leave generic IAM setup to FDE.
 - D5 keep all three. Contrast event replay with reissuing an effect, bind authorization to changed parameters and justify the extra coordination cost of another agent.
-- D6 keep cost-per-successful-task and tail-latency-quality. Merge generic rollback-thresholds into FDE progressive rollout. Apply that prerequisite in 6B without a second scored objective. Example fixture: baseline 90 verified successes for 90 units, candidate 95 for 114 units including optimization. Candidate p99 rises from 1.8 to 2.4 seconds against a 2-second limit. Even if latency improves, one unsafe replay vetoes promotion. Treat DSPy/GEPA as HELD illustrations.
+- D6 keep cost-per-successful-task and tail-latency-quality. Merge generic rollback-thresholds into FDE progressive rollout. Apply that prerequisite in 6B without a second scored objective. Example fixture: baseline 90 verified successes for 90 units, candidate 95 for 114 units including optimization. Separate fixed costs from recurring unit costs. If net recurring savings are zero or negative, report no finite payback for positive setup cost. Candidate p99 rises from 1.8 to 2.4 seconds against a 2-second limit. Even if latency improves, one unsafe replay vetoes promotion. Treat DSPy/GEPA as HELD illustrations.
 
-18 proposed local objectives and two FDE prerequisites. No FDE changes, new IDs or quota changes. Only eight are counted as distinct for criterion (b) pending independent review.
+19 proposed local objectives and two FDE prerequisites. No FDE changes, new IDs or quota changes. Only eight are counted as distinct for criterion (b) pending independent review.
 
 At Academy f1e5998088eac472298e21268cf94ac119a3e71d all 20 unique source records referenced in section 2 have current metadata. Snapshot excerpts remain unverified. No objective is unlocked. Proposed Temporal documentation pin 2e888d25e0fb671248708659e5b8cfa31ca94918 covers candidate D2 lost acknowledgement and idempotency (activity-definition.mdx lines 176–188) and D5 workflow resumption (workflow-execution.mdx lines 58–69). It does not establish outbox atomicity, reconciliation or approval expiry. Require source review, licensed retention, capture and independent excerpt verification before changing coverage. Pilot, publication and implementation stay on HOLD.
