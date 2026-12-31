@@ -7,14 +7,12 @@ Same operations as the Backstage UI, but from your terminal.
 
 - A browser on this machine for `mctl auth login`. The [gh CLI](https://cli.github.com/)
   is only needed for the deprecated `MCTL_AUTH=github` path.
-- Go 1.26.9+ (for building from source). The `go` directive in `go.mod` is a
+- Go 1.26.12+ (for building from source). The `go` directive in `go.mod` is a
   minimum, not a pin, so a newer toolchain always satisfies it. The floor is
-  1.26.9 because it closes the reachable `net/http`, `net/textproto` and
-  `crypto/tls` advisories (GO-2026-6603..6617) that the 1.25 line never got a
-  fix for (verified with `govulncheck`: 9 reachable under
-  `GOTOOLCHAIN=go1.25.13`, clean under go1.26.9). Being "above the floor" is
-  not the same as being patched: check a newer minor line with `govulncheck`
-  too.
+  1.26.12 because it closes the reachable standard-library `net/http`
+  advisories GO-2026-7049, GO-2026-7051 and GO-2026-7052. Being "above the
+  floor" is not the same as being patched: check a newer minor line with
+  `govulncheck` too (on the 1.27 line these are fixed in 1.27.5).
 
 ## Install
 
