@@ -38,6 +38,7 @@ import html
 import ipaddress
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import unicodedata
@@ -182,9 +183,28 @@ def walk_files(root: Path, skip_dir_names: set[str]) -> list[Path]:
     return files
 
 
+def tracked_files(root: Path) -> set[Path] | None:
+    # Allowlist only files that a commit can publish. Untracked notes in the
+    # working tree must not make an unpublished host look public.
+    try:
+        listed = subprocess.run(
+            ["git", "-C", str(root), "ls-files", "-z"],
+            check=False,
+            capture_output=True,
+        )
+    except OSError:
+        return None
+    if listed.returncode != 0:
+        return None
+    return {root / name for name in listed.stdout.decode("utf-8").split("\0") if name}
+
+
 def public_hosts(root: Path) -> set[str]:
     hosts = {"mctl.ai", "www.mctl.ai"}
+    tracked = tracked_files(root)
     for path in walk_files(root, PUBLIC_SKIP_DIR_NAMES):
+        if tracked is not None and path not in tracked:
+            continue
         if path.suffix.lower() not in PUBLIC_SUFFIXES:
             continue
         rel = path.relative_to(root)
@@ -363,14 +383,18 @@ def iter_urls(text: str) -> list[str]:
         if match is None:
             break
         raw = match.group(0)
-        # Keep balanced parentheses in userinfo, but stop at the `)` that
+        # Angle-delimited Markdown destinations may contain `)`. Otherwise
+        # keep balanced parentheses in userinfo and stop at the `)` that
         # closes a Markdown link.
+        angled = match.start() > 0 and text[match.start() - 1] == "<"
         depth = 0
         end = 0
         for index, ch in enumerate(raw):
-            if ch == "(":
+            if angled and ch == ">":
+                break
+            if not angled and ch == "(":
                 depth += 1
-            elif ch == ")":
+            elif not angled and ch == ")":
                 if depth == 0:
                     break
                 depth -= 1
@@ -482,12 +506,20 @@ def findings_for(text: str, allowed: set[str]) -> list[str]:
     # invent a different published name.
     scan = strip_marks(text)
     for pattern in (HOST_RE, HOST_ALLOW_RE):
+        full_names = {
+            canonical_host(host)
+            for host in iter_names(HOST_ALLOW_RE, text) + iter_names(HOST_ALLOW_RE, scan)
+        }
         for host in iter_names(pattern, text):
             name = canonical_host(host)
+            if any(longer != name and longer.endswith(name) for longer in full_names):
+                continue
             if name not in allowed:
                 hits.append(f"unpublished host {name}")
         for host in iter_names(pattern, scan):
             name = canonical_host(host)
+            if any(longer != name and longer.endswith(name) for longer in full_names):
+                continue
             if name not in allowed:
                 hits.append(f"unpublished host {name}")
     # A combining mark makes a distinct name even when the same note also
@@ -507,6 +539,11 @@ def findings_for(text: str, allowed: set[str]) -> list[str]:
     for match in IPV4_TOKEN_RE.finditer(scan):
         if hostname_continues(scan, match.end(1), match.start(1)):
             continue
+        private = private_from_host(match.group(1))
+        if private:
+            hits.append(f"private address {private}")
+    # `http:/10.1024/` is accepted by browsers and resolves to 10.0.4.0.
+    for match in re.finditer(r"https?:/([^/\s]+)", scan, re.I):
         private = private_from_host(match.group(1))
         if private:
             hits.append(f"private address {private}")
@@ -1315,6 +1352,41 @@ def selftest() -> int:
             print("self-test FAILED: missed address after apostrophe userinfo", file=sys.stderr)
             failures += 1
         apostrophe.unlink()
+
+        single = notes / "single-slash.md"
+        single.write_text("Origin(http:/10.1024/)\n")
+        single_found = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/mctl-docs/inbox/single-slash.md",
+            "private address 10.0.4.0",
+        ) not in single_found:
+            print("self-test FAILED: missed single-slash short address", file=sys.stderr)
+            failures += 1
+        single.unlink()
+
+        angled = notes / "angled-user.md"
+        angled.write_text("Origin(<http://user)@10.1024/>)\n")
+        angled_found = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/mctl-docs/inbox/angled-user.md",
+            "private address 10.0.4.0",
+        ) not in angled_found:
+            print("self-test FAILED: missed angle-delimited userinfo address", file=sys.stderr)
+            failures += 1
+        angled.unlink()
+
+        (docs / "backup.md").write_text("Published backup_api.mctl.ai\n")
+        backup_note = notes / "backup-pub.md"
+        backup_note.write_text("See backup_api.mctl.ai\n")
+        # api.mctl.ai is also published in this fixture; the suffix must not
+        # be required separately when the full underscore host is named.
+        if any(
+            p.name == "backup-pub.md" and hit == "unpublished host api.mctl.ai"
+            for p, hit in check(root)
+        ):
+            print("self-test FAILED: flagged suffix of a published underscore host", file=sys.stderr)
+            failures += 1
+        backup_note.unlink()
 
         (docs / "unicode.md").write_text(
             "See https://hidden.mctl.ai.éxample.org/docs for the lookalike.\n"
