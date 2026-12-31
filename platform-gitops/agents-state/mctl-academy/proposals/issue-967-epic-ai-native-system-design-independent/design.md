@@ -221,7 +221,7 @@ public with three empty domains, so the first publication should wait for a cove
 | ands-rollback-thresholds | `fde-progressive-rollout`, `fde-eval-regression` | Merge candidate |
 
 Summary: 8 of 21 objectives (domain 2, load shedding, approval expiry, resume, cost per success) have no existing
-equivalent. Section 11 below proposes two prerequisite transfers. Together, the distinct objectives would fit as one or two FDE domains.
+equivalent. Section 11 below proposes shared FDE prerequisites with narrower local decisions. Together, the distinct objectives would fit as one or two FDE domains.
 
 ### 5. Standalone versus FDE decision criteria
 
@@ -380,13 +380,13 @@ Proposed original synthetic Domain 6 practice scenario (extends 6B only, retains
 
 Retain the standalone design hypothesis. The decision criteria in section 5 still apply. Use the following proposed dispositions for section 4. IDs below omit the ands- prefix. Preserve the original evidence map as a baseline.
 
-- D1 keep step-mechanism-choice and failure-ownership-boundary. Merge deterministic-alternative into FDE approach selection as a prerequisite. Assess who owns fallback on a model timeout here.
+- D1 keep step-mechanism-choice and failure-ownership-boundary. Keep deterministic-alternative for proving a deterministic fallback preserves write invariants. Reuse generic approach selection from FDE. Assess who owns fallback on a model timeout here.
 - D2 keep all four. Have learners reconstruct an absent acknowledgement, identify the atomic outbox boundary, choose a stable effect key and reconcile an unknown supplier result before retry.
 - D3 keep all four. Score bounded amplification across tiers, queue delay against the SLO, explicit shedding order and recovery verification.
 - D4 keep all four. Require provenance in an action record, prevent cross-tenant context reuse, invalidate stale inputs and restrict write effects. Leave generic IAM setup to FDE.
 - D5 keep all three. Contrast event replay with reissuing an effect, bind authorization to changed parameters and justify the extra coordination cost of another agent.
-- D6 keep cost-per-successful-task and tail-latency-quality. Merge generic rollback-thresholds into FDE progressive rollout. Apply that prerequisite in 6B without a second scored objective. Example fixture: baseline 90 verified successes for 90 units, candidate 95 for 114 units including optimization. Separate fixed costs from recurring unit costs. If net recurring savings are zero or negative, report no finite payback for positive setup cost. Candidate p99 rises from 1.8 to 2.4 seconds against a 2-second limit. Even if latency improves, one unsafe replay vetoes promotion. Treat DSPy/GEPA as HELD illustrations.
+- D6 keep cost-per-successful-task and tail-latency-quality. Keep rollback-thresholds for the stale-approval veto in 6B. Reuse generic rollout theory from FDE. D6 retains all three IDs, 10%, three mock and nine bank slots. Example fixture: baseline 90 verified successes for 90 units, candidate 95 for 114 units (109 recurring plus 5 setup). Separate fixed costs from recurring unit costs. If net recurring savings are zero or negative, report no finite payback for positive setup cost. Candidate p99 rises from 1.8 to 2.4 seconds against a 2-second limit. Even if latency improves, one unsafe replay vetoes promotion. Treat DSPy/GEPA as HELD illustrations.
 
-19 proposed local objectives and two FDE prerequisites. No FDE changes, new IDs or quota changes. Only eight are counted as distinct for criterion (b) pending independent review.
+Retain all 21 baseline IDs (3 + 4 + 4 + 4 + 3 + 3). Share generic concepts with FDE without duplicating its cases. No FDE changes, new IDs or quota changes. Only eight are counted as distinct for criterion (b) pending independent review.
 
-At Academy f1e5998088eac472298e21268cf94ac119a3e71d all 20 unique source records referenced in section 2 have current metadata. Snapshot excerpts remain unverified. No objective is unlocked. Proposed Temporal documentation pin 2e888d25e0fb671248708659e5b8cfa31ca94918 covers candidate D2 lost acknowledgement and idempotency (activity-definition.mdx lines 176–188) and D5 workflow resumption (workflow-execution.mdx lines 58–69). It does not establish outbox atomicity, reconciliation or approval expiry. Require source review, licensed retention, capture and independent excerpt verification before changing coverage. Pilot, publication and implementation stay on HOLD.
+No evidence changes here. Source onboarding is tracked separately in mctlhq/mctl-academy#1002. Keep all 12 held objectives blocked and all nine candidates provisional until independent excerpt verification.
