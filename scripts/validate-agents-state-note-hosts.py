@@ -110,6 +110,12 @@ def iter_names(
                 continue
             if end < len(text) and ord(text[end]) > 127:
                 continue
+            if (
+                end + 1 < len(text)
+                and text[end] == "."
+                and ord(text[end + 1]) > 127
+            ):
+                continue
         names.append(match.group(1))
     return names
 
@@ -265,20 +271,60 @@ def hostname_continues(text: str, end: int) -> bool:
     return False
 
 
-def url_hosts(text: str) -> list[str]:
-    hosts: list[str] = []
-    for match in URL_RE.finditer(text):
-        raw = match.group(0).rstrip(").,;]>\"'")
+def authority_host(raw: str) -> tuple[str | None, str]:
+    try:
         parsed = urlparse(raw)
         host = parsed.hostname
-        if not host:
+        rest = parsed.path or ""
+        if parsed.query:
+            rest += "?" + parsed.query
+        if parsed.fragment:
+            rest += "#" + parsed.fragment
+    except ValueError:
+        rest = raw.split("://", 1)[-1]
+        if rest.startswith("//"):
+            rest = rest[2:]
+        authority, _, tail = rest.partition("/")
+        authority = authority.split("?", 1)[0].split("#", 1)[0]
+        if "@" in authority:
+            authority = authority.rsplit("@", 1)[1]
+        host = authority.split(":", 1)[0] or None
+        rest = "/" + tail if tail else ""
+    if not host and rest.startswith("/"):
+        # `https:///10.1024/` leaves netloc empty; browsers still use the
+        # first path segment as the host.
+        segment = rest.lstrip("/").split("/", 1)[0]
+        if segment:
+            host = segment
+    if host:
+        host = unquote(host).rstrip(".")
+    return host, rest
+
+
+def url_authority_spans(text: str) -> list[tuple[int, int]]:
+    spans: list[tuple[int, int]] = []
+    for match in URL_RE.finditer(text):
+        raw = match.group(0)
+        scheme = raw.find("//")
+        if scheme < 0:
             continue
-        hosts.append(unquote(host).rstrip("."))
-    return hosts
+        start = match.start() + scheme + 2
+        rest = raw[scheme + 2 :]
+        cut = len(rest)
+        for sep in "/?#":
+            pos = rest.find(sep)
+            if pos >= 0:
+                cut = min(cut, pos)
+        spans.append((start, start + cut))
+    return spans
 
 
-def blank_urls(text: str) -> str:
-    return URL_RE.sub(" ", text)
+def url_hosts(text: str) -> list[tuple[str | None, str]]:
+    found: list[tuple[str | None, str]] = []
+    for match in URL_RE.finditer(text):
+        raw = match.group(0).rstrip(").,;]>\"'")
+        found.append(authority_host(raw))
+    return found
 
 
 def private_from_host(host: str) -> str | None:
@@ -292,34 +338,44 @@ def findings_for(text: str, allowed: set[str]) -> list[str]:
     # Locate URLs before document-wide unquote: `%23` in userinfo is `#`,
     # and unquoting first would hide the authority from the parser.
     hits: list[str] = []
-    seen_hosts: set[str] = set()
+    seen_urls: set[tuple[str | None, str]] = set()
     for raw in (text, normalize(text)):
-        for host in url_hosts(raw):
-            seen_hosts.add(host)
-    for host in seen_hosts:
-        name = normalize(host).lower()
-        private = private_from_host(name)
-        if private:
-            hits.append(f"private address {private}")
-        if name == "mctl.ai" or name.endswith(".mctl.ai"):
-            if name not in allowed:
-                hits.append(f"unpublished host {name}")
-        if name == "cluster.local" or name.endswith(".cluster.local"):
-            hits.append(f"cluster-internal name {name}")
+        seen_urls.update(url_hosts(raw))
+    for host, rest in seen_urls:
+        if host:
+            name = normalize(host).lower()
+            private = private_from_host(name)
+            if private:
+                hits.append(f"private address {private}")
+            if name == "mctl.ai" or name.endswith(".mctl.ai"):
+                if name not in allowed:
+                    hits.append(f"unpublished host {name}")
+            if name == "cluster.local" or name.endswith(".cluster.local"):
+                hits.append(f"cluster-internal name {name}")
+        # Path, query and fragment can still name a literal address.
+        for match in re.finditer(
+            r"(?:0[xX][0-9A-Fa-f]+|\d+)(?:\.(?:0[xX][0-9A-Fa-f]+|\d+)){3}",
+            rest,
+        ):
+            private = private_from_host(match.group(0))
+            if private:
+                hits.append(f"private address {private}")
     text = normalize(text)
     # Notes also match with combining marks removed, so an overlay cannot
     # hide `hidden.mctl.ai`. Allowlisting does not strip marks: that would
-    # invent a different published name. URL spans are blanked so an
-    # underscore inside a hostname is not treated as Markdown emphasis.
-    scan = blank_urls(strip_marks(text))
+    # invent a different published name.
+    scan = strip_marks(text)
     for host in iter_names(HOST_RE, scan):
         name = host.lower().rstrip(".")
         if name not in allowed:
             hits.append(f"unpublished host {name}")
     for name in iter_names(CLUSTER_RE, scan):
         hits.append(f"cluster-internal name {name.lower()}")
+    authorities = url_authority_spans(scan)
     for match in IPV4_TOKEN_RE.finditer(scan):
         if hostname_continues(scan, match.end(1)):
+            continue
+        if any(start <= match.start(1) < end for start, end in authorities):
             continue
         private = private_from_host(match.group(1))
         if private:
@@ -824,6 +880,48 @@ def selftest() -> int:
             print(f"self-test FAILED: Ethiopic DNS label raised {exc}", file=sys.stderr)
             failures += 1
         ethiopic.unlink()
+
+        path_ip = notes / "path-ip.md"
+        path_ip.write_text("See https://example.org/statusorigin10.42.0.12\n")
+        path_found = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/mctl-docs/inbox/path-ip.md",
+            "private address 10.42.0.12",
+        ) not in path_found:
+            print("self-test FAILED: missed address in URL path", file=sys.stderr)
+            failures += 1
+        path_ip.unlink()
+
+        triple = notes / "triple-slash.md"
+        triple.write_text("See https:///10.1024/\n")
+        triple_found = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/mctl-docs/inbox/triple-slash.md",
+            "private address 10.0.4.0",
+        ) not in triple_found:
+            print("self-test FAILED: missed triple-slash short address", file=sys.stderr)
+            failures += 1
+        triple.unlink()
+
+        (docs / "snowman-suffix.md").write_text(
+            "See https://hidden.mctl.ai.\u2603/docs for the lookalike.\n"
+        )
+        suffix_found = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/mctl-docs/inbox/host.md",
+            "unpublished host hidden.mctl.ai",
+        ) not in suffix_found:
+            print("self-test FAILED: snowman suffix published hidden.mctl.ai", file=sys.stderr)
+            failures += 1
+
+        bracket = notes / "bracket-userinfo.md"
+        bracket.write_text("See https://user%5Btag@example.org/\n")
+        try:
+            check(root)
+        except Exception as exc:
+            print(f"self-test FAILED: bracket userinfo raised {exc}", file=sys.stderr)
+            failures += 1
+        bracket.unlink()
 
         (docs / "unicode.md").write_text(
             "See https://hidden.mctl.ai.éxample.org/docs for the lookalike.\n"
