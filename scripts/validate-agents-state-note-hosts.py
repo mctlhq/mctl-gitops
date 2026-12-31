@@ -72,7 +72,7 @@ IPV4_TOKEN_RE = re.compile(
 # percent-encoded `#` in userinfo cannot hide the authority. Bare `10.5`
 # in prose stays a version.
 URL_RE = re.compile(
-    r"(?:[a-z][a-z0-9+.-]*:)?//[^\s<>\"'()]+",
+    r"(?:[a-z][a-z0-9+.-]*:)?//[^\s<>\"']+",
     re.I,
 )
 STOP_CHARS = str.maketrans({"\u3002": ".", "\uff0e": ".", "\uff61": "."})
@@ -143,7 +143,7 @@ def iter_names(
 
 PUBLIC_SKIP_DIR_NAMES = {".git", "agents-state", "node_modules", ".worktrees"}
 NOTE_SKIP_DIR_NAMES = {".git"}
-PUBLIC_SUFFIXES = {".md", ".yaml", ".yml", ".tf", ".json"}
+PUBLIC_SUFFIXES = {".md", ".markdown", ".yaml", ".yml", ".tf", ".json"}
 
 
 def read_utf8(path: Path) -> str:
@@ -230,7 +230,10 @@ def parse_ipv4_part(part: str) -> int | None:
         return None
     if part.lower().startswith("0x"):
         digits = part[2:]
-        if not digits or any(ch not in "0123456789abcdefABCDEF" for ch in digits):
+        # Browsers treat an empty hex payload (`0x`) as zero.
+        if not digits:
+            return 0
+        if any(ch not in "0123456789abcdefABCDEF" for ch in digits):
             return None
         return int(digits, 16)
     if part.startswith("0") and len(part) > 1:
@@ -348,10 +351,34 @@ def url_authority_spans(text: str) -> list[tuple[int, int]]:
     return spans
 
 
+def iter_urls(text: str) -> list[str]:
+    urls: list[str] = []
+    pos = 0
+    while True:
+        match = URL_RE.search(text, pos)
+        if match is None:
+            break
+        raw = match.group(0)
+        # Keep balanced parentheses in userinfo, but stop at the `)` that
+        # closes a Markdown link.
+        depth = 0
+        end = 0
+        for index, ch in enumerate(raw):
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                if depth == 0:
+                    break
+                depth -= 1
+            end = index + 1
+        urls.append(raw[:end].rstrip(".,;]>\"'"))
+        pos = match.start() + max(end, 1)
+    return urls
+
+
 def url_hosts(text: str) -> list[tuple[str | None, str]]:
     found: list[tuple[str | None, str]] = []
-    for match in URL_RE.finditer(text):
-        raw = match.group(0).rstrip(").,;]>\"'")
+    for raw in iter_urls(text):
         found.append(authority_host(raw))
     return found
 
@@ -392,8 +419,7 @@ def findings_for(text: str, allowed: set[str]) -> list[str]:
     # Parse the original URLs only. Document-wide unquote turns `%23` in
     # userinfo into `#`, which would make the parser treat a userinfo
     # prefix as the host.
-    for match in URL_RE.finditer(text):
-        raw = match.group(0).rstrip(").,;]>\"'")
+    for raw in iter_urls(text):
         host, rest = authority_host(raw)
         if host:
             name = normalize(host).lower()
@@ -444,10 +470,21 @@ def findings_for(text: str, allowed: set[str]) -> list[str]:
     # hide `hidden.mctl.ai`. Allowlisting does not strip marks: that would
     # invent a different published name.
     scan = strip_marks(text)
+    for host in iter_names(HOST_RE, text):
+        name = canonical_host(host)
+        if name not in allowed:
+            hits.append(f"unpublished host {name}")
     for host in iter_names(HOST_RE, scan):
         name = canonical_host(host)
         if name not in allowed:
             hits.append(f"unpublished host {name}")
+    # A combining mark makes a distinct name. Do not accept the stripped
+    # ASCII spelling just because that published host is allowed.
+    if scan != text:
+        for host in iter_names(HOST_RE, scan):
+            marked = canonical_host(host)
+            if marked in allowed and host.lower() not in text.lower():
+                hits.append(f"unpublished host {marked}")
     for name in iter_names(CLUSTER_RE, scan):
         hits.append(f"cluster-internal name {name.lower()}")
     for match in IPV4_TOKEN_RE.finditer(scan):
@@ -1163,6 +1200,48 @@ def selftest() -> int:
             print("self-test FAILED: CJK punctuation hid a published host", file=sys.stderr)
             failures += 1
         quote_note.unlink()
+
+        paren_user = notes / "paren-userinfo.md"
+        paren_user.write_text("origin(http://user(name)@10.1024/)\n")
+        paren_found = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/mctl-docs/inbox/paren-userinfo.md",
+            "private address 10.0.4.0",
+        ) not in paren_found:
+            print("self-test FAILED: missed short address after parenthesized userinfo", file=sys.stderr)
+            failures += 1
+        paren_user.unlink()
+
+        empty_hex = notes / "empty-hex.md"
+        empty_hex.write_text("See http://10.0x/\n")
+        empty_hex_found = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/mctl-docs/inbox/empty-hex.md",
+            "private address 10.0.0.0",
+        ) not in empty_hex_found:
+            print("self-test FAILED: missed empty-hex private address", file=sys.stderr)
+            failures += 1
+        empty_hex.unlink()
+
+        (docs / "cafe.md").write_text("Published cafe.mctl.ai\n")
+        overlay_host = notes / "overlay-host.md"
+        overlay_host.write_text("Internal cafe\u0338.mctl.ai\n")
+        overlay_host_found = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/mctl-docs/inbox/overlay-host.md",
+            "unpublished host cafe.mctl.ai",
+        ) not in overlay_host_found:
+            print("self-test FAILED: combining mark hid a distinct host", file=sys.stderr)
+            failures += 1
+        overlay_host.unlink()
+
+        (docs / "endpoints.markdown").write_text("Documented preview.mctl.ai\n")
+        markdown_note = notes / "markdown-pub.md"
+        markdown_note.write_text("See preview.mctl.ai\n")
+        if any(p.name == "markdown-pub.md" for p, _ in check(root)):
+            print("self-test FAILED: .markdown publication was ignored", file=sys.stderr)
+            failures += 1
+        markdown_note.unlink()
 
         (docs / "unicode.md").write_text(
             "See https://hidden.mctl.ai.éxample.org/docs for the lookalike.\n"
