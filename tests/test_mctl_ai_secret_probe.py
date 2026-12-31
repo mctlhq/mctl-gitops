@@ -18,6 +18,13 @@ PATH = "lower(http.request.uri.path)"
 MAX_EXPRESSION = 4096
 
 
+OAUTH = r'''  as53587_oauth = join(" and ", [
+    "ip.src.asnum eq 53587",
+    "http.host in {\"api.mctl.ai\" \"auth.mctl.ai\"}",
+    "(http.request.uri.path eq \"/oauth/register\" or starts_with(http.request.uri.path, \"/oauth/register/\") or http.request.uri.path eq \"/oauth/authorize\" or starts_with(http.request.uri.path, \"/oauth/authorize/\"))",
+  ])'''
+
+
 def fragments(source: str) -> list[str]:
     block = re.search(r"secret_probe_fragments = \[\n(.*?)\n  \]", source, re.S).group(1)
     return [line.strip()[1:-2].replace('\\"', '"') for line in block.splitlines()]
@@ -47,10 +54,22 @@ def main() -> int:
         '(${join(" or ", local.secret_probe_fragments)})"' in source
     ), "secret_probe no longer excludes git.mctl.ai"
 
+    # The rule is composed of exactly these three clauses, and the OAuth clause
+    # names the ASN, both hosts and both paths, all joined with "and".
+    rule = re.search(r'\n      expression  = "(.*)"\n      ref         = "block_archive_probes_apex"', source)
+    assert rule, "archive-probe rule not found"
+    rule = rule.group(1)
+    assert rule.startswith('((http.host eq \\"mctl.ai\\" and '), "apex clause changed"
+    assert rule.endswith(
+        "}) or (${local.secret_probe}) or (${local.as53587_oauth}))"
+    ), "rule no longer composes the three clauses"
+    assert OAUTH in source, "AS53587 OAuth clause changed"
+
     probes = [
         "/.env", "/api/.env", "/.ENV", "/.env.local", "/app/.env.production",
         "/.env.bak", "/.git", "/.git/config", "/a/.git/HEAD", "/.aws/credentials",
-        "/.ssh/id_rsa", "/x/wp-config.php", "/terraform.tfstate",
+        "/.ssh/id_rsa", "/x/wp-config.php", "/wp-config.php.bak",
+        "/terraform.tfstate",
     ]
     legitimate = [
         ("git.mctl.ai", "/o/r/src/branch/main/.env.example"),
@@ -62,20 +81,30 @@ def main() -> int:
         ("app.mctl.ai", "/.environment"),
         ("app.mctl.ai", "/owner/repo.git/info/refs"),
         ("app.mctl.ai", "/.gitignore"),
+        ("app.mctl.ai", "/docs/example-wp-config.php"),
+        ("app.mctl.ai", "/docs/example-wp-config.php.bak"),
     ]
     failures = [f"not blocked: {p}" for p in probes if not blocked(parts, "mctl.ai", p)]
     failures += [f"blocked: {h}{p}" for h, p in legitimate if blocked(parts, h, p)]
 
-    # Upper bound for the whole rule: the fragments plus the other clauses.
-    length = sum(len(part) + 4 for part in parts) + 800
+    # The whole rule as deployed: its literal clauses plus the two locals.
+    probe = 'http.host ne "git.mctl.ai" and (' + " or ".join(parts) + ")"
+    oauth = " and ".join(
+        line.strip()[1:-2].replace('\\"', '"') for line in OAUTH.splitlines()[1:-1]
+    )
+    length = len(
+        rule.replace('\\"', '"')
+        .replace("${local.secret_probe}", probe)
+        .replace("${local.as53587_oauth}", oauth)
+    )
     if length > MAX_EXPRESSION:
-        failures.append(f"rule expression too long: about {length}")
+        failures.append(f"rule expression too long: {length}")
 
     for failure in failures:
         print(f"FAIL: {failure}", file=sys.stderr)
     if failures:
         return 1
-    print(f"ok: {len(parts)} fragments, about {length} characters for the rule")
+    print(f"ok: {len(parts)} fragments, {length} characters for the rule")
     return 0
 
 
