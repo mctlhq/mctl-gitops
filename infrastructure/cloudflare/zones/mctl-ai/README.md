@@ -64,7 +64,10 @@ The same rule also blocks secret-file probes on every host in the zone:
 found those paths answering 404 or SPA fallback HTML; none of the probed
 hosts served the file. `/.git/` is matched with a leading slash so Forgejo
 clone URLs such as `/owner/repo.git/info/refs` stay reachable. `.env` is
-matched as a path segment, so `/.envoy` is left alone. On `git.mctl.ai`
+matched as a path segment, so `/.envoy` is left alone. `/.svn` and `/.hg`
+are matched the same way, so `/.svn-guide` and `/.hgignore` stay reachable.
+`wp-config.php` is matched as a path suffix (`/wp-config.php`), not as a
+substring of `/help-wp-config.php`. On `git.mctl.ai`
 only the root probes `/.env` and `/.env.*` are blocked, because Forgejo
 file views such as `/owner/repo/src/branch/main/.env.example` are
 legitimate and answered 200 on 2026-12-31. The same host is excluded from

@@ -47,11 +47,15 @@ from urllib.parse import unquote
 ROOT = Path(__file__).resolve().parent.parent
 AGENTS_STATE = ROOT / "platform-gitops" / "agents-state"
 
-# Underscore is Markdown emphasis, not a hostname character. `\w` would
-# hide `_hidden.mctl.ai_`. Ideographic and fullwidth stops are normalised
-# to `.` before matching so `mctl.ai。example.org` cannot publish the prefix.
+# Underscore is Markdown emphasis in notes, so `_hidden.mctl.ai_` still
+# matches. Allowlisting uses HOST_ALLOW_RE, where `_` stays inside the
+# label: `backup_hidden.mctl.ai` must not publish `hidden.mctl.ai`.
 HOST_RE = re.compile(
     r"(?<![A-Za-z0-9.-])(?<![^\W_])((?:[A-Za-z0-9-]+\.)*mctl\.ai)(?![A-Za-z0-9-])(?![^\W_])(?!\.[^\W_])",
+    re.I,
+)
+HOST_ALLOW_RE = re.compile(
+    r"(?<![A-Za-z0-9._-])(?<![^\W])((?:[A-Za-z0-9_-]+\.)*mctl\.ai)(?![A-Za-z0-9_-])(?![^\W])(?!\.[^\W])",
     re.I,
 )
 CLUSTER_RE = re.compile(
@@ -59,15 +63,16 @@ CLUSTER_RE = re.compile(
     re.I,
 )
 # A dotted numeric host is an address only when the name ends there.
-# `10.42.0.12.example.org` and `10.42.0.12-backup.example.org` are DNS.
+# Continuation after the quad is checked in Python so a Unicode label
+# such as `.éxample.org` is not treated as a bare address.
 IPV4_TOKEN_RE = re.compile(
     r"(?<![A-Za-z0-9.-])((?:0[xX][0-9A-Fa-f]+|\d+)(?:\.(?:0[xX][0-9A-Fa-f]+|\d+)){3})"
-    r"(?!\.?[A-Za-z0-9-])"
 )
-# URL hosts are parsed with inet_aton, including octal, hex, short forms
-# and a trailing DNS root dot. Bare `10.5` in prose stays a version.
+# URL hosts are parsed with inet_aton, including octal, hex, short forms,
+# scheme-relative `//10.1024/`, and a trailing DNS root dot. Bare `10.5`
+# in prose stays a version.
 URL_HOST_RE = re.compile(
-    r"https?://(?:[^/\s?#]*@)?(\[[^\]]+\]|[^:/\s?#]+)",
+    r"(?:[a-z][a-z0-9+.-]*:)?//(?:[^/\s?#]*@)?(\[[^\]]+\]|[^:/\s?#]+)",
     re.I,
 )
 STOP_CHARS = str.maketrans({"\u3002": ".", "\uff0e": ".", "\uff61": "."})
@@ -80,7 +85,10 @@ def normalize(text: str) -> str:
     # its ASCII tail. Combining marks stay in the text: replacing them
     # would invent a different hostname.
     text = unquote(html.unescape(text))
-    return unicodedata.normalize("NFKC", text.translate(STOP_CHARS))
+    text = unicodedata.normalize("NFKC", text.translate(STOP_CHARS))
+    # Soft hyphen and other format characters are ignored by IDNA, so
+    # `mc\u00adtl.ai` is `mctl.ai` to a browser.
+    return "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
 
 
 def strip_marks(text: str) -> str:
@@ -149,7 +157,7 @@ def public_hosts(root: Path) -> set[str]:
         if path.is_symlink():
             continue
         text = normalize(read_utf8(path))
-        hosts.update(h.lower() for h in iter_names(HOST_RE, text))
+        hosts.update(h.lower() for h in iter_names(HOST_ALLOW_RE, text))
     return hosts
 
 
@@ -233,6 +241,21 @@ def dotted_private(parts: list[int]) -> str | None:
     return None
 
 
+def hostname_continues(text: str, end: int) -> bool:
+    if end >= len(text):
+        return False
+    ch = text[end]
+    if ch.isalnum() or ch == "-":
+        return True
+    # Trailing `_` is Markdown emphasis (`_10.42.0.12_`), not a DNS label.
+    if ch == "_" and end + 1 < len(text) and text[end + 1].isalnum():
+        return True
+    if ch == "." and end + 1 < len(text):
+        nxt = text[end + 1]
+        return nxt.isalnum() or nxt in "-_"
+    return False
+
+
 def private_from_host(host: str) -> str | None:
     parts = parse_ipv4_host(host)
     if parts is None:
@@ -254,6 +277,8 @@ def findings_for(text: str, allowed: set[str]) -> list[str]:
     for name in iter_names(CLUSTER_RE, scan):
         hits.append(f"cluster-internal name {name.lower()}")
     for match in IPV4_TOKEN_RE.finditer(scan):
+        if hostname_continues(scan, match.end(1)):
+            continue
         private = private_from_host(match.group(1))
         if private:
             hits.append(f"private address {private}")
@@ -667,6 +692,49 @@ def selftest() -> int:
             )
             failures += 1
         overlay_note.unlink()
+
+        soft = notes / "soft-hyphen.md"
+        soft.write_text("See https://hidden.mc\u00adtl.ai/\n")
+        soft_found = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/mctl-docs/inbox/soft-hyphen.md",
+            "unpublished host hidden.mctl.ai",
+        ) not in soft_found:
+            print("self-test FAILED: missed soft-hyphen unpublished host", file=sys.stderr)
+            failures += 1
+        soft.unlink()
+
+        scheme_rel = notes / "scheme-rel.md"
+        scheme_rel.write_text("origin(//10.1024/)\n")
+        scheme_found = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/mctl-docs/inbox/scheme-rel.md",
+            "private address 10.0.4.0",
+        ) not in scheme_found:
+            print("self-test FAILED: missed scheme-relative short address", file=sys.stderr)
+            failures += 1
+        scheme_rel.unlink()
+
+        (docs / "underscore-host.md").write_text(
+            "See https://backup_hidden.mctl.ai/docs for the lookalike.\n"
+        )
+        underscore_found = {(str(p), hit) for p, hit in check(root)}
+        if (
+            "platform-gitops/agents-state/mctl-docs/inbox/host.md",
+            "unpublished host hidden.mctl.ai",
+        ) not in underscore_found:
+            print(
+                "self-test FAILED: underscore label published hidden.mctl.ai",
+                file=sys.stderr,
+            )
+            failures += 1
+
+        unicode_dns = notes / "unicode-dns-ip.md"
+        unicode_dns.write_text("See https://10.42.0.12.éxample.org/.\n")
+        if any(p.name == "unicode-dns-ip.md" for p, _ in check(root)):
+            print("self-test FAILED: flagged Unicode DNS suffix after IPv4", file=sys.stderr)
+            failures += 1
+        unicode_dns.unlink()
 
         (docs / "unicode.md").write_text(
             "See https://hidden.mctl.ai.éxample.org/docs for the lookalike.\n"
