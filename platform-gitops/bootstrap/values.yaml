@@ -592,8 +592,8 @@ reservedPlatformHosts:
   # mctl-rules public host (services/labs/mctl-rules).
   rules.mctl.ai: [labs]
   # Job Feed (services/labs/mctl-getmatch): jf.mctl.ai is primary, gm.mctl.ai
-  # stays served as a fallback, getmatch.mctl.ai only redirects to jf.mctl.ai
-  # until it is removed.
+  # stays served as a fallback. getmatch.mctl.ai is retired and no Ingress
+  # serves it; the entry stays so that no tenant can claim the name.
   jf.mctl.ai: [labs]
   gm.mctl.ai: [labs]
   getmatch.mctl.ai: [labs]
