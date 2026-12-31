@@ -76,6 +76,6 @@ These apply to ANDS-1 (task 7). The research tasks are checked by review, not by
 
 ## Review checklist addendum (research only, within tasks 1–4)
 
-- Confirm that the Domain 6 extension in requirements/design adds no objective ID, quota, bank or pilot slot; all existing arithmetic and standalone-versus-FDE decisions remain unchanged.
+- Confirm that the Domain 6 extension in requirements/design adds no objective ID, quota, bank or pilot slot; confirm 21 baseline objectives = 9 partial candidates + 12 held and 19 proposed local objectives + 2 FDE prerequisites. The 30/90 quotas are unchanged. Review the proposed dispositions separately from the final owner decision.
 - Record DSPy/GEPA-specific coverage as HELD pending independently reviewed scoped source retention/allowlisting and capture; no new source record or question under this proposal. Check that the original synthetic scenario uses no real internal/customer/employer data, does not call a model, and tests held-out integrity, all-in economics, safety and review-bound promotion rather than a framework-specific certification fact.
 - Preserve the separate authorization boundaries for tasks 5–7, source admission, pilot, publication and implementation; no DevLoop approval signal. Record refreshed proposal hash and independently review the amended revision before any owner decision.
