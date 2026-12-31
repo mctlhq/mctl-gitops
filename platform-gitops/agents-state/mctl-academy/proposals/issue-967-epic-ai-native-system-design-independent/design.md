@@ -195,7 +195,8 @@ here.
 
 With zero eligible questions all six domains have deficits. Even after successful candidate checks, domains 1, 2 and 5 lack candidates. Keep every quota fixed. A mock is infeasible until at least one vendor-neutral
 host is admitted. Only domains 3, 4 and 6 have practice candidates. Publishing even one question makes the course
-public with three empty domains, so the first publication should wait for a coverage decision, as the FDE plan does.
+public. Publishing exactly one question would leave five empty domains. Even with practice items in all three
+candidate domains, domains 1, 2 and 5 would remain empty. Defer first publication pending a coverage decision.
 
 ### 4. Overlap map
 
@@ -315,7 +316,7 @@ The curriculum is coherent, fits the schema without code change, and has a disti
 expiry, resume). But it cannot become a course yet:
 
 - 12 of 21 objectives are held because the allowlist is vendor-specific;
-- three of the six mock domains are infeasible;
+- all six mock domains fall short today. Domains 1, 2 and 5 have no candidates even if all partial checks pass;
 - about a quarter of the objectives duplicate FDE.
 
 Smallest next slice, each part separately authorized:
