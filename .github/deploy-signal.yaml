@@ -132,9 +132,6 @@ services:
     unmapped: "tenant repository NaMax66/sales-with.ai publishes no accessible GitHub releases"
   - path: platform-gitops/services/redloop/redloop-synthetic-staging/values.yaml
     unmapped: "synthetic staging target with pinned upstream nginx-unprivileged image"
-  # Added 2026-12-22: verified empty releases via gh api repos/mctlhq/<repo>/releases
-  - path: platform-gitops/services/admins/libertex-mcp/values.yaml
-    unmapped: "mctlhq/mctl-libertex-mcp publishes git tags but no GitHub releases"
   # Added 2026-12-27: onboarded the same day without an entry.
   - path: platform-gitops/services/labs/libertex-predictions/values.yaml
     unmapped: "source repository is outside mctlhq (see catalog-info.yaml); its releases are not compared"
