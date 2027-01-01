@@ -1,0 +1,33 @@
+{{- if (default dict .Values.dialogsStatus).enabled }}
+# Bearer token of the dialogs-status principal (service:dialogs-status,
+# mctlhq/mctl-api#1326): it may only call the MCP tool
+# mctl_get_service_status, and the REST status read that tool makes, for the
+# tenants in dialogsStatusTeams. Rendered only when dialogsStatus.enabled is
+# true in bootstrap/values.yaml. mctl-api reads it through
+# dialogsStatusTokenSecret in mctl-api.yaml, wired in a later change than
+# this Secret so the restart could not race its creation.
+#
+# Its own ExternalSecret and file for the same reasons as
+# mctl-api-usage-writer.yaml. The value lives on its own Vault path, read by
+# exactly two consumers: this Secret and the labs-mctl-alice-dialogs-token
+# ExternalSecret of mctl-alice (services/labs/mctl-alice), so there is one
+# value and nothing to keep in step.
+apiVersion: external-secrets.io/v1beta1
+kind: ExternalSecret
+metadata:
+  name: mctl-api-dialogs-status
+  namespace: mctl-api
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: vault-backend
+  target:
+    name: mctl-api-dialogs-status
+    creationPolicy: Owner
+  data:
+    - secretKey: MCTL_DIALOGS_STATUS_TOKEN
+      remoteRef:
+        key: platform/mctl-api/dialogs-status
+        property: token
+{{- end }}

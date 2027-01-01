@@ -50,7 +50,7 @@ spec:
 #   Forgejo         DNS + shared-pg, plus HTTPS to Cloudflare's IPv4 ranges for
 #                   sign-in through ZITADEL (auth.mctl.ai is only reachable
 #                   through Cloudflare; allow-forgejo-oidc-egress below).
-#                   OFFLINE_MODE, no mirrors, no Actions, mailer and webhooks
+#                   OFFLINE_MODE, no mirrors, no runner egress, mailer and webhooks
 #                   unused; mirrors would add an internet rule deliberately.
 #   forgejo-backup  DNS + HTTPS to the internet (R2), never to cluster or node
 #                   addresses — same except-list as the tenant

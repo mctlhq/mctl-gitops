@@ -25,6 +25,10 @@ terraform {
       source  = "alekc/kubectl"
       version = "~> 2.1"
     }
+    random = {
+      source  = "hashicorp/random"
+      version = "~> 3.7"
+    }
   }
 }
 
@@ -328,6 +332,19 @@ module "kube-hetzner" {
       source_ips      = []
       destination_ips = ["198.41.192.0/24", "198.41.200.0/24", "2606:4700:a0::/48", "2606:4700:a8::/48"]
     },
+    # SMB to the Storage Box in storage-box.tf. The nodes mount the share, not
+    # the pods, so this is the only network control on that connection.
+    # The ranges are the Hetzner networks (AS24940) that hold the box, not its
+    # address: Hetzner may move a box, and this repository is public. If mounts
+    # start to time out, check first that the box still resolves into them.
+    {
+      description     = "Allow Outbound SMB to the Hetzner Storage Box network"
+      direction       = "out"
+      protocol        = "tcp"
+      port            = "445"
+      source_ips      = []
+      destination_ips = ["2.28.0.0/16", "2a01:4f8::/32"]
+    },
   ]
 
   # Network
@@ -410,6 +427,7 @@ module "kube-hetzner" {
     etcd-s3-folder              = "k3s-preview"
     etcd-snapshot-schedule-cron = "0 */12 * * *"
     etcd-snapshot-retention     = "28"
+    etcd-snapshot-compress      = "true"
   }
 
   # --- Cert Manager ---

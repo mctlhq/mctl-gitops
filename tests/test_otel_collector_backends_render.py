@@ -48,6 +48,7 @@ any legitimate future edit to the collector config must regenerate it.
 
 Run: python3 tests/test_otel_collector_backends_render.py
 """
+import re
 import pathlib
 import subprocess
 import sys
@@ -842,6 +843,57 @@ check(
     not _loki_ds(tempo_off_docs).get("jsonData", {}).get("derivedFields"),
     "a disabled tempo candidate must not leave a Loki derived field pointing at tempo-eval",
 )
+
+# mctl-api as a span producer. This guards only against exporting caller data;
+# whether spans actually arrive is checked against the live Collector, not here.
+MCTL_API_MANIFESTS = "platform-gitops/infra-components/mctl-platform/mctl-api"
+api_apps = find(committed_docs, "Application", name="admins-mctl-api")
+check(len(api_apps) == 1, f"expected one admins-mctl-api Application, got {len(api_apps)}")
+if api_apps:
+    api_spec = api_apps[0]["spec"]
+    api_values = yaml.safe_load(api_spec["sources"][0]["helm"]["values"])
+    api_env = api_values["env"]
+    # Other OTEL_ variables turn export on by themselves (TRACES_ENDPOINT),
+    # redirect it or add caller ids, so only the one below is allowed. Secrets
+    # mounted through envFrom are outside this check.
+    otel_extra = sorted(k for k in api_env if k.startswith("OTEL_") and k != "OTEL_EXPORTER_OTLP_ENDPOINT")
+    check(not otel_extra, f"mctl-api must not set other OTEL_ variables without a review of this guard: {otel_extra}")
+    api_endpoint = api_env.get("OTEL_EXPORTER_OTLP_ENDPOINT")
+    # No endpoint means export is off, which is the documented rollback and
+    # must stay mergeable. Everything below only applies while export is on.
+    if api_endpoint:
+        check(
+            api_endpoint == "http://otel-collector.monitoring.svc.cluster.local:4318",
+            f"mctl-api OTLP endpoint must be the collector Service, got {api_endpoint!r}",
+        )
+        # This test reads the inline helm.values, so nothing else may override
+        # them, and the plain manifests may not bring their own workload.
+        workloads = [
+            d["kind"]
+            for manifest in sorted((ROOT / MCTL_API_MANIFESTS).rglob("*"))
+            if manifest.suffix in (".yaml", ".yml", ".json")
+            for d in yaml.safe_load_all(manifest.read_text())
+            if d and d.get("kind") in ("Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Pod", "Rollout", "List")
+        ]
+        check(
+            "source" not in api_spec
+            and set(api_spec["sources"][0]["helm"]) == {"releaseName", "values"}
+            and [source.get("path") for source in api_spec["sources"][1:]] == [MCTL_API_MANIFESTS]
+            and not any("helm" in source or "chart" in source for source in api_spec["sources"][1:])
+            and not workloads,
+            "admins-mctl-api: only the inline helm.values may define the workload while export is on "
+            f"(found {workloads} in the plain manifests or another override source)",
+        )
+        # Merging syncs automatically, so export must not be on for an image
+        # that would export caller data: 4.187.0 and older keep client
+        # addresses and raw paths on spans and forward caller baggage.
+        api_tag = str(api_values["image"]["tag"])
+        check(
+            api_values["image"].get("repository") == "ghcr.io/mctlhq/mctl-api"
+            and re.fullmatch(r"\d+\.\d+\.\d+", api_tag) is not None
+            and tuple(map(int, api_tag.split("."))) > (4, 187, 0),
+            f"mctl-api {api_tag} must not export spans: run the release with the telemetry redaction first",
+        )
 
 if failures:
     for f in failures:

@@ -44,10 +44,13 @@ spec:
     profileCompatibility: ">=1.0.0 <2.0.0"
   profile:
     name: issue-investigator-default
-    version: "1.5.1"
-  bindingRevision: 13
-  previousBindingRevision: 12
+    version: "1.5.2"
+  bindingRevision: 14
+  previousBindingRevision: 13
   history:
+    - bindingRevision: 13
+      definition: {name: issue-investigator, version: "1"}
+      profile: {name: issue-investigator-default, version: "1.5.1"}
     - bindingRevision: 12
       definition: {name: issue-investigator, version: "1"}
       profile: {name: issue-investigator-default, version: "1.5.0"}

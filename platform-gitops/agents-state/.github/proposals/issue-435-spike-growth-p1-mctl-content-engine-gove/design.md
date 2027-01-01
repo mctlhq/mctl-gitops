@@ -1,5 +1,29 @@
 # Design: issue-435-spike-growth-p1-mctl-content-engine-gove
 
+## Amendment 2026-12-14
+
+Supersedes conflicting text below. The "Current state" section is the 2026-11-28
+observation. The later read-only audit in mctl-telegram#1724
+(`docs/growthloop-pilot/evidence-audit.md` at `28d01ad82ca068fe684155fa22b946d6e8b37cd2`) read
+mctl-telegram at `6577e14a27f72fb79644b1b3b0d98bfa015001f2` and mctl-web at
+`5f20ef12bcf326fd20478514575c02068fb6e847`:
+
+- tg.mctl.ai pages are Go-embedded in mctl-telegram `internal/web`; neither repository has
+  a blog path.
+- The current `acquisition.go` and `public_stats.go` cannot compute the #433 activation
+  definition. The proposed definition is under review in
+  https://github.com/mctlhq/.github/issues/433#issuecomment-7683957936.
+- The compatibility matrix and README did not separate Grok Chat from Grok Bot;
+  mctl-telegram#1727 is a separate draft docs change for that.
+
+CE0 must re-read these at its own pins before citing them.
+
+Unchanged: D0-D3 and all exact-scope and digest gates, research-only authority,
+`requires_human_approval: true`, reviewer is not the writer, approval bound to the exact head
+SHA and content digest, rejected or changed content cannot publish, no new service, CMS,
+agent runtime, scheduler or analytics plane, OD-14 unbound and `required: false`, no graph
+apply, no `agents:intake`, no CE6 external posting.
+
 ## Current state
 
 `mctlhq/.github` holds org governance, roadmap desired state and spike reports. It has no
@@ -81,7 +105,7 @@ tags, an evidence pin table (40-hex commits), and a proposed verdict only.
   - destination URL and CTA: the property owner;
   - release controls: the existing CI and branch protection of each property repo;
   - repurposing: the Product Updates prepare flow mctl-telegram#440/#683;
-  - measurement: GSC, Umami (stats.mctl.ai), #433 first permitted MCP action, and the
+  - measurement: GSC, Umami (stats.mctl.ai), #433 first meaningful permitted MCP action, and the
     OD-7 evaluation.
 
   The table also records a manual baseline vs workflow comparison of cost and steps.
@@ -117,31 +141,46 @@ tags, an evidence pin table (40-hex commits), and a proposed verdict only.
   - Per-article landing URL and CTA.
   - Qualified non-brand GSC impressions/clicks in 28-day comparable windows.
   - Aggregate Umami events only, and only those the owner approves.
-  - #433 first permitted MCP action where observable.
+  - #433 first meaningful permitted MCP action where observable, by the single #433 definition (UTC
+    cohorts, 24h and 7d from the successful-connection timestamp, mature denominators, not
+    D7 retention).
+  - Small-cohort suppression; missing article-to-account attribution is `UNKNOWN`, not
+    zero; no causal claim from a pre/post comparison.
+  - The manual read-only #434 weekly digest before any dashboard.
   - A 6-8 week review feeding OD-7.
   - Verdict vocabulary KEEP / ITERATE / STOP / INCONCLUSIVE, with `UNKNOWN` for missing
     data and no growth guarantee.
-  - No session replay, private content or identity joins.
+  - No session replay, private content, cookies, fingerprints or identity joins.
+  - Everything that depends on publication is a later phase behind a separate
+    exact-revision approval.
 - **Backlog.**
   - "What did I miss in Telegram": grounded in mctl-telegram#1517, labeled as design if
     not shipped, linking the #1152 account-wide hidden-dialog decision. The original
     Reddit thread must be re-verified, and its author is never claimed as a customer.
   - The hypotheses on messaging workflows, privacy/local custody and safe approvals, each
     recorded with observed evidence kept separate from editorial inference.
+- **Reuse list additions.** #406 manual versioned templates (no new registry); #427
+  receives qualified learnings only; #315 supplies human-reviewed briefs.
 - **Proposed verdict.** `REUSE_DEVLOOP_PILOT` if the CE0 inventory confirms the
   primitives. Otherwise `MANUAL_EDITORIAL_ONLY`. The owner records the decision.
 
 ### 2. Reference model `docs/spikes/content-engine/`
 
-Stdlib Python 3, offline, no network. Its files:
+Stdlib Python 3, offline, no network. The pilot already has a smaller checker,
+`docs/growthloop-pilot/check_claims.py` in mctl-telegram at `28d01ad82ca068fe684155fa22b946d6e8b37cd2`
+(anchors, manifest, qualification, secrets, draft status). `content_check.py` is seeded from
+it and keeps the scope below; it is the one validator of the pilot, not a second one next to
+it. It also rejects the forbidden claims listed in requirements.md. Its files:
 
 - `schema/brief.schema.json`, `schema/source-manifest.schema.json`,
   `schema/claim-map.schema.json`: shape documentation. Validation itself is hand-written
   in Python to stay stdlib-only.
 - `content_check.py` with functions `check_brief`, `check_manifest`, `check_claims`,
   `check_secrets`, `check_duplicates`, `check_consent` and `check_injection`, plus a CLI
-  `python -I content_check.py <candidate-dir> [--inventory inventory.json]`. Exit code is
-  0 when the candidate passes and 1 when it has findings. Findings are JSON lines with a
+  `python -I content_check.py <candidate-dir> --inventory inventory.json --drafts-repo <clone-dir>`. Exit code is
+  0 when the candidate passes and 1 when it has findings. An input it cannot read, including
+  a missing inventory, pinned commit or draft, is an `unreadable-input` finding, never an
+  empty value or a skipped check. Findings are JSON lines with a
   rule id and location; matched secret values are never printed.
   - Allowlist: `https://` only. Host classes are public docs, public GitHub repo blob
     URLs at a 40-hex commit, and vendor public pages. It rejects private issue/PR URLs
@@ -154,8 +193,12 @@ Stdlib Python 3, offline, no network. Its files:
   - Injection check: retrieved snippets in the manifest are scanned for directive
     patterns ("ignore previous", "you are now", tool-call syntax). A match is flagged as
     `untrusted-instruction`. A match never alters any other result.
-  - Duplicate check: the canonical intent key (normalized query + property + target URL)
-    must not collide with another brief or with an inventory URL.
+  - Duplicate check: the inventory records each existing canonical URL with its intent key.
+    The canonical intent key (normalized query + property, without the URL) must not collide
+    with another brief or an inventory entry, and the target URL must not be an inventory
+    URL. A brief with target mode `enrich` must have a target URL equal to an inventory entry
+    URL, and may collide only with that entry; an `enrich` brief with no matching entry is a
+    finding. `related_urls` take no part in the check.
   - Consent check: CE6 repurposing entries and third-party quotes require
     `consent_ref`.
 - `fixtures/` contains passing candidates and negative fixtures for: prompt injection in
@@ -166,15 +209,19 @@ Stdlib Python 3, offline, no network. Its files:
 
 ### 3. Three review-only candidates `docs/spikes/content-engine/candidates/<slug>/`
 
-Each candidate directory holds `brief.json`, `sources.json`, `claims.json` and an
-`outline.md` draft. The draft is clearly marked `DRAFT - NOT FOR PUBLICATION`, and its
-target is a canonical URL on tg.mctl.ai or mctl.ai. Each draft links the existing
-canonical onboarding rather than duplicating it.
+The three full drafts and their claim manifests are not rewritten or copied here. They stay
+in mctl-telegram#1724 at `28d01ad82ca068fe684155fa22b946d6e8b37cd2`. Each candidate directory holds
+`brief.json`, `sources.json`, `claims.json` and `draft-ref.json` (repository, commit, path,
+content digest of the draft). The checker reads the referenced draft from a read-only local
+clone given on the command line. Its target is a canonical URL on tg.mctl.ai, and it links
+the existing canonical onboarding rather than duplicating it. A draft that needs a change is
+reported as a finding; changing it is a separate mctl-telegram change and restarts review.
 
 1. `connect-telegram-mcp`: setup, OAuth and scopes, from public mctl-telegram docs and
    code at a pinned commit.
 2. `mcp-apps-interop-matrix`: dated, versioned matrix that separates invocation from
-   rendering. Cells not observed live are `UNKNOWN (not observed)`.
+   rendering and fallback. Cells not observed live are `NOT_TESTED`. Grok Chat and Grok Bot
+   are separate rows.
 3. `secure-remote-mcp-server`: authorization, approval and revocation from public
    code/docs only. It leaves out internal vulnerabilities, credentials and deployment
    details.
@@ -222,7 +269,8 @@ All three must pass `content_check.py`.
   item. The owner can bind it later in a one-line change.
 - **Write the drafts directly as PRs into mctl-web/mctl-telegram.** Dropped for this
   slice. That is publication-adjacent work in other repos, and it belongs to the separate
-  CE3/CE4 exact-scope candidate.
+  CE3/CE4 exact-scope candidate. The review-only drafts in mctl-telegram#1724 were written
+  outside this DevLoop and publish nothing.
 
 ## Platform impact
 

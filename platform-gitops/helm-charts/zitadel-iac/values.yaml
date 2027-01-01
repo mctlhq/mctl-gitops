@@ -145,6 +145,16 @@ image:
 #   (docs/runbooks/zitadel.md). Flipping a target's interrupt_on_error renames
 #   it, which plans a replace that allowedDeletes refuses until the address is
 #   listed.
+#   Photos sign-in and family accounts (photos.tf: the Photos project and
+#   role, the immich web client, the data of photos/photos-oidc-zitadel, the
+#   family organization, its project grant, users, user grants and mail texts,
+#   and grants for personal admins whose Vault entry declares "photos": true):
+#   no new action; all creates. Removing a family member, or their "photos"
+#   flag, plans destroys, which allowedDeletes refuses until the addresses are
+#   listed.
+#   Family sign-in redirect (photos.tf: a login policy for the family
+#   organization that copies the instance default and changes only
+#   default_redirect_uri): no new action; one create.
 # Widen deliberately, in the PR that needs it. "delete" is never an action
 # class here; deletes are allowed per address in allowedDeletes below.
 allowedActions: "no-op read update create"
@@ -156,7 +166,11 @@ allowedActions: "no-op read update create"
 #   applied 2026-10-04, emptied again here.)
 #   The ERPact Frappe sign-in removal listed eight addresses; applied
 #   2026-11-21, emptied again here.
-allowedDeletes: ''
+#   The Photos grant of family entry p1 was listed for a move to a platform
+#   admin entry. The move did not need it (2026-12-27), emptied again here.
+#   The sign-in client of the Streamline relay listed five addresses; applied
+#   2026-12-27, emptied again here.
+allowedDeletes: ""
 
 # The CronJob's schedule. Users come from Vault, which no sync observes, so
 # this is how a user added there reaches ZITADEL.

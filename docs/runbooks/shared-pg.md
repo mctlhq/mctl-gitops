@@ -58,7 +58,7 @@ Safety rules:
 
 **Meaning.** The last WAL archive on the primary failed after the last success. WAL piles up on the volume.
 
-**First checks.** Primary pod logs (barman-cloud-wal-archive), `cnpg-backup-r2` credentials, R2 reachability, volume usage.
+**First checks.** Primary pod logs (barman-cloud-wal-archive), `cnpg-postgres-backup` credentials, R2 reachability, volume usage.
 
 **Safe actions.** Fix the credentials or connectivity. Do not delete WAL files by hand.
 
@@ -130,7 +130,7 @@ Safety rules:
 
 **Meaning.** The newest backup in the R2 catalog, as the Barman Cloud Plugin reports it, is older than 26h (daily at 02:00 UTC).
 
-**First checks.** `kubectl -n platform-db get backup`; ScheduledBackup shared-pg-daily (`method: plugin`); the `plugin-barman-cloud` sidecar log on the standby; ObjectStore `shared-pg-r2` and its `cnpg-backup-r2` credentials.
+**First checks.** `kubectl -n platform-db get backup`; ScheduledBackup shared-pg-daily (`method: plugin`); the `plugin-barman-cloud` sidecar log on the standby; ObjectStore `shared-pg-postgres-r2` and its `cnpg-postgres-backup` credentials.
 
 **Safe actions.** Fix the cause and take an on-demand Backup. See restore.md.
 
@@ -146,7 +146,7 @@ Safety rules:
 
 **Meaning.** No instance reports a non-zero `barman_cloud_cloudnative_pg_io_last_available_backup_timestamp`: the plugin sidecar is not exporting it, or it sees no backup in the R2 catalog. Stale and Failed are blind while this lasts. The in-tree `cnpg_collector_last_available_backup_timestamp` still exists but reads 0 or a frozen value since the plugin switch (#2084); it is not a backup signal.
 
-**First checks.** The `plugin-barman-cloud` init (native sidecar) container on each instance and its log; `kubectl -n platform-db get objectstore shared-pg-r2`; the Cluster's `spec.plugins` and `status.pluginStatus`; a plugin upgrade that renamed the metrics.
+**First checks.** The `plugin-barman-cloud` init (native sidecar) container on each instance and its log; `kubectl -n platform-db get objectstore shared-pg-postgres-r2`; the Cluster's `spec.plugins` and `status.pluginStatus`; a plugin upgrade that renamed the metrics.
 
 **Safe actions.** Fix the sidecar or the object-store access; if the plugin renamed its metrics, migrate the rules in `backup-alerts.yaml` and the CNPG dashboard together.
 

@@ -1,0 +1,15 @@
+# One-off base after the first WAL reached the dedicated bucket. A standby
+# restartpoint may still require WAL from the previous archive. Keep this
+# stable name until independent recovery and the overlap period are verified.
+apiVersion: postgresql.cnpg.io/v1
+kind: Backup
+metadata:
+  name: shared-pg-postgres-r2-initial
+  namespace: platform-db
+spec:
+  cluster:
+    name: shared-pg
+  method: plugin
+  target: primary
+  pluginConfiguration:
+    name: barman-cloud.cloudnative-pg.io

@@ -1,0 +1,189 @@
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: platform-arc-systems
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+    argocd.argoproj.io/sync-options: Prune=confirm
+  labels:
+    pod-security.kubernetes.io/enforce: baseline
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: platform-arc-runners
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+    argocd.argoproj.io/sync-options: Prune=confirm
+  labels:
+    pod-security.kubernetes.io/enforce: baseline
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: isolate-jobs
+  namespace: platform-arc-runners
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 100.64.0.0/10
+              - 127.0.0.0/8
+              - 169.254.0.0/16
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+      ports:
+        - {protocol: TCP, port: 443}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  name: arc-controller
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+    argocd.argoproj.io/sync-options: Prune=confirm
+spec:
+  project: default
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: platform-arc-systems
+  source:
+    repoURL: ghcr.io/actions/actions-runner-controller-charts
+    chart: gha-runner-scale-set-controller
+    targetRevision: 0.15.1
+    helm:
+      valuesObject:
+        flags:
+          watchSingleNamespace: platform-arc-runners
+          logLevel: info
+        serviceAccount:
+          name: arc-controller
+        resources:
+          requests: {cpu: 100m, memory: 128Mi}
+          limits: {cpu: "1", memory: 512Mi}
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions: [ServerSideApply=true]
+    retry:
+      limit: 8
+      backoff: {duration: 10s, factor: 2, maxDuration: 3m}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  name: mctlhq-linux
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  project: default
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: platform-arc-runners
+  source:
+    repoURL: ghcr.io/actions/actions-runner-controller-charts
+    chart: gha-runner-scale-set
+    targetRevision: 0.15.1
+    helm:
+      valuesObject:
+        githubConfigUrl: https://github.com/mctlhq
+        githubConfigSecret: arc-github-app
+        controllerServiceAccount: {namespace: platform-arc-systems, name: arc-controller}
+        runnerGroup: arc-linux
+        runnerScaleSetName: mctlhq-linux
+        minRunners: 0
+        maxRunners: 2
+        template:
+          spec:
+            nodeSelector: {kubernetes.io/arch: amd64, kubernetes.io/os: linux}
+            automountServiceAccountToken: false
+            enableServiceLinks: false
+            imagePullSecrets: [{name: arc-pull}]
+            securityContext:
+              runAsNonRoot: true
+              runAsUser: 1001
+              seccompProfile: {type: RuntimeDefault}
+            containers:
+              - name: runner
+                image: ghcr.io/mctlhq/arc-stackchan:2.339.1-1@sha256:68a2650feafc86a5eec182ac8ce3057aeb287ac0494256db8fd5ffb321b34c3b
+                command: ["/home/runner/run.sh"]
+                securityContext:
+                  allowPrivilegeEscalation: false
+                  capabilities: {drop: ["ALL"]}
+                resources:
+                  requests: {cpu: 500m, memory: 512Mi, ephemeral-storage: 1Gi}
+                  limits: {cpu: "2", memory: 2Gi, ephemeral-storage: 5Gi}
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions: [ServerSideApply=true]
+    retry:
+      limit: 8
+      backoff: {duration: 10s, factor: 2, maxDuration: 3m}
+---
+apiVersion: external-secrets.io/v1beta1
+kind: ExternalSecret
+metadata:
+  name: arc-github-app
+  namespace: platform-arc-runners
+spec:
+  refreshInterval: 1h
+  secretStoreRef: {kind: ClusterSecretStore, name: vault-backend}
+  target:
+    name: arc-github-app
+    creationPolicy: Owner
+  data:
+    - secretKey: github_app_id
+      remoteRef:
+        key: platform/arc/github-app
+        property: github_app_id
+    - secretKey: github_app_installation_id
+      remoteRef:
+        key: platform/arc/github-app
+        property: github_app_installation_id
+    - secretKey: github_app_private_key
+      remoteRef:
+        key: platform/arc/github-app
+        property: github_app_private_key
+---
+apiVersion: external-secrets.io/v1beta1
+kind: ExternalSecret
+metadata:
+  name: arc-pull
+  namespace: platform-arc-runners
+spec:
+  refreshInterval: 1h
+  secretStoreRef: {kind: ClusterSecretStore, name: vault-backend}
+  target:
+    name: arc-pull
+    creationPolicy: Owner
+    template:
+      type: kubernetes.io/dockerconfigjson
+  data:
+    - secretKey: .dockerconfigjson
+      remoteRef:
+        key: platform/backstage/ghcr-credentials
+        property: dockerconfigjson

@@ -25,6 +25,8 @@ from __future__ import annotations
 
 import argparse
 import copy
+import http.client
+import io
 import json
 import os
 import re
@@ -35,6 +37,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 APP = ROOT / "platform-gitops/bootstrap/templates/core-infra/zitadel.yaml"
@@ -94,19 +97,27 @@ def image_tag_override() -> str | None:
     return tags.pop() if tags else None
 
 
+# raw.githubusercontent.com answers 503 for minutes at a time.
+RETRY_DELAYS = (5, 10, 20, 40)
+
+
 def fetch(url: str) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": "mctl-gitops-ci"})
     token = os.environ.get("GITHUB_TOKEN")
     if token and url.startswith("https://api.github.com/"):
         req.add_header("Authorization", f"Bearer {token}")
-    for attempt in (1, 2):
+    for delay in (*RETRY_DELAYS, None):
         try:
             with urllib.request.urlopen(req, timeout=30) as resp:
                 return resp.read()
-        except (urllib.error.URLError, TimeoutError) as e:
-            if attempt == 2:
+        except (OSError, http.client.HTTPException) as e:
+            # A 4xx is an answer, not an outage. GitHub's rate limits (403, 429)
+            # and a request timeout (408) are worth another try.
+            final = isinstance(e, urllib.error.HTTPError) and e.code < 500 and e.code not in (403, 408, 429)
+            if final or delay is None:
                 sys.exit(f"fetching {url} failed: {e}")
-            time.sleep(5)
+            print(f"fetching {url} failed: {e}; retrying in {delay}s", file=sys.stderr)
+            time.sleep(delay)
     raise AssertionError("unreachable")
 
 
@@ -201,7 +212,30 @@ def selftest() -> list[str]:
         proc = subprocess.run([sys.executable, __file__, "--locales", empty], capture_output=True, text=True)
         if proc.returncode == 0:
             failures.append("an empty locale directory passed")
-    return failures
+    return failures + fetch_selftest()
+
+
+def fetch_selftest() -> list[str]:
+    """An outage is retried and then fails; a 404 fails at once."""
+    def http_error(code):
+        return urllib.error.HTTPError("https://x", code, "x", None, None)
+
+    def run(*answers):
+        with mock.patch.object(urllib.request, "urlopen", side_effect=answers) as opened, \
+                mock.patch.object(time, "sleep"), mock.patch.object(sys, "stderr", io.StringIO()):
+            try:
+                return fetch("https://x"), opened.call_count
+            except SystemExit as e:
+                return ("failed" if e.code else "exit 0"), opened.call_count
+
+    tries = len(RETRY_DELAYS) + 1
+    down = (http_error(503), http_error(429), http.client.IncompleteRead(b""), urllib.error.URLError("reset"))
+    want = {
+        "an outage that ends": (run(*down, io.BytesIO(b"ok")), (b"ok", tries)),
+        "an outage that does not end": (run(*[http_error(503)] * tries), ("failed", tries)),
+        "a missing file": (run(http_error(404), io.BytesIO(b"ok")), ("failed", 1)),
+    }
+    return [f"fetch, {name}: got {got}, want {exp}" for name, (got, exp) in want.items() if got != exp]
 
 
 def main() -> int:

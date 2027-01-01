@@ -466,6 +466,26 @@ registryPublisher:
 supportIncidentProducer:
   enabled: true
 
+# The dialogs-status principal's bearer token (mctlhq/mctl-api#1326,
+# mctl-api >= 4.189.0): the Yandex Dialogs skill of mctl-alice reads service
+# status for tenant labs with it and nothing else. Vault:
+# secret/platform/mctl-api/dialogs-status, property token (>= 32 visible
+# ASCII chars, different from every other principal's token, or mctl-api
+# refuses to boot). Its own path, read by mctl-api here and by mctl-alice
+# (services/labs/mctl-alice).
+# Owner steps, in this order:
+#   1. printf '%s' "$(openssl rand -hex 32)" \
+#        | vault kv put secret/platform/mctl-api/dialogs-status token=-
+#      (a new path, so put is safe; use kv patch -method=rw once it exists).
+#   2. Setting enabled: true (mctl-gitops#3406) created the
+#      mctl-api-dialogs-status Secret; nothing restarted.
+#   3. A separate change (mctl-gitops#3410) passes it to mctl-api
+#      (dialogsStatusTokenSecret, dialogsStatusTeams in mctl-api.yaml); the
+#      pod reads it at its next start.
+#   Done 2026-12-14: steps 1-2; step 3 is #3410.
+dialogsStatus:
+  enabled: true
+
 # The surface:portal principal's bearer token (mctlhq/mctl-portal#126):
 # mctl-api reads it as MCTL_SURFACE_PORTAL_TOKEN (surfaceTokenEnv maps portal
 # to it, minSurfaceTokenLen = 32) and backstage's work-items-backend sends it.
@@ -556,7 +576,10 @@ externalManifestNamespaces: {}
 # --admit on a dump of the live routes (docs/runbooks/reserved-hosts.md): a
 # wrong owner here refuses that component's next sync.
 reservedPlatformHosts:
-  mctl.ai: [admins]
+  # mctl-mcp-runtime serves only the exact paths of its pinned MCP endpoints and
+  # everything under /servers/, where published endpoints are
+  # (infra-components/mctl-platform/mctl-mcp-runtime/ingress.yaml).
+  mctl.ai: [admins, mctl-mcp-runtime]
   www.mctl.ai: [admins]
   mctl.ru: [admins]
   www.mctl.ru: [admins]
@@ -568,8 +591,10 @@ reservedPlatformHosts:
   stats.mctl.ai: [admins]
   # mctl-rules public host (services/labs/mctl-rules).
   rules.mctl.ai: [labs]
-  # Job feed pitch demo (services/labs/mctl-getmatch); getmatch.mctl.ai only
-  # redirects to gm.mctl.ai until it is removed.
+  # Job Feed (services/labs/mctl-getmatch): jf.mctl.ai is primary, gm.mctl.ai
+  # stays served as a fallback. getmatch.mctl.ai is retired and no Ingress
+  # serves it; the entry stays so that no tenant can claim the name.
+  jf.mctl.ai: [labs]
   gm.mctl.ai: [labs]
   getmatch.mctl.ai: [labs]
   # mctl-support public host (services/admins/mctl-support).
@@ -608,6 +633,9 @@ reservedPlatformHosts:
   tg-preview.mctl.ai: [labs]
   # Dedicated synthetic staging endpoint for RedLoop Phase P2 security audits.
   staging-redloop.mctl.ai: [redloop]
+  # Immich pilot (infra-components/data/photos-public). Reserved whether or
+  # not its route is on, so that no other namespace can claim the name.
+  photos.mctl.ai: [photos]
   # The Cloudflare MCP portal; never served from the cluster.
   mcp.mctl.ai: []
 
@@ -800,3 +828,24 @@ mctlGlovo:
   # leaves it off; a whole number of hours 1h..24h. Single replica only. Reached
   # by the pod through its environment, so changing it rolls the pod.
   keepaliveInterval: "12h"
+
+# Egress proxy for mctl-agents step pods (mctlhq/mctl-gitops#2159). The proxy
+# manifests are plain files, so the stage is chosen by which directory the
+# mctl-agents-egress-proxy Application syncs:
+#   false  infra-components/mctl-platform/mctl-agents-egress-proxy
+#          stage A, allow-all, log every host (what runs today)
+#   true   infra-components/mctl-platform/mctl-agents-egress-proxy-allowlist
+#          stage B, CONNECT only to the hosts observed in the stage A log
+# Turning it on denies every other host to every agent run and rolls the
+# proxy. Do it only after the checks in docs/runbooks/mctl-agents-egress.md
+# ("Stage B rollout") and the owner's decision on WebFetch recorded there.
+mctlAgentsEgressProxy:
+  allowlist:
+    enabled: false
+
+# Public entry https://photos.mctl.ai of the synthetic Immich pilot. true
+# publishes the sign-in page to the internet and needs the owner's explicit
+# approval; false removes the route and leaves the pilot and its data alone.
+# Runbook: docs/runbooks/photos-pilot.md, "Public entry".
+photosPublic:
+  enabled: true

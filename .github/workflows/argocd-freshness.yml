@@ -32,7 +32,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
+          # Ancestry checks need every commit, but only this script's contents.
           fetch-depth: 0
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/scripts/argocd-freshness.sh
 
       - name: Self-test the extraction
         run: .github/scripts/argocd-freshness.sh --self-test

@@ -1,0 +1,176 @@
+# A dedicated PostgreSQL for the pilot, not shared-pg: Immich needs the
+# VectorChord extension and the pilot must restore on its own. The image is
+# the one the Immich v4.0.1 compose file ships, pinned by digest.
+# CloudNativePG with an extension image would be the upstream chart's
+# recommendation, but it needs the ImageVolume feature gate, which is off
+# in this cluster.
+#
+# The password lives in Vault at secret/platform/photos (db-password) and
+# reaches both the database and the server through this one Secret.
+# It is under platform/ because vault-backend can read nothing else: its
+# Vault policy grants secret/data/platform/* and has no grant under teams/
+# (infrastructure/k3s-preview/cluster-bootstrap/vault-config/
+# vault-policy-external-secrets-read.hcl). teams/<team>/<service> keys
+# belong to tenant services, which read them through their own SecretStore.
+# The database reads the password only when it initialises an empty volume:
+# changing the value in Vault afterwards also needs ALTER ROLE (runbook).
+apiVersion: external-secrets.io/v1beta1
+kind: ExternalSecret
+metadata:
+  name: photos-db
+  namespace: photos
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: vault-backend
+  target:
+    name: photos-db
+    creationPolicy: Owner
+  data:
+    - secretKey: password
+      remoteRef:
+        key: platform/photos
+        property: db-password
+        conversionStrategy: Default
+        decodingStrategy: None
+        metadataPolicy: None
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: photos-db
+  namespace: photos
+  labels:
+    app.kubernetes.io/name: photos-db
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: photos-db
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+      protocol: TCP
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: photos-db
+  namespace: photos
+  labels:
+    app.kubernetes.io/name: photos-db
+spec:
+  serviceName: photos-db
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: photos-db
+  # The volume outlives the StatefulSet and a scale-down.
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: photos-db
+      # Changing this value restarts the database through Git.
+      annotations:
+        mctl.ai/restarted-at: "2026-12-24T16:30Z"
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        # uid/gid of the postgres user in the image.
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: postgres
+          image: ghcr.io/immich-app/postgres:19-vectorchord1.5.0@sha256:a1c18549fff597b92a7b7dbe25aac3f0a284195b2ca49d89a5fb15a1a226e0c3
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: POSTGRES_USER
+              value: immich
+            - name: POSTGRES_DB
+              value: immich
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: photos-db
+                  key: password
+            - name: POSTGRES_INITDB_ARGS
+              value: --data-checksums
+            # No PGDATA: with the volume mounted at /var/lib/postgresql/data
+            # the image keeps the cluster in the subdirectory data/19. That
+            # is its documented layout, lost+found at the volume root is not
+            # in the way, and its -upgrade variant finds the old cluster.
+          ports:
+            - name: postgres
+              containerPort: 5432
+              protocol: TCP
+          # Over TCP, not the Unix socket: while the image initialises an
+          # empty volume it runs a temporary server that listens on the
+          # socket only, and the probes must not pass on that one.
+          startupProbe:
+            exec:
+              command: ["pg_isready", "-h", "127.0.0.1", "-U", "immich", "-d", "immich"]
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-h", "127.0.0.1", "-U", "immich", "-d", "immich"]
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["pg_isready", "-h", "127.0.0.1", "-U", "immich", "-d", "immich"]
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 6
+          # Upstream asks for at least 2GB for Postgres under a memory
+          # limit, and the image sets shared_buffers to 512MB. An OOM kill
+          # alerts at once (ContainerOOMKilled has no delay).
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 2Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: dshm
+              mountPath: /dev/shm
+      volumes:
+        # The compose file sets shm_size: 128mb.
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 128Mi
+  volumeClaimTemplates:
+    # apiVersion, kind and volumeMode are the values Kubernetes fills in;
+    # stating them keeps git equal to live, as the platform valkey
+    # StatefulSet does (#789).
+    - apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: data
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        storageClassName: hcloud-volumes
+        volumeMode: Filesystem
+        resources:
+          requests:
+            storage: 10Gi

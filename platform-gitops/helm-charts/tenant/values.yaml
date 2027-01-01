@@ -163,7 +163,7 @@ tenant:
   # -- Pod Security Standards enforce level for the tenant's namespaces,
   # its preview namespace included. Tenant workflow pods meet "restricted"
   # since #1964-#1969, so a tenant moves to it once its own services do
-  # (ROADMAP 3.2, step 2 of 2). Set it here, under tenant: — the templates
+  # (step 2 of 2 of the restricted rollout). Set it here, under tenant: — the templates
   # read .Values.tenant.podSecurityLevel; a top-level key is ignored.
   podSecurityLevel: "baseline"
   # -- PSS level for the audit/warn labels only — enforcement stays at
@@ -171,7 +171,7 @@ tenant:
   # "baseline" surfaces every would-be violation in apiserver warnings and
   # the audit log without breaking a single pod, so the later per-tenant
   # flip of podSecurityLevel to "restricted" is based on observed data
-  # (ROADMAP 3.2, step 1 of 2).
+  # (step 1 of 2 of the restricted rollout).
   podSecurityObserveLevel: "restricted"
 
   # -- kubectl for the tenant's people through ZITADEL (#1881): a read +

@@ -15,7 +15,7 @@
 # Argo CD creates the Secrets without data and never owns `.data`
 # (ignoreDifferences in bootstrap/templates/mctl-platform/labs-oidc-zitadel.yaml),
 # so a sync does not wipe what the Job wrote. The Job may only read and patch
-# these two Secrets by name: no create, no list, nothing else in this
+# these three Secrets by name: no create, no list, nothing else in this
 # namespace.
 apiVersion: v1
 kind: Secret
@@ -44,7 +44,9 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: ["secrets"]
-    resourceNames: ["coolify-mcp-oidc-zitadel", "mctl-academy-oidc-zitadel"]
+    resourceNames:
+      - coolify-mcp-oidc-zitadel
+      - mctl-academy-oidc-zitadel
     verbs: ["get", "patch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

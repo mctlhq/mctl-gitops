@@ -17,6 +17,11 @@ imagePullSecrets:
 # to pick up the new key from the Secret.
 podAnnotations:
   rollout/admin-secrets: "2026-06-30"
+# Workload stopped 2026-12-22: the project is archived. The database, the
+# ExternalSecrets and the Service stay in place so the data can be exported or
+# the service restored. To restore: set replicaCount back to 1 (and
+# ingress.enabled back to true for the public route).
+replicaCount: 0
 service:
   port: 8080
 backstage:
@@ -37,7 +42,7 @@ env:
   NODE_ENV: production
   RESERVATION_TTL_MINUTES: "15"
   SWEEPER_INTERVAL_SECONDS: "60"
-  # Church notification email (0.7.0). Currently console-only: notifications are
+  # Notification email (0.7.0). Currently console-only: notifications are
   # logged (presence-only, no donor PII), NOT sent. To enable real delivery, set
   # EMAIL_PROVIDER: smtp + SMTP_HOST/SMTP_PORT/SMTP_FROM here and add SMTP_USER /
   # SMTP_PASSWORD via Vault+externalSecret (never plaintext in this file).
@@ -46,7 +51,7 @@ env:
   # Data retention / Löschkonzept (0.7.0). DISABLED by default and listed
   # explicitly so the knobs aren't forgotten — NOTHING is deleted while
   # RETENTION_ENABLED is "false". Before enabling: agree the windows (days; 0 =
-  # never) with the parish, then flip RETENTION_ENABLED to "true".
+  # never) with the service operator, then flip RETENTION_ENABLED to "true".
   RETENTION_ENABLED: "false"
   RETENTION_SWEEP_INTERVAL_SECONDS: "86400"
   RETENTION_UNPAID_DELETE_DAYS: "7"
@@ -77,7 +82,10 @@ probes:
     timeoutSeconds: 3
     failureThreshold: 3
 ingress:
-  enabled: true
+  # Public access closed 2026-12-15 to reduce the public footprint. The
+  # Deployment, Service, database and secrets stay in place; to restore the
+  # public route, set enabled back to true (hosts and TLS below are unchanged).
+  enabled: false
   hosts:
     # Short primary host. The longer labs-* hosts stay as working aliases so
     # existing links/bookmarks keep working.

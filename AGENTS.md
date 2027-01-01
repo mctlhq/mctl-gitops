@@ -5,6 +5,8 @@ instructions continue to apply.
 
 ## Active plans
 
+- [R2 backup isolation](docs/plans/r2-backup-isolation.md) tracks the staged migration and restore gates.
+
 - [mctl-api 4.155.0 release readiness](docs/plans/mctl-api-4-155-release-readiness.md)
   is the canonical R0 decision packet. It conveys no approval or production authority.
 

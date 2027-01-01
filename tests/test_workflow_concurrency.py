@@ -4,7 +4,8 @@ Pins: PR runs are superseded per PR number; merge_group and release builds
 resolve to run-scoped, never-cancelled groups; the push group from #2935 stays;
 the review workflows carry no workflow-level group; the preview build_id
 prefix matches what wft-preview-deploy.yaml actually sends; and release-deploy
-supersedes only `-preview` components built from a `main-<sha>` tag.
+supersedes only `-preview` components built from a `main-<sha>` tag; and release
+builds of one image tag run one at a time.
 
 Plain script, run by validate-manifests.yml:
 `python3 tests/test_workflow_concurrency.py`.
@@ -83,6 +84,22 @@ def test_release_deploy_cancels_only_main_sha_previews():
         + " || format('release-deploy-{0}', github.run_id) }}"
     ), group
     assert cancel == "${{ " + PREVIEW + " }}", cancel
+
+
+def test_release_builds_of_one_image_tag_take_turns():
+    """Two services on one image: the second build must start after the first has
+    pushed, or both see the tag free and publish it twice (0.173.1)."""
+    c = load("release-deploy.yaml")["jobs"]["build"].get("concurrency")
+    assert c, "the build job has no concurrency group"
+    assert " ".join(c["group"].split()) == (
+        "${{ startsWith(inputs.image_tag, 'main-')"
+        " && format('release-image-run-{0}', github.run_id)"
+        " || format('release-image-{0}:{1}', inputs.image_name, inputs.image_tag) }}"
+    ), c["group"]
+    # A waiting release is never cancelled: not by a newer run, and not by the
+    # default queue, which keeps a single waiting run.
+    assert c["cancel-in-progress"] is False, c
+    assert c.get("queue") == "max", c
 
 
 def test_review_workflows_have_no_group():

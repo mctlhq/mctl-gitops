@@ -96,6 +96,19 @@ def empty_scope_guard_source() -> str:
 EMPTY_GUARD = empty_scope_guard_source()
 
 
+def agent_targets() -> dict:
+    """TARGETS as the template defines them, its shared constants resolved."""
+    names = {}
+    for node in ast.walk(ast.parse(embedded_python())):
+        if not isinstance(node, ast.Assign):
+            continue
+        name = getattr(node.targets[0], "id", None)
+        if name in ("AGENT_PERMISSIONS", "AGENT_VERIFY", "TARGETS"):
+            code = compile(ast.Expression(node.value), name, "eval")
+            names[name] = eval(code, {"__builtins__": {}}, names)
+    return {t["label"]: t for t in names["TARGETS"]}
+
+
 def run(scope, result):
     """Execute the extracted check; return None on pass, the message on raise.
 
@@ -252,6 +265,17 @@ def main() -> int:
         print(f"  {'ok  ' if ok else 'FAIL'} {label}")
         if not ok:
             failures.append(label)
+
+    # --- the agent targets ------------------------------------------------
+    targets = agent_targets()
+    for label in ("mctl-agent", "mctl-agents"):
+        permissions = targets[label].get("scope", {}).get("permissions", {})
+        ok = (permissions.get("contents") == "write"
+              and "workflows" not in permissions
+              and bool(targets[label].get("verify")))
+        print(f"  {'ok  ' if ok else 'FAIL'} {label} is minted without workflows, and verified")
+        if not ok:
+            failures.append(f"{label} scope")
 
     if failures:
         print(f"\n{len(failures)} case(s) failed: {', '.join(failures)}")

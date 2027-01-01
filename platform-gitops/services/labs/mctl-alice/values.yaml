@@ -5,8 +5,8 @@
 
 image:
   repository: ghcr.io/mctlhq/mctl-alice
-  tag: "2.23.0"
-  digest: "sha256:b4902335f74035aa0eaaa0d089584aa250c7cd6e23fe572acca79a5e2287da03"
+  tag: "2.37.0"
+  digest: "sha256:a0ea07ff5f74a052f108ce38b96d8029a0ecd5fa9d64851c6101f1150162c19a"
 imagePullSecrets:
   - name: ghcr-credentials
 service:
@@ -59,10 +59,16 @@ env:
   # OAuth client hosts allowed to register or authorize (mctlhq/mctl-alice#225).
   # Same hosts as mctl-telegram, plus opencode.ai (its client metadata
   # document; live client on 2026-12-03), plus exact callbacks of the Cloudflare MCP
-  # portal and of the Personal Assistant (prod and preview). Loopback is always
+  # portal and of the Personal Assistant (prod and preview). A
+  # person's portal sign-in is described by a client metadata document on
+  # mcp.mctl.ai; only a host entry admits such a document. The portal's admin
+  # sign-in uses a callback shared by all Cloudflare accounts, so it is not
+  # listed: add https://oauth-callbacks.cloudflareaccess.com/cdn-cgi/access/outbound-oauth-callback
+  # and config-production.agw.ai.cfdata.org only while re-authenticating
+  # `alice` on the portal. Refreshing a token needs neither. Loopback is always
   # accepted. Ignored by images without the feature. A refusal is logged as
   # "oauth client refused" with the host. Rollback: delete this value.
-  OAUTH_ALLOWED_REDIRECT_HOSTS: "claude.ai,claude.com,chatgpt.com,grok.com,opencode.ai,vscode.dev,insiders.vscode.dev,antigravity.google,www.cursor.com,cursor.com,cursor://anysphere.cursor-mcp/oauth/callback,app.notion.com,ray.run,www.town.com,town.com,oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-,oauth-redirect.googleusercontent.com/a/user_bound_custom-mcp-,oauth-redirect-sandbox.googleusercontent.com/r/user_bound_custom-mcp-,oauth-redirect-sandbox.googleusercontent.com/a/user_bound_custom-mcp-,oauth-redirect-test.googleusercontent.com/r/user_bound_custom-mcp-,oauth-redirect-test.googleusercontent.com/a/user_bound_custom-mcp-,https://mcp.mctl.ai/servers-callback,https://dash.cloudflare.com/6a09f637d20e1f66a8e9d45ebe778058/one/access-controls/ai-controls/mcp-server/oauth-callback/alice,https://tg.mctl.ai/pa/oauth/callback/alice,https://tg-preview.mctl.ai/pa/oauth/callback/alice"
+  OAUTH_ALLOWED_REDIRECT_HOSTS: "claude.ai,claude.com,chatgpt.com,grok.com,opencode.ai,vscode.dev,insiders.vscode.dev,antigravity.google,www.cursor.com,cursor.com,cursor://anysphere.cursor-mcp/oauth/callback,app.notion.com,ray.run,www.town.com,town.com,oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-,oauth-redirect.googleusercontent.com/a/user_bound_custom-mcp-,oauth-redirect-sandbox.googleusercontent.com/r/user_bound_custom-mcp-,oauth-redirect-sandbox.googleusercontent.com/a/user_bound_custom-mcp-,oauth-redirect-test.googleusercontent.com/r/user_bound_custom-mcp-,oauth-redirect-test.googleusercontent.com/a/user_bound_custom-mcp-,https://mcp.mctl.ai/servers-callback,https://dash.cloudflare.com/6a09f637d20e1f66a8e9d45ebe778058/one/access-controls/ai-controls/mcp-server/oauth-callback/alice,mcp.mctl.ai,https://tg.mctl.ai/pa/oauth/callback/alice,https://tg-preview.mctl.ai/pa/oauth/callback/alice"
   # Starts the separate /metrics listener (mctlhq/mctl-alice#93); keep in
   # sync with metrics.port above. Ignored by images without it.
   METRICS_PORT: "9464"
@@ -108,6 +114,8 @@ ingress:
 # start only, and nothing in the cluster rolls a Deployment on a Secret change.
 podAnnotations:
   mctl.ai/watchdog-secret-revision: "1"
+  # Same, for the two Yandex Dialogs Secrets below.
+  mctl.ai/dialogs-secret-revision: "1"
 envFrom:
   - secretRef:
       name: mctl-alice-secrets
@@ -118,6 +126,16 @@ envFrom:
   - secretRef:
       name: mctl-alice-watchdog
       optional: true
+  # Required on purpose: env is read at start only, so an optional entry
+  # would let a fresh bootstrap start the pod before External Secrets creates
+  # these Secrets and leave Dialogs off until the next restart. Required, the
+  # kubelet holds the container (CreateContainerConfigError) and retries until
+  # both exist. External Secrets keeps a Secret it created when a later Vault
+  # read fails, so this cannot stop a running deployment from restarting.
+  - secretRef:
+      name: mctl-alice-dialogs
+  - secretRef:
+      name: mctl-alice-dialogs-token
 # PostgreSQL storage backend: SQLite data (oauth.db & telemetry.db) from the
 # dedicated 10Gi PVC was backed up out-of-band prior to cutover. Dedicated
 # volume persistence is removed in favor of shared-pg in platform-db.
@@ -138,6 +156,31 @@ extraExternalSecrets:
       - secretKey: DEVICE_WATCHDOG_DEVICE_ID
         remoteKey: teams/labs/mctl-alice/watchdog
         property: device_id
+  # Yandex Dialogs skills (mctlhq/mctl-alice#246, mctl-alice >= 2.24.0). Its own
+  # Secret, like the watchdog one, so a missing entry cannot stop the main
+  # Secret. The pod reads it and the token one below through required
+  # envFrom entries, added in a later change than the Secrets so a restart
+  # could not race their creation. skills: the DIALOGS_SKILLS JSON (skill
+  # ids and secret hashes, no plain secret).
+  labs-mctl-alice-dialogs:
+    targetSecret: mctl-alice-dialogs
+    data:
+      - secretKey: DIALOGS_SKILLS
+        remoteKey: teams/labs/mctl-alice/dialogs
+        property: skills
+  # The read-only service:dialogs-status token of mctl-api (mctlhq/mctl-api#1326),
+  # limited to mctl_get_service_status for team labs. The same Vault value
+  # mctl-api reads (bootstrap/values.yaml dialogsStatus), on a platform path,
+  # hence the cluster-wide store.
+  labs-mctl-alice-dialogs-token:
+    store: vault-backend
+    storeKind: ClusterSecretStore
+    refreshInterval: 1h
+    targetSecret: mctl-alice-dialogs-token
+    data:
+      - secretKey: DIALOGS_MCTL_TOKEN
+        remoteKey: secret/data/platform/mctl-api/dialogs-status
+        property: token
 externalSecret:
   targetSecret: mctl-alice-secrets
   data:

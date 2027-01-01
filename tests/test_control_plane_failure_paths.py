@@ -104,7 +104,9 @@ def main():
         errs.append("negative T2 did not fail")
     if not neg(status="unmonitored"):
         errs.append("negative T3 did not fail")
-    if not neg(detection=[{"alert": "EtcdSnapshotStale", "source": "vm-rules"}]):
+    # A name no rule file defines. It was EtcdSnapshotStale until that alert
+    # was added (#2222), at which point the negative stopped being one.
+    if not neg(detection=[{"alert": "NoSuchAlertInVmRules", "source": "vm-rules"}]):
         errs.append("negative T4 did not fail")
     if not neg(detection=[{"alert": "KubeSchedulerDown", "source": "chart-default"}]):
         errs.append("negative T5 did not fail")

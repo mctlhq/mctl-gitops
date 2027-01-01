@@ -15,6 +15,7 @@ mock_provider "kubernetes" {}
 
 variables {
   smtp_password        = "test"
+  family_users         = jsonencode({ p1 = jsonencode({ email = "f@example.com", first_name = "F", last_name = "M", photos = true }) })
   customers_github_idp = jsonencode({ client_id = "test-id", client_secret = "test-secret" })
   # A valid value, as in the other test files: targeted plans prune the
   # validation of platform_admins today, which nothing here should rely on.
@@ -173,7 +174,7 @@ run "each_client_reaches_its_own_secret_in_labs" {
     error_message = "Exactly the two apps have a Secret."
   }
   # infra-components/labs/oidc-zitadel.yaml grants the Job patch on these two
-  # names and nothing else.
+  # names.
   assert {
     condition = (
       kubernetes_secret_v1_data.labs_app_oidc["coolify-mcp"].metadata[0].name == "coolify-mcp-oidc-zitadel" &&

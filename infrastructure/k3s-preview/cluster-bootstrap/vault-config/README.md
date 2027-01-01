@@ -371,6 +371,50 @@ Residual risks:
   token and an unwrapped DEK cross the pod network in clear. The owner
   accepted this on 2026-11-29 until #3078 is done.
 
+### libertex-mcp (Libertex session transit)
+
+Used by admins/libertex-mcp (mctlhq/mctl-libertex-mcp, src/vault.ts). When
+DATABASE_URL is set, the Libertex session JSON is encrypted with Vault Transit
+and stored as ciphertext in Postgres. The code always sends a derivation
+context (libertex-mcp/session/v1|<owner_id>), so the key must be derived=true;
+Vault rejects a context on a non-derived key. Defaults in the code: mount
+libertex-transit, key libertex-session, Kubernetes JWT at the default
+ServiceAccount token path unless VAULT_JWT_PATH is set.
+
+The server logs in with Kubernetes auth (role libertex-mcp) using a projected
+token of the platform-owned ServiceAccount admins-libertex-mcp with audience
+vault, mounted at /var/run/secrets/vault/token (same pattern as pa-telegram).
+The deployment sets VAULT_ADDR, VAULT_ROLE and VAULT_JWT_PATH
+(platform-gitops/services/admins/libertex-mcp/values.yaml), and the Vault
+ingress allowlist admits only this pod from admins
+(bootstrap/templates/core-infra/vault-netpol.yaml).
+
+Applied on 2026-12-18. For a new Vault instance, an administrator runs the
+following once from this directory with `VAULT_ADDR=https://secrets.mctl.ai`.
+Keep the existing mount and key when updating a role or policy. Losing the key
+would make stored sessions unreadable.
+
+```bash
+# 1. Dedicated transit mount and the derived key.
+vault secrets enable -path=libertex-transit transit
+vault write -f libertex-transit/keys/libertex-session type=aes256-gcm96 \
+  derived=true exportable=false allow_plaintext_backup=false
+
+# 2. Policy: update on encrypt and decrypt of that key only.
+vault policy write libertex-mcp vault-policy-libertex-mcp.hcl
+
+# 3. Kubernetes auth role, bound to the one ServiceAccount and audience.
+vault write auth/kubernetes/role/libertex-mcp \
+  bound_service_account_names=admins-libertex-mcp \
+  bound_service_account_namespaces=admins \
+  audience=vault policies=libertex-mcp ttl=1h
+
+# 4. Check.
+vault read libertex-transit/keys/libertex-session   # derived=true
+vault policy read libertex-mcp
+vault read auth/kubernetes/role/libertex-mcp
+```
+
 ### vault-human-auth-iac (human sign-in through ZITADEL)
 
 Humans sign in to Vault through ZITADEL (`auth.mctl.ai`) on the `auth/mctl`
@@ -446,7 +490,7 @@ changes nothing; what it already declared stays as it is.
 
 ## ESO tenant isolation
 
-ESO reads Vault through three distinct identities. The split exists because a
+ESO reads Vault through separate identities. The split exists because a
 `ClusterSecretStore` is usable from every namespace and authenticates as the ESO
 controller's own ServiceAccount — so any path it can read is readable by every
 tenant, regardless of which namespace the `ExternalSecret` lives in. A tenant
@@ -457,7 +501,12 @@ naming another tenant's `remoteRef.key` is enough to read it.
 | `vault-backend` | ClusterSecretStore | `external-secrets` | `secret/data/platform/*` only |
 | `tenant-store` (per tenant ns) | SecretStore | `eso-tenant-{name}` | `secret/data/teams/{name}/*` |
 | `cnpg-db-creds` (platform-db) | SecretStore | `cnpg-db-creds` | `secret/data/teams/+/+/database` |
+| `cnpg-postgres-backup` (platform-db) | SecretStore | `cnpg-postgres-backup` | `secret/data/backups/postgres-backup` |
+| `photos-offsite` (photos) | SecretStore | `photos-offsite` | `secret/data/backups/photos-offsite` |
 | `glovo-db-creds` (platform-db) | SecretStore | `glovo-db-creds` | `secret/data/platform/mctl-glovo/database-*` |
+| `egress-signer` (mctl-mcp-runtime) | SecretStore | `mcp-runtime-egress-signer` | `secret/data/mcp-runtime/egress-signer` |
+| `mcp-store` (mctl-mcp-runtime, platform-db) | SecretStore | `mcp-runtime-store` | `secret/data/mcp-runtime/database` |
+| `grant-signer` (mctl-mcp-runtime) | SecretStore | `mcp-runtime-grant-signer` | `secret/data/mcp-runtime/grant-signer` |
 
 **Never add `teams/*` back to `external-secrets-read`** — that single line is
 what made every tenant's secrets readable from every other tenant namespace.

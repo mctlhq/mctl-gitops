@@ -1,0 +1,21 @@
+# The MCP runtime serves its endpoints on the apex next to mctl-web.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: mcp-runtime-path-on-apex
+  namespace: mctl-mcp-runtime
+spec:
+  rules:
+    - host: mctl.ai
+      http:
+        paths:
+          - path: /assistants/mcp
+            pathType: Exact
+            backend:
+              service:
+                name: x
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - mctl.ai

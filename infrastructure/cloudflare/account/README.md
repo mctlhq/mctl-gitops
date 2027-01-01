@@ -17,9 +17,8 @@ app-scoped, so none has a standalone resource; each is either written inline
 or referenced by id from its application.
 
 **What `#1088` still lacks (partial; needs a live import by the owner).** Held
-here from that issue: the `media` and `jellyfin` applications and the two
-reusable policies (`google`, `seerrsense_service_token`) in
-`access-legacy-apps.tf`. NOT held, and not guessable from Git: the App
+here from that issue: the `jellyfin` application and the reusable
+policy `google` in `access-legacy-apps.tf`. NOT held, and not guessable from Git: the App
 Launcher application and the Zero Trust organization settings
 (`auth_domain`, session and login-page options). Importing them needs their
 live attribute values, which only a read with the account credential gives;
@@ -38,9 +37,9 @@ this repository, and the root only references both providers by id
 `access-idps-read.tf` fails every plan if the plan identity cannot see them, so
 a vanished or unreadable provider is an error, not an empty list. Their
 settings are therefore not drift-checked; the Access login probe
-(`scripts/access-login-probe.py`) watches Google through `media.mctl.ai` and
+(`scripts/access-login-probe.py`) watches Google through `jellyfin.mctl.ai` and
 ZITADEL through its test application. Keep-alive decision: Google stays on
-`media`, `jellyfin` and `projects` and keeps being probed; if it is retired,
+`jellyfin` and `projects` and keeps being probed; if it is retired,
 remove the Google target from the probe and the id from `allowed_idps` in the
 same change (#1328, #1329).
 

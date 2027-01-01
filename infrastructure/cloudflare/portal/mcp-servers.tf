@@ -315,3 +315,65 @@ resource "cloudflare_zero_trust_access_ai_controls_mcp_server" "argocd" {
     ignore_changes = [updated_tools, updated_prompts]
   }
 }
+
+# The eighth upstream: a read-only Grafana MCP server (grafana/mcp-grafana with
+# --disable-write), for logs (Loki) and metrics (VictoriaMetrics) of the whole
+# platform. Registered by DCR exactly like argocd above: no auth_credentials and no
+# client_secret. The origin sits behind a Cloudflare Access application with Managed
+# OAuth and DCR (../account/grafana-mcp.tf), and an Envoy in the pod verifies the
+# Access assertion before the server sees a request.
+#
+# Its allowlist is the literal list in mapping.json, as for argocd: there is no
+# owning repository to vendor one from. First synced on 2026-12-23
+# (docs/runbooks/grafana-mcp.md).
+resource "cloudflare_zero_trust_access_ai_controls_mcp_server" "grafana" {
+  account_id = var.account_id
+  id         = "grafana"
+  name       = "Grafana, read-only (grafana-mcp.mctl.ai)"
+  hostname   = "https://grafana-mcp.mctl.ai/mcp"
+  auth_type  = "oauth"
+
+  description = "Read-only Grafana: Loki log queries, VictoriaMetrics queries, dashboards, datasources, alert rules. Registered by DCR; the origin is behind Access with Managed OAuth. No write tools are registered."
+
+  secure_web_gateway               = false
+  is_shared_oauth_callback_enabled = false
+
+  lifecycle {
+    # mcp-portal.tf writes the mapping; declaring updated_tools here too would give
+    # this root two writers of one mapping.
+    ignore_changes = [updated_tools, updated_prompts]
+  }
+}
+
+# The ninth upstream: the owner's media server at home (Streamline with the
+# extension mashkovd/streamline-mcp-ext). No auth_credentials and no
+# client_secret, as for the servers above. The extension is an OAuth server of
+# its own, outside Access (../account/access-stream.tf), and sends codes only to
+# addresses on its list, so its setting `oauth_callbacks` must name both of the
+# portal's: the shared one for "Authenticate server" and, while the shared
+# callback is off here, https://mcp.mctl.ai/servers-callback for each user.
+#
+# Only its owner may see it: portal_member_streamline in
+# ../account/portal-mcp-apps.tf.
+#
+# Cloudflare registered it by a client ID metadata document, not by DCR, so the
+# extension must also list the host of that document. First synced on 2026-12-27.
+# Its allowlist is the literal list in mapping.json, as for argocd and grafana.
+resource "cloudflare_zero_trust_access_ai_controls_mcp_server" "streamline" {
+  account_id = var.account_id
+  id         = "streamline"
+  name       = "Streamline at home (stream.mctl.ai)"
+  hostname   = "https://stream.mctl.ai/extensions/mcp"
+  auth_type  = "oauth"
+
+  description = "The owner's media server at home: search titles and releases, follow and manage downloads. Private to its owner. OAuth of its own with an exact list of callback addresses."
+
+  secure_web_gateway               = false
+  is_shared_oauth_callback_enabled = false
+
+  lifecycle {
+    # mcp-portal.tf writes the mapping; declaring updated_tools here too would give
+    # this root two writers of one mapping.
+    ignore_changes = [updated_tools, updated_prompts]
+  }
+}

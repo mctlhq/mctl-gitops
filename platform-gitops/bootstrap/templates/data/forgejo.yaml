@@ -5,8 +5,8 @@
 # stack: the repositories live on one hcloud volume, metadata in shared-pg
 # (CNPG, already backed up to R2), secrets come from Vault through ESO.
 #
-# Phase 1 scope: web + git over HTTPS only. SSH, Forgejo Actions and pull
-# mirrors are deliberately off and land as separate changes (docs/runbooks/forgejo.md).
+# Actions is available for an opt-in pilot. Keep repo.actions out of new
+# repositories and keep seeded repositories disabled in the reconciler.
 #
 # Login: no forward-auth in front of the ingress. Backstage forward-auth would
 # put an OIDC redirect in front of `git clone` / `git push` over HTTPS, which a
@@ -29,11 +29,19 @@ spec:
     # over OCI (public registry, so no repository credentials are needed).
     - repoURL: code.forgejo.org/forgejo-helm
       chart: forgejo
-      # Chart 17.1.7 ships Forgejo 15.0.9 (the LTS line).
+      # The LTS line is 15.x. Chart 17.1.7 ships Forgejo 15.0.9, so image.tag
+      # below overrides it with a newer patch release.
       targetRevision: 17.1.7
       helm:
         values: |
           replicaCount: 1
+
+          # Security release of the LTS line, ahead of the chart's appVersion.
+          # The chart appends -rootless itself. Drop the override once the chart
+          # ships this version or newer, or it would hold Forgejo back. Keep it
+          # in step with backup.yaml and restore-drill.yaml.
+          image:
+            tag: "15.0.15"
 
           # The nodes run SELinux (openSUSE MicroOS) and every pod gets its own
           # random MCS level, relabelling a volume to it on mount. The backup
@@ -208,12 +216,20 @@ spec:
                 DEFAULT_KEEP_EMAIL_PRIVATE: true
               repository:
                 DEFAULT_PRIVATE: private
+                DEFAULT_REPO_UNITS: repo.code,repo.releases,repo.issues,repo.pulls,repo.wiki,repo.projects,repo.packages
+                DEFAULT_FORK_REPO_UNITS: repo.code,repo.pulls
+                DEFAULT_MIRROR_REPO_UNITS: repo.code,repo.releases,repo.issues,repo.pulls,repo.wiki,repo.projects,repo.packages
               security:
                 INSTALL_LOCK: true
               session:
                 COOKIE_SECURE: true
               actions:
-                ENABLED: false
+                ENABLED: true
+                # Logs and artifacts share the small Forgejo data volume.
+                LOG_RETENTION_DAYS: 7
+                ARTIFACT_RETENTION_DAYS: 1
+                ABANDONED_JOB_TIMEOUT: 30m
+                ENDLESS_TASK_TIMEOUT: 15m
               federation:
                 ENABLED: false
               mailer:

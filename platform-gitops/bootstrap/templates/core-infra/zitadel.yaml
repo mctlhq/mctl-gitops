@@ -29,7 +29,7 @@ spec:
   sources:
     - repoURL: https://charts.zitadel.com
       chart: zitadel
-      # Chart 10.3.0 ships ZITADEL v4.19.2; both images are pinned to v4.20.5
+      # Chart 10.3.0 ships ZITADEL v4.19.2; both images are pinned to v4.23.2
       # below, because no chart release carries it yet (10.5.0 still ships
       # v4.19.2).
       targetRevision: 10.3.0
@@ -37,17 +37,14 @@ spec:
         values: |
           replicaCount: 1
 
-          # v4.20.5 fixes GHSA-qqv8-37gw-ww2q (Login V2 MFA bypass, high),
-          # GHSA-3985-45jm-558m (Login V1 OIDC code flow auth bypass, high) and
-          # GHSA-pm3x-9hh8-g745 (Login V2 open redirect). It also stops Login V2
-          # answering 403 QUERY-dsfr3 when the browser still holds the cookie
-          # of an expired session, which locked users out of every MCTL login
-          # until they cleared cookies. ZITADEL and the Login UI must run the
-          # same release: scripts/check-zitadel-login-texts.py reads this tag
-          # and fails on a mismatch. Drop both overrides once a chart's
-          # appVersion reaches v4.20.5.
+          # v4.23.2 is the first release with every security fix published up
+          # to 2026-12-22 (https://github.com/zitadel/zitadel/security/advisories);
+          # v4.20.8 and v4.22.1 each carry only a part. ZITADEL and the Login UI
+          # must run the same release: scripts/check-zitadel-login-texts.py
+          # reads this tag and fails on a mismatch. Drop both overrides once a
+          # chart's appVersion reaches v4.23.2.
           image:
-            tag: v4.20.5
+            tag: v4.23.2
 
           zitadel:
             # Holds the masterkey under key `masterkey` (ExternalSecret
@@ -125,7 +122,7 @@ spec:
           # the API on each sync.
           login:
             image:
-              tag: v4.20.5
+              tag: v4.23.2
             loginServiceKeySecretName: zitadel-login-service-key
             sessionCookieSecretName: zitadel-login-session
             replicaCount: 1
@@ -134,6 +131,10 @@ spec:
             ingress:
               enabled: true
               className: traefik
+              annotations:
+                # Fixes the public host headers; both ingresses need it
+                # (infra-components/identity/zitadel/public-host-headers.yaml).
+                traefik.ingress.kubernetes.io/router.middlewares: zitadel-zitadel-public-host@kubernetescrd
               hosts:
                 - host: auth.mctl.ai
                   paths:
@@ -161,6 +162,7 @@ spec:
             className: traefik
             annotations:
               cert-manager.io/cluster-issuer: letsencrypt-prod
+              traefik.ingress.kubernetes.io/router.middlewares: zitadel-zitadel-public-host@kubernetescrd
             hosts:
               - host: auth.mctl.ai
                 paths:

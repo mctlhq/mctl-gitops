@@ -34,6 +34,48 @@ record of the original finding:
   `mctl-agents` App is taken off that ruleset's bypass list. Until that
   owner-confirmed step is done, the finding stands as written.
 
+## Update: org secret visibility is `selected` (observed 2026-12-16)
+
+`gh api orgs/mctlhq/actions/secrets/AGENTS_APP_PRIVATE_KEY` returns
+`visibility: selected`, `updated_at` 2026-11-21. `AGENTS_APP_ID` is gone
+(HTTP 404). The selected repository names observed that day are `.github`,
+`mctl-academy`, `mctl-agent`, `mctl-agents`, `mctl-alice`, `mctl-api`,
+`mctl-claude-remote`, `mctl-coolify-mcp`, `mctl-design`, `mctl-docs`,
+`mctl-glovo`, `mctl-portal`, `mctl-telegram`, `mctl-web`,
+`pfeifenpatenschaft-backend`, `portfolio` and `seerrsense`.
+
+That set is not the 11-repository baseline in the issue comment.
+`mctl-gitops` is not on it. This repository holds a repository Actions
+secret of the same name, which is what `.github/workflows/app-key-ratchet.yml`
+reads. `projects-mcp` is also absent from the org list and holds its own
+repository Actions secret of the same name; its two allowlisted workflows
+still reference the key. `pfeifenpatenschaft-backend` is selected, and the
+ratchet run the same day observed no workflow reference on its default
+branch.
+
+The `mctl-agents` App is not a bypass actor on ruleset `18465404` (re-read
+2026-12-16; see `github-app-scope-audit.md`). The `always` bypass is still
+class-wide `DeployKey`. The App installation `repository_selection` is still
+`all`. A workflow in any selected repository can still mint a token for another
+repository, bounded by the App's permission ceiling and the inputs that
+workflow writes. Visibility `selected` does not close that. The text below
+records the original `ALL` finding; it is not the current visibility.
+
+The ratchet stays report-only. Enforcing mode was not turned on. The
+scheduled run on 2026-12-16 (`actions/runs/49871165961`) reported one
+finding: `mctl-alice:.github/workflows/release-please.yml` references the
+key and is not on the allowlist. That file mints once for `mctl-alice`
+(`permission-contents: write`, `permission-pull-requests: write`) and once
+for `mctl-gitops` with no `permission-*` inputs. On 2026-12-17 the owner
+accepted that reference: the workflow mints for mctl-alice and for
+mctl-gitops, and it is allowlisted by owner decision rather than deleted.
+
+Four allowlist rows whose default-branch files no longer reference the key
+were removed: `portal-allowlist-dispatch.yml` in `mctl-api`,
+`mctl-coolify-mcp`, `mctl-telegram` and `seerrsense`. Each file was read
+back and contained no reference and no `secrets: inherit`. `mctl-coolify-mcp`
+had no other allowlisted file, so the repository left the allowlist.
+
 ## The finding
 
 App-permission narrowing (#761, `docs/runbooks/github-app-scope-audit.md`,

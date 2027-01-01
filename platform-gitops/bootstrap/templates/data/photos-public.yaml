@@ -1,0 +1,37 @@
+{{- if .Values.photosPublic.enabled }}
+{{- if not (has "photos" (default (list) (index (default (dict) .Values.reservedPlatformHosts) "photos.mctl.ai"))) }}{{ fail "photosPublic needs photos.mctl.ai in reservedPlatformHosts with namespace photos as an owner: admission refuses the route otherwise" }}{{ end }}
+# Public entry of the Immich pilot (docs/runbooks/photos-pilot.md).
+#
+# An Application of its own because of how it is switched off: the photos
+# Application never prunes, so a route in it would stay live after its removal
+# from Git, and root-app may not write into namespace photos at all.
+# Here the switch removes this Application, and its finalizer the route.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: photos-public
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: photos
+  source:
+    repoURL: {{ .Values.spec.source.repoURL }}
+    targetRevision: {{ .Values.spec.source.targetRevision }}
+    path: platform-gitops/infra-components/data/photos-public
+  destination:
+    server: {{ .Values.spec.destination.server }}
+    namespace: photos
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    retry:
+      limit: 5
+      backoff:
+        duration: 30s
+        factor: 2
+        maxDuration: 5m
+    syncOptions:
+      - ServerSideApply=true
+{{- end }}

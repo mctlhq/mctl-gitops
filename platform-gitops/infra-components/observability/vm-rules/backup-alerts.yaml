@@ -201,6 +201,131 @@ spec:
               CronJob was removed or is not scraped, and every other Forgejo
               backup alert is blind while this lasts.
               Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/forgejo.md
+        # Off-site copy of the photos pilot (data/photos/offsite-backup.yaml).
+        # 28h is one daily run plus time for a larger upload.
+        # The last success is looked up over 30 days: a scrape that loses this
+        # series is not a job that never succeeded, and must not hide a stale one.
+        # While the CronJob itself is not scraped, only MetricAbsent speaks.
+        - alert: PhotosBackupStale
+          expr: |
+            time() - max by (namespace, cronjob) (last_over_time(kube_cronjob_status_last_successful_time{namespace="photos", cronjob="photos-offsite-backup"}[30d])) > 100800
+            and on(namespace, cronjob)
+            kube_cronjob_created{namespace="photos", cronjob="photos-offsite-backup"}
+          for: 10m
+          labels:
+            severity: warning
+            service: photos
+          annotations:
+            summary: "No successful off-site copy of the photos seen in over 28 hours"
+            description: >-
+              photos/photos-offsite-backup shows no successful run in 28 hours.
+              If a Job failed, a line DUMP_FAILED or BACKUP_FAILED in its log
+              names the reason. If the Storage Box is down, fix that first.
+              Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#copy-outside-hetzner
+        - alert: PhotosBackupNoSuccessSeen
+          expr: |
+            (time() - kube_cronjob_created{namespace="photos", cronjob="photos-offsite-backup"} > 100800)
+            unless on(namespace, cronjob)
+            max by (namespace, cronjob) (last_over_time(kube_cronjob_status_last_successful_time{namespace="photos", cronjob="photos-offsite-backup"}[30d]))
+          for: 10m
+          labels:
+            severity: warning
+            service: photos
+          annotations:
+            summary: "No successful off-site copy of the photos has been seen"
+            description: >-
+              photos/photos-offsite-backup has existed for over 28 hours,
+              and its metrics show no successful run. Either it never succeeded, or
+              the metric is lost: status.lastSuccessfulTime of the CronJob and the
+              log of the last Job tell which.
+              Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#copy-outside-hetzner
+        - alert: PhotosBackupMetricAbsent
+          expr: |
+            absent(kube_cronjob_created{namespace="photos", cronjob="photos-offsite-backup"})
+          for: 30m
+          labels:
+            severity: warning
+            service: photos
+          annotations:
+            summary: "photos-offsite-backup CronJob is not visible to kube-state-metrics"
+            description: >-
+              No kube_cronjob_created series for photos/photos-offsite-backup.
+              The CronJob was removed or is not scraped, and the other
+              PhotosBackup alerts are blind while this lasts.
+              Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#copy-outside-hetzner
+        - alert: PhotosBackupSuspended
+          expr: |
+            kube_cronjob_spec_suspend{namespace="photos", cronjob="photos-offsite-backup"} == 1
+          for: 1h
+          labels:
+            severity: warning
+            service: photos
+          annotations:
+            summary: "photos-offsite-backup CronJob is suspended"
+            description: >-
+              photos/photos-offsite-backup has been suspended for over an hour.
+              No run starts until it is resumed.
+              Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#copy-outside-hetzner
+        - alert: PhotosBackupCheckStale
+          expr: |
+            time() - max by (namespace, cronjob) (last_over_time(kube_cronjob_status_last_successful_time{namespace="photos", cronjob="photos-offsite-check"}[30d])) > 691200
+            and on(namespace, cronjob)
+            kube_cronjob_created{namespace="photos", cronjob="photos-offsite-check"}
+          for: 10m
+          labels:
+            severity: warning
+            service: photos
+          annotations:
+            summary: "No successful read-back check of the photos copy seen in over 8 days"
+            description: >-
+              photos/photos-offsite-check shows no successful run in 8 days. It
+              reads the copy back every Sunday. Until it passes, treat the copy
+              as unproven.
+              Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#copy-outside-hetzner
+        - alert: PhotosBackupCheckNoSuccessSeen
+          expr: |
+            (time() - kube_cronjob_created{namespace="photos", cronjob="photos-offsite-check"} > 691200)
+            unless on(namespace, cronjob)
+            max by (namespace, cronjob) (last_over_time(kube_cronjob_status_last_successful_time{namespace="photos", cronjob="photos-offsite-check"}[30d]))
+          for: 10m
+          labels:
+            severity: warning
+            service: photos
+          annotations:
+            summary: "No successful read-back check of the photos copy has been seen"
+            description: >-
+              photos/photos-offsite-check has existed for over 8 days,
+              and its metrics show no successful run. Either it never succeeded, or
+              the metric is lost: status.lastSuccessfulTime of the CronJob and the
+              log of the last Job tell which.
+              Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#copy-outside-hetzner
+        - alert: PhotosBackupCheckMetricAbsent
+          expr: |
+            absent(kube_cronjob_created{namespace="photos", cronjob="photos-offsite-check"})
+          for: 30m
+          labels:
+            severity: warning
+            service: photos
+          annotations:
+            summary: "photos-offsite-check CronJob is not visible to kube-state-metrics"
+            description: >-
+              No kube_cronjob_created series for photos/photos-offsite-check.
+              The CronJob was removed or is not scraped, and the other
+              PhotosBackupCheck alerts are blind while this lasts.
+              Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#copy-outside-hetzner
+        - alert: PhotosBackupCheckSuspended
+          expr: |
+            kube_cronjob_spec_suspend{namespace="photos", cronjob="photos-offsite-check"} == 1
+          for: 1h
+          labels:
+            severity: warning
+            service: photos
+          annotations:
+            summary: "photos-offsite-check CronJob is suspended"
+            description: >-
+              photos/photos-offsite-check has been suspended for over an hour.
+              No run starts until it is resumed.
+              Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/photos-pilot.md#copy-outside-hetzner
         # Daily restore drill of the Forgejo archive (data/forgejo/restore-drill.yaml).
         # One failed run is enough to alert on: it means the newest archive
         # does not restore, or does not match the database.
@@ -308,3 +433,136 @@ spec:
             description: >-
               No instance reports a non-zero barman_cloud_cloudnative_pg_io_last_available_backup_timestamp: the series is missing, or the plugin sees no backup in the R2 catalog. The other backup alerts are blind while this lasts.
               Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/shared-pg.md#sharedpgbackupmetricabsent
+        # K3s etcd snapshots (#2222). kube-state-metrics turns every
+        # ETCDSnapshotFile record into k3s_etcdsnapshot_* series (config in
+        # bootstrap/templates/observability/monitoring.yaml). One scheduled
+        # snapshot is two records, told apart by the location label: file://
+        # on the control-plane disk and s3:// in R2. The R2 copy is the only
+        # one that survives the loss of the single control-plane node, so the
+        # two stores are judged separately and a fresh local file never
+        # stands in for a missing upload.
+        #
+        # A failed snapshot or upload also gets a record, with a creation time
+        # and ready 0. Every rule therefore reads the same selection, records
+        # with ready == 1, so a failure newer than the last good snapshot does
+        # not make the store look fresh.
+        #
+        # Stale judges the newest good snapshot seen in the last 45 minutes;
+        # MetricAbsent is true while none is visible right now. The lookback is
+        # what makes the pair complete. With Stale on the current reading only,
+        # a store that alternates between "stale" and "unreadable" restarts the
+        # `for` timer of both alerts on every change and never pages. Now a gap
+        # either is shorter than MetricAbsent's 30m, and Stale bridges it, or
+        # it is not, and MetricAbsent fires.
+        #
+        # 45m has two limits, both checked by
+        # tests/test_etcd_snapshot_metrics_contract.py:
+        #   - longer than MetricAbsent's `for`, so Stale still holds when
+        #     MetricAbsent takes over;
+        #   - shorter than threshold + `for` - schedule (13h + 10m - 12h), so a
+        #     blackout that hides the next scheduled snapshot is reported as
+        #     unknown and never as stale.
+        #
+        # Threshold: the schedule is 0 */12 * * * (infrastructure/k3s-preview/
+        # kube.tf), so 13h tolerates one late or slow run and never a missed
+        # slot. An on-demand snapshot counts: the question is how old the
+        # newest recovery point is, not whether the schedule ran.
+        - alert: EtcdSnapshotStale
+          expr: |
+            time() - max_over_time((max(
+              k3s_etcdsnapshot_created_timestamp_seconds{location=~"s3://.+"}
+              and on (etcdsnapshotfile)
+              (k3s_etcdsnapshot_ready{location=~"s3://.+"} == 1)
+            ))[45m:1m]) > 46800
+          for: 10m
+          labels:
+            severity: critical
+            service: etcd
+            storage: s3
+          annotations:
+            summary: "No usable etcd snapshot in R2 for over 13 hours"
+            description: >-
+              The newest usable K3s etcd snapshot in R2 seen in the last 45
+              minutes was taken {{ $value | humanizeDuration }} ago; the
+              schedule is every 12 hours. A restore after losing the
+              control-plane node would go back at least that far. A snapshot
+              whose upload failed is not counted. List the records with
+              `kubectl get etcdsnapshotfiles.k3s.cattle.io`, then read
+              `journalctl -u k3s` on the control-plane node for the snapshot
+              or upload error.
+              Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/control-plane.md#etcd-snapshot-alerts
+        - alert: EtcdSnapshotStale
+          # Warning, not critical: the local copy is lost together with the
+          # node, so it only matters for an in-place restore.
+          expr: |
+            time() - max_over_time((max(
+              k3s_etcdsnapshot_created_timestamp_seconds{location=~"file://.+"}
+              and on (etcdsnapshotfile)
+              (k3s_etcdsnapshot_ready{location=~"file://.+"} == 1)
+            ))[45m:1m]) > 46800
+          for: 10m
+          labels:
+            severity: warning
+            service: etcd
+            storage: local
+          annotations:
+            summary: "No usable local etcd snapshot for over 13 hours"
+            description: >-
+              The newest usable K3s etcd snapshot on the control-plane disk
+              seen in the last 45 minutes was taken {{ $value |
+              humanizeDuration }} ago; the schedule is every 12 hours. A
+              failed snapshot is not counted. List the records with `kubectl
+              get etcdsnapshotfiles.k3s.cattle.io`, then read `journalctl -u
+              k3s` on the control-plane node.
+              Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/control-plane.md#etcd-snapshot-alerts
+        # absent() over a filtered expression carries no labels, so the store
+        # is set statically. 30m is longer than a kube-state-metrics restart
+        # and shorter than anything worth waiting for.
+        - alert: EtcdSnapshotMetricAbsent
+          expr: |
+            absent(
+              k3s_etcdsnapshot_created_timestamp_seconds{location=~"s3://.+"}
+              and on (etcdsnapshotfile)
+              (k3s_etcdsnapshot_ready{location=~"s3://.+"} == 1)
+            )
+          for: 30m
+          labels:
+            severity: warning
+            service: etcd
+            storage: s3
+          annotations:
+            summary: "No usable etcd snapshot in R2 is visible to monitoring"
+            description: >-
+              No k3s_etcdsnapshot_* series describes a usable snapshot in R2.
+              Either kube-state-metrics is down, not scraped or cannot list
+              etcdsnapshotfiles.k3s.cattle.io, or K3s has no S3 snapshot
+              record at all, or no record there is reported ready (failed, or
+              readiness not read). This is not a statement that snapshots are
+              missing: their state is unknown. EtcdSnapshotStale for R2 goes
+              quiet 45 minutes after the last reading, so if it resolves while
+              this fires, that is not a recovery.
+              Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/control-plane.md#etcd-snapshot-alerts
+        - alert: EtcdSnapshotMetricAbsent
+          expr: |
+            absent(
+              k3s_etcdsnapshot_created_timestamp_seconds{location=~"file://.+"}
+              and on (etcdsnapshotfile)
+              (k3s_etcdsnapshot_ready{location=~"file://.+"} == 1)
+            )
+          for: 30m
+          labels:
+            severity: warning
+            service: etcd
+            storage: local
+          annotations:
+            summary: "No usable local etcd snapshot is visible to monitoring"
+            description: >-
+              No k3s_etcdsnapshot_* series describes a usable snapshot on the
+              control-plane disk. Either kube-state-metrics is down, not
+              scraped or cannot list etcdsnapshotfiles.k3s.cattle.io, or K3s
+              has no local snapshot record at all, or no record there is
+              reported ready (failed, or readiness not read). Their state is
+              unknown. EtcdSnapshotStale for the local store goes quiet 45
+              minutes after the last reading, so if it resolves while this
+              fires, that is not a recovery.
+              Runbook: https://github.com/mctlhq/mctl-gitops/blob/main/docs/runbooks/control-plane.md#etcd-snapshot-alerts

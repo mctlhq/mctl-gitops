@@ -1,0 +1,19 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: mctl-mcp-runtime
+  description: Read-only MCP product catalog
+  annotations:
+    backstage.io/kubernetes-label-selector: app.kubernetes.io/instance=admins-mctl-mcp-runtime
+    backstage.io/kubernetes-namespace: admins
+    argocd/app-name: admins-mctl-mcp-runtime
+    github.com/source-repo: mctlhq/mctl-mcp-runtime
+    mctl.me/auto-deploy: "confirm"
+  labels:
+    team: admins
+    env: apps
+spec:
+  type: service
+  lifecycle: production
+  owner: group:admins
+  system: team-admins

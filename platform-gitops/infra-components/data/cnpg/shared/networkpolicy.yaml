@@ -62,6 +62,15 @@ spec:
           podSelector:
             matchLabels:
               app.kubernetes.io/name: mctl-glovo
+        # Shared MCP runtime and its publisher: the revision store.
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: mctl-mcp-runtime
+          podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values: [mcp-runtime, mcp-publisher]
         # Grafana queries Postgres directly: its own database (role grafana)
         # and the academy usage dashboard's datasource pointed at
         # shared-pg-rw:5432 (observability/academy-postgres-datasource.yaml),

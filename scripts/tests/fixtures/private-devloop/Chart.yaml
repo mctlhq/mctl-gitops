@@ -1,0 +1,4 @@
+apiVersion: v2
+name: private-devloop-fixture
+version: 0.1.0
+description: Offline S3 isolation fixtures with deliberately unavailable images

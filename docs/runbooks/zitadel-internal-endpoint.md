@@ -55,6 +55,12 @@ resolves. This matches the zitadel-iac provider, which already calls the
 in-cluster address with this header
 (`platform-gitops/helm-charts/zitadel-iac/iac/provider.tf`).
 
+### Result of 2026-12-24 (ZITADEL v4.23.2, chart 10.3.0)
+
+Same outcome as on v4.20.5 for all four header variants: 404 without a
+header, and 200 with both documents byte-identical to the public ones for the
+other three. The minimal header set is unchanged.
+
 **Re-run the probe on every ZITADEL image bump** (see "Upgrades" in
 `zitadel.md`). If the documents stop being byte-identical, stop every
 switched caller from relying on the internal route until the difference is

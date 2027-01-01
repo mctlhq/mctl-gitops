@@ -1,7 +1,8 @@
 # Grafana's pod admits connections only from:
 #   - traefik, the public ingress, which strips Authorization (middleware.yaml);
 #   - the grafana-iac Job, the one in-cluster client that uses basic auth;
-#   - vmagent, which scrapes Grafana's /metrics (the chart's VMServiceScrape).
+#   - vmagent, which scrapes Grafana's /metrics (the chart's VMServiceScrape);
+#   - labs/grafana-mcp, the read-only MCP server, with a Viewer token.
 # Everything else is denied, including the gossip (9094) and profiling (6060)
 # ports, so no other pod in the cluster can try the admin password or reach
 # Grafana around the ingress. Kubelet probes are not affected. Grafana's own
@@ -47,6 +48,19 @@ spec:
           podSelector:
             matchLabels:
               app.kubernetes.io/name: vmagent
+        # labs/grafana-mcp, the portal's read-only Grafana MCP server. It calls
+        # the Service with a Viewer service-account token
+        # (helm-charts/grafana-iac/iac/service_accounts.tf), which is why it
+        # cannot go through the public ingress: that strips Authorization. It
+        # never sends basic auth. One instance: namespaceSelector and
+        # podSelector stay in ONE element (AND), or all of labs is admitted.
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: labs
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: labs-grafana-mcp
+              app.kubernetes.io/name: base-service
       ports:
         - protocol: TCP
           port: 3000

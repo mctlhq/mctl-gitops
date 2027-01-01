@@ -2,11 +2,11 @@
 # existed, adopted so that cloudflare-drift sees them (#1089 decided their
 # fate on 2026-09-09; this is the import). Every field is the live value, read
 # on 2026-10-10 from GET /accounts/{account_id}/access/apps/{id} and
-# /access/policies/{id}, with ONE deliberate change, called out below on
-# `media`.
+# /access/policies/{id}. `media` (Seerr) and the service-token policy of
+# seerrsense were removed on 2026-12-27, when Seerr was retired.
 #
 # Out of scope here: the tunnel, DNS records and cache ruleset behind
-# jellyfin.mctl.ai and media.mctl.ai belong to mashkovd/mac-mini-infra (see
+# jellyfin.mctl.ai belong to mashkovd/mac-mini-infra (see
 # the ownership table in ../README.md). Only the Access objects in front of
 # them live in this root, and nothing in that repository manages them.
 #
@@ -44,66 +44,7 @@ resource "cloudflare_zero_trust_access_policy" "google" {
   }
 }
 
-# Lets seerrsense (services/labs/seerrsense) reach Seerr at media.mctl.ai
-# with the CF-Access-Client-* headers. The service token itself
-# (82bfc58a-...) stays unmanaged: its secret exists only in Vault, and an
-# imported token without one would plan a replacement.
-import {
-  to = cloudflare_zero_trust_access_policy.seerrsense_service_token
-  id = "${var.account_id}/bb2e4dfd-1213-490d-81b7-37cbc869537b"
-}
-
-resource "cloudflare_zero_trust_access_policy" "seerrsense_service_token" {
-  account_id = var.account_id
-  name       = "seerrsense service token"
-  decision   = "non_identity"
-
-  include = [
-    { service_token = { token_id = "82bfc58a-3c9f-496e-8c76-8ef744ede8d5" } },
-  ]
-}
-
 # --- Applications --------------------------------------------------------------
-
-# Seerr (Overseerr) at media.mctl.ai, #1089 decision 1.
-#
-# THE ONE CHANGE IN THIS FILE: live, this application points at
-# 1media.mctl.ai -- moved there on 2026-09-12 as a test and never moved back,
-# which left media.mctl.ai itself without Access in front of it. The import
-# plans an in-place update back to media.mctl.ai. seerrsense already sends
-# the service-token headers (CF_ACCESS_CLIENT_ID/SECRET in its values.yaml),
-# so it keeps working once the gate is back.
-import {
-  to = cloudflare_zero_trust_access_application.media
-  id = "accounts/${var.account_id}/a7a99131-76f3-4527-a109-825e4dcb27a3"
-}
-
-resource "cloudflare_zero_trust_access_application" "media" {
-  account_id = var.account_id
-  name       = "media"
-  type       = "self_hosted"
-  domain     = "media.mctl.ai"
-
-  destinations = [
-    {
-      type = "public"
-      uri  = "media.mctl.ai"
-    },
-  ]
-
-  allowed_idps               = [var.projects_mcp_google_idp_id]
-  app_launcher_visible       = true
-  auto_redirect_to_identity  = false
-  session_duration           = "24h"
-  enable_binding_cookie      = false
-  http_only_cookie_attribute = false
-  options_preflight_bypass   = false
-
-  policies = [
-    { id = cloudflare_zero_trust_access_policy.google.id, precedence = 1 },
-    { id = cloudflare_zero_trust_access_policy.seerrsense_service_token.id, precedence = 2 },
-  ]
-}
 
 import {
   to = cloudflare_zero_trust_access_application.jellyfin

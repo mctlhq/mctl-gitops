@@ -487,3 +487,22 @@ spec:
         - http://admins-mctl-docs-base-service.admins.svc.cluster.local/
       labels:
         public_instance: https://docs.mctl.ai/
+---
+# Public entry of the photos pilot (docs/runbooks/photos-pilot.md, "Public
+# entry"), for PhotosPublicDown in vm-rules/photos-alerts.yaml. The ping
+# answers without sign-in. It says nothing about the share.
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMProbe
+metadata:
+  name: photos-public
+  namespace: monitoring
+spec:
+  jobName: photos-public
+  interval: 60s
+  module: http_2xx
+  vmProberSpec:
+    url: blackbox-exporter.monitoring.svc.cluster.local:9115
+  targets:
+    staticConfig:
+      targets:
+        - https://photos.mctl.ai/api/server/ping

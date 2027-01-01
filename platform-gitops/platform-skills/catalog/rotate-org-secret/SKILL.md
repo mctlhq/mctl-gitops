@@ -28,7 +28,7 @@ Store the token in a local file, then run in the chat prompt field:
 ```
 or per-repo:
 ```
-! for repo in .github mctl-academy mctl-agent mctl-agents mctl-alice mctl-api mctl-claude-remote mctl-design mctl-docs mctl-gitops mctl-loyalty mctl-pairdesk mctl-portal mctl-telegram mctl-web newton-mcp-gateway portfolio projects-mcp seerrsense; do
+! for repo in .github mctl-academy mctl-agent mctl-agents mctl-alice mctl-api mctl-claude-remote mctl-design mctl-docs mctl-gitops mctl-loyalty mctl-pairdesk mctl-portal mctl-telegram mctl-web portfolio projects-mcp seerrsense; do
     gh secret set CLAUDE_CODE_OAUTH_TOKEN_2 -R mctlhq/$repo < ~/.secrets/claude-review-token-2.txt && echo "OK: $repo" || echo "FAIL: $repo"
   done
 ```
@@ -78,11 +78,11 @@ Both `CLAUDE_CODE_OAUTH_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN_2` exist as
 **org-level** secrets with `visibility: all`, so every public repo inherits
 them and Option B is the rotation. Per-repo loops are for repo-level copies.
 
-Non-archived repos with `.github/workflows/claude-review.yml` (19):
+Non-archived repos with `.github/workflows/claude-review.yml` (18):
 - .github, mctl-academy, mctl-agent, mctl-agents, mctl-alice, mctl-api
 - mctl-claude-remote, mctl-design, mctl-docs, mctl-gitops, mctl-loyalty
-- mctl-pairdesk, mctl-portal, mctl-telegram, mctl-web, newton-mcp-gateway
-- portfolio, projects-mcp, seerrsense
+- mctl-pairdesk, mctl-portal, mctl-telegram, mctl-web, portfolio
+- projects-mcp, seerrsense
 
 Repo-level copies: only **projects-mcp** sets both names itself, and it must
 keep them. It is private, and the org is on the GitHub Free plan, where org
@@ -107,7 +107,7 @@ secret, so the rotation is Option B with this name, plus the repo-level
 overrides listed above. The per-repo loop below is the fallback, for when an
 org-level secret is not an option:
 ```
-! for repo in .github mctl-academy mctl-agent mctl-agents mctl-alice mctl-api mctl-claude-remote mctl-design mctl-docs mctl-gitops mctl-loyalty mctl-pairdesk mctl-portal mctl-telegram mctl-web newton-mcp-gateway portfolio projects-mcp seerrsense; do
+! for repo in .github mctl-academy mctl-agent mctl-agents mctl-alice mctl-api mctl-claude-remote mctl-design mctl-docs mctl-gitops mctl-loyalty mctl-pairdesk mctl-portal mctl-telegram mctl-web portfolio projects-mcp seerrsense; do
     gh secret set CLAUDE_CODE_OAUTH_TOKEN -R mctlhq/$repo < ~/.secrets/claude-review-token.txt && echo "OK: $repo" || echo "FAIL: $repo"
   done
 ```

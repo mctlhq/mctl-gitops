@@ -133,7 +133,10 @@ PRIVATE_OWNERS = {"projects"}
 # same reason PRIVATE_OWNERS is: a server should have to be added to this file
 # to change how it is checked, and a vendored server must never silently fall
 # back to the weaker, in-repo statement.
-MAPPING_OWNED = {"argocd"}
+# `grafana` is the second: the upstream grafana/mcp-grafana image, unmodified.
+# `streamline` is the third: the owner's media server at home, whose extension
+# lives in a personal repository.
+MAPPING_OWNED = {"argocd", "grafana", "streamline"}
 
 # Every upstream this check expects to find on the portal.
 KNOWN_SERVERS = set(OWNERS) | MAPPING_OWNED
@@ -147,7 +150,9 @@ PORTAL = "mcp"
 
 # What mcp-portal.tf builds `servers[].updated_tools` from, because provider
 # 5.24 cannot read the catalogue itself (mctlhq/mctl-gitops#1382). Compared
-# here with the live catalogue, names and order both: the attribute is a list.
+# here with the live catalogue by name only. Order belongs to `tofu plan`: the
+# portal keeps its own stored order in updated_tools, new tools last, while the
+# server's tool list comes back sorted, so no file can match both (tg, 2026-12-24).
 CATALOGUE_FILE = (pathlib.Path(__file__).resolve().parents[1]
                   / "infrastructure/cloudflare/portal/allowlists/catalogue.json")
 
@@ -377,8 +382,8 @@ def catalogue_file_lag(server: str, snapshot: dict, committed: dict) -> str | No
         return None
     want = committed.get(server)
     if want is None:
-        return f"{server}: not in catalogue.json; add its {len(live)} tool(s) in portal order"
-    if want == live:
+        return f"{server}: not in catalogue.json; add its {len(live)} tool(s)"
+    if sorted(want, key=str) == sorted(live, key=str):
         return None
     added = [n for n in live if n not in want]
     gone = [n for n in want if n not in live]
@@ -386,7 +391,18 @@ def catalogue_file_lag(server: str, snapshot: dict, committed: dict) -> str | No
         return (f"{server}: catalogue.json differs from the live catalogue "
                 f"(last_synced {snapshot.get('last_synced')}) -- synced but not "
                 f"committed: {added or 'none'}; committed but not synced: {gone or 'none'}")
-    return f"{server}: catalogue.json has the live tools in a different order; copy the portal's order"
+    return f"{server}: catalogue.json and the live catalogue repeat a tool name a different number of times"
+
+
+def updated_catalogue(committed: list | None, live: list[str]) -> list[str]:
+    """The live tools in the order catalogue.json should carry them.
+
+    Kept tools stay where they are and new ones go last, which is how the
+    portal stores them. Writing the live (sorted) order instead turned the
+    plan red with a reorder that no apply could settle.
+    """
+    kept = [n for n in dict.fromkeys(committed or []) if n in live]
+    return kept + [n for n in dict.fromkeys(live) if n not in kept]
 
 
 KINDS = ("missing-tool", "extra-tool",
@@ -517,7 +533,7 @@ def compare(server: str, snapshot: dict, allowlist: dict) -> list[dict]:
 # excuses for things that were fixed months ago.
 KNOWN_STALE = {
     ("tg", "missing-tool"): {
-        "until": "2026-12-31",
+        "until": "2027-03-31",
         # None of these is stale, and re-snapshotting would change nothing:
         # tg is a DCR server (since 2026-09-26), the portal re-syncs it on its
         # own (last_synced moves nightly), and the sync still lacks them.
@@ -552,7 +568,7 @@ KNOWN_STALE = {
                "(draft_reply, send_reply); a re-snapshot cannot add them",
     },
     ("alice", "closed-input-schemas"): {
-        "until": "2026-12-31",
+        "until": "2027-03-31",
         # Deliberate upstream: mctlhq/mctl-alice src/tools/definitions.ts
         # declares additionalProperties:false, and the handler refuses any
         # argument besides 'device' and 'query'.
@@ -561,7 +577,7 @@ KNOWN_STALE = {
                "'device' and 'query'",
     },
     ("argocd", "closed-input-schemas"): {
-        "until": "2026-12-31",
+        "until": "2027-03-31",
         # argocd has no owning allowlist repo (a third-party MCP server), and
         # its published input schemas are closed. There is no release of ours
         # that opens them and a re-snapshot captures them closed again.
@@ -573,6 +589,44 @@ KNOWN_STALE = {
                   "get_appproject_sync_windows", "get_resource_actions",
                   "get_resource_events", "get_resources",
                   "list_applications", "list_clusters"],
+        "why": "closed upstream in a third-party server; a re-snapshot "
+               "captures them closed again",
+    },
+    ("streamline", "closed-input-schemas"): {
+        "until": "2027-03-31",
+        # Deliberate upstream: mashkovd/streamline-mcp-ext refuses an unknown
+        # argument of any tool (all 16, measured on the first sync,
+        # 2026-12-27). A new argument needs a release there and a re-sync.
+        "tools": ["add_movie_to_library", "add_series_to_library",
+                  "cancel_download", "control_download",
+                  "download_alternatives", "download_queue",
+                  "download_status", "get_playback_status",
+                  "get_series_details", "replace_download",
+                  "search_movie_releases", "search_movie_titles",
+                  "search_series_releases", "search_series_titles",
+                  "start_movie_download", "start_series_download"],
+        "why": "closed on purpose upstream: the extension refuses unknown "
+               "arguments",
+    },
+    ("grafana", "closed-input-schemas"): {
+        "until": "2027-03-31",
+        # Same as argocd: grafana/mcp-grafana publishes every input schema
+        # closed (all 28 tools, measured on the first sync, 2026-12-23). The
+        # image is pinned by digest, so its schemas change only with a bump
+        # here, and a bump needs a re-sync anyway.
+        "tools": ["alerting_manage_routing", "alerting_rules_read",
+                  "alerting_silences_read", "analyze_loki_labels",
+                  "check_datasources_health", "generate_deeplink",
+                  "get_annotation_tags", "get_annotations", "get_dashboard_by_uid",
+                  "get_dashboard_panel_queries", "get_dashboard_property",
+                  "get_dashboard_summary", "get_datasource",
+                  "list_dashboard_versions", "list_datasources",
+                  "list_loki_label_names", "list_loki_label_values",
+                  "list_prometheus_label_names", "list_prometheus_label_values",
+                  "list_prometheus_metric_metadata", "list_prometheus_metric_names",
+                  "query_loki_logs", "query_loki_patterns", "query_loki_stats",
+                  "query_prometheus", "query_prometheus_histogram",
+                  "search_dashboards", "search_folders"],
         "why": "closed upstream in a third-party server; a re-snapshot "
                "captures them closed again",
     },
@@ -1178,10 +1232,20 @@ def selftest() -> int:
         ("an identical committed catalogue is quiet", {"s": ["a", "b", "c"]}, "s", False),
         ("a tool synced but not committed fires", {"s": ["a", "b"]}, "s", True),
         ("a tool committed but no longer synced fires", {"s": ["a", "b", "c", "d"]}, "s", True),
-        ("the same tools in another order fire", {"s": ["c", "b", "a"]}, "s", True),
+        ("the same tools in another order are quiet, the plan owns order", {"s": ["c", "b", "a"]}, "s", False),
+        ("a repeated name in the committed catalogue fires", {"s": ["a", "b", "c", "c"]}, "s", True),
         ("a server absent from the file fires", {}, "s", True),
     ):
         ok = (catalogue_file_lag(server, live3, committed_cat) is not None) == want_fire
+        print(f"{'ok  ' if ok else 'FAIL'} {label}")
+        if not ok:
+            failures.append(label)
+    for label, before, live_names, after in (
+        ("an update keeps the committed order and appends new tools", ["c", "a"], ["a", "b", "c"], ["c", "a", "b"]),
+        ("an update drops tools that are gone", ["c", "x", "a"], ["a", "c"], ["c", "a"]),
+        ("an update of a server absent from the file takes the live list", None, ["a", "b"], ["a", "b"]),
+    ):
+        ok = updated_catalogue(before, live_names) == after
         print(f"{'ok  ' if ok else 'FAIL'} {label}")
         if not ok:
             failures.append(label)
@@ -1399,10 +1463,11 @@ def main() -> int:
                 if lag:
                     lagging.append(lag)
                     lag_live[server] = []
-                    # Replace the catalogue entry wholesale with the portal's live tools in portal order.
+                    # Every live tool, committed order first, new tools last: see updated_catalogue().
                     # An empty or non-array tool list is left to compare() to report as undetermined.
                     live_tools = [t.get("name") for t in (snapshot.get("tools") or []) if isinstance(t, dict) and t.get("name")]
                     if live_tools:
+                        live_tools = updated_catalogue(committed.get(server), live_tools)
                         fix_updates[server] = live_tools
                         lag_live[server] = live_tools
             allowlist = owner_allowlist(server)

@@ -227,10 +227,10 @@ def latest_release(repo, token):
         with urllib.request.urlopen(req, timeout=30) as resp:
             body = json.load(resp)
     except urllib.error.HTTPError as exc:
-        if exc.code == 404:
-            # A 404 on the listing is a missing or inaccessible repository,
-            # which the caller reports as "publishes no accessible releases".
-            return None
+        # No status is read as "no releases". A repository that has none answers
+        # 200 with an empty list; a 404 is GitHub's answer to a token that may
+        # not see a private repository, so it says nothing about what was
+        # released there.
         raise Drift(f"{repo}: GitHub API returned {exc.code} for the release list")
     except urllib.error.URLError as exc:
         # Fail, do not skip. An unreachable API means this run learned nothing
@@ -245,7 +245,12 @@ def latest_release(repo, token):
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 
 
-def check(services, token, grace_minutes, now=None):
+def check(services, token, grace_minutes, now=None, offline=False):
+    """Problems, watched and unmapped counts for the manifest entries.
+
+    offline reads no release: coverage, entry shape, pins and main-tracking
+    tags are still checked, release_repo entries are only counted.
+    """
     now = now or datetime.now(timezone.utc)
     grace = timedelta(minutes=grace_minutes)
     problems, watched, unmapped = [], 0, 0
@@ -326,6 +331,10 @@ def check(services, token, grace_minutes, now=None):
                     f"{path}: pinned to {svc['pinned_to']} in the manifest but "
                     f"{tag} is deployed — decide which is right and update one of them"
                 )
+            watched += 1
+            continue
+
+        if offline:
             watched += 1
             continue
 
@@ -485,6 +494,19 @@ def self_test():
             return 1
         g["latest_release"] = lambda repo, token: ("0.59.0", datetime.fromisoformat(old_ts.replace("Z", "+00:00")))
 
+        # The pull-request pass has no token for private repositories, so it
+        # must not resolve any release, and must still see a coverage gap.
+        g["latest_release"] = unreachable
+        problems, watched, _ = check(
+            [{"path": "a/values.yaml", "release_repo": "o/r"}], None, DEFAULT_GRACE_MINUTES,
+            now=now, offline=True,
+        )
+        if watched != 1 or len(problems) != 1 or "no entry in" not in problems[0]:
+            print(f"SELF-TEST FAILED: offline must report only the coverage gap, got {problems}")
+            return 1
+        print("  checks coverage offline without reading any release")
+        g["latest_release"] = lambda repo, token: ("0.59.0", datetime.fromisoformat(old_ts.replace("Z", "+00:00")))
+
         # And the converse: a healthy platform must not fire, or the alert is noise.
         g["deployed_tag"] = lambda p: {"a/values.yaml": "0.59.0", "b/values.yaml": "0.1.0"}[p]
         problems, watched, unmapped = check(
@@ -624,6 +646,25 @@ def self_test():
     finally:
         urllib.request.urlopen = real_urlopen
 
+    # A private repository read with a token that cannot see it answers 404.
+    for code in (401, 403, 404):
+        def refused(*_a, _code=code, **_kw):
+            raise urllib.error.HTTPError("u", _code, "simulated", None, None)
+
+        try:
+            urllib.request.urlopen = refused
+            latest_release("o/r", None)
+        except Drift as exc:
+            if f"returned {code}" not in str(exc):
+                print(f"SELF-TEST FAILED: HTTP {code} reported as {exc!r}")
+                return 1
+        else:
+            print(f"SELF-TEST FAILED: HTTP {code} must not be treated as 'no release'")
+            return 1
+        finally:
+            urllib.request.urlopen = real_urlopen
+    print("  turns a refused or not-found release list into a failure, not a None")
+
     rel = lambda t, ts, **k: {"tag_name": t, "published_at": ts, **k}
     got = pick_latest([
         rel("1.117.0", "2026-11-03T08:41:21Z"),
@@ -654,6 +695,8 @@ def self_test():
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--self-test", action="store_true")
+    ap.add_argument("--offline", action="store_true",
+                    help="check the manifest against the tree without reading any release")
     ap.add_argument("--grace-minutes", type=int, default=DEFAULT_GRACE_MINUTES)
     args = ap.parse_args()
 
@@ -663,7 +706,8 @@ def main():
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
     try:
         services = read_manifest()
-        problems, watched, unmapped = check(services, token, args.grace_minutes)
+        problems, watched, unmapped = check(services, token, args.grace_minutes,
+                                           offline=args.offline)
         bootstrap = read_bootstrap()
         problems += check_bootstrap(bootstrap)
     except Drift as exc:
@@ -690,6 +734,9 @@ def main():
         for p in problems:
             print(f"::error::{p}")
         return 1
+    if args.offline:
+        print("manifest matches the tree; releases were not read (--offline)")
+        return 0
     print("every watched service is running the release it should be")
     return 0
 

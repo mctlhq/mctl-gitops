@@ -43,7 +43,7 @@ Basic auth is only usable in-cluster, from this Job:
 | --- | --- |
 | Main Org folder `Internal` permissions | Admin role only; the default Viewer and Editor items are removed. The folder itself is created by the dashboards sidecar from the `grafana_folder` annotation. |
 
-No tenant organization is managed at present. The ERPact organization (datasource, folder, two dashboards) was removed with the ERPact copy, 2026-11; its shape is in git history (`iac/erpact.tf`) if a tenant org is wanted again.
+No tenant organization is managed at present. The tenant organization (datasource, folder, two dashboards) was removed with the tenant ERP copy, 2026-11; its shape is in git history (`iac/<tenant>.tf`) if a tenant org is wanted again.
 
 The folder permissions are authoritative: a change made in the UI is reverted
 by the next hourly run (`:47`).

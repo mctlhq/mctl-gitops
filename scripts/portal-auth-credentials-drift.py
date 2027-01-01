@@ -42,8 +42,8 @@ API = "https://api.cloudflare.com/client/v4"
 # Servers registered by Dynamic Client Registration. They carry no
 # `auth_credentials` at all -- supplying one is what opts a server into manual
 # mode -- so there is no applied blob for this script to compare. The check
-# for them is the absence itself, on both sides: none in state, and no
-# manual registration in the live auth_config_summary (a dashboard switch
+# for them is that absence in state, and a live auth_config_summary that is
+# either empty or says auth_mode "dcr" (a dashboard switch
 # back to "Manual credentials" would otherwise be invisible to plan and to
 # this script alike, since every server is now DCR).
 #
@@ -61,12 +61,14 @@ API = "https://api.cloudflare.com/client/v4"
 # without it here, its empty blob would abort the scan. `api` and `tg`, the
 # last two manual servers, joined on 2026-09-26 in the change that moved them
 # (mctlhq/mctl-gitops#1363). With them there is no manual registration left,
-# so a scan now compares nothing but the DCR absence -- which is still a check,
+# so a scan now compares nothing but the DCR mode -- which is still a check,
 # and is reported as one rather than as "no resources". `argocd` is the seventh,
 # registered by DCR from the start (mcp-servers.tf, no auth_credentials, no
 # client_secret); in state before it was named here, it would abort the scan
-# the same way `alice` once did.
-DCR_SERVERS = {"projects", "alice", "coolify", "seerrsense", "api", "tg", "argocd"}
+# the same way `alice` once did. `grafana` is the eighth, registered the same way,
+# and `streamline` the ninth.
+DCR_SERVERS = {"projects", "alice", "coolify", "seerrsense", "api", "tg", "argocd",
+               "grafana", "streamline"}
 
 
 class Undetermined(Exception):
@@ -185,7 +187,7 @@ def live_summary(account: str, server: str, token: str, opener=None) -> dict:
         raise Undetermined(f"{server}: API answer has no result object")
     summary = result.get("auth_config_summary")
     if summary is None:
-        # Absent is the documented DCR state (measured 2026-09-26).
+        # Absent was the DCR state until December 2026; see compare_dcr().
         return {}
     if not isinstance(summary, dict):
         raise Undetermined(f"{server}: auth_config_summary is not an object")
@@ -261,14 +263,41 @@ def compare(server: str, want: dict, live: dict, applied_summary: dict | None = 
     return diffs
 
 
+# Where Cloudflare publishes the client ID metadata documents of its portals.
+CIMD_PREFIX = "https://config-production.agw.ai.cfdata.org/oauth/client-metadata/"
+
+
+def is_cimd(server: str, live: dict) -> bool:
+    """The other automatic registration, since 2026-12-15: the client ID is the
+    address of Cloudflare's own metadata document for this very server, and the
+    summary holds nothing else -- no auth_mode, no secret (measured on
+    streamline, 2026-12-27). Anything more is not this state."""
+    info = live.get("registration_info")
+    if set(live) != {"registration_info"} or not isinstance(info, dict) or set(info) != {"client_id"}:
+        return False
+    client = info["client_id"]
+    return (isinstance(client, str) and client.startswith(CIMD_PREFIX)
+            and client.endswith(f"/{server}/shared"))
+
+
 def compare_dcr(server: str, live: dict) -> list[str]:
     """A DCR server has no registration of ours to compare; what can drift is
-    that one appears. An empty projection is the DCR state (measured on api
-    and tg on 2026-09-26: auth_config_summary is absent after the move)."""
-    if not live:
+    that a manual one appears. Two projections are the DCR state: an empty one
+    (measured on api and tg on 2026-09-26) and one with auth_mode "dcr" (seen on
+    all eight servers on 2026-12-24; Cloudflare's API schema now says the summary
+    includes the saved public client ID for DCR). The client ID is not compared:
+    Cloudflare registers it, so Git has no value for it. A server that Cloudflare
+    re-authenticates may move to its metadata document (is_cimd), which is as
+    automatic as DCR and is quiet too. Any other mode, a missing one, or a key this script does not know is reported."""
+    if not live or is_cimd(server, live):
         return []
+    if live.get("auth_mode") == "dcr":
+        return [
+            f"{server}: unknown top-level key {key} live={json.dumps(live[key])}"
+            for key in sorted(set(live) - KNOWN_TOP_LEVEL)
+        ]
     return [
-        f"{server}: registered by DCR, but live holds a registration "
+        f"{server}: registered by DCR, but live holds another registration "
         f"(auth_mode={live.get('auth_mode')!r}, "
         f"client_id={(live.get('registration_info') or {}).get('client_id')!r})"
     ]
@@ -409,6 +438,28 @@ def selftest() -> int:
     print(f"{'ok  ' if ok else 'FAIL'} a DCR server that went back to manual fires")
     if not ok:
         failures.append("dcr to manual")
+
+    dcr_live = {"auth_mode": "dcr", "registration_info": {"client_id": "c"}}
+    no_mode = {"registration_info": {"client_id": "c"}}
+    doc = CIMD_PREFIX + "acc/1/projects/shared"
+    cimd = {"registration_info": {"client_id": doc}}
+    for label, live, want_fire in (
+        ("a DCR server whose summary says dcr is quiet", dcr_live, False),
+        ("a DCR server whose summary has no auth_mode fires", no_mode, True),
+        ("a DCR server with an unknown auth_mode fires", dict(dcr_live, auth_mode="cimd"), True),
+        ("a DCR server with an unknown top-level key fires", dict(dcr_live, new_policy=1), True),
+        ("a server on Cloudflare's metadata document is quiet", cimd, False),
+        ("the metadata document of another server fires",
+         {"registration_info": {"client_id": CIMD_PREFIX + "acc/1/tg/shared"}}, True),
+        ("a metadata document on another host fires",
+         {"registration_info": {"client_id": doc.replace("cfdata.org", "cfdata.org.evil.test")}}, True),
+        ("a metadata document in manual mode fires", dict(cimd, auth_mode="manual"), True),
+        ("a metadata document with a secret fires", dict(cimd, has_client_secret=True), True),
+    ):
+        ok = bool(compare_dcr("projects", live)) == want_fire
+        print(f"{'ok  ' if ok else 'FAIL'} {label}")
+        if not ok:
+            failures.append(label)
 
     try:
         desired_from_state(state_with({"id": "unapplied", "account_id": "a"}))

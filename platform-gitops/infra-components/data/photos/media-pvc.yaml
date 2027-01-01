@@ -1,0 +1,21 @@
+# Thumbnails; the originals and the transcoded video are on the share
+# (upload-pvc.yaml). The old copy of the video is still here, hidden. A
+# volume, not the node disk: it has a hard size and moves with the pod. Cost
+# and the other reasons are in docs/runbooks/photos-pilot.md.
+# Prune=false,Delete=false: only a deliberate delete removes the volume.
+# With the 10Gi database claim and the 1Gi share claim this makes 61Gi of the
+# 70Gi that quota.yaml admits.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: photos-media
+  namespace: photos
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: hcloud-volumes
+  resources:
+    requests:
+      storage: 50Gi

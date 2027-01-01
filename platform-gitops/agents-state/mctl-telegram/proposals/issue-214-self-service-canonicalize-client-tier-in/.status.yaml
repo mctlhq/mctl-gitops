@@ -1,6 +1,6 @@
-status: proposed
-updated_at: '2026-05-25T08:08:14Z'
-updated_by: mctl-agents[bot]
+status: rejected
+updated_at: '2026-12-19T16:09:40Z'
+updated_by: mashkovd
 source:
   type: github_issue
   repo: mctlhq/mctl-telegram
@@ -8,3 +8,8 @@ source:
   url: https://github.com/mctlhq/mctl-telegram/issues/214
 control:
   requires_human_approval: true
+notes: >-
+  Operator decision: obsolete, the work was delivered outside this proposal.
+  mctlhq/mctl-telegram#214 was closed as completed on 2026-09-06:
+  mctlhq/mctl-telegram#540 persists the client tier when unset and
+  AUTO_APPROVE_CLIENTS is on.

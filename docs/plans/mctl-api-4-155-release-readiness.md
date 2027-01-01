@@ -160,8 +160,8 @@ proposal reconciliation in this change, that grant cannot authorize the new
 content. The user approved pursuing the working MCP in chat; a direct human
 ledger decision and release/operator decisions remain separate.
 
-MCTL whoami identifies `mashkovd` as admin with teams `commerce-proof`, `erpact`,
-`karabu`, `labs`, `mctl`. `admins` appears only among accessible namespaces;
+MCTL whoami identifies `mashkovd` as admin with teams `commerce-proof`, `labs`, `mctl` and
+two tenant teams. `admins` appears only among accessible namespaces;
 this does not prove developer membership. Pilot tenant selection remains open.
 The public MCP probe still returned HTTP 404.
 

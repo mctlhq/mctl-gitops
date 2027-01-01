@@ -1,0 +1,31 @@
+name: Save kubeconform schemas
+description: Save this job's schema cache when it holds something new. Call it with `if always()`, so a failed run keeps what it fetched.
+runs:
+  using: composite
+  steps:
+    - name: Name the cache by its contents
+      id: key
+      shell: bash
+      run: |
+        set -euo pipefail
+        dir="$RUNNER_TEMP/kubeconform/schemas"
+        # Setup did not run, for example after a failed checkout.
+        [ -d "$dir" ] || exit 0
+        # kubeconform stores a response before parsing it, and a cancelled job can
+        # leave half a file. A saved broken entry would fail every later run.
+        for f in "$dir"/*; do
+          [ -f "$f" ] || continue
+          jq -e 'type == "object"' "$f" > /dev/null 2>&1 || { echo "dropping broken entry $f"; rm -f "$f"; }
+        done
+        list=$(find "$dir" -type f -exec basename {} \; | sort)
+        if [ -n "$list" ]; then
+          echo "hash=$(sha256sum <<< "$list" | cut -c1-32)" >> "$GITHUB_OUTPUT"
+        fi
+
+    # An existing key is not an error: the action reports it and saves nothing.
+    - name: Save the schema cache
+      if: steps.key.outputs.hash != ''
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/kubeconform/schemas
+        key: kubeconform-schemas-v1-${{ github.job }}-${{ steps.key.outputs.hash }}

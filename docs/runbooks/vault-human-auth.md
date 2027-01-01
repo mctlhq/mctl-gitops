@@ -88,28 +88,28 @@ flows through Vault's `auth_url` and `callback`, for both redirects, gave:
 The authorize request carried PKCE S256. Details are in docs/runbooks/zitadel.md, "Vault sign-in".
 
 Tenant write access was proven on a local Vault 1.17.2 with this root applied
-by the bootstrap policy, using a token from a simulated `groups: ["erpact"]`
+by the bootstrap policy, using a token from a simulated `groups: ["<tenant>"]`
 login:
 
 | Action | Result |
 | --- | --- |
-| `put`, `patch`, new key, `delete`, `undelete`, `delete -versions` on `secret/teams/erpact/...` | allowed |
+| `put`, `patch`, new key, `delete`, `undelete`, `delete -versions` on `secret/teams/<tenant>/...` | allowed |
 | `destroy`, `metadata delete`, `metadata put` | 403 |
-| `get` on `erpact/<svc>/database` | allowed |
-| `put`, `patch`, `delete` on `erpact/<svc>/database` | 403 |
-| any `labs` path, listing `secret/teams` (before the browse rules below), `secret/platform/...`, `secret/teams/erpactx/...` | 403 |
+| `get` on `<tenant>/<svc>/database` | allowed |
+| `put`, `patch`, `delete` on `<tenant>/<svc>/database` | 403 |
+| any `labs` path, listing `secret/teams` (before the browse rules below), `secret/platform/...`, `secret/teams/<tenant>x/...` | 403 |
 
 The test was also run against two broken policies. With the database rules
 removed, the tenant could overwrite `database`. With the old read-only policy,
 `put` returned 403. The next Job run reverted the edited policy (`update`).
 
 The browse rules were proven the same way, on a local Vault 1.17.2. The token
-held the rendered `human-tenant-erpact` policy, with a second tenant `other`
+held the rendered `human-tenant-<tenant>` policy, with a second tenant `other`
 and a `platform/` tree seeded:
 
 | Action | Result |
 | --- | --- |
-| list `secret/metadata/`, `secret/metadata/teams/`, `secret/metadata/teams/erpact/` | allowed |
+| list `secret/metadata/`, `secret/metadata/teams/`, `secret/metadata/teams/<tenant>/` | allowed |
 | list `secret/metadata/teams/other/` and `.../other/<svc>/`, list `secret/metadata/platform/` | 403 |
 | read `secret/metadata/teams` (not list), read data or metadata under `other/`, write at `teams/x` or a top-level key, delete `secret/metadata/teams` | 403 |
 | the tenant's own read and write, and the `database` and destroy rules | as above |
@@ -301,7 +301,7 @@ of `teams/`.
   - `secret/metadata/teams/` lists only tenant folders.
   - Every old version returns 404.
   - An admin reads the copies.
-  - A `human-tenant-erpact` token gets 403 on `platform/` and on both copies.
+  - A `human-tenant-<tenant>` token gets 403 on `platform/` and on both copies.
 
 Delete the copies once the owner confirms that nothing needs them.
 

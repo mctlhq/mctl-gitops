@@ -42,8 +42,10 @@ exists to stand in for it (#1382).
 | `cloudflare_zero_trust_access_ai_controls_mcp_server.projects` (`mcp-servers.tf`) | `account_id`, `id`, `name`, `hostname`, `auth_type = "oauth"`, `description`, `secure_web_gateway`, `is_shared_oauth_callback_enabled` | `updated_tools`, `updated_prompts` (single-writer rule, `mcp-portal.tf` writes the mapping) | `interactive-secret-bootstrap` — the first upstream OAuth login completed once from the dashboard ("Authenticate server"), which mints the admin credential used for every later sync and is never committed (see note below) | `status`, `last_synced`, `last_successful_sync`, `authentication_status`, `tools` |
 | `cloudflare_zero_trust_access_ai_controls_mcp_server.alice` (`mcp-servers.tf`) | `account_id`, `id`, `name`, `hostname`, `auth_type = "oauth"`, `description`, `secure_web_gateway`, `is_shared_oauth_callback_enabled` | `updated_tools`, `updated_prompts` (single-writer rule, `mcp-portal.tf` writes the mapping) | `interactive-secret-bootstrap` — the first upstream OAuth login completed once from the dashboard ("Authenticate server"), which mints the admin credential used for every later sync and is never committed (see note below) | `status`, `last_synced`, `last_successful_sync`, `authentication_status`, `tools` |
 | `cloudflare_zero_trust_access_ai_controls_mcp_server.coolify` (`mcp-servers.tf`) | `account_id`, `id`, `name`, `hostname`, `auth_type = "oauth"`, `description`, `secure_web_gateway`, `is_shared_oauth_callback_enabled` | `updated_tools`, `updated_prompts` (single-writer rule, `mcp-portal.tf` writes the mapping) | `interactive-secret-bootstrap` — the first upstream OAuth login completed once from the dashboard ("Authenticate server"), which mints the admin credential used for every later sync and is never committed (see note below) | `status`, `last_synced`, `last_successful_sync`, `authentication_status`, `tools` |
+| `cloudflare_zero_trust_access_ai_controls_mcp_server.streamline` (`mcp-servers.tf`) | `account_id`, `id`, `name`, `hostname`, `auth_type = "oauth"`, `description`, `secure_web_gateway`, `is_shared_oauth_callback_enabled` | `updated_tools`, `updated_prompts` (single-writer rule, `mcp-portal.tf` writes the mapping) | `interactive-secret-bootstrap` — the first upstream OAuth login completed once from the dashboard ("Authenticate server"), which mints the admin credential used for every later sync and is never committed (see note below) | `status`, `last_synced`, `last_successful_sync`, `authentication_status`, `tools` |
 | `cloudflare_zero_trust_access_application.mcp_portal` (`../account/portal-app.tf`) | `name`, `type = "mcp_portal"`, `domain`, `destinations`, `allowed_idps`, `auto_redirect_to_identity`, `cors_headers`, `session_duration = "8760h"`, `enable_binding_cookie`, `http_only_cookie_attribute`, `options_preflight_bypass`; deliberately **not** managing `oauth_configuration` (turning on Access managed OAuth here would replace the portal's own authorization server under every connected client) or the policy body (`policies` references an existing policy by id only) | none | none | Access user sessions |
 | `cloudflare_zero_trust_access_application.portal_member_{projects,alice,coolify}` (`../account/portal-mcp-apps.tf`) | `name`, `type = "mcp"`, `destinations` (`via_mcp_server_portal` + `mcp_server_id`), `session_duration`, inline `policies` | none | none | Access user sessions |
+| `cloudflare_zero_trust_access_application.portal_member_streamline` (`../account/portal-mcp-apps.tf`) | `name`, `type = "mcp"`, `destinations` (`via_mcp_server_portal` + `mcp_server_id`), `session_duration`, inline `policies` that admit the owner of the server only (`CF_PORTAL_HOME_OWNER_EMAILS`, ZITADEL logins) | none | none | Access user sessions |
 | `cloudflare_zero_trust_access_application.portal_member_{tg,seerrsense,api}` (`../account/portal-mcp-apps-adopted.tf`) | adopted import-only under #1416 (refs #1092), every field at its live value: `name`, `type = "mcp"`, `destinations` (`via_mcp_server_portal` + `mcp_server_id`), `auto_redirect_to_identity`, `session_duration = "24h"` (dashboard default, deliberately not harmonised), `policies` referencing each app-scoped policy by id | `enable_binding_cookie`, `options_preflight_bypass` (the provider refuses both on `type = "mcp"`; the live `false` would otherwise plan `false -> null`) | none | Access user sessions |
 
 Note on the write-only manual-mode fields: `auth_credentials` and
@@ -284,8 +286,8 @@ otherwise have written back, returning it to manual mode. Both are on
 
 With nothing manual left, `portal-auth-credentials-drift.py` compares no
 blob. It now checks the DCR side instead: a DCR server whose live
-`auth_config_summary` is not empty (someone chose "Manual credentials" in the
-dashboard) is reported as drift, exit 1.
+`auth_config_summary` is neither empty nor `auth_mode: "dcr"` (someone chose
+"Manual credentials" in the dashboard) is reported as drift, exit 1.
 
 Creating the Terraform resource above registers a server with Cloudflare, but
 it does not make the server reachable through `mcp.mctl.ai`. The portal keeps
@@ -300,7 +302,7 @@ that list is `mcp-portal.tf`. To add a seventh server, in this order:
 3. The owning repository commits a `docs/portal-allowlist.json` that
    decides every tool. Vendor it here as `allowlists/<id>.json`, and add
    the server to `mapping.json`, `sources.json`, `baseline.json` and
-   `catalogue.json` (catalogue in portal order). Then merge and apply.
+   `catalogue.json` (catalogue, new tools last). Then merge and apply.
    `scripts/validate-portal-allowlists.py` refuses a catalogue tool with no
    decision, and a server whose `baseline.json` entry is missing.
 4. Add the new server's row to the per-resource table above ("What each
@@ -343,8 +345,9 @@ re-snapshot below):
 
 - the nightly `portal` plan in `cloudflare-drift.yml` goes red;
 - `scripts/portal-catalogue-drift.py` exits 5 and names the difference;
-- the fix is a PR that updates the server's list in `catalogue.json` to the
-  portal's order. A newly synced tool also needs a decision in the owning
+- the fix is a PR that updates the server's list in `catalogue.json`: keep the
+  existing order and add new tools at the end, as the portal stores them. The
+  plan checks order; the script compares names only. A newly synced tool also needs a decision in the owning
   repo's allowlist first, and `scripts/validate-portal-allowlists.py` refuses
   a catalogue tool that has none.
 - when the change cannot widen exposure, `scripts/portal-catalogue-land.py`
@@ -613,7 +616,7 @@ esac
 # 5. the catalogue moved, so the portal mapping follows it through a PR,
 #    not an API call: give any new tool a decision in the owning repository's
 #    docs/portal-allowlist.json, vendor that file into allowlists/, copy the
-#    refreshed catalogue (names, in portal order) into allowlists/catalogue.json,
+#    refreshed catalogue (names, new tools last) into allowlists/catalogue.json,
 #    and merge. The nightly plan is red until this lands, and
 #    portal-catalogue-drift.py exits 5 and names the difference. Then
 #    dispatch cloudflare-apply.yml for this root.
@@ -719,7 +722,7 @@ which is a narrowing. Deleting in the second case is the wrong half: it would
 fail the findings that still fire unwaived on the next run and point at the
 recipe, which for a closed schema captures them closed again.
 
-Three waivers are committed today, all until 2026-12-31.
+Four waivers are committed today, all until 2027-03-31.
 
 - `tg` `missing-tool`: eight tools the portal's sync never receives, so a
   re-snapshot would not add them. `prepare_send_message` and the five
@@ -730,6 +733,8 @@ Three waivers are committed today, all until 2026-12-31.
 - `alice` `closed-input-schemas`: `alice_play_music` is closed on purpose
   upstream.
 - `argocd` `closed-input-schemas`: thirteen tools of a third-party server whose
+  input schemas are closed upstream.
+- `grafana` `closed-input-schemas`: all 28 tools of a third-party server whose
   input schemas are closed upstream.
 
 If a waived finding stops firing, the nightly exits 3 until the waiver is

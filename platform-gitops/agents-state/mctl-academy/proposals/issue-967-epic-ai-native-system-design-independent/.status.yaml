@@ -1,0 +1,70 @@
+status: needs-triage
+updated_at: '2026-12-21T17:32:55Z'
+updated_by: mctl-agents[bot]
+execution:
+  context_id: ex-6c33900e964a8843
+  trace_id: 50016a8e59d82cff61597f5f0a9afdb9
+  agent: issue-investigator
+  version: ''
+source:
+  type: github_issue
+  repo: mctlhq/mctl-academy
+  issue: 967
+  url: https://github.com/mctlhq/mctl-academy/issues/967
+control:
+  requires_human_approval: true
+context:
+  snapshot_id: cs-6434207672248019
+  content_hash: sha256:643420767224801976aa62a19e9bfa6bb54b29045c8280af80c7e5ea25dc778b
+  strategy: deterministic-fixed-order
+  strategy_version: 1.0.0
+approval:
+  approved_by: dmitrii.mashkov
+  approved_at: '2026-12-21T17:30:48Z'
+  content_digest: sha256:6d1edbd1960a074cad8b89fb439aeb9c9bebe2368a29ca029f5219e826ce02ea
+  digest_binding: reviewed
+  approval_ref: aar_648c1d7a6e0149659c69e409c67a652c
+attempt:
+  id: 29eeee56b2780003368267e70134388944e2bf9a085cdd180ed7ca5e09e81583
+  started_at: '2026-12-21T17:32:32Z'
+  expires_at: '2026-12-21T19:42:32Z'
+  finished_at: '2026-12-21T17:32:52Z'
+failure:
+  code: refused-scope
+  stage: agent
+  message: 'tasks.md: "This proposal is research. Tasks 1-4 finish and gate the research
+    package... Tasks 5-7 ... NOT authorized by approving this proposal." Tasks 1-4
+    are reviews and owner decisions; "Nothing to roll back: no repository, gitops
+    or runtime state changes."'
+notes: 'agent: tasks.md: "This proposal is research. Tasks 1-4 finish and gate the
+  research package... Tasks 5-7 ... NOT authorized by approving this proposal." Tasks
+  1-4 are reviews and owner decisions; "Nothing to roll back: no repository, gitops
+  or runtime state changes."'
+refusal:
+  kind: scope
+  reason: 'tasks.md: "This proposal is research. Tasks 1-4 finish and gate the research
+    package... Tasks 5-7 ... NOT authorized by approving this proposal." Tasks 1-4
+    are reviews and owner decisions; "Nothing to roll back: no repository, gitops
+    or runtime state changes."'
+  recommendation: Complete review tasks 1-4 on issue 967 and record the owner decision;
+    then separately authorize source onboarding (task 5), the pilot (task 6) and ANDS-1
+    (task 7).
+  recorded_at: '2026-12-21T17:32:52Z'
+  attempt_id: 29eeee56b2780003368267e70134388944e2bf9a085cdd180ed7ca5e09e81583
+completion:
+  api_version: completion.mctl.ai/v1alpha1
+  run_id: mctl-agents-implement-974d49ce
+  authoritative:
+    completion_id: ic-e3564ec206951ec8
+    content_hash: sha256:e3564ec206951ec83c0ca175a80acda57f28dd39436033082b27d51660f620a2
+    proposal_digest: sha256:6d1edbd1960a074cad8b89fb439aeb9c9bebe2368a29ca029f5219e826ce02ea
+    attempt_id: 29eeee56b2780003368267e70134388944e2bf9a085cdd180ed7ca5e09e81583
+    step: primary
+    outcome: bounded_refusal
+    stop_reason: implement_refused
+    head_sha: null
+    verification:
+      required_passed: 0
+      required_total: 4
+      optional_total: 1
+  primary_observed: true

@@ -19,6 +19,7 @@
     {"identity": "pa-telegram", "path": "secret/data/platform/mctl-telegram/pa", "effective": []},
     {"identity": "external-secrets", "path": "secret/data/platform/backstage/ghcr-credentials", "effective": ["read"]},
     {"identity": "external-secrets", "path": "secret/data/platform/r2-loki-argo", "effective": ["read"]},
+    {"identity": "external-secrets", "path": "secret/data/platform/r2-argo-logs", "effective": ["read"]},
     {"identity": "external-secrets", "path": "secret/data/platform/github-app", "effective": ["read"]},
     {"identity": "external-secrets", "path": "secret/data/platform/github-app-agents", "effective": ["deny"]},
     {"identity": "external-secrets", "path": "secret/metadata/platform/github-app-agents", "effective": ["deny"]},

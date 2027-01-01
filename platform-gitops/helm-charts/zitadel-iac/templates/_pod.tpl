@@ -81,6 +81,8 @@ containers:
     args:
       - |
         set -eu
+        {{- .Files.Get "files/wait-family.sh" | required "files/wait-family.sh is missing" | nindent 8 }}
+        wait_for_fresh_family /family
         cp /iac-root/*.tf /work/
         cp /iac-root/*.svg /work/
         cp /iac-root/*.json /work/
@@ -139,6 +141,11 @@ containers:
       - name: key
         mountPath: /iac-key
         readOnly: true
+      # Mounted, not an env var: the script waits for a refresh made after
+      # it started (files/wait-family.sh).
+      - name: family
+        mountPath: /family
+        readOnly: true
       - name: work
         mountPath: /work
       - name: tmp
@@ -153,6 +160,10 @@ volumes:
       items:
         - key: tls.key
           path: tls.key
+  # Not optional, like the Secrets above: without it the pod does not start.
+  - name: family
+    secret:
+      secretName: zitadel-iac-family
   - name: work
     emptyDir: {}
   - name: tmp

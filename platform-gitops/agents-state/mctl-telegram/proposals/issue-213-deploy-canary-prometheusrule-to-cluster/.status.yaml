@@ -1,6 +1,6 @@
-status: proposed
-updated_at: '2026-05-25T06:45:41Z'
-updated_by: mctl-agents[bot]
+status: rejected
+updated_at: '2026-12-19T16:09:40Z'
+updated_by: mashkovd
 source:
   type: github_issue
   repo: mctlhq/mctl-telegram
@@ -8,3 +8,9 @@ source:
   url: https://github.com/mctlhq/mctl-telegram/issues/213
 control:
   requires_human_approval: true
+notes: >-
+  Operator decision: obsolete, the work was delivered outside this proposal.
+  mctlhq/mctl-telegram#213 was closed as completed on 2026-09-07: the canary
+  VMRule is in this repository (vm-rules/mctl-telegram-canary.yaml), alert
+  routing was added by mctlhq/mctl-gitops#1070, and the issue records a
+  delivery drill.

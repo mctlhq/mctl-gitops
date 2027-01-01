@@ -6,17 +6,21 @@ dispatch chose:
 
   release-preflight.py preflight     before the build starts, with no credentials
   release-preflight.py publish       the same checks plus tag replacement, right
-                                     before the push, where docker is logged in
+                                     before the push, where docker is logged in.
+                                     A tag this same release already published
+                                     is reused: see reusable_digest
   release-preflight.py publish-direct   the same point, for a direct dispatch
 
 Inputs arrive as env: REPO, IMAGE_NAME, IMAGE_TAG, GIT_REF, TEAM, SERVICE,
-VALUES_PATH, VALUES_GLOB. Anything this script cannot read or decide refuses.
+VALUES_PATH, VALUES_GLOB; for publish also SOURCE_REVISION and DOCKERFILE_PATH.
+Anything this script cannot read or decide refuses.
 
 Exit: 0 allowed; 2 usage or unreadable policy; 4 path; 5 input shape;
 6 release gate; 8 repository not bound to image; 9 ref does not fit the tag;
 10 the tag exists and must not be replaced; 11 cannot tell whether it exists.
 """
 import glob as globmod
+import json
 import os
 import pathlib
 import re
@@ -41,6 +45,10 @@ SHA_TAG_RE = r"(?:main-)?([0-9a-f]{7,40})"
 # A release builds a tag that looks like a version, so a branch name such as
 # `main` cannot stand in for one.
 RELEASE_TAG_RE = r"v?[0-9]+\.[0-9]+\.[0-9]+(?:[-+.][A-Za-z0-9._-]+)?"
+# Stamped by build-image.yaml on every build, over any LABEL in the Dockerfile.
+# The second is empty unless release-deploy.yaml made the build.
+REVISION_LABEL = "org.opencontainers.image.revision"
+RELEASE_DOCKERFILE_LABEL = "ai.mctl.release.dockerfile"
 ABSENT_RE = re.compile(r"no such manifest|manifest unknown", re.I)
 
 
@@ -127,7 +135,41 @@ def check_gate():
         refuse(6, "the release gate refused this release")
 
 
-def check_tag_free():
+def inspect_json(ref, field):
+    r = subprocess.run(["docker", "buildx", "imagetools", "inspect", ref, "--format", "{{json ." + field + "}}"],
+                       capture_output=True, text=True, timeout=120)
+    if r.returncode != 0:
+        raise ValueError(f"cannot inspect {ref}: {r.stderr.strip()[:200]}")
+    return json.loads(r.stdout)
+
+
+def reusable_digest(ref):
+    """The digest behind an existing release tag, if this same release built it.
+
+    Two services can run one image (labs/agent-worker-managed and
+    labs/agent-worker-pa), and each has its own release-deploy run. The run that
+    arrives second finds the tag taken by the first. It may deploy that image only
+    when release-deploy built it from the commit and the Dockerfile this run would
+    build. Returns (digest, "") or (None, why not)."""
+    revision, dockerfile = env("SOURCE_REVISION"), env("DOCKERFILE_PATH")
+    if not re.fullmatch(r"[0-9a-f]{40}", revision) or not dockerfile:
+        return None, "this run's source revision or Dockerfile is unknown"
+    try:
+        digest = inspect_json(ref, "Manifest")["digest"]
+        if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+            raise ValueError(f"no usable digest: {digest!r}")
+        # By digest, so the labels are those of the image that will be deployed
+        # even if the tag moves in between.
+        labels = inspect_json(f"{env('IMAGE_NAME')}@{digest}", "Image")["config"]["Labels"]
+        built = labels.get(REVISION_LABEL), labels.get(RELEASE_DOCKERFILE_LABEL)
+    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError, AttributeError) as e:
+        return None, f"cannot tell what it was built from: {e}"
+    if built != (revision, dockerfile):
+        return None, f"it was built from {built}, this release is {(revision, dockerfile)}"
+    return digest, ""
+
+
+def check_tag_free(may_reuse=False):
     if tag_names_commit():
         print("tag carries the commit's sha: a rebuild is the same source")
         return
@@ -137,7 +179,17 @@ def check_tag_free():
     except (OSError, subprocess.TimeoutExpired) as e:
         refuse(11, f"cannot tell whether {ref} exists: {e}")
     if r.returncode == 0:
-        refuse(10, f"{ref} already exists and a release tag is not replaced; release a new version")
+        why = ""
+        if may_reuse:
+            digest, why = reusable_digest(ref)
+            if digest:
+                print(f"{ref} was already published by this release: reusing {digest}")
+                if env("GITHUB_OUTPUT"):
+                    with open(env("GITHUB_OUTPUT"), "a") as f:
+                        f.write(f"reuse_digest={digest}\n")
+                return
+            why = f" ({why})"
+        refuse(10, f"{ref} already exists and a release tag is not replaced; release a new version{why}")
     if not ABSENT_RE.search(r.stderr):
         refuse(11, f"cannot tell whether {ref} exists: {r.stderr.strip()[:200]}")
     print(f"{ref} does not exist yet")
@@ -179,7 +231,7 @@ def main():
         check_ref()
         check_gate()
         if stage == "publish":
-            check_tag_free()
+            check_tag_free(may_reuse=True)
     else:
         refuse(2, f"unknown stage: {stage!r}")
     print(f"release preflight: {stage} passed")

@@ -324,3 +324,38 @@ spec:
   cluster:
     name: shared-pg
   databaseReclaimPolicy: retain
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: admins-libertex-mcp-db
+spec:
+  name: "admins-libertex-mcp"
+  owner: "admins-libertex-mcp"
+  cluster:
+    name: shared-pg
+  databaseReclaimPolicy: retain
+---
+# The revision store of the shared MCP runtime. Its schema is applied by
+# "publisher migrate", as the owner.
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: mcpdecl-db
+spec:
+  name: "mcpdecl"
+  owner: "mcpdecl-owner"
+  cluster:
+    name: shared-pg
+  databaseReclaimPolicy: retain
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: labs-libertex-predictions-db
+spec:
+  name: "labs-libertex-predictions"
+  owner: "labs-libertex-predictions"
+  cluster:
+    name: shared-pg
+  databaseReclaimPolicy: retain

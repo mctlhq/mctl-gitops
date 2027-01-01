@@ -286,7 +286,7 @@ spec:
           image:
             registry: ghcr.io
             repository: mctlhq/mctl-portal
-            tag: "4.32.0"
+            tag: "4.32.2"
             pullSecrets:
               - ghcr-credentials
           resources:
@@ -366,6 +366,16 @@ spec:
             app:
               title: mctl.ai User Portal
               baseUrl: https://app.mctl.ai
+              # Without this the 404 and error pages send users to the Backstage
+              # issue tracker.
+              support:
+                url: https://mctl.ai/#contact
+                items:
+                  - title: Support
+                    icon: email
+                    links:
+                      - url: https://mctl.ai/#contact
+                        title: Contact MCTL
             organization:
               name: MCTL
             backend:
@@ -556,6 +566,10 @@ spec:
                 pvcs: "2"
                 services: "5"
               maxTeamsPerTenant: 1
+              # MCP address shown to customers on the workspace access page and
+              # in the ready email. Public on purpose: never derive it from
+              # workItems.baseUrl, which is the in-cluster Service URL.
+              mcpUrl: https://api.mctl.ai/mcp
               workspaceReady:
                 enabled: true
                 resendApiKey: ${WORKSPACE_READY_RESEND_API_KEY}

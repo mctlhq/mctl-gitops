@@ -105,6 +105,9 @@ Every sign-in needs a WebAuthn authenticator (a passkey or a security key):
   user with none enrolled is sent to enrol one, with no skip.
 - Self-registration is off and the password-reset link is hidden. Accounts
   are declared here (S3), not signed up for.
+- Organizations are created by this repository only
+  (`instance_restrictions.tf`); `allow_register` covers user accounts, not
+  organizations.
 
 Login V2 has no "passkeys only" switch: `user_login = false` also disables
 passkeys, leaving only external IdPs, and no API removes an existing password.
@@ -194,7 +197,7 @@ roles yet.
   "vault", "workflows", "frappe", "github_login"}` (`preferred_language` is
   optional, default `en`; `argocd`, `vault` and `workflows` are optional,
   default `false`, see "Argo CD sign-in" and "Vault sign-in" below, and
-  `iac/workflows.tf`; `frappe` is for tenant `erpact` only, see "ERPact copy
+  `iac/workflows.tf`; `frappe` is for tenant `<tenant>` only, see "Tenant ERP copy
   sign-in"; `github_login` is optional, see "GitHub login claim"). This repository is public,
   so the list is never in git. ExternalSecret `zitadel-iac-users` finds every
   secret under the path and folds them into `users.json` for the pod.
@@ -212,9 +215,9 @@ roles yet.
   **Adding a tenant** is a new secret. The hourly CronJob `zitadel-iac` (or
   the next sync) creates them. No PR is needed, because only data changes.
 - **Removing a user or a tenant** plans a `delete`, which the guard refuses
-  unless that address (e.g. `zitadel_human_user.tenant["erpact/alice"]`) is in
+  unless that address (e.g. `zitadel_human_user.tenant["<tenant>/alice"]`) is in
   `allowedDeletes`. The user's Argo CD grant goes with it
-  (`zitadel_user_grant.argocd_tenant["erpact/alice"]`, see below), and a tenant
+  (`zitadel_user_grant.argocd_tenant["<tenant>/alice"]`, see below), and a tenant
   also takes its `argocd_tenant` role, project grant, `argocd_groups` action
   and trigger. List every one of those addresses. Add them in a PR for that
   one change, and empty the list again afterwards.
@@ -455,7 +458,7 @@ ZITADEL preset, so the connection is WorkOS "Custom OIDC":
   2026-10-14: `user.human.email.changed` and `user.human.email.verified` in
   the same instant). Whoever can write the Vault entry therefore decides,
   unchecked, which address Anthropic and Frappe (which matches users by
-  `email` alone, see ERPact above) see for that person. Check the address
+  `email` alone, see the tenant ERP copy above) see for that person. Check the address
   belongs to them before writing it.
 
 ### GitHub login claim (#1500 phase 1)
@@ -742,13 +745,13 @@ All state is in the `zitadel` database on shared-pg, backed up by CNPG to R2
 database to a point in time, keep the masterkey from Vault unchanged, and
 restart both Deployments.
 
-### ERPact copy sign-in (#1501) - removed
+### Tenant ERP copy sign-in (#1501) - removed
 
-The Frappe sign-in of the ERPact copy (project `ERPact`, the `erpact-frappe`
-OIDC application, the `erpactVerifiedEmail` actions, the grants, and the
-Secrets `erpact-oidc-zitadel` and `erpact-frappe-users`) was removed when the
-copy left this cluster; ERPact runs on its own CLO cluster. The history of
-`iac/erpact.tf` has the design. The tenant organization `erpact` and its users
+The Frappe sign-in of the tenant ERP copy (project `<tenant>`, the `<tenant>-frappe`
+OIDC application, the `<tenant>VerifiedEmail` actions, the grants, and the
+Secrets `<tenant>-oidc-zitadel` and `<tenant>-frappe-users`) was removed when the
+copy left this cluster; that tenant runs on its own cluster. The history of
+`iac/<tenant>.tf` has the design. The tenant organization `<tenant>` and its users
 stay: Forgejo signs in through ZITADEL and its accounts are linked to them.
 The Frappe user grants were forgotten from state (`removed` blocks) rather than
 destroyed, so no user name had to be listed in `allowedDeletes`; destroying the
@@ -837,6 +840,11 @@ are tracked follow-ups, not blockers:
 - `/debug/*` (health, readiness, metrics) is denied at the edge by
   `identity/zitadel/debug-edge-deny.yaml`; probes and the metrics scrape
   reach it in-cluster.
+- The Next.js image handler of the Login UI (`/ui/v2/login/_next/image`) is
+  denied by the same file: the login pages do not use it.
+- The public host headers are fixed at the edge by
+  `identity/zitadel/public-host-headers.yaml`, on both ingresses. A second
+  public domain needs its own route and middleware, not an edit of that one.
 - Egress is DNS + shared-pg only. Adding GitHub/Google as identity providers,
   SMTP, or Actions targets needs an explicit internet egress rule in
   `identity/zitadel/networkpolicy.yaml`.
@@ -849,19 +857,154 @@ are tracked follow-ups, not blockers:
 
 ## Upgrades
 
-Bump `targetRevision` in `bootstrap/templates/core-infra/zitadel.yaml`. Read
-the ZITADEL and chart release notes first: setup migrates the schema on the
-next sync, and a downgrade after that needs the database backup.
+Bump `targetRevision` in `bootstrap/templates/core-infra/zitadel.yaml`, or both
+image tags (`image.tag` and `login.image.tag`, always together) while they
+override the chart's version. While the overrides are in place, a
+`targetRevision` bump alone changes only the chart: the server and the Login UI
+stay on the pinned release until both tags are changed or removed. Read the
+ZITADEL and chart release notes first: setup migrates the schema on the next
+sync, and a merge is the rollout.
+
+Rehearse the upgrade and the rollback locally on a database that came through
+the same versions. Merge only when a shared-pg backup completed shortly before
+(the ObjectStore status shows it; the cluster's `lastSuccessfulBackup` field
+is frozen since the move to the backup plugin), no dump or other long
+transaction runs on the `zitadel` database, and the hourly zitadel-iac run
+(minute 17) is over. Whether the previous release still runs on the migrated schema differs
+per release. Unless a rehearsal showed that it does, a downgrade needs the
+database backup.
+
+| Upgrade | Rollback, as rehearsed |
+| --- | --- |
+| v4.20.5 to v4.23.2 (2026-12-24) | Set both tags back. v4.20.5 init, setup and server ran on the migrated database, and data written by v4.23.2 stayed usable. No restore needed. |
+
+A rollback starts with ending the running Argo CD operation (Terminate in the
+UI): a sync keeps the sources it started with through all its retries, so a
+revert on `main` is not picked up before that operation is over. Never go below
+v4.20.5: older Login UI releases answer 403 `QUERY-dsfr3` to browsers that hold
+the cookie of an expired session.
+
+"Synced" does not prove an upgrade. Check the image of both Deployments, the
+setup log (`setup completed` with the new version), a zitadel-iac run without
+changes, and one real sign-in of each kind (passkey, GitHub, Google).
 
 After the bump, re-run the in-cluster probe in
 `zitadel-internal-endpoint.md`: server-side OIDC callers rely on the
 in-cluster discovery and JWKS documents staying byte-identical to the public
 ones.
 
+### Photos sign-in and family accounts
+
+`iac/photos.tf` declares the sign-in of the family photo archive
+(<https://photos.mctl.ai>): the Photos project in MCTL (`project_role_check`
+and `has_project_check`), the role `photos-user`, the confidential web client
+`immich`, the Secret `photos/photos-oidc-zitadel` (keys `client_id`,
+`client_secret`), and the organization `family` with a grant of the project.
+Never grant Photos to `customers`: anyone can create an account there. Immich
+accepts any grant on the project; the role is a label. Family members sign in
+under the same rules as the instance default login policy: a passkey, or a
+password together with a security key, never a password alone. Their login name
+is their e-mail address.
+
+**Where a sign-in without an application ends.** `family` has no access to
+<https://mctl.ai>, the instance's `default_redirect_uri`, so the organization
+has a login policy of its own, `zitadel_login_policy.family`, with
+`default_redirect_uri = https://photos.mctl.ai`. It applies to a member who
+finishes the invitation (`/verify`, then the passkey) or signs in at
+auth.mctl.ai directly. Every other attribute references
+`zitadel_default_login_policy.default`, and `tests/photos.tftest.hcl` fails if
+one differs: change sign-in rules in `login_policy.tf` only. A change made to
+the instance policy in the console does not reach `family`; the next run
+reverts it on the instance. A page opened without the user's organization in
+its URL still uses the instance value. Removing the resource plans a delete,
+which needs `zitadel_login_policy.family` in `allowedDeletes`; the organization
+then inherits the instance default again. If a policy was made for `family` by
+hand, the create fails with "already exists": remove it in the console first.
+
+**Prerequisites.** The `photos` Application must have created the empty Secret
+`photos-oidc-zitadel` and the Role/RoleBinding that lets ServiceAccount
+`zitadel/zitadel-iac` patch it. Without them the apply fails, and every hourly
+run after it, until they exist. The Vault secret below must exist before the
+ExternalSecret `zitadel-iac-family` is synced, or the `zitadel` Application is
+unhealthy and the Job pod does not start.
+
+**Vault input.** `secret/platform/zitadel/family` (not under `users/`, which
+makes tenants). One field per person, named by an opaque handle (`p1`, `p2`,
+...), never a name: the handle appears in this public repository and in plan
+logs. The value is a JSON object:
+
+```json
+{"email": "...", "first_name": "...", "last_name": "...", "preferred_language": "en", "photos": true}
+```
+
+The e-mail is lowercase, unique and not `@mctl.ai`; `preferred_language` is
+`en` (default) or `ru`; `photos` is a JSON boolean. At least one entry must
+remain. Add a field with `vault kv patch`, not `kv put`, which drops the other
+fields. Platform admins hold Photos only with `"photos": true` in their entry
+in `secret/platform/zitadel/admins`; the break-glass `mctl-admin` gets no grant.
+
+**Opt-ins are JSON booleans.** `photos` and `kubectl` of an admin, and
+`argocd`, `vault`, `workflows`, `kubectl` and `anthropic` of a tenant user,
+are `true`, `false` or absent; `kubectl_tenants` is a list of strings. Anything
+else, `"true"` in quotes included, fails the whole plan.
+A `null` is refused too.
+
+**Strings are JSON strings, records are objects.** `email`, `first_name`,
+`last_name`, `preferred_language`, `username`, `github_login`, the
+`kubectl_tenants` items and the IdP `client_id` and `client_secret` are refused
+when they are a boolean, number, `null`, object or list, and the required ones
+when absent or blank. Every user record is a JSON object, and every tenant
+secret holds at least one user: an empty tenant secret fails the plan. To
+retire a tenant, delete its secret.
+
+**A failed Vault read keeps the old Secrets.** ESO leaves the last content in
+place (for a deleted Vault secret it even reports `SecretSynced`), so a change
+in Vault can be missed while the plan stays clean. For the family input every
+run therefore waits for a `synced_at` made at least 90 seconds after it started
+(ESO refreshes this Secret every 30 seconds), so family data is applied only if
+it was read from Vault after the run started: a change written before a run is
+applied by it, or the run fails. A run takes about two to three minutes because
+of this. With no fresh stamp in 6 minutes the run fails and stops all identity
+reconciliation; check `kubectl -n zitadel get externalsecret zitadel-iac-family`
+and ESO. `users`, `admins` (the admins' `photos` opt-in included) and the other
+inputs have no such wait: after withdrawing something there, confirm that the
+ExternalSecret's `status.refreshTime` is later than the Vault write, then that
+a later run planned the destroy.
+
+**One Photos account per person.** A family e-mail address may already belong
+to another ZITADEL account. Self-registered `customers` accounts are named
+`<login>@mctl.ai` or `google.<sub>@mctl.ai`, so they do not collide: the family
+user is a second, separate account, and typing the address on the sign-in page
+finds it (the login name is matched before e-mail addresses). A browser already
+signed in with the other account is refused for Photos and offered the account
+list; choose "add another account". An admin opted in with `"photos": true`
+must not also have a family entry with the same address (the plan refuses it):
+Immich would refuse the second account. An account whose login name is that
+address (only a hand-made one can be) makes ZITADEL refuse the family user on
+every run until one of them is renamed or removed.
+
+**Adding a person sends mail at once** (ESO refreshes in 15 minutes, then the
+hourly run). Its code is an e-mail verification code, valid for 1 hour by
+ZITADEL's default, so agree the time with the person. A new one can be
+requested on the page; that message is the instance's "invite user" text,
+which says to sign in with the login name "not this e-mail address" (written
+for tenant users; for family the two are the same).
+
+**Removing.** `"photos": false` plans a destroy of
+`zitadel_user_grant.photos_family["p1"]`; removing the field also destroys
+`zitadel_human_user.family["p1"]`; for an admin it is
+`zitadel_user_grant.photos_admin["<key>"]`. Merge the PR that lists the exact
+addresses in `allowedDeletes` first, then change Vault: in the other order
+every identity run fails until the PR lands. Removing a grant stops new
+sign-ins only; existing Immich sessions and shared links stay, and are handled
+in Immich. Because the login name is the e-mail address, a destroy or replace
+of a family user prints that address in the Job log (the provider does not
+mark `login_names` sensitive), and the log reaches Loki.
+
 ### Consolidating a tenant login into an existing platform-admin login
 
-Preserve the destination user's ID and existing roles. Add `frappe_access: true` to its Vault entry for grant-only ERPact SSO
-access before retiring an ERPact tenant user. An opted-in Kubernetes admin
+Preserve the destination user's ID and existing roles. Add `frappe_access: true` to its Vault entry for grant-only tenant ERP SSO
+access before retiring a tenant user. An opted-in Kubernetes admin
 can carry additional existing tenant roles via `kubectl_tenants` in its Vault
 entry; those roles are added to `kubernetes-admins`, never substituted for it.
 Verify destination grants live before removing the source entry from Vault.

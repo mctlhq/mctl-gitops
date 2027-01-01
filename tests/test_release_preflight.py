@@ -1,4 +1,5 @@
 """scripts/release-preflight.py, and where the release workflows run it."""
+import json
 import os
 import pathlib
 import re
@@ -247,6 +248,63 @@ for stage in ("publish",):
     check(f"{stage}: silence is not read as absent", r == 11, (r, out))
     r, out, _ = run(stage=stage, docker=(1, "no such manifest: x"))
     check(f"{stage}: the other absent wording is accepted", r == 0, (r, out))
+
+# Reusing a tag this same release already published: two services, one image.
+REV, FILE, DIGEST = "76a2195" + "b" * 33, "Dockerfile.agent-worker", "sha256:" + "c" * 64
+REVISION, RELEASE_FILE = "org.opencontainers.image.revision", "ai.mctl.release.dockerfile"
+BUILT = {REVISION: REV, RELEASE_FILE: FILE}
+
+
+def reuse(labels=BUILT, digest=DIGEST, image=None, broken="", script=SCRIPT_TEXT, stage="publish", **inputs):
+    """A registry where the tag exists. Returns (rc, output, what the step output holds)."""
+    image = {"config": {"Labels": labels}} if image is None else image
+
+    def prep(tmp):
+        (tmp / "manifest.json").write_text(json.dumps({"digest": digest}))
+        (tmp / "image.json").write_text(json.dumps(image))
+        # The labels answer only to name@digest: reading them by tag must fail.
+        (tmp / "bin/docker").write_text(f"""#!/bin/sh
+case "$*" in
+  "manifest inspect "*) exit 0 ;;
+  "buildx imagetools inspect ghcr.io/mctlhq/mctl-alice:2.0.0 --format {{{{json .Manifest}}}}")
+    [ "{broken}" = manifest ] && exit 1; cat '{tmp}/manifest.json' ;;
+  "buildx imagetools inspect ghcr.io/mctlhq/mctl-alice@{digest} --format {{{{json .Image}}}}")
+    [ "{broken}" = image ] && exit 1; cat '{tmp}/image.json' ;;
+  *) echo "unexpected: $*" >&2; exit 1 ;;
+esac
+""")
+
+    with tempfile.TemporaryDirectory() as d:
+        gh = pathlib.Path(d) / "out"
+        gh.write_text("")
+        code, out, _ = run(stage=stage, script=script, prepare=prep, docker=(0, ""), GITHUB_OUTPUT=str(gh),
+                           **{"SOURCE_REVISION": REV, "DOCKERFILE_PATH": FILE, **inputs})
+        return code, out, gh.read_text()
+
+
+r = reuse()
+check("reuse: the same commit and Dockerfile hand on the published digest",
+      r[0] == 0 and r[2] == f"reuse_digest={DIGEST}\n", r)
+for label, kw in {
+    "another commit": {"labels": {**BUILT, REVISION: SHA}},
+    "another Dockerfile": {"labels": {**BUILT, RELEASE_FILE: "Dockerfile"}},
+    "a direct dispatch (empty label)": {"labels": {**BUILT, RELEASE_FILE: ""}},
+    "a build from before the label": {"labels": {REVISION: REV}},
+    "no labels": {"labels": None},
+    "a multi-platform index": {"image": {"linux/amd64": {"config": {"Labels": BUILT}}}},
+    "a malformed digest": {"digest": "sha256:abc"},
+    "an unreadable manifest": {"broken": "manifest"},
+    "an unreadable config": {"broken": "image"},
+    "an unknown source revision": {"SOURCE_REVISION": "", "labels": {**BUILT, REVISION: ""}},
+    "an unknown Dockerfile": {"DOCKERFILE_PATH": "", "labels": {**BUILT, RELEASE_FILE: ""}},
+}.items():
+    r = reuse(**kw)
+    check(f"reuse: {label} is refused, with no digest handed on", r[0] == 10 and r[2] == "", r)
+r = reuse(stage="publish-direct")
+check("reuse: a direct dispatch never reuses", r[0] == 10 and r[2] == "", r)
+r = run(stage="publish", docker=(1, ABSENT), SOURCE_REVISION=REV, DOCKERFILE_PATH=FILE)
+check("reuse: an absent tag is built, not reused", r[0] == 0 and "reusing" not in r[1], r)
+
 r, out, called = run(stage="publish", docker=(0, ""), REPO="mctlhq/mctl-telegram", IMAGE_NAME="ghcr.io/mctlhq/agent-worker-preview",
                      IMAGE_TAG="main-4ccb257", GIT_REF=SHA)
 check("a tag carrying the commit's sha may be rebuilt", r == 0 and not called, (r, out))
@@ -306,6 +364,19 @@ check("the check has no condition", "if" not in steps[i - 1])
 check("the policy checkout names this repository, not the caller's",
       steps[i - 2]["with"]["repository"] == "mctlhq/mctl-gitops")
 check("a policy path from the source is refused first", names[i - 3] == "Refuse a release policy path from the source")
+# The reused digest replaces the build and nothing else.
+RELEASE_LABEL = "ai.mctl.release.dockerfile=${{ steps.caller.outputs.direct != 'true' && inputs.dockerfile_path || '' }}"
+check("the check gets the checked-out commit and the Dockerfile",
+      steps[i - 1]["id"] == "release_check"
+      and steps[i - 1]["env"]["SOURCE_REVISION"] == "${{ steps.source_rev.outputs.revision }}"
+      and steps[i - 1]["env"]["DOCKERFILE_PATH"] == "${{ inputs.dockerfile_path }}")
+check("a reused image is not built again", steps[i]["if"].endswith("&& steps.release_check.outputs.reuse_digest == ''"), steps[i]["if"])
+check("every build stamps the release Dockerfile, empty for a direct dispatch",
+      all(RELEASE_LABEL in steps[names.index(n)]["with"]["labels"].splitlines()
+          for n in ("Build and push", "Build without registry credentials")))
+digest_step = steps[names.index("Record image digest")]
+check("the reused digest goes through the same digest check",
+      digest_step["env"]["DIGEST"].startswith("${{ steps.release_check.outputs.reuse_digest || ") and "if" not in digest_step)
 # A check that cannot fail is no check.
 for label, step in (("publish check", steps[i - 1]), ("policy path check", steps[i - 3]),
                     ("preflight", [s for s in jobs["preflight"]["steps"] if s.get("name") == "Release preflight"][0])):
@@ -325,7 +396,22 @@ def cut(line):
     return SCRIPT_TEXT.replace(line, line.replace(line.strip(), "pass"))
 
 
+def swap(old, new):
+    assert old in SCRIPT_TEXT, old
+    return SCRIPT_TEXT.replace(old, new)
+
+
 M = {
+    "reuse ignores the commit":
+        lambda: reuse(script=swap("if built != (revision, dockerfile):", "if built[1] != dockerfile:"),
+                      labels={**BUILT, REVISION: SHA})[0] == 0,
+    "reuse ignores the Dockerfile":
+        lambda: reuse(script=swap("if built != (revision, dockerfile):", "if built[0] != revision:"),
+                      labels={**BUILT, RELEASE_FILE: ""})[0] == 0,
+    "labels read by tag instead of by digest":
+        lambda: reuse(script=swap("""inspect_json(f"{env('IMAGE_NAME')}@{digest}", "Image")""", 'inspect_json(ref, "Image")'))[0] == 10,
+    "a direct dispatch may reuse":
+        lambda: reuse(stage="publish-direct", script=swap("def check_tag_free(may_reuse=False):", "def check_tag_free(may_reuse=True):"))[0] == 0,
     "binding off, another repository publishes the worker image":
         lambda: rc(script=cut("        check_binding()\n"), prepare=unpulled, **{**WORKER_RELEASE, "REPO": "mctlhq/mctl-alice"}) == 0,
     "ref rule off, a branch builds a release":
@@ -333,9 +419,9 @@ M = {
     "gate off, a partial worker release passes":
         lambda: rc(script=cut("        check_gate()\n"), **{**WORKER_RELEASE, "VALUES_PATH": WORKERS[0]}) == 0,
     "tag check off, an existing tag is replaced":
-        lambda: rc(stage="publish", script=cut("            check_tag_free()\n"), docker=(0, "")) == 0,
+        lambda: rc(stage="publish", script=cut("            check_tag_free(may_reuse=True)\n"), docker=(0, "")) == 0,
     "tag check back in preflight, every private image is refused":
-        lambda: rc(script=SCRIPT_TEXT.replace('        if stage == "publish":\n            check_tag_free()', '        check_tag_free()'),
+        lambda: rc(script=SCRIPT_TEXT.replace('        if stage == "publish":\n            check_tag_free(may_reuse=True)', '        check_tag_free()'),
                    docker=(1, "unauthorized")) == 11,
     "direct tag check off, a bound tag is replaced":
         lambda: rc(stage="publish-direct", script=cut("        check_tag_free()\n"), docker=(0, "")) == 0,

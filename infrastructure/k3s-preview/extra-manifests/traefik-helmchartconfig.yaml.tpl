@@ -9,6 +9,38 @@ spec:
     # The hub.enabled key is not accepted by the chart schema in Traefik >=v3.x
     # (additional properties not allowed), so it has been removed entirely.
 
+    # #3381: run a patched Traefik on the chart we already have.
+    #
+    # Chart 42.0.0 (pinned in ../kube.tf, local.traefik_version) defaults the
+    # image to its appVersion, v3.7.14. Upstream has published security
+    # advisories against v3.7.14 that are fixed in v3.7.15 through v3.7.23.
+    # No 42.x chart ships v3.7.23: the last one, 42.4.3, stops at v3.7.20, and
+    # 43.x moves to Traefik v3.8, a minor upgrade that is its own decision. So
+    # the image is overridden here and the chart stays where it is.
+    #
+    # The base HelmChart rendered by the kube-hetzner module carries an empty
+    # image.tag, which the chart reads as "use appVersion". helm-controller
+    # deep-merges this file over it, so this value wins. Rendered against chart
+    # 42.0.0 with the live base values: only the image of the Deployment
+    # changes. A patch release above the chart's declared maximum
+    # (traefik.io/proxy-max-version) only adds a warning to the release notes;
+    # the chart fails on a major above it, not on a patch.
+    #
+    # The chart does not upgrade CRDs, and none of ours need it: the CRD fields
+    # added between v3.7.14 and v3.7.23 (TLS fields on ServersTransport and
+    # ServersTransportTCP) are optional and nothing here sets them.
+    #
+    # Bump this for every v3.7.x security release. Drop the override in the
+    # same change that moves local.traefik_version to a chart whose appVersion
+    # is this version or newer. Left in place after that, it would hold Traefik
+    # BELOW the chart's own default, or fail the install on a chart whose
+    # minimum is above it. The render job in
+    # .github/workflows/cloudflare-origin-allowlist.yml fails when the rendered
+    # image is not the tag set here, or when no tag is set here at all, so
+    # remove that check together with the override.
+    image:
+      tag: v3.7.23
+
     # SOC F11: pin the kube-hetzner Traefik PDB. Live is 3 replicas with
     # maxUnavailable 33% (desiredHealthy 2). Do not set minAvailable here:
     # the chart emits both fields independently, and Kubernetes rejects a
@@ -184,8 +216,8 @@ spec:
     # this ingress (api.mctl.ai, tg.mctl.ai, ZITADEL) receive `?code=` and
     # `?state=` on exactly the error paths this log keeps. RequestLine is
     # dropped outright; queryParameters.defaultMode (Traefik >= 3.7.3, the
-    # cluster runs 3.7.14) strips the query from RequestPath so the path
-    # itself stays.
+    # image pinned above is newer) strips the query from RequestPath so the
+    # path itself stays.
     #
     # The chart key is accessLog, camel case; `logs.access` is rejected by
     # values.schema.json ("Additional property logs is not allowed"). Rendered

@@ -26,13 +26,17 @@ Run: python3 tests/test_k3s_plan_guard.py
 """
 from __future__ import annotations
 
+import copy
 import json
 import os
-import yaml
+import runpy
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
+
+import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 GUARD = ROOT / ".github/scripts/k3s-plan-guard.sh"
@@ -121,6 +125,114 @@ wf = yaml.safe_load((ROOT / ".github/workflows/terraform.yml").read_text())
 projections = {job: wf["jobs"][job]["env"].get("PLAN_PROJECTION") for job in ("plan", "apply")}
 if not projections["plan"] or projections["plan"] != projections["apply"]:
     failures.append(f"G6 PLAN_PROJECTION differs between jobs: {projections}")
+
+# G7. Even with restart approval, only the compression configuration delta
+# is allowed. Exercise the validation used in both jobs without a backend.
+
+planner = runpy.run_path(str(GUARD.with_name("k3s-plan.py")))
+check_scope = planner["check_scope"]
+target = rc("control_plane_config", "terraform_data", ["no-op"], "0-0-control")
+dependency = rc("server", "hcloud_server", ["no-op"])
+for resource in (target, dependency):
+    resource["mode"] = "managed"
+    resource["change"].update(before={"id": "1"}, after={"id": "1"})
+triggers = {"config": "a" * 40, "control_plane_id": "1"}
+for side in ("before", "after"):
+    target["change"][side]["triggers_replace"] = triggers.copy()
+baseline = dict(plan_of([target, dependency]), errored=False)
+candidate = copy.deepcopy(baseline)
+candidate["resource_changes"][0]["change"].update(
+    actions=["delete", "create"], replace_paths=[["triggers_replace"]],
+    after_unknown={"id": True, "triggers_replace": {}},
+    after={"triggers_replace": dict(triggers, config="b" * 40)},
+)
+check_scope(baseline, candidate)
+
+
+def reject(label, original, proposed):
+    try:
+        check_scope(original, proposed)
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return
+    failures.append(f"G7 accepted {label}")
+
+
+for key, value in (
+    ("errored", True), ("resource_changes", None), ("resource_changes", []),
+    ("resource_drift", [dependency]), ("output_changes", {"other": {}}),
+):
+    reject(key, baseline, {**candidate, key: value})
+reject("no replacement", baseline, baseline)
+reject("pending baseline restart", candidate, candidate)
+for mutation in ("node", "extra", "dependency", "duplicate", "missing", "unknown", "hash", "import"):
+    bad = copy.deepcopy(candidate)
+    items = bad["resource_changes"]
+    change = items[0]["change"]
+    if mutation == "node":
+        change["after"]["triggers_replace"]["control_plane_id"] = "2"
+    elif mutation == "extra":
+        change["after"]["input"] = "unexpected"
+    elif mutation == "dependency":
+        items[1]["change"]["actions"] = ["update"]
+    elif mutation == "duplicate":
+        items.append(items[0])
+    elif mutation == "missing":
+        items.pop()
+    elif mutation == "unknown":
+        change["after_unknown"]["triggers_replace"]["config"] = True
+    elif mutation == "hash":
+        change["after"]["triggers_replace"]["config"] = "a" * 40
+    elif mutation == "import":
+        change["importing"] = {}
+    reject(mutation, baseline, bad)
+
+# G8. Both jobs must plan with the same fixed scope. Only the read-only
+# job skips locking. No dispatch input can supply a resource address.
+for job in ("plan", "apply"):
+    steps = wf["jobs"][job]["steps"]
+    step, = [step for step in steps if step["name"] == "Tofu Plan"]
+    if step["run"] != f"python3 ../../.github/scripts/k3s-plan.py {job}":
+        failures.append(f"G8 {job} bypasses the planner")
+    if step["env"]["PLAN_SCOPE"] != "${{ github.event_name == 'push' && 'full' || inputs.scope }}":
+        failures.append(f"G8 {job} unexpected scope")
+    with tempfile.TemporaryDirectory() as tmp:
+        previous = Path.cwd()
+        try:
+            os.chdir(tmp)
+            Path(".terraform").mkdir()
+            setting = '    etcd-snapshot-compress      = "true"\n'
+            Path("kube.tf").write_text(setting)
+            calls = []
+
+            def fake_plan(directory, flags, output):
+                output.write_text("")
+                calls.append((flags.copy(), (directory / "kube.tf").read_text()))
+                return json.dumps(baseline if len(calls) == 1 else candidate).encode()
+
+            with patch.dict(planner["build"].__globals__, {"plan": fake_plan}):
+                for scope, destroy, restart in (
+                    ("-target=anything", "false", "true"),
+                    ("etcd-compression", "true", "true"),
+                    ("etcd-compression", "false", "false"),
+                ):
+                    with patch.dict(os.environ, ALLOW_DESTROY=destroy, ALLOW_REPROVISION=restart):
+                        try:
+                            planner["build"](scope, job)
+                        except ValueError:
+                            continue
+                        failures.append(f"G8 {job} accepts unsafe inputs")
+                with patch.dict(os.environ, ALLOW_DESTROY="false", ALLOW_REPROVISION="true"):
+                    planner["build"]("etcd-compression", job)
+                flags = ["-lock=false"] if job == "plan" else []
+                targeted = flags + ["-target=module.kube-hetzner.terraform_data.control_plane_config"]
+                if calls != [(targeted, ""), (targeted, setting)]:
+                    failures.append(f"G8 {job} wrong target, locking or baseline")
+                calls.clear()
+                planner["build"]("full", job)
+                if calls != [(flags, setting)]:
+                    failures.append(f"G8 {job} affected full plan")
+        finally:
+            os.chdir(previous)
 
 if failures:
     print("\n\n".join(failures))

@@ -231,3 +231,88 @@ resource "cloudflare_zero_trust_access_application" "portal_member_argocd" {
     },
   ]
 }
+
+# The portal's eighth member, grafana. Same reasoning as portal_member_argocd above:
+# the server resource (infrastructure/cloudflare/portal/mcp-servers.tf) and its
+# membership in the portal's servers[] do not create this third object, and without
+# it the server is invisible in the portal for everyone. ZITADEL access role only,
+# no pilot door: the upstream (grafana-mcp.tf) admits ZITADEL only.
+resource "cloudflare_zero_trust_access_application" "portal_member_grafana" {
+  account_id = var.account_id
+  name       = "MCP server: grafana (via portal mcp.mctl.ai)"
+  type       = "mcp"
+
+  destinations = [
+    {
+      type          = "via_mcp_server_portal"
+      mcp_server_id = "grafana"
+    },
+  ]
+
+  session_duration = "8760h"
+
+  policies = [
+    {
+      id         = cloudflare_zero_trust_access_policy.zitadel_access_role.id
+      precedence = 1
+    },
+  ]
+}
+
+# Who may see the media server at home through the portal. The other members
+# admit every login of the ZITADEL access role, i.e. every platform admin
+# (portal-zitadel.tf). That server is one person's, so this member names the
+# person: the address their ZITADEL account carries, not a pilot address.
+#
+# From the repository secret CF_PORTAL_HOME_OWNER_EMAILS (a JSON list), because
+# this repository is public. It fails closed the same way as
+# portal_pilot_emails above: no default, and an unset secret fails the plan.
+variable "portal_home_owner_emails" {
+  description = "ZITADEL addresses of the owner of the media server at home, the only ones its portal member admits."
+  type        = list(string)
+  sensitive   = true
+  nullable    = false
+
+  validation {
+    condition = length(var.portal_home_owner_emails) > 0 && alltrue([
+      for e in var.portal_home_owner_emails : can(regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", e))
+    ])
+    error_message = "portal_home_owner_emails must be a non-empty list of well-formed e-mail addresses (CF_PORTAL_HOME_OWNER_EMAILS)."
+  }
+}
+
+# The portal's ninth member, streamline: the media server at home
+# (access-stream.tf). Same reasoning as portal_member_projects above: without
+# this third object the server is invisible in the portal for everyone.
+#
+# Deliberately NOT the reusable ZITADEL policy, which would show a private home
+# server to every platform admin. `include` names the owner and `require` keeps
+# it to ZITADEL logins, so no other provider can assert the address. The server
+# itself also signs in one person only (zitadel-iac iac/streamline-home.tf).
+resource "cloudflare_zero_trust_access_application" "portal_member_streamline" {
+  account_id = var.account_id
+  name       = "MCP server: streamline (via portal mcp.mctl.ai)"
+  type       = "mcp"
+
+  destinations = [
+    {
+      type          = "via_mcp_server_portal"
+      mcp_server_id = "streamline"
+    },
+  ]
+
+  session_duration = "8760h"
+
+  policies = [
+    {
+      name       = "Owner of the media server at home"
+      decision   = "allow"
+      precedence = 1
+
+      include = [for e in var.portal_home_owner_emails : { email = { email = e } }]
+      require = [
+        { login_method = { id = cloudflare_zero_trust_access_identity_provider.zitadel.id } },
+      ]
+    },
+  ]
+}

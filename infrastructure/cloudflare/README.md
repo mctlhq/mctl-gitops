@@ -43,7 +43,7 @@ OpenTofu state** and must not be imported here until #1090 transfers them:
 | Object | Owner |
 | --- | --- |
 | Tunnel `mac-mini-mctl` (`2e60e134-…`) and its config | `mashkovd/mac-mini-infra` |
-| DNS `jellyfin.mctl.ai`, `media.mctl.ai` | `mashkovd/mac-mini-infra` |
+| DNS `jellyfin.mctl.ai`, `stream.mctl.ai` | `mashkovd/mac-mini-infra` |
 | Zone ruleset `mac-mini media cache policy` (`mctl.ai`) | `mashkovd/mac-mini-infra` |
 
 The DNS records carry the comment `Managed by mac-mini-infra OpenTofu`. **The
@@ -62,7 +62,7 @@ evidence and reasoning in #1089.
 
 | # | Object | Decision |
 | --- | --- | --- |
-| 1 | Access app `media` | **keep** — repointed to `media.mctl.ai`; the live gate in front of Overseerr |
+| 1 | Access app `media` | **keep** — repointed to `media.mctl.ai`; the live gate in front of Overseerr; **deleted** 2026-12-27 with Seerr |
 | 2 | Access apps `Temporal`, `News AI` (`*.mbank.space`) | **delete** |
 | 3 | Access app `vault` → `mashkoffdmitry-openclaw.mctl.ai` | **keep, rename** to match the host it protects |
 | 4 | Access org `auth_domain: mbank.cloudflareaccess.com` | **keep** |
@@ -120,7 +120,6 @@ later:
 | `secrets.mctl.ai` | `mctl-api` and `mctl-portal` Vault logins, and every service's Vault-cleanup PreDelete job |
 | `ops.mctl.ai` | `mctl-api` (ArgoCD API) |
 | `api.mctl.ai` | `mctl-agents` (`MCTL_MCP_URL`, hardcoded) and its Temporal workers |
-| `media.mctl.ai` | `seerrsense` → Overseerr, with the Access service token |
 | `tg.mctl.ai` | the `mctl-telegram` canary CronJob, deliberately probing from outside |
 | `tg-preview.mctl.ai` | `mctl-telegram-preview` itself: the Personal Assistant connector fetches its own OAuth metadata, token and `/mcp` endpoints over the public URL (mctl-telegram#1318), because the token audience is the public resource |
 | `workflows.mctl.ai` | Backstage's backend submitting Argo workflows (`argoWorkflows.baseUrl`) |

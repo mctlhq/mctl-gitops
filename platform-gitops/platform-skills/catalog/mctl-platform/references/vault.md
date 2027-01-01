@@ -123,6 +123,7 @@ The in-cluster MinIO (`secret/platform/minio`) was decommissioned in 2026-10;
 object storage is Cloudflare R2. Each consumer gets its own bucket-scoped R2
 API token in Vault under its platform path, e.g.
 `secret/platform/mctl-claude-remote/r2` (`access-key`, `secret-key`) or
-`secret/platform/r2-loki-argo`. Buckets are declared in
+`secret/platform/r2-argo-logs` (Argo step logs, read by Argo and mctl-api).
+Loki still uses `secret/platform/r2-loki-argo`. Buckets are declared in
 `infrastructure/cloudflare/account/r2.tf`; tokens are created in the
 Cloudflare dashboard and written to Vault by an operator.

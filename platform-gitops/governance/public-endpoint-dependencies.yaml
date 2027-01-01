@@ -288,6 +288,14 @@ entries:
   - source: platform-gitops/bootstrap/values.yaml
     workload: Application/admins-mctl-api
     variable: values.env.OAUTH_CIMD_ALLOWED_HOSTS
+    destination: mcp.mctl.ai
+    class: justified-exception
+    owner: platform
+    tracked_by: mctlhq/mctl-gitops#3279
+    reason: 'CIMD host allowlist entry for the MCP portal: the server fetches the portal client metadata document from mcp.mctl.ai, which Cloudflare serves (not this cluster), so there is no internal Service URL.'
+  - source: platform-gitops/bootstrap/values.yaml
+    workload: Application/admins-mctl-api
+    variable: values.env.OAUTH_CIMD_ALLOWED_HOSTS
     destination: glovo.mctl.ai
     class: pending-migration
     owner: platform
@@ -325,6 +333,30 @@ entries:
     owner: platform
     tracked_by: mctlhq/mctl-gitops#3279
     reason: 'Baseline: values.backstage.appConfig.app.baseUrl points at public https://app.mctl.ai; owner to move it to an internal <DEP>_INTERNAL_URL under #3279, or reclassify with evidence (link generation, audience, issuer never fetched).'
+  - source: platform-gitops/bootstrap/values.yaml
+    workload: Application/admins-mctl-portal
+    variable: values.backstage.appConfig.tenantManagement.mcpUrl
+    destination: https://api.mctl.ai/mcp
+    class: link-generation
+    owner: platform
+    evidence: 'mctl-portal plugins/tenant-backend/src/workspaceAccess.ts@4.32.0 only copies the MCP URL into the capability list of the workspace access response and the ready email; platform access is observed through workItems.baseUrl.'
+    reason: MCP endpoint shown to customers, whose clients connect from outside the cluster; the pod never fetches it.
+  - source: platform-gitops/bootstrap/values.yaml
+    workload: Application/admins-mctl-portal
+    variable: values.backstage.appConfig.app.support.url
+    destination: https://mctl.ai
+    class: link-generation
+    owner: platform
+    evidence: '@backstage/core-components useSupportConfig (mctl-portal@4.32.1) only renders app.support as browser links on error pages and support buttons.'
+    reason: Support link the user's browser follows; the pod never fetches it.
+  - source: platform-gitops/bootstrap/values.yaml
+    workload: Application/admins-mctl-portal
+    variable: values.backstage.appConfig.app.support.items[0].links[0].url
+    destination: https://mctl.ai
+    class: link-generation
+    owner: platform
+    evidence: '@backstage/core-components useSupportConfig (mctl-portal@4.32.1) only renders app.support as browser links on error pages and support buttons.'
+    reason: Support link the user's browser follows; the pod never fetches it.
   - source: platform-gitops/bootstrap/values.yaml
     workload: Application/admins-mctl-portal
     variable: values.backstage.appConfig.argoWorkflows.baseUrl
@@ -506,6 +538,21 @@ entries:
     owner: platform
     tracked_by: mctlhq/mctl-gitops#3279
     reason: 'Baseline: containers.server.env.GLOVO_LINK_RESOURCE points at public https://glovo.mctl.ai/link; owner to move it to an internal <DEP>_INTERNAL_URL under #3279, or reclassify with evidence (link generation, audience, issuer never fetched).'
+  - source: platform-gitops/bootstrap/values.yaml
+    workload: Application/photos
+    variable: values.immich.configuration.oauth.issuerUrl
+    destination: https://auth.mctl.ai
+    class: justified-exception
+    owner: platform
+    tracked_by: mctlhq/mctl-gitops#3282
+    reason: Immich takes only the issuer URL and fetches OIDC discovery from it, and discovery returns public endpoints, so no internal route applies. Sign-in with the Immich password does not depend on it.
+  - source: platform-gitops/bootstrap/values.yaml
+    workload: Application/photos
+    variable: values.immich.configuration.oauth.mobileRedirectUri
+    destination: https://photos.mctl.ai/api/oauth/mobile-redirect
+    class: oauth-redirect
+    owner: platform
+    reason: OAuth redirect URI registered with the identity provider; the browser on the phone follows it, the pod never fetches https://photos.mctl.ai/api/oauth/mobile-redirect.
   - source: platform-gitops/infra-components/observability/blackbox/access-login-probe-script.yaml
     workload: ConfigMap/access-login-probe-script
     variable: configmap.access-login-probe.py
@@ -541,11 +588,18 @@ entries:
   - source: platform-gitops/infra-components/observability/blackbox/access-login-probe-script.yaml
     workload: ConfigMap/access-login-probe-script
     variable: configmap.access-login-probe.py
-    destination: https://media.mctl.ai
+    destination: https://jellyfin.mctl.ai
     class: pending-migration
     owner: platform
     tracked_by: mctlhq/mctl-gitops#3279
-    reason: 'Baseline: configmap.access-login-probe.py points at public https://media.mctl.ai; owner to move it to an internal <DEP>_INTERNAL_URL under #3279, or reclassify with evidence (link generation, audience, issuer never fetched).'
+    reason: 'Baseline: configmap.access-login-probe.py points at public https://jellyfin.mctl.ai; owner to move it to an internal <DEP>_INTERNAL_URL under #3279, or reclassify with evidence (link generation, audience, issuer never fetched).'
+  - source: platform-gitops/infra-components/observability/blackbox/vmprobes.yaml
+    workload: VMProbe/photos-public
+    variable: probe.targets[0]
+    destination: https://photos.mctl.ai/api/server/ping
+    class: outside-in-probe
+    owner: platform
+    reason: Blackbox probe on purpose measures photos.mctl.ai from outside through the public edge; it is an outside-in check, not a service dependency.
   - source: platform-gitops/infra-components/observability/blackbox/vmprobes.yaml
     workload: VMProbe/academy-mcp
     variable: probe.targets[0]
@@ -766,6 +820,14 @@ entries:
     owner: labs/argocd-mcp
     tracked_by: mctlhq/mctl-gitops#3279
     reason: 'Baseline: containers.base-service.args[7] points at public argocd.mctl.ai; owner to move it to an internal <DEP>_INTERNAL_URL under #3279, or reclassify with evidence (link generation, audience, issuer never fetched).'
+  - source: platform-gitops/services/labs/grafana-mcp/values.yaml
+    workload: Deployment/labs-grafana-mcp-base-service
+    variable: containers.mcp-grafana.args[8]
+    destination: grafana-mcp.mctl.ai
+    class: link-generation
+    owner: labs/grafana-mcp
+    evidence: 'grafana/mcp-grafana cmd/mcp-grafana/main.go:740@v2.10.0 defines --allowed-hosts as the Host header allowlist; main.go:944-956 hands it only to DNSRebindingProtectionMiddleware. The server never dials it: its one upstream is GRAFANA_URL (in-cluster).'
+    reason: Inbound Host allowlist, not a destination. Envoy in the same pod forwards the public Host of requests that came through Cloudflare Access, and mcp-grafana refuses any other Host. Nothing is fetched from this host.
   - source: platform-gitops/services/labs/claude-remote/values.yaml
     workload: Deployment/labs-claude-remote-base-service
     variable: containers.base-service.env.MCTL_EVENTS_TELEGRAM_MCP_URL
@@ -800,6 +862,14 @@ entries:
   - source: platform-gitops/services/labs/mctl-alice/values.yaml
     workload: Deployment/labs-mctl-alice-base-service
     variable: containers.base-service.env.OAUTH_ALLOWED_REDIRECT_HOSTS
+    destination: mcp.mctl.ai
+    class: justified-exception
+    owner: labs/mctl-alice
+    tracked_by: mctlhq/mctl-gitops#3279
+    reason: 'CIMD host allowlist entry for the MCP portal: the server fetches the portal client metadata document from mcp.mctl.ai, which Cloudflare serves (not this cluster), so there is no internal Service URL.'
+  - source: platform-gitops/services/labs/mctl-alice/values.yaml
+    workload: Deployment/labs-mctl-alice-base-service
+    variable: containers.base-service.env.OAUTH_ALLOWED_REDIRECT_HOSTS
     destination: https://tg-preview.mctl.ai/pa/oauth/callback/alice
     class: oauth-redirect
     owner: labs/mctl-alice
@@ -822,18 +892,18 @@ entries:
   - source: platform-gitops/services/labs/mctl-getmatch/values.yaml
     workload: Deployment/labs-mctl-getmatch-base-service
     variable: containers.base-service.env.PUBLIC_URL
-    destination: https://gm.mctl.ai
+    destination: https://jf.mctl.ai
     class: pending-migration
     owner: labs/mctl-getmatch
     tracked_by: mctlhq/mctl-gitops#3279
-    reason: 'Baseline: containers.base-service.env.PUBLIC_URL points at public https://gm.mctl.ai; owner to move it to an internal <DEP>_INTERNAL_URL under #3279, or reclassify with evidence (link generation, audience, issuer never fetched).'
+    reason: 'Baseline: containers.base-service.env.PUBLIC_URL points at public https://jf.mctl.ai; owner to move it to an internal <DEP>_INTERNAL_URL under #3279, or reclassify with evidence (link generation, audience, issuer never fetched).'
   - source: platform-gitops/services/labs/mctl-getmatch/values.yaml
     workload: Deployment/labs-mctl-getmatch-base-service
-    variable: containers.base-service.env.REDIRECT_HOSTS
-    destination: getmatch.mctl.ai
+    variable: containers.base-service.env.ALIAS_HOSTS
+    destination: gm.mctl.ai
     class: oauth-redirect
     owner: labs/mctl-getmatch
-    reason: OAuth redirect/callback URI registered with the identity provider; the browser follows it, the pod never fetches getmatch.mctl.ai.
+    reason: Served fallback host kept for existing MCP clients; the app only matches the Host header of inbound requests and the pod never fetches gm.mctl.ai.
   - source: platform-gitops/services/labs/mctl-pairdesk/values.yaml
     workload: Deployment/labs-mctl-pairdesk-base-service
     variable: containers.base-service.env.MINI_APP_URL
@@ -1073,6 +1143,14 @@ entries:
     owner: labs/mctl-telegram
     tracked_by: mctlhq/mctl-gitops#3279
     reason: 'Baseline: containers.base-service.env.MCP_K8S_SA_AUDIENCE points at public tg.mctl.ai; owner to move it to an internal <DEP>_INTERNAL_URL under #3279, or reclassify with evidence (link generation, audience, issuer never fetched).'
+  - source: platform-gitops/services/labs/mctl-telegram/values.yaml
+    workload: Deployment/labs-mctl-telegram-base-service
+    variable: containers.base-service.env.OAUTH_CIMD_ALLOWED_HOSTS
+    destination: mcp.mctl.ai
+    class: justified-exception
+    owner: platform
+    tracked_by: mctlhq/mctl-gitops#3279
+    reason: 'CIMD host allowlist entry for the MCP portal: the server fetches the portal client metadata document from mcp.mctl.ai, which Cloudflare serves (not this cluster), so there is no internal Service URL.'
   - source: platform-gitops/services/labs/mctl-telegram/values.yaml
     workload: Deployment/labs-mctl-telegram-base-service
     variable: containers.base-service.env.OAUTH_DCR_REDIRECT_URIS
@@ -1415,3 +1493,59 @@ entries:
     owner: labs/seerrsense
     tracked_by: mctlhq/mctl-gitops#3279
     reason: 'Baseline: containers.base-service.env.SEERR_URL points at public https://media.mctl.ai; owner to move it to an internal <DEP>_INTERNAL_URL under #3279, or reclassify with evidence (link generation, audience, issuer never fetched).'
+  - source: platform-gitops/services/admins/mctl-mcp-runtime/values.yaml
+    workload: ConfigMap/mctl-products-s1b
+    variable: configmap.definition.yaml
+    destination: https://mctl.ai/products/mcp
+    class: link-generation
+    owner: admins
+    evidence: mctl-mcp-runtime@f16de59f3dc4 internal/definition/definition.go:478-484
+    reason: Canonical public resource identifier validated as metadata only.
+  - source: platform-gitops/services/admins/mctl-mcp-runtime/values.yaml
+    workload: ConfigMap/mctl-products-s1b
+    variable: configmap.snapshot.json
+    destination: https://academy.mctl.ai/practice
+    class: link-generation
+    owner: admins
+    evidence: mctl-mcp-runtime@f16de59f3dc4 internal/resolver/resolver.go:78-124
+    reason: Public product evidence link returned as static response data.
+  - source: platform-gitops/services/admins/mctl-mcp-runtime/values.yaml
+    workload: ConfigMap/mctl-products-s1b
+    variable: configmap.snapshot.json
+    destination: https://alice.mctl.ai/en/
+    class: link-generation
+    owner: admins
+    evidence: mctl-mcp-runtime@f16de59f3dc4 internal/resolver/resolver.go:78-124
+    reason: Public product evidence link returned as static response data.
+  - source: platform-gitops/services/admins/mctl-mcp-runtime/values.yaml
+    workload: ConfigMap/mctl-products-s1b
+    variable: configmap.snapshot.json
+    destination: https://docs.mctl.ai
+    class: link-generation
+    owner: admins
+    evidence: mctl-mcp-runtime@f16de59f3dc4 internal/resolver/resolver.go:78-124
+    reason: Public product evidence link returned as static response data.
+  - source: platform-gitops/services/admins/mctl-mcp-runtime/values.yaml
+    workload: ConfigMap/mctl-products-s1b
+    variable: configmap.snapshot.json
+    destination: https://mctl.ai
+    class: link-generation
+    owner: admins
+    evidence: mctl-mcp-runtime@f16de59f3dc4 internal/resolver/resolver.go:78-124
+    reason: Public product evidence link returned as static response data.
+  - source: platform-gitops/services/admins/mctl-mcp-runtime/values.yaml
+    workload: ConfigMap/mctl-products-s1b
+    variable: configmap.snapshot.json
+    destination: https://tg.mctl.ai
+    class: link-generation
+    owner: admins
+    evidence: mctl-mcp-runtime@f16de59f3dc4 internal/resolver/resolver.go:78-124
+    reason: Public product evidence link returned as static response data.
+  - source: platform-gitops/infra-components/mctl-platform/mctl-mcp-runtime/publisher.yaml
+    workload: Deployment/mcp-publisher
+    variable: containers.publisher.env.PUBLIC_BASE_URL
+    destination: https://mctl.ai/servers
+    class: link-generation
+    owner: admins
+    evidence: mctl-mcp-runtime@2f9372c3b142 internal/publisher/publisher.go:64 only builds the resource URL of a definition and of the answer.
+    reason: MCP clients call a published endpoint at this public address; the publisher never fetches it.

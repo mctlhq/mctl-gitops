@@ -1,0 +1,100 @@
+{{- range $scope := list "investigate" "implement" }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: ClusterWorkflowTemplate
+metadata:
+  name: mctl-agents-private-{{ $scope }}
+spec:
+  entrypoint: isolated
+  serviceAccountName: mctl-agents-private-runner
+  automountServiceAccountToken: false
+  executor:
+    serviceAccountName: mctl-agents-private-executor
+  arguments:
+    parameters:
+      - name: execution_id
+  archiveLogs: false
+  activeDeadlineSeconds: 1800
+  podGC:
+    strategy: OnPodCompletion
+  securityContext:
+    runAsNonRoot: true
+    fsGroup: 20000
+    seccompProfile:
+      type: RuntimeDefault
+  templates:
+    - name: isolated
+      # Per-container mounts are invisible to workflow-level volume discovery.
+      volumes:
+        - name: job
+          emptyDir:
+            medium: Memory
+            sizeLimit: 256Mi
+        - name: exchange
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: mctl-api-agent-run
+                  expirationSeconds: 600
+                  path: token
+      initContainers:
+        - name: layout
+          image: fixture.invalid/private-control:offline
+          command: [/private/layout]
+          securityContext: &control
+            runAsUser: 10001
+            runAsGroup: 20000
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: job
+              mountPath: /job
+      # No "main" mount to mirror into Argo's wait container.
+      containerSet:
+        containers:
+          - name: controller
+            image: fixture.invalid/private-control:offline
+            command: [/private/controller]
+            args: [{{ $scope | quote }}, {{ "{{workflow.parameters.execution_id}}" | quote }}]
+            securityContext: *control
+            volumeMounts:
+              - name: job
+                mountPath: /job
+              - name: exchange
+                mountPath: /var/run/secrets/mctl-api
+                readOnly: true
+          - name: producer
+            image: fixture.invalid/private-agent:offline
+            command: [/private/agent]
+            args: [{{ $scope | quote }}]
+            securityContext:
+              runAsUser: 10002
+              runAsGroup: 20000
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: [ALL]
+            volumeMounts:
+              - name: job
+                mountPath: /workspace
+                subPath: workspace
+              - name: job
+                mountPath: /source
+                subPath: source
+                readOnly: true
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: mctl-agents-private-{{ $scope }}-1234abcd
+spec:
+  workflowTemplateRef:
+    name: mctl-agents-private-{{ $scope }}
+    clusterScope: true
+  arguments:
+    parameters:
+      - name: execution_id
+        value: we_fixture_shared
+{{- end }}

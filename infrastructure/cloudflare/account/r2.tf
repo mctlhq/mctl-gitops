@@ -42,6 +42,11 @@ locals {
   # an interactive `claude auth login`, so it gets no expiry rule.
   r2_buckets_created = {
     "claude-remote-state" = "EEUR"
+
+    # Empty destinations only. Writers stay on vault-backup until the
+    # restore gates in docs/plans/r2-backup-isolation.md have passed.
+    "postgres-backup"         = "EEUR"
+    "victoria-metrics-backup" = "EEUR"
   }
 }
 

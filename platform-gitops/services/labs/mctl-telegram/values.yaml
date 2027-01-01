@@ -12,8 +12,8 @@ strategy:
   rollingUpdate: null
 image:
   repository: ghcr.io/mctlhq/mctl-telegram
-  tag: "0.165.1"
-  digest: "sha256:506ec2c5701d4b0843acbe23c7a7e7aae6943738e725b8372b2d1cc751834a03"
+  tag: "0.176.0"
+  digest: "sha256:0aae9fe9ae8c6a91c8f7efaac39d45a63b3aa03d408466c5527279ccb3b296af"
 imagePullSecrets:
   - name: ghcr-credentials
 service:
@@ -158,9 +158,15 @@ env:
   # host; production refused 3 attempts on 2026-12-08 with
   # redirect_host_not_allowed. Not in ALLOWED_ORIGINS: the registration came
   # from a server-side client, no browser Origin has been observed.
+  # agent.meta.ai/api/hatch/oauth/callback: Muse, Meta's personal AI agent,
+  # registers over DCR (user agent Muse/1.0) with that one callback and asks
+  # for read-only scopes; production refused 12 attempts on 2026-12-15 with
+  # redirect_host_not_allowed. Path-scoped: the entry admits that callback and
+  # paths below it (/callback/...), nothing else on the host (not /callbackx,
+  # not /api/other). Not in ALLOWED_ORIGINS: server-side client.
   # Loopback hosts are accepted regardless of this list. Same yq caveat as
   # ALLOWED_ORIGINS above: no colons here, but verify after any rewrite.
-  OAUTH_ALLOWED_IMPLICIT_HOSTS: "claude.ai,claude.com,chatgpt.com,grok.com,app.notion.com,ray.run,manus.im,antigravity.google,oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-,oauth-redirect.googleusercontent.com/a/user_bound_custom-mcp-,oauth-redirect-sandbox.googleusercontent.com/r/user_bound_custom-mcp-,oauth-redirect-sandbox.googleusercontent.com/a/user_bound_custom-mcp-,oauth-redirect-test.googleusercontent.com/r/user_bound_custom-mcp-,oauth-redirect-test.googleusercontent.com/a/user_bound_custom-mcp-,www.cursor.com,cursor.com,www.town.com,town.com,localhost,127.0.0.1"
+  OAUTH_ALLOWED_IMPLICIT_HOSTS: "claude.ai,claude.com,chatgpt.com,grok.com,app.notion.com,ray.run,manus.im,agent.meta.ai/api/hatch/oauth/callback,antigravity.google,oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-,oauth-redirect.googleusercontent.com/a/user_bound_custom-mcp-,oauth-redirect-sandbox.googleusercontent.com/r/user_bound_custom-mcp-,oauth-redirect-sandbox.googleusercontent.com/a/user_bound_custom-mcp-,oauth-redirect-test.googleusercontent.com/r/user_bound_custom-mcp-,oauth-redirect-test.googleusercontent.com/a/user_bound_custom-mcp-,www.cursor.com,cursor.com,www.town.com,town.com,localhost,127.0.0.1"
   # Client ID Metadata Documents (CIMD, mctlhq/mctl-telegram#773, 0.81.0): a
   # client whose client_id is an https URL on a listed host gets its redirect
   # URIs from the document at that URL instead of registering. ADVERTISE
@@ -189,7 +195,15 @@ env:
   # surface (verified on tg-preview), so never admit a path without its profile.
   # Rollback: drop the entry and the profile record; removing the entry also
   # cuts off that client's refreshes.
-  OAUTH_CIMD_ALLOWED_HOSTS: "agentspodium.com/oauth/mcp/clients/standard-hermes-4f9957/,antigravity.google,chatgpt.com,claude.ai,vscode.dev,www.town.com"
+  # mcp.mctl.ai: our Cloudflare MCP portal, which signs in to `tg` with a CIMD
+  # client_id (seen 2026-12-26, refused until listed here). Admission is
+  # path-scoped to the portal's metadata documents. Its document names two
+  # callbacks: servers-callback takes the redirect_uri ceiling in
+  # MCP_CLIENT_PROFILES below, admin scopes included; the
+  # oauth-callbacks.cloudflareaccess.com one has no record, so it keeps the
+  # #1414 default (membership scopes stripped). Rollback: drop the entry; this
+  # also cuts off the refreshes of tokens issued to that client_id.
+  OAUTH_CIMD_ALLOWED_HOSTS: "agentspodium.com/oauth/mcp/clients/standard-hermes-4f9957/,antigravity.google,chatgpt.com,claude.ai,mcp.mctl.ai/oauth/client-metadata/,vscode.dev,www.town.com"
   # Client tool profiles (mctl-telegram 0.87.0, docs/design/core-profiles.md,
   # runbook "Client tool profiles"): a token minted for a listed client sees
   # only that profile's tools, re-resolved at every refresh. Town is bound by
@@ -209,17 +223,28 @@ env:
   # safe because a CIMD client_id is the URL the server itself fetched the
   # document from. An image older than 0.148.0 refuses the client_id_prefix
   # key and does not start: roll the record back before the image.
-  # The two OAUTH_DCR_REDIRECT_URIS callbacks carry a ceiling as well, so the
-  # pinned portal client (tgdcr_*) is the one dynamically registered client
-  # whose tokens may hold admin scopes, and says so here. The ceiling lists
-  # every scope membership can grant, so it removes no scope from anyone; it
-  # drops the groups label and turns scope_ceiling_applied on for the portal.
-  # Other dynamically registered clients (tgmcp_*) still have no ceiling.
+  # The two OAUTH_DCR_REDIRECT_URIS callbacks carry a ceiling as well. It is
+  # keyed by redirect_uri, so it covers both ways the portal identifies itself:
+  # its CIMD client_id (mcp.mctl.ai above, servers-callback only) and the
+  # pinned DCR client (tgdcr_*). These are how the portal's tokens may hold
+  # admin scopes. The ceiling lists every scope membership can grant, so it
+  # removes no scope from anyone; it drops the groups label and turns
+  # scope_ceiling_applied on for the portal. An exact client_id or
+  # client_id_prefix ceiling wins over a redirect_uri one, and a CIMD client
+  # gets here only from a host listed above, whose document names that
+  # callback. Other dynamically registered clients (tgmcp_*) still have no
+  # ceiling and keep no admin scopes (#1414).
   MCP_CLIENT_PROFILES: '[{"client_id":"pa-prod","profile":"core-readonly","scope_ceiling":["telegram:dialogs:read","telegram:messages:read"]},{"client_id":"https://www.town.com/.well-known/oauth-client-id","profile":"core-reply"},{"client_id":"https://agentspodium.com/oauth/mcp/clients/standard-hermes-4f9957/tgprod.json","profile":"core-readonly","scope_ceiling":["telegram:dialogs:read","telegram:messages:read"]},{"client_id":"https://antigravity.google/oauth/client-metadata.json","scope_ceiling":["telegram:dialogs:read","telegram:messages:read","telegram:messages:send","telegram:messages:pin","account:manage"]},{"redirect_uri":"https://claude.ai/api/mcp/auth_callback","scope_ceiling":["telegram:dialogs:read","telegram:messages:read","telegram:messages:send","telegram:messages:pin","account:manage"]},{"client_id_prefix":"https://chatgpt.com/oauth/","scope_ceiling":["telegram:dialogs:read","telegram:messages:read","telegram:messages:send","telegram:messages:pin","account:manage"]},{"client_id":"https://vscode.dev/oauth/client-metadata.json","scope_ceiling":["telegram:dialogs:read","telegram:messages:read","telegram:messages:send","telegram:messages:pin","account:manage"]},{"redirect_uri":"https://mcp.mctl.ai/servers-callback","scope_ceiling":["telegram:dialogs:read","telegram:messages:read","telegram:messages:send","telegram:messages:pin","account:manage","admin:users","admin:users:read","admin:broadcast"]},{"redirect_uri":"https://dash.cloudflare.com/6a09f637d20e1f66a8e9d45ebe778058/one/access-controls/ai-controls/mcp-server/oauth-callback/tg","scope_ceiling":["telegram:dialogs:read","telegram:messages:read","telegram:messages:send","telegram:messages:pin","account:manage","admin:users","admin:users:read","admin:broadcast"]}]'
   # The portal's static client `cloudflare-portal-mcp` (0.63.0) was retired
-  # on 2026-09-26 after the `tg` upstream moved to automatic (DCR) mode; the
-  # portal now holds a pinned DCR client from OAUTH_DCR_REDIRECT_URIS below
-  # (mctlhq/mctl-gitops#1363). The one preregistered client is the PA's: a
+  # on 2026-09-26 after the `tg` upstream moved to automatic (DCR) mode
+  # (mctlhq/mctl-gitops#1363). The `tg` server registration made then is a
+  # pinned DCR client (tgdcr_*, from OAUTH_DCR_REDIRECT_URIS below; still the
+  # one on the portal on 2026-12-26). Sign-ins from the portal also arrive with
+  # its CIMD client_id (mcp.mctl.ai in OAUTH_CIMD_ALLOWED_HOSTS; Cloudflare
+  # added CIMD on 2026-12-15). Do not re-register `tg` in CIMD mode as it
+  # stands: admin authorization would then use Cloudflare's shared callback,
+  # which has no record here, so it would get no admin scopes. The one
+  # preregistered client is the PA's: a
   # public PKCE client with one exact callback on the PA route, bound in
   # MCP_CLIENT_PROFILES above to core-readonly with a read-only ceiling.
   OAUTH_PREREGISTERED_CLIENTS: '[{"client_id":"pa-prod","client_name":"Personal Assistant","redirect_uris":["https://tg.mctl.ai/pa/oauth/callback/tg"]}]'

@@ -1,0 +1,85 @@
+# Canary for the originals on the Storage Box. While nobody uploads, a box that
+# stops answering is otherwise noticed only when the last backup is 28 hours
+# old. Every 10 minutes a new pod reads one file through the share; no success
+# for 40 minutes, held for 10 more, fires PhotosShareProbeStale
+# (vm-rules/photos-alerts.yaml).
+#
+# iflag=direct is load-bearing: the share is mounted cache=strict and the node
+# keeps the mount and its page cache between pods, so a plain read could be
+# answered without the box. With cache=strict an O_DIRECT open reads from the
+# server. The pinned image's BusyBox 1.37.0 dd opens with O_DIRECT and clears
+# it only when a read returns EINVAL (coreutils/dd.c, clear_O_DIRECT), then
+# retries buffered. An unanswered read does not end that way, and Linux v6.18
+# sends every O_DIRECT read of a cache=strict file to the server
+# (fs/smb/client/file.c, cifs_strict_readv).
+#
+# A client-side EINVAL would let that retry be served by the cache. BusyBox has
+# no switch to turn the retry off, and this is accepted: the server's own
+# EINVAL is still an answer from the box.
+#
+# Success needs both: dd exits 0 (a read that timeout killed after some bytes
+# fails) and bytes came out (dd also exits 0 on an empty file). No pipe: its
+# status would be that of the last command only.
+#
+# A failed Job of this CronJob is muted in Alertmanager on purpose
+# (bootstrap/templates/observability/monitoring.yaml).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: photos-share-probe
+  namespace: photos
+spec:
+  schedule: "*/10 * * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      # A mount that cannot be made leaves the pod in ContainerCreating.
+      activeDeadlineSeconds: 300
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: photos-share-probe
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            # The share is mounted for uid 1000 only.
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: read
+              # The image of the backup job, so no further image is needed.
+              # Only its busybox is used.
+              image: docker.io/restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a
+              # Immich keeps the file .immich on the share. It is missing on an
+              # empty mount point, so that fails too, as does an empty file.
+              command: ["sh", "-c", "out=$(timeout 60 dd if=/data/upload/.immich bs=4096 count=1 iflag=direct) && [ -n \"$out\" ]"]
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 16Mi
+                limits:
+                  cpu: 100m
+                  memory: 64Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: originals
+                  mountPath: /data/upload
+                  readOnly: true
+          volumes:
+            - name: originals
+              persistentVolumeClaim:
+                claimName: photos-upload

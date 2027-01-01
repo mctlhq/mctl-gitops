@@ -22,7 +22,9 @@ on:
     - cron: "*/30 * * * *"
   workflow_dispatch:
   # Also on changes to the checker or its coverage manifest, so a mistake in
-  # either is caught by the PR that makes it rather than by a 3am cron.
+  # either is caught by the PR that makes it rather than by a 3am cron. A PR
+  # gets the self-test and the offline manifest pass only: the release reads
+  # need a key that is released to main alone.
   pull_request:
     paths:
       - .github/scripts/deploy-signal.py
@@ -37,7 +39,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check:
+  self-test:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -47,7 +49,35 @@ jobs:
         # A checker that has never been seen to fail is not known to work.
         run: python3 .github/scripts/deploy-signal.py --self-test
 
+      - name: Manifest covers the tree
+        if: github.event_name == 'pull_request'
+        run: python3 .github/scripts/deploy-signal.py --offline
+
+  check:
+    if: github.event_name != 'pull_request'
+    needs: self-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Main-only environment (mctlhq/mctl-gitops#1033), as in release-drift.yml:
+    # it holds ORG_READ_APP_PRIVATE_KEY, so a dispatch from another ref is
+    # refused before any step runs. No fallback to another token.
+    environment: app-org-read
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      # Some release_repo entries are private, and GITHUB_TOKEN is scoped to
+      # this repository. The mctl-org-read App is installed on all of them.
+      - name: Generate read token
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.ORG_READ_APP_CLIENT_ID }}
+          private-key: ${{ secrets.ORG_READ_APP_PRIVATE_KEY }}
+          owner: mctlhq
+          permission-contents: read
+          permission-metadata: read
+
       - name: Every release is deployed
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ steps.app.outputs.token }}
         run: python3 .github/scripts/deploy-signal.py

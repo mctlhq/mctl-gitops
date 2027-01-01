@@ -176,7 +176,8 @@ ALLOWED_LINES: dict[str, frozenset[str]] = {
         '            GLOVO_C2_KILLSWITCH_ENABLED: "true"',
         # C2 link step: the product host joins the CIMD allowlist, so the link
         # helper's client document is accepted (no per-owner registration).
-        '            OAUTH_CIMD_ALLOWED_HOSTS: "antigravity.google,chatgpt.com,claude.ai,vscode.dev,glovo.mctl.ai"',
+        # mcp.mctl.ai is the MCP portal's CIMD client; the line stays pinned whole.
+        '            OAUTH_CIMD_ALLOWED_HOSTS: "antigravity.google,chatgpt.com,claude.ai,mcp.mctl.ai,vscode.dev,glovo.mctl.ai"',
         # C2 owner-only cutover wiring (mctlhq/mctl-gitops#2777): mctl-api's
         # consent routes and the shared cohort size, behind apiConsent.
         '            {{- if .Values.mctlGlovo.apiConsent }}',
@@ -485,10 +486,8 @@ def render_checks(root: Path) -> None:
         if shutil.which(tool) is None:
             raise Unknown(f"{tool} not installed")
     base = root / STAGED
-    schema = ["-schema-location", "default"]
-    crd = os.environ.get("CRD_SCHEMA_LOCATION")
-    if crd:
-        schema += ["-schema-location", crd]
+    # Set by validate-manifests.yml; without it only built-in kinds resolve.
+    schema = ["-schema-location", os.environ.get("SCHEMA_LOCATION") or "default"]
     jobs = []
     for name in ("facade", "provider", "control"):
         for flag in ("false", "true"):
