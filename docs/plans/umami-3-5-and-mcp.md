@@ -1,8 +1,7 @@
 # Umami 3.5.1, then read-only MCP
 
-Status: step 1 is the pull request that adds this file. Step 2 (MCP) is a
-proposal; nothing for it is deployed, and no key, Vault secret or Cloudflare
-object exists. Spike with the security conditions: #3041. Heatmaps (#3042) are
+Status: step 1 is #3635. Step 2 (MCP) is prepared in a pull request of its own
+on top of it; how to turn it on is `docs/runbooks/umami-mcp.md`. Spike with the security conditions: #3041. Heatmaps (#3042) are
 out of scope.
 
 Two steps, not one pull request: the upgrade is rolled back by a revert, while
@@ -85,21 +84,8 @@ Pieces of the recommended route:
 5. Its API key in Vault at `teams/admins/umami-mcp`. Umami keys do not expire:
    rotate by creating a second key, updating Vault, then revoking the first.
 
-Tools on (19): `list_websites`, `get_website_daterange`, `get_website_stats`,
-`get_website_traffic`, `get_website_metrics`, `get_realtime`,
-`get_event_stats`, `get_event_series`, `get_session_stats`, `get_annotations`,
-`list_segments`, `list_funnels`, `run_funnel`, `get_goals`, `run_journey`,
-`run_retention`, `run_attribution`, `get_revenue`, `get_performance`.
-
-Tools off (4): `get_events`, `get_sessions` and `get_session` return single
-visitors; `get_event_properties` returns raw values sent with events.
-
-Order: the owner creates the team, user and key and stores the key; a pull
-request adds the service, `MCP_ENABLED` and the Cloudflare objects;
-`cloudflare-apply`; a second pull request sets the application's AUD; "Authenticate
-server" in the Cloudflare dashboard; a last pull request sets the allowlist.
-
-Off switch: remove `MCP_ENABLED`, or revoke the key in Umami.
+The tool list, the order of steps, key rotation and the off switch are in
+`docs/runbooks/umami-mcp.md`.
 
 ## Where this differs from #3041: the owner decides
 
@@ -108,7 +94,8 @@ Off switch: remove `MCP_ENABLED`, or revoke the key in Umami.
 - **Small groups.** #3041 wants small cells suppressed. Umami has no such
   setting: `get_website_metrics` can break traffic down to a city, or list
   `distinctId`. Either accept that for the owner's own use, or add an adapter.
-- **Limits.** #3041 wants bounded rate, time and data ranges. Umami caps only
-  the page size. Envoy can limit the request rate; time ranges stay open.
+- **Limits.** #3041 wants bounded rate, time and data ranges. Envoy limits the
+  rate to 120 requests a minute and Umami caps the page size; time ranges stay
+  open.
 - **Other clients.** #3041 wants ChatGPT, Cursor and the personal assistant
   tested. This plan covers the portal only.

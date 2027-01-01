@@ -64,6 +64,10 @@ env:
   CLIENT_IP_HEADER: cf-connecting-ip
   DISABLE_UPDATES: "1"
   DISABLE_TELEMETRY: "1"
+  # Umami's own read-only MCP endpoint, /mcp. It takes account API keys only. On
+  # the public hosts it stays behind forward-auth like every other path; clients
+  # come through admins/umami-mcp (docs/runbooks/umami-mcp.md).
+  MCP_ENABLED: "1"
   # 3.5 accepts browser errors on the public /api/send even when no site turns
   # them on (up to ~48 KB each, 120 a minute per site by default). No site of
   # ours sends them, so keep what an anonymous caller can write to shared-pg

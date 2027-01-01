@@ -66,9 +66,9 @@ API = "https://api.cloudflare.com/client/v4"
 # registered by DCR from the start (mcp-servers.tf, no auth_credentials, no
 # client_secret); in state before it was named here, it would abort the scan
 # the same way `alice` once did. `grafana` is the eighth, registered the same way,
-# and `streamline` the ninth.
+# and `streamline` the ninth. `umami` is the tenth, by DCR like `grafana`.
 DCR_SERVERS = {"projects", "alice", "coolify", "seerrsense", "api", "tg", "argocd",
-               "grafana", "streamline"}
+               "grafana", "streamline", "umami"}
 
 
 class Undetermined(Exception):

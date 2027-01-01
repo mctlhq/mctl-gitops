@@ -377,3 +377,30 @@ resource "cloudflare_zero_trust_access_ai_controls_mcp_server" "streamline" {
     ignore_changes = [updated_tools, updated_prompts]
   }
 }
+
+# The tenth upstream: the read-only MCP endpoint built into Umami, for the web
+# analytics of the platform's sites. Registered by DCR exactly like grafana above: no
+# auth_credentials and no client_secret. The origin sits behind a Cloudflare Access
+# application with Managed OAuth and DCR (../account/umami-mcp.tf), and an Envoy
+# verifies the Access assertion before Umami sees a request.
+#
+# Its allowlist is the literal list in mapping.json, as for argocd and grafana. The
+# tools that return single visitors stay off (docs/runbooks/umami-mcp.md).
+resource "cloudflare_zero_trust_access_ai_controls_mcp_server" "umami" {
+  account_id = var.account_id
+  id         = "umami"
+  name       = "Umami, read-only (umami-mcp.mctl.ai)"
+  hostname   = "https://umami-mcp.mctl.ai/mcp"
+  auth_type  = "oauth"
+
+  description = "Read-only web analytics of the platform's sites: visits, traffic sources, events, funnels, retention. Registered by DCR; the origin is behind Access with Managed OAuth. Umami has no write tools."
+
+  secure_web_gateway               = false
+  is_shared_oauth_callback_enabled = false
+
+  lifecycle {
+    # mcp-portal.tf writes the mapping; declaring updated_tools here too would give
+    # this root two writers of one mapping.
+    ignore_changes = [updated_tools, updated_prompts]
+  }
+}

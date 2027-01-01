@@ -316,3 +316,28 @@ resource "cloudflare_zero_trust_access_application" "portal_member_streamline" {
     },
   ]
 }
+
+# The portal's tenth member, umami. Same reasoning as portal_member_grafana above:
+# without this object the server is invisible in the portal for everyone. ZITADEL
+# access role only, no pilot door: the upstream (umami-mcp.tf) admits ZITADEL only.
+resource "cloudflare_zero_trust_access_application" "portal_member_umami" {
+  account_id = var.account_id
+  name       = "MCP server: umami (via portal mcp.mctl.ai)"
+  type       = "mcp"
+
+  destinations = [
+    {
+      type          = "via_mcp_server_portal"
+      mcp_server_id = "umami"
+    },
+  ]
+
+  session_duration = "8760h"
+
+  policies = [
+    {
+      id         = cloudflare_zero_trust_access_policy.zitadel_access_role.id
+      precedence = 1
+    },
+  ]
+}
