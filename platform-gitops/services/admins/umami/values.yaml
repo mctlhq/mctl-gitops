@@ -9,7 +9,7 @@
 # the image that was tested.
 image:
   repository: ghcr.io/umami-software/umami
-  tag: "3.4.0@sha256:85909afc45bdcda1917394594a087421fdbb05610fded0fa9f6fb861abb2f367"
+  tag: "3.5.1@sha256:3a7d6bc4a873db874c0674fd38cddb2507d416dc7beccacd19e2d196d02222a0"
 service:
   port: 3000
 backstage:
@@ -64,6 +64,11 @@ env:
   CLIENT_IP_HEADER: cf-connecting-ip
   DISABLE_UPDATES: "1"
   DISABLE_TELEMETRY: "1"
+  # 3.5 accepts browser errors on the public /api/send even when no site turns
+  # them on (up to ~48 KB each, 120 a minute per site by default). No site of
+  # ours sends them, so keep what an anonymous caller can write to shared-pg
+  # at the minimum the image allows. Raise it if error tracking is adopted.
+  ERRORS_PER_MINUTE: "1"
   # COLLECT_API_ENDPOINT must stay unset: applying it makes Umami write to its
   # own files at start, which crashes with EROFS on the read-only root.
   # /api/send is the default and is what the public ingress below routes.
@@ -149,6 +154,11 @@ extraContainers: []
 # rows the DELETEs miss shows up as a failed Job instead of silent retention.
 # Saved reports, segments, boards, links, pixels and saved replays are
 # configuration, not visitor records, and are left alone.
+#
+# 3.5 added error tracking: error_event is a visitor record; error_issue groups
+# events under a title taken from an error message, so it goes once it is past
+# the cut-off and has no events left. error_rate_limit holds one counter per
+# website and no visitor data.
 #
 # Websites are declared here deterministically so that every site tracked by
 # the platform has a stable website_id known in advance by client builds,
@@ -292,14 +302,20 @@ extraObjects:
                       DELETE FROM session_replay WHERE created_at < now() - interval '2 years';
                       DELETE FROM heatmap_event  WHERE created_at < now() - interval '2 years';
                       DELETE FROM session_link   WHERE created_at < now() - interval '2 years';
+                      DELETE FROM error_event    WHERE created_at < now() - interval '2 years';
+                      DELETE FROM error_issue i
+                       WHERE i.created_at < now() - interval '2 years'
+                         AND NOT EXISTS (SELECT 1 FROM error_event e WHERE e.issue_id = i.issue_id);
                       DELETE FROM session s
                        WHERE s.created_at < now() - interval '2 years'
-                         AND NOT EXISTS (SELECT 1 FROM website_event e WHERE e.session_id = s.session_id);
+                         AND NOT EXISTS (SELECT 1 FROM website_event e WHERE e.session_id = s.session_id)
+                         AND NOT EXISTS (SELECT 1 FROM error_event e WHERE e.session_id = s.session_id);
                       DO $check$
                       DECLARE t text; n bigint;
                       BEGIN
                         FOREACH t IN ARRAY ARRAY['website_event','event_data','session_data','revenue',
-                                                 'session_replay','heatmap_event','session_link']
+                                                 'session_replay','heatmap_event','session_link',
+                                                 'error_event']
                         LOOP
                           EXECUTE format('SELECT count(*) FROM %I WHERE created_at IS NULL OR created_at < now() - interval ''2 years''', t) INTO n;
                           IF n > 0 THEN RAISE EXCEPTION '% rows in % are past retention or have no created_at', n, t; END IF;
