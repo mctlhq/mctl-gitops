@@ -60,8 +60,8 @@ Storage Box BX11 (1 TB), EUR 3.20 a month. Prices without VAT.
   measured. A volume can be enlarged and never shrunk, and every increase needs
   the owner's decision. Check the room before a large upload or import. The
   ResourceQuota admits exactly the three claims in use, so a fourth
-  needs a quota change in a PR. The claims take 51Gi of its 70Gi (media 40,
-  database 10, share 1), which leaves 19Gi to grow a volume. The media
+  needs a quota change in a PR. The claims take 61Gi of its 70Gi (media 50,
+  database 10, share 1), which leaves 9Gi to grow a volume. The media
   claim grows through `media-pvc.yaml`. The database claim grows by
   patching `data-photos-db-0` itself; leave the size in the StatefulSet
   template as it is, because Kubernetes refuses a change to
