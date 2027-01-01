@@ -105,11 +105,16 @@ externalSecret:
     - secretKey: ACADEMY_WEB_PRACTICE_SESSIONS_USERS
       remoteKey: teams/labs/mctl-academy
       property: ACADEMY_WEB_PRACTICE_SESSIONS_USERS
-# Rolls the pod so it reads ACADEMY_MCP_PILOT_CLAUDE_CLIENT, which the ExternalSecret
-# gained after the pod started (mctl-academy#746 stage C). Same effect as
-# `kubectl rollout restart`; change the value to roll again.
+    # Learners whose model may record a practice answer said aloud (mctl-academy#971,
+    # decision D2-V; docs/mcp-voice-answer.md). Academy user ids joined by ",".
+    - secretKey: ACADEMY_MCP_VOICE_SUBMIT_USERS
+      remoteKey: teams/labs/mctl-academy
+      property: ACADEMY_MCP_VOICE_SUBMIT_USERS
+# Rolls the pod so it reads ACADEMY_MCP_VOICE_SUBMIT_USERS, which the ExternalSecret
+# gains with this value (mctl-academy#971). Same effect as `kubectl rollout restart`;
+# change the value to roll again.
 podAnnotations:
-  kubectl.kubernetes.io/restartedAt: "2026-12-12T17:20:00Z"
+  kubectl.kubernetes.io/restartedAt: "2027-01-01T22:45:00Z"
 extraContainers: []
 # One-shot operator Jobs for the personal-MCP pilot (mctl-academy
 # docs/mcp-pilot-operator-runbook.md). Nothing here runs by default: every Job is
