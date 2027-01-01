@@ -88,6 +88,12 @@ BOOT_PLACEHOLDERS = {
 KEEP_GLOVO_PREFIXES = ("GLOVO_CONSENT", "GLOVO_C2")
 READYZ_DEADLINE = 120  # seconds until /readyz must have answered
 PULL_ATTEMPTS = 3
+# From this release the API no longer creates the incident schema at startup;
+# the image ships ALERTS_MIGRATE for it (mctl-api#1364), so the stage runs it on
+# the throwaway database before boot. Decided from the version string alone,
+# never by probing the image.
+MIN_ALERTS_MIGRATE_VERSION = "4.190.2"
+ALERTS_MIGRATE = "/usr/local/bin/alerts-migrate"
 
 # The Secrets the Application reads these keys from, and the writer in
 # zitadel-iac. If the wiring changes, the fixture no longer stands for what
@@ -269,18 +275,24 @@ def throwaway_signing_keys():
                        "keys": [{"kid": "readyz-throwaway", "alg": "EdDSA", "private_key_pem": res.stdout}]}, separators=(",", ":"))
 
 
-def check_stores(image, env, docker="docker", deadline=READYZ_DEADLINE):
+def check_stores(image, tag, env, docker="docker", deadline=READYZ_DEADLINE):
     """Stage 2: the config check never opens a store, so a boot-time store-init
     failure (mctl-api#1136: a cancelled init context failed the consent store
     only when the chart lit it) passed it and showed in production only
     (mctl-gitops#2827 / #2830). Start the image with the same rendered env plus
     a throwaway Postgres on an internal network (no route out), and require
-    /readyz to report stores ok. Could not observe is a failure of the check."""
+    /readyz to report stores ok. Could not observe is a failure of the check.
+
+    For tag >= MIN_ALERTS_MIGRATE_VERSION the image's own alerts-migrate runs on
+    the empty database first. That proves the migrator works from scratch, and
+    says nothing about whether production has been migrated."""
     if shutil.which(docker) is None:
         raise Refuse(f"RUNNER PROBLEM, not a config rejection: {docker} not found, cannot boot {image}")
     import time
-    tag = f"{os.getpid()}"
-    net, pg, api = f"mctl-api-readyz-net-{tag}", f"mctl-api-readyz-pg-{tag}", f"mctl-api-readyz-{tag}"
+    migrates = semver(tag, "image.tag") >= semver(MIN_ALERTS_MIGRATE_VERSION, "MIN_ALERTS_MIGRATE_VERSION")
+    uid = os.getpid()
+    net, pg, api = f"mctl-api-readyz-net-{uid}", f"mctl-api-readyz-pg-{uid}", f"mctl-api-readyz-{uid}"
+    mig = f"mctl-api-readyz-migrate-{uid}"
     port = env.get("PORT", "8080")
     pw = "throwaway-not-a-secret"
     for img in (PG_IMAGE, PROBE_IMAGE):
@@ -338,6 +350,18 @@ def check_stores(image, env, docker="docker", deadline=READYZ_DEADLINE):
             for name in sorted(dbnames - {"postgres"}):
                 if run([docker, "exec", pg, "psql", "-U", "postgres", "-c", f'CREATE DATABASE "{name}"']).returncode != 0:
                     raise Refuse(f"RUNNER PROBLEM: could not create database {name!r} in the throwaway Postgres")
+            if migrates:
+                # ALERT_DB_URL takes precedence over AUDIT_DB_URL, as in the API.
+                dsn = renv.get("ALERT_DB_URL") or renv["AUDIT_DB_URL"]
+                try:
+                    r = run([docker, "run", "--rm", "--name", mig, "--network", net, "--read-only", "--cap-drop", "ALL",
+                             "--security-opt", "no-new-privileges", "-e", "ALLOW_INSECURE_DB=true",
+                             "-e", f"ALERTS_MIGRATION_URL={dsn}", "--entrypoint", ALERTS_MIGRATE, image], timeout=RUN_TIMEOUT)
+                except subprocess.TimeoutExpired:
+                    raise Refuse(f"READYZ STAGE: alerts-migrate of {image} did not finish in {RUN_TIMEOUT}s; the bump is refused")
+                if r.returncode != 0:
+                    raise Refuse(f"READYZ STAGE: alerts-migrate of {image} failed on an empty throwaway database (exit {r.returncode}); "
+                                 f"the bump is refused:\n{(r.stdout + r.stderr).strip()[-1500:]}")
             r = run([docker, "run", "-d", "--name", api, "--network", net, "--read-only", "--tmpfs", "/tmp:rw,mode=1777", "--tmpfs", "/data:rw,mode=1777",
                      "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--env-file", str(envfile), image])
             if r.returncode != 0:
@@ -362,7 +386,7 @@ def check_stores(image, env, docker="docker", deadline=READYZ_DEADLINE):
                 time.sleep(1)
             raise Refuse(f"READYZ STAGE: no usable /readyz answer from {image} in {deadline}s (last: {last}); not observed is not ok")
     finally:
-        for c in (api, pg):
+        for c in (api, mig, pg):
             run([docker, "rm", "-f", c])
         run([docker, "network", "rm", net])
 
@@ -408,7 +432,7 @@ def guard(values, fixture_path, tag_override=None, min_version=MIN_CHECKER_VERSI
     check_image(f"{IMAGE_REPO}:{tag}", env, docker)
     print(f"{IMAGE_REPO}:{tag} accepted the rendered configuration ({OK_LINE})")
     if readyz:
-        check_stores(f"{IMAGE_REPO}:{tag}", env, docker)
+        check_stores(f"{IMAGE_REPO}:{tag}", tag, env, docker)
         print(f"{IMAGE_REPO}:{tag} booted on the rendered configuration and /readyz reports stores ok")
     return "ok"
 
@@ -427,6 +451,8 @@ case "$1" in
   inspect) if [ "$FAKE_READYZ" = exited ]; then echo false; else echo true; fi; exit 0 ;;
   run)
     case "$*" in
+      # Before *postgres:*, which the migration DSN in these arguments matches.
+      *alerts-migrate*) if [ "$FAKE_MIGRATE" = fail ]; then echo "migration boom" >&2; exit 1; fi; exit 0 ;;
       *curlimages*)
         case "$FAKE_READYZ" in
           ok) printf '{"status":"ready","checks":{"stores":"ok"}}\n200' ;;
@@ -567,9 +593,10 @@ def selftest():
         # seeing stores ok is a failure; only an observed ok passes.
         def gz(mode, deadline=3, values=None):
             os.environ["FAKE_MODE"] = "ok"
+            os.environ["FAKE_MIGRATE"] = "ok"
             os.environ["FAKE_READYZ"] = mode
             (Path(str(log) + ".n")).unlink(missing_ok=True)
-            return lambda: check_stores("img:1", build_env(copy.deepcopy(values or base), json.loads(FIXTURE.read_text())), dk, deadline)
+            return lambda: check_stores("img:1", "4.190.1", build_env(copy.deepcopy(values or base), json.loads(FIXTURE.read_text())), dk, deadline)
 
         def ok_(fn):
             return lambda: (fn(), "ok")[1]
@@ -583,15 +610,15 @@ def selftest():
         expect("readyz: malformed body is a failure", gz("malformed", deadline=2), "not observed is not ok")
         expect("readyz: image exits before answering", gz("exited"), "exited before answering")
         expect("readyz: chart env sets ALLOW_INSECURE_DB itself",
-               lambda: check_stores("img:1", {"ALLOW_INSECURE_DB": "true"}, dk, 2), "sets it only for its own")
+               lambda: check_stores("img:1", "4.190.1", {"ALLOW_INSECURE_DB": "true"}, dk, 2), "sets it only for its own")
         expect("readyz: rendered env has no AUDIT_DB_URL (stores would be unconfigured)",
-               lambda: check_stores("img:1", {}, dk, 2), "AUDIT_DB_URL is missing")
+               lambda: check_stores("img:1", "4.190.1", {}, dk, 2), "AUDIT_DB_URL is missing")
         # What the stage hands the image: the stub keeps the env file it was given.
         os.environ["FAKE_READYZ"] = "ok"
         os.environ["FAKE_MODE"] = "ok"
         log.write_text("")
         rendered = build_env(copy.deepcopy(base), json.loads(FIXTURE.read_text()))
-        check_stores("img:1", {**rendered, "GLOVO_ENABLED": "true", "GLOVO_DB_URL": "postgresql://u:p@shared-pg:5432/x",
+        check_stores("img:1", "4.190.1", {**rendered, "GLOVO_ENABLED": "true", "GLOVO_DB_URL": "postgresql://u:p@shared-pg:5432/x",
                                "GLOVO_CONSENT_ENABLED": "true", "GLOVO_C2_CAPACITY": "1",
                                "LIFECYCLE_DB_URL": "postgresql://u:p@shared-pg:5432/mctl-lifecycle?sslmode=require"}, dk, 3)
         given = dict(ln.split("=", 1) for ln in Path(str(log) + ".env").read_text().splitlines())
@@ -617,6 +644,48 @@ def selftest():
         print(("PASS " if not problems else "FAIL ") + "readyz: what the image is handed" + ("" if not problems else f" {problems}"))
         if problems:
             failures.append("env handed to the image")
+        # alerts-migrate: run from MIN_ALERTS_MIGRATE_VERSION on, before the boot.
+        def mg(tag, result, extra=None):
+            os.environ["FAKE_MODE"] = "ok"
+            os.environ["FAKE_READYZ"] = "ok"
+            os.environ["FAKE_MIGRATE"] = result
+            log.write_text("")
+            e = {**build_env(copy.deepcopy(base), json.loads(FIXTURE.read_text())), **(extra or {})}
+            return ok_(lambda: check_stores("img:1", tag, e, dk, 3))
+
+        def seen(name, cond):
+            print(("PASS " if cond else "FAIL ") + name)
+            if not cond:
+                failures.append(name)
+
+        def migrate_calls():
+            return [c for c in log.read_text().splitlines() if ALERTS_MIGRATE in c]
+
+        def booted():
+            return any(c.startswith("run -d --name mctl-api-readyz-") and "--env-file" in c for c in log.read_text().splitlines())
+
+        expect("migration runs: new tag, stores ok", mg("4.190.2", "ok"), "ok")
+        lines, mc = log.read_text().splitlines(), migrate_calls()
+        seen("migration runs: once, as the entrypoint of the candidate image, on the throwaway database",
+             len(mc) == 1 and f"--entrypoint {ALERTS_MIGRATE} img:1" in mc[0] and "-e ALLOW_INSECURE_DB=true" in mc[0]
+             and "-e ALERTS_MIGRATION_URL=postgres://postgres:" in mc[0] and "sslmode=disable" in mc[0] and "shared-pg" not in mc[0])
+        order = [next((i for i, c in enumerate(lines) if m(c)), None) for m in (
+            lambda c: "CREATE DATABASE" in c, lambda c: ALERTS_MIGRATE in c, lambda c: c.startswith("run -d") and "--env-file" in c)]
+        seen("migration runs: after the databases exist and before the API boots", None not in order and order == sorted(order))
+        expect("migration runs: ALERT_DB_URL is set", mg("4.191.0", "ok", {"ALERT_DB_URL": "postgresql://u:p@shared-pg:5432/alertsdb"}), "ok")
+        seen("migration runs: ALERT_DB_URL takes precedence, rewritten",
+             len(migrate_calls()) == 1 and "/alertsdb?sslmode=disable" in migrate_calls()[0])
+        expect("migration fails: refused", mg("4.190.2", "fail"), "alerts-migrate of img:1 failed")
+        seen("migration fails: the API is never booted", len(migrate_calls()) == 1 and not booted())
+        expect("old tag skips: a tag without the migrator boots as before", mg("4.190.1", "fail"), "ok")
+        seen("old tag skips: alerts-migrate is not run", not migrate_calls() and booted())
+        os.environ["FAKE_MIGRATE"] = "fail"
+        os.environ["FAKE_READYZ"] = "ok"
+        os.environ["FAKE_MODE"] = "ok"
+        expect("migration fails through guard: the candidate tag reaches the stage",
+               lambda: guard(copy.deepcopy(base), FIXTURE, tag_override="4.190.2", min_version="4.0.0", docker=dk, readyz=True), "alerts-migrate of")
+        os.environ["FAKE_MIGRATE"] = "ok"
+
         def pe(code, body):
             v = parse_readyz(code, body)[0]
             if v != "ok":
@@ -628,7 +697,7 @@ def selftest():
         expect("parse: body without checks is retry", lambda: pe("200", "{}"), "retry")
         expect("parse: stores missing is fail", lambda: pe("200", '{"checks":{}}'), "fail")
         expect("parse: failed_stores wins over stores ok", lambda: pe("503", '{"checks":{"stores":"ok"},"failed_stores":["a"]}'), "fail")
-        expect("readyz: docker missing", lambda: check_stores("x:1", {}, docker="/nonexistent/docker"), "not found")
+        expect("readyz: docker missing", lambda: check_stores("x:1", "4.190.1", {}, docker="/nonexistent/docker"), "not found")
         os.environ["FAKE_READYZ"] = "ok"
         os.environ["FAKE_MODE"] = "ok"
         expect("guard with readyz on a good input", lambda: guard(copy.deepcopy(base), FIXTURE, tag_override="4.167.0", min_version="4.0.0", docker=dk, readyz=True), "ok")
