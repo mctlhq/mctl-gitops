@@ -5,7 +5,9 @@ env the admins-mctl-api Application hands to the chart, and the discovery
 Service as ArgoCD would apply it.
 
 T1. TRUSTED_EDGE_CIDRS equals the ranges of the Cloudflare origin allowlist
-    (which cloudflare-origin-allowlist.yml keeps equal to Cloudflare's list).
+    (which cloudflare-origin-allowlist.yml keeps equal to Cloudflare's list),
+    and every entry is a public CIDR no wider than an edge range: two lists
+    that agree on nothing usable, or on everything, do not pass.
 T2. TRUSTED_PROXY_HOSTS is exactly the discovery Service's name, and that
     Service is, as a whole document, the expected one: a headless Service of
     the Traefik pods in namespace traefik that also lists pods not yet ready,
@@ -30,6 +32,7 @@ Run: python3 tests/test_mctl_api_client_ip.py   (needs helm)
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import re
 import subprocess
@@ -121,6 +124,30 @@ SHAPES = {
     "Role": ("rbac.authorization.k8s.io/v1", {"rules"}),
     "RoleBinding": ("rbac.authorization.k8s.io/v1", {"roleRef", "subjects"}),
 }
+
+
+# An edge range is never wider than this, and never reaches into these: a
+# peer trusted as the edge chooses the recorded client IP.
+MIN_PREFIX = {4: 12, 6: 29}
+NOT_EDGE = [ipaddress.ip_network(n) for n in (
+    "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8",
+    "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16", "224.0.0.0/3")]
+PUBLIC_V6 = ipaddress.ip_network("2000::/3")
+
+
+def edge_range(entry: str) -> bool:
+    """Whether entry is a public CIDR with a prefix length and no host bits."""
+    if re.fullmatch(r"[0-9a-fA-F.:]+/[0-9]{1,3}", entry) is None:
+        return False
+    try:
+        net = ipaddress.ip_network(entry)
+    except ValueError:
+        return False
+    if net.prefixlen < MIN_PREFIX[net.version]:
+        return False
+    if net.version == 6:
+        return net.subnet_of(PUBLIC_V6)
+    return not any(net.overlaps(n) for n in NOT_EDGE)
 
 
 class StrictLoader(yaml.SafeLoader):
@@ -217,6 +244,8 @@ def main() -> int:
     if (not isinstance(edge, str) or not isinstance(allow, list)
             or sorted(edge.split(",")) != sorted(allow)):
         failures.append("T1: TRUSTED_EDGE_CIDRS differs from the origin allowlist")
+    elif not all(edge_range(e) for e in edge.split(",")):
+        failures.append("T1: TRUSTED_EDGE_CIDRS holds an entry that is not a public edge range")
 
     if env.get("TRUSTED_PROXY_HOSTS") != HOST:
         failures.append(f"T2: TRUSTED_PROXY_HOSTS is not {HOST}")
