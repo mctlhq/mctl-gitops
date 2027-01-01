@@ -10,8 +10,10 @@ metadata:
   namespace: zitadel
 spec:
   redirectRegex:
-    # (?i): the Host matcher below ignores case, so this must too.
-    regex: (?i)^https?://auth\.mctl\.ai(?::\d+)?/logout/done(\?.*)?$
+    # Matches any URL: the route below already picks the host and the path,
+    # and does it more loosely than a second regex would (letter case, a
+    # trailing dot, percent-encoding). Only the query string is kept.
+    regex: ^[^?]*(\?.*)?$
     replacement: https://auth.mctl.ai/ui/v2/login/logout/done${1}
     # Temporary: a browser must not remember it past an upstream fix.
     permanent: false
