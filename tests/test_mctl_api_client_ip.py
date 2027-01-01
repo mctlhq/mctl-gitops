@@ -147,7 +147,8 @@ def render() -> list[dict]:
                          capture_output=True, text=True)
     if out.returncode != 0:
         raise SystemExit(f"FAIL helm template: {out.stderr[-500:]}")
-    return [d for d in load_all(out.stdout) if d]
+    # Only an empty document is skipped: `{}` is a document a template emitted.
+    return [d for d in load_all(out.stdout) if d is not None]
 
 
 def one(docs: list[dict], kind: str, name: str) -> dict:
@@ -199,9 +200,13 @@ def main() -> int:
         raise SystemExit(f"FAIL T3: the inline values hold {len(documents)} documents, expected 1")
     env = documents[0]["env"]
 
-    allow = yaml.safe_load(ALLOWLIST.read_text())["spec"]["ipAllowList"]["sourceRange"]
+    allowed = [d for d in load_all(ALLOWLIST.read_text()) if d is not None]
+    if len(allowed) != 1:
+        raise SystemExit(f"FAIL T1: the allowlist holds {len(allowed)} documents, expected 1")
+    allow = allowed[0]["spec"]["ipAllowList"]["sourceRange"]
     edge = env.get("TRUSTED_EDGE_CIDRS")
-    if not isinstance(edge, str) or sorted(edge.split(",")) != sorted(allow):
+    if (not isinstance(edge, str) or not isinstance(allow, list)
+            or sorted(edge.split(",")) != sorted(allow)):
         failures.append("T1: TRUSTED_EDGE_CIDRS differs from the origin allowlist")
 
     if env.get("TRUSTED_PROXY_HOSTS") != HOST:
