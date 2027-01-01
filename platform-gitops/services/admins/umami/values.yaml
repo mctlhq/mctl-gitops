@@ -162,7 +162,9 @@ extraContainers: []
 # 3.5 added error tracking: error_event is a visitor record; error_issue groups
 # events under a title taken from an error message, so it goes once it is past
 # the cut-off and has no events left. error_rate_limit holds one counter per
-# website and no visitor data.
+# website and no visitor data. The error tables exist only after 3.5's migration,
+# so the Job also passes without them: before that migration, and when the image
+# is rolled back to 3.4.0.
 #
 # Websites are declared here deterministically so that every site tracked by
 # the platform has a stable website_id known in advance by client builds,
@@ -306,14 +308,23 @@ extraObjects:
                       DELETE FROM session_replay WHERE created_at < now() - interval '2 years';
                       DELETE FROM heatmap_event  WHERE created_at < now() - interval '2 years';
                       DELETE FROM session_link   WHERE created_at < now() - interval '2 years';
-                      DELETE FROM error_event    WHERE created_at < now() - interval '2 years';
-                      DELETE FROM error_issue i
-                       WHERE i.created_at < now() - interval '2 years'
-                         AND NOT EXISTS (SELECT 1 FROM error_event e WHERE e.issue_id = i.issue_id);
-                      DELETE FROM session s
-                       WHERE s.created_at < now() - interval '2 years'
-                         AND NOT EXISTS (SELECT 1 FROM website_event e WHERE e.session_id = s.session_id)
-                         AND NOT EXISTS (SELECT 1 FROM error_event e WHERE e.session_id = s.session_id);
+                      DO $errors$
+                      BEGIN
+                        IF to_regclass('error_event') IS NOT NULL THEN
+                          DELETE FROM error_event WHERE created_at < now() - interval '2 years';
+                          DELETE FROM error_issue i
+                           WHERE i.created_at < now() - interval '2 years'
+                             AND NOT EXISTS (SELECT 1 FROM error_event e WHERE e.issue_id = i.issue_id);
+                          DELETE FROM session s
+                           WHERE s.created_at < now() - interval '2 years'
+                             AND NOT EXISTS (SELECT 1 FROM website_event e WHERE e.session_id = s.session_id)
+                             AND NOT EXISTS (SELECT 1 FROM error_event e WHERE e.session_id = s.session_id);
+                        ELSE
+                          DELETE FROM session s
+                           WHERE s.created_at < now() - interval '2 years'
+                             AND NOT EXISTS (SELECT 1 FROM website_event e WHERE e.session_id = s.session_id);
+                        END IF;
+                      END $errors$;
                       DO $check$
                       DECLARE t text; n bigint;
                       BEGIN
@@ -321,6 +332,7 @@ extraObjects:
                                                  'session_replay','heatmap_event','session_link',
                                                  'error_event']
                         LOOP
+                          CONTINUE WHEN to_regclass(t) IS NULL AND t = 'error_event';
                           EXECUTE format('SELECT count(*) FROM %I WHERE created_at IS NULL OR created_at < now() - interval ''2 years''', t) INTO n;
                           IF n > 0 THEN RAISE EXCEPTION '% rows in % are past retention or have no created_at', n, t; END IF;
                         END LOOP;
