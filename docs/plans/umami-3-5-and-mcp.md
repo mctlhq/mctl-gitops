@@ -30,7 +30,7 @@ Checked against the 3.5.1 source and a local PostgreSQL 16:
 | --- | --- |
 | 3.4.0 schema to 3.5.1 | `prisma migrate deploy` applies one additive migration |
 | Seed Job on the new schema | passes |
-| New retention SQL | deletes old error rows, keeps live ones and their sessions |
+| New retention SQL | deletes old error rows, keeps live ones and their sessions; passes on the 3.4.0 schema too |
 | Old retention SQL on the new schema | exits 0 and leaves old error rows |
 | 3.4.0 on the migrated schema | `migrate deploy`: no pending migrations, exit 0 |
 | `APP_SECRET` now mandatory | already set from Vault |
@@ -47,7 +47,6 @@ After the sync:
 1. The pod is Ready, and its log shows `27_add_error_tracking` applied.
 2. A page view on mctl.ai shows up in the dashboard.
 3. Run the retention CronJob once by hand, or read its result after the 04:23 run.
-   It fails loudly if it runs before the migration.
 4. If sign-in asks for a new password, the seeded one was still in use.
 
 Page views can rise slightly on single-page sites: the 3.5 tracker also counts
@@ -56,9 +55,9 @@ Back and Forward.
 **Rollback:** do not revert the whole pull request. Put the 3.4.0 tag and digest
 back in `values.yaml` and `.github/deploy-signal.yaml`, and keep the retention
 change: anyone could have sent an error to the public `/api/send` while 3.5.1 was
-up, and only the new retention SQL deletes those rows. The tables exist by then,
-so it keeps passing on 3.4.0, and they do not disturb 3.4.0 itself. No database
-restore is needed. A restore from the `shared-pg` backup
+up, and only the new retention SQL deletes those rows. It passes with and without
+the error tables, and they do not disturb 3.4.0 itself. No database restore is
+needed. A restore from the `shared-pg` backup
 (`docs/runbooks/restore.md`) is only for damaged data, and goes through a
 separate cluster because the archive covers every database in `shared-pg`.
 
