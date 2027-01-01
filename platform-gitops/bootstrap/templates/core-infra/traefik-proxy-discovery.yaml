@@ -1,0 +1,25 @@
+# Headless Service whose DNS name resolves to the addresses of the Traefik
+# pods, for a backend that has to know which peers are the ingress.
+#
+# mctl-api believes X-Forwarded-For only from those peers
+# (TRUSTED_PROXY_HOSTS). A list of pod addresses in Git went stale the first
+# time Traefik rolled, and the audit log then recorded the ingress pod as the
+# client. The name follows the pods.
+#
+# publishNotReadyAddresses: a pod that is terminating or not yet Ready can
+# still be forwarding requests, and it is no less Traefik.
+apiVersion: v1
+kind: Service
+metadata:
+  name: traefik-proxy-discovery
+  namespace: traefik
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app.kubernetes.io/name: traefik
+    app.kubernetes.io/instance: traefik-traefik
+  ports:
+    - name: websecure
+      port: 8443
+      protocol: TCP
