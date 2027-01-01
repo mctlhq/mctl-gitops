@@ -1,0 +1,38 @@
+# After end_session without a post_logout_redirect_uri (Immich sends none),
+# the browser lands on https://auth.mctl.ai/logout/done, which the API answers
+# with 404. The page that exists is the same path under the Login V2 base,
+# /ui/v2/login. Why the base is dropped is not established. Check on a ZITADEL
+# upgrade whether this route is still needed.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: zitadel-logout-done-redirect
+  namespace: zitadel
+spec:
+  redirectRegex:
+    regex: ^https?://auth\.mctl\.ai(?::\d+)?/logout/done(\?.*)?$
+    replacement: https://auth.mctl.ai/ui/v2/login/logout/done${1}
+    # Temporary: a browser must not remember it past an upstream fix.
+    permanent: false
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: zitadel-logout-done-redirect
+  namespace: zitadel
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    # The exact path only; above the chart Ingress's Host && PathPrefix(`/`).
+    - match: Host(`auth.mctl.ai`) && Path(`/logout/done`)
+      kind: Rule
+      priority: 1000
+      middlewares:
+        - name: zitadel-logout-done-redirect
+      # A route needs a backend even though the redirect answers first.
+      services:
+        - name: zitadel
+          port: 8080
+  tls:
+    secretName: zitadel-tls
