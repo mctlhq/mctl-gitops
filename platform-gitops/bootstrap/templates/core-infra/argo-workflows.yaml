@@ -19,10 +19,12 @@ spec:
         # Fixed in v3.7.14 (v3 line); chart 0.47.5 ships v3.7.11 and the 0.x
         # chart line ends there, so the app version is raised through the
         # chart's global image tag (controller, server and argoexec together).
+        # CVE-2026-54526: artifactGC.podSpecPatch bypasses Strict too, fixed
+        # in v3.7.15. v3.7.18 is the last 3.7 patch; the line gets no more fixes.
         # Drop this override when the chart moves to a release that carries
-        # >= v3.7.14 by itself.
+        # >= v3.7.18 by itself.
         images:
-          tag: v3.7.14
+          tag: v3.7.18
         server:
           enabled: true
           resources:
