@@ -58,7 +58,8 @@ API = "https://api.cloudflare.com/client/v4"
 # (mctlhq/mctl-gitops#1363). `coolify` is added the same way it is created --
 # DCR, no blob, no client_secret. `seerrsense` joined on 2026-09-25, in the
 # same change that adopted it into mcp-servers.tf after its move to DCR:
-# without it here, its empty blob would abort the scan. `api` and `tg`, the
+# without it here, its empty blob would abort the scan. It left on 2027-01-01,
+# when the service was stopped. `api` and `tg`, the
 # last two manual servers, joined on 2026-09-26 in the change that moved them
 # (mctlhq/mctl-gitops#1363). With them there is no manual registration left,
 # so a scan now compares nothing but the DCR mode -- which is still a check,
@@ -67,7 +68,7 @@ API = "https://api.cloudflare.com/client/v4"
 # client_secret); in state before it was named here, it would abort the scan
 # the same way `alice` once did. `grafana` is the eighth, registered the same way,
 # and `streamline` the ninth.
-DCR_SERVERS = {"projects", "alice", "coolify", "seerrsense", "api", "tg", "argocd",
+DCR_SERVERS = {"projects", "alice", "coolify", "api", "tg", "argocd",
                "grafana", "streamline"}
 
 

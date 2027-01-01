@@ -31,8 +31,8 @@
 # and cannot create this; CF_APPLY_TOKEN_ACCOUNT, which applies this root,
 # already manages cloudflare_zero_trust_access_application.projects_mcp.
 #
-# The three pre-existing sibling applications (tg, seerrsense, api), created
-# by hand on 2026-09-10, are adopted import-only in portal-mcp-apps-adopted.tf
+# The pre-existing sibling applications (tg, api), created by hand on
+# 2026-09-10, are adopted import-only in portal-mcp-apps-adopted.tf
 # under mctlhq/mctl-gitops#1416, at their live values.
 # The two addresses the "Phase 0 pilot users" policies below admit are
 # personal, and this repository is public, so they are not written here.

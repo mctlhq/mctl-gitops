@@ -200,13 +200,6 @@
       "projects_admin_grants",
       "projects_admin_change"
     ],
-    "seerrsense": [
-      "whoami",
-      "search_media",
-      "resolve_media",
-      "get_media",
-      "request_media"
-    ],
     "tg": [
       "cancel_broadcast",
       "delete_fork",

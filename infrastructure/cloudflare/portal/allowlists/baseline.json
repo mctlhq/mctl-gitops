@@ -169,20 +169,6 @@
       "prompts_enabled": 0,
       "recorded": "2026-09-25"
     },
-    "seerrsense": {
-      "tools_total": 5,
-      "tools_enabled": 5,
-      "enabled_tools": [
-        "get_media",
-        "request_media",
-        "resolve_media",
-        "search_media",
-        "whoami"
-      ],
-      "prompts_total": 0,
-      "prompts_enabled": 0,
-      "recorded": "2026-09-25"
-    },
     "tg": {
       "tools_total": 62,
       "tools_enabled": 52,

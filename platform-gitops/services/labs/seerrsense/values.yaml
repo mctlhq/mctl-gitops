@@ -11,6 +11,11 @@ imagePullSecrets:
   - name: ghcr-credentials
 service:
   port: 8787
+# Stopped 2027-01-01 at the owner's request: SeerrSense is being archived, and the
+# Seerr it talked to was retired on 2026-12-27. The database, secrets, Service and
+# ingress stay in place. To bring it back, set replicaCount to 1; its membership in
+# the mcp.mctl.ai portal was removed in the same change and is restored separately.
+replicaCount: 0
 backstage:
   kubernetesId: seerrsense
 resources:
