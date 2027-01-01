@@ -56,6 +56,7 @@
       "https://charts.zitadel.com"
       "https://cloudnative-pg.github.io/charts"
       "code.forgejo.org/forgejo-helm"
+      "ghcr.io/actions/actions-runner-controller-charts"
       "https://emberstack.github.io/helm-charts"
       "https://grafana.github.io/helm-charts"
       "https://helm.releases.hashicorp.com"
@@ -66,6 +67,8 @@
 }}
 {{- $namespaces := list
       "admins"
+      "platform-arc-runners"
+      "platform-arc-systems"
       "argo-rollouts"
       "argo-workflows"
       "argocd"
