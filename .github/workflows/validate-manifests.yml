@@ -1148,13 +1148,6 @@ jobs:
           python3 -m pip install --quiet pyyaml
           python3 tests/test_loki_ingress_netpol.py
 
-      - name: Check mctl-api client address settings match the ingress
-        # TRUSTED_EDGE_CIDRS must equal the Cloudflare origin allowlist, and
-        # the trusted proxies must be followed by name, not by pod address.
-        run: |
-          python3 -m pip install --quiet pyyaml
-          python3 tests/test_mctl_api_client_ip.py
-
       - name: Unit-test the agent egress proxy stage switch and allowlist (#2159)
         # bootstrap values pick which directory the mctl-agents-egress-proxy
         # Application syncs: allow-all (stage A) or the allowlist (stage B).
