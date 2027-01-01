@@ -374,6 +374,12 @@ argo-cd:
         memory: 256Mi
 
   notifications:
+    # Chart 10.19+ no longer creates the controller's ClusterRole by default.
+    # Kept on so the upgrade does not change live RBAC: argocd-self-managed
+    # does not prune, so dropping it would leave the objects in the cluster
+    # and the Application OutOfSync. Removing them is a separate change.
+    clusterRoleRules:
+      enabled: true
     resources:
       # 2026-10-20: 7d peak working set 82Mi; request raised to match.
       requests:
