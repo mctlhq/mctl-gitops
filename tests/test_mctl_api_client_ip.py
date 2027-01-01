@@ -193,7 +193,11 @@ def main() -> int:
     if not isinstance(revision, str) or re.fullmatch(r"[0-9a-f]{40}", revision) is None:
         failures.append("T4: the chart is not pinned to a full commit id")
     failures += [f"T4: {EXTRA_PATH}: {p}" for p in extra_directory_problems(ROOT / EXTRA_PATH)]
-    env = load_all(values)[0]["env"]
+    # Exactly one document: a later one can be merged over the first.
+    documents = load_all(values)
+    if len(documents) != 1:
+        raise SystemExit(f"FAIL T3: the inline values hold {len(documents)} documents, expected 1")
+    env = documents[0]["env"]
 
     allow = yaml.safe_load(ALLOWLIST.read_text())["spec"]["ipAllowList"]["sourceRange"]
     edge = env.get("TRUSTED_EDGE_CIDRS")
