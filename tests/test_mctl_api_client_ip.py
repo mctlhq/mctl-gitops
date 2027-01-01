@@ -7,20 +7,21 @@ Service as ArgoCD would apply it.
 T1. TRUSTED_EDGE_CIDRS equals the ranges of the Cloudflare origin allowlist
     (which cloudflare-origin-allowlist.yml keeps equal to Cloudflare's list).
 T2. TRUSTED_PROXY_HOSTS is exactly the discovery Service's name, and that
-    Service is a headless Service of the Traefik pods in namespace traefik
-    that also lists pods not yet ready, which already forward requests.
+    Service is, as a whole document, the expected one: a headless Service of
+    the Traefik pods in namespace traefik that also lists pods not yet ready,
+    which already forward requests.
 T3. TRUSTED_PROXY_CIDRS is set to the empty string: a pod address goes
     stale on the next rollout, and an explicit env entry is what stops a
     Secret or ConfigMap loaded through envFrom from supplying one. A missing
     or null entry would let it.
-T4. The env read above is the one ArgoCD deploys. The first source is the
-    helm directory of the mctl-api repository at a full commit id, with no
-    Helm setting besides the inline values, which parameters, valuesObject or
-    a values file would override. The only other source is this repository's
-    mctl-api directory on main, holding only .yaml files whose documents are
-    mappings of the kinds listed below: a later source's Deployment of the
-    same name would replace the chart's. No ignoreDifferences rule covers a
-    Deployment, which would keep the live env in place of this one.
+T4. The env read above is the one ArgoCD deploys. The admins-mctl-api
+    Application is, as a whole document, the expected one (only the inline
+    values and the chart's full commit id are free), and the further source's
+    directory holds exactly the expected files and objects, so nothing there
+    can replace the chart's Deployment.
+
+Every comparison is exact, so any other change fails until it is also made
+here, deliberately. Object schemas in the directory are kubeconform's job.
 
 A failed render is a failure, not a skip.
 
@@ -41,16 +42,83 @@ ALLOWLIST = ROOT / "infrastructure/k3s-preview/extra-manifests/cloudflare-origin
 SERVICE = "traefik-proxy-discovery"
 NAMESPACE = "traefik"
 HOST = f"{SERVICE}.{NAMESPACE}.svc.cluster.local"
-CHART_REPO = "https://github.com/mctlhq/mctl-api.git"
-CHART_PATH = "helm"
 EXTRA_PATH = "platform-gitops/infra-components/mctl-platform/mctl-api"
-EXTRA_SOURCE = {"repoURL": "https://github.com/mctlhq/mctl-gitops.git",
-                "targetRevision": "main", "path": EXTRA_PATH}
-# Files that would make ArgoCD build the directory instead of reading it.
-BUILD_FILES = {"kustomization.yaml", "kustomization.yml", "Kustomization", "Chart.yaml"}
-# A new kind is added here deliberately. No workload, and no List to carry one.
-EXTRA_KINDS = {"ConfigMap", "Role", "RoleBinding", "Secret"}
-SELECTOR = {"app.kubernetes.io/name": "traefik", "app.kubernetes.io/instance": "traefik-traefik"}
+
+
+def ignore(kind: str, name: str) -> dict:
+    return {"kind": kind, "name": name, "jsonPointers": ["/data"]}
+
+
+# The whole Application, without helm.values and the chart's targetRevision.
+APPLICATION = {
+    "apiVersion": "argoproj.io/v1alpha1",
+    "kind": "Application",
+    "metadata": {"name": "admins-mctl-api", "namespace": "argocd"},
+    "spec": {
+        "project": "platform",
+        "sources": [
+            {"repoURL": "https://github.com/mctlhq/mctl-api.git", "path": "helm",
+             "helm": {"releaseName": "mctl-api"}},
+            {"repoURL": "https://github.com/mctlhq/mctl-gitops.git",
+             "targetRevision": "main", "path": EXTRA_PATH},
+        ],
+        "ignoreDifferences": [
+            ignore("Secret", "mctl-api-oidc-zitadel"),
+            ignore("Secret", "mctl-api-zitadel-hook"),
+            ignore("Secret", "mctl-api-orchestrator-devloop"),
+            ignore("ConfigMap", "mctl-api-orchestrator-devloop-ids"),
+            ignore("Secret", "mctl-api-collab-ui"),
+            ignore("ConfigMap", "mctl-api-c2-machine-ids"),
+            {"group": "external-secrets.io", "kind": "ExternalSecret",
+             "jqPathExpressions": [".metadata.annotations", ".spec.target.deletionPolicy", ".status"]},
+        ],
+        "destination": {"server": "https://kubernetes.default.svc", "namespace": "mctl-api"},
+        "syncPolicy": {
+            "automated": {"prune": True, "selfHeal": True},
+            "syncOptions": ["CreateNamespace=true", "ApplyOutOfSyncOnly=true",
+                            "ServerSideApply=true", "RespectIgnoreDifferences=true"],
+            "retry": {"limit": 5, "backoff": {"duration": "5s", "factor": 2, "maxDuration": "3m"}},
+        },
+    },
+}
+DISCOVERY = {
+    "apiVersion": "v1",
+    "kind": "Service",
+    "metadata": {"name": SERVICE, "namespace": NAMESPACE},
+    "spec": {
+        "clusterIP": "None",
+        "publishNotReadyAddresses": True,
+        "selector": {"app.kubernetes.io/name": "traefik",
+                     "app.kubernetes.io/instance": "traefik-traefik"},
+        "ports": [{"name": "websecure", "port": 8443, "protocol": "TCP"}],
+    },
+}
+# The further source: file -> (kind, name) of each object, in order.
+EXTRA_OBJECTS = {
+    "c2-machine-users.yaml": [("ConfigMap", "mctl-api-c2-machine-ids"),
+                              ("Role", "zitadel-iac-c2-machine-users"),
+                              ("RoleBinding", "zitadel-iac-c2-machine-users")],
+    "collab-ui.yaml": [("Secret", "mctl-api-collab-ui"),
+                       ("Role", "zitadel-iac-collab-ui"),
+                       ("RoleBinding", "zitadel-iac-collab-ui")],
+    "oidc-zitadel.yaml": [("Secret", "mctl-api-oidc-zitadel"),
+                          ("Role", "zitadel-iac-oidc-client"),
+                          ("RoleBinding", "zitadel-iac-oidc-client")],
+    "orchestrator-devloop.yaml": [("Secret", "mctl-api-orchestrator-devloop"),
+                                  ("ConfigMap", "mctl-api-orchestrator-devloop-ids"),
+                                  ("Role", "zitadel-iac-orchestrator-devloop"),
+                                  ("RoleBinding", "zitadel-iac-orchestrator-devloop")],
+    "zitadel-hook.yaml": [("Secret", "mctl-api-zitadel-hook"),
+                          ("Role", "zitadel-iac-zitadel-hook"),
+                          ("RoleBinding", "zitadel-iac-zitadel-hook")],
+}
+# kind -> (apiVersion, the keys it has besides apiVersion, kind and metadata).
+SHAPES = {
+    "ConfigMap": ("v1", set()),
+    "Secret": ("v1", {"type"}),
+    "Role": ("rbac.authorization.k8s.io/v1", {"rules"}),
+    "RoleBinding": ("rbac.authorization.k8s.io/v1", {"roleRef", "subjects"}),
+}
 
 
 def render() -> list[dict]:
@@ -68,35 +136,27 @@ def one(docs: list[dict], kind: str, name: str) -> dict:
     return found[0]
 
 
-def chart_source_ok(source: dict) -> bool:
-    return (set(source) == {"repoURL", "targetRevision", "path", "helm"}
-            and source["repoURL"] == CHART_REPO
-            and source["path"] == CHART_PATH
-            and re.fullmatch(r"[0-9a-f]{40}", str(source["targetRevision"])) is not None
-            and set(source["helm"]) == {"releaseName", "values"})
-
-
 def extra_directory_problems(directory: Path) -> list[str]:
-    """What in the further source's directory could replace the chart's env."""
+    """How the further source's directory differs from the expected objects."""
+    names = sorted(f.name for f in directory.iterdir() if f.name != ".DS_Store")
+    if names != sorted(EXTRA_OBJECTS):
+        return [f"holds {names}, expected {sorted(EXTRA_OBJECTS)}"]
     problems = []
-    entries = sorted(f for f in directory.iterdir() if f.name != ".DS_Store")
-    if not entries:
-        problems.append("no manifest found")
-    for f in entries:
-        # ArgoCD also renders .json and .jsonnet, which are not read here.
-        if not f.is_file() or f.suffix != ".yaml":
-            problems.append(f"{f.name} is not a .yaml file")
-        elif f.name in BUILD_FILES:
-            problems.append(f"{f.name} turns the directory into a build")
-        else:
-            for d in yaml.safe_load_all(f.read_text()):
-                # Only an empty document is skipped: `[]` or `0` are not.
-                if d is None:
-                    continue
-                if not isinstance(d, dict):
-                    problems.append(f"{f.name} holds a document that is not a mapping")
-                elif d.get("kind") not in EXTRA_KINDS:
-                    problems.append(f"{f.name} holds a {d.get('kind')}")
+    for name, objects in EXTRA_OBJECTS.items():
+        # Only an empty document is skipped: `[]` or `0` are not.
+        docs = [d for d in yaml.safe_load_all((directory / name).read_text()) if d is not None]
+        if len(docs) != len(objects):
+            problems.append(f"{name} holds {len(docs)} documents, expected {len(objects)}")
+            continue
+        for d, (kind, obj) in zip(docs, objects):
+            version, keys = SHAPES[kind]
+            metadata = {"name": obj, "labels": {"app.kubernetes.io/name": "mctl-api",
+                                                "app.kubernetes.io/component": Path(name).stem}}
+            if not (isinstance(d, dict)
+                    and set(d) == keys | {"apiVersion", "kind", "metadata"}
+                    and (d["apiVersion"], d["kind"], d["metadata"]) == (version, kind, metadata)
+                    and d.get("type", "Opaque") == "Opaque"):
+                problems.append(f"{name}: not the expected {kind} {obj}")
     return problems
 
 
@@ -104,16 +164,15 @@ def main() -> int:
     failures = []
     docs = render()
     app = one(docs, "Application", "admins-mctl-api")
-    spec = app["spec"]
-    sources = spec.get("sources", [])
-    helm = sources[0].get("helm", {}) if sources else {}
-    if ("source" in spec or not sources or not chart_source_ok(sources[0])
-            or sources[1:] != [EXTRA_SOURCE]):
-        failures.append("T4: admins-mctl-api has a source or Helm setting that can override the inline values")
-    if any(rule.get("kind") in {"Deployment", "*"} for rule in spec.get("ignoreDifferences", [])):
-        failures.append("T4: admins-mctl-api ignores differences on a Deployment")
+    chart = app["spec"]["sources"][0]
+    values = chart["helm"].pop("values")
+    revision = chart.pop("targetRevision")
+    if app != APPLICATION:
+        failures.append("T4: admins-mctl-api differs from the expected Application")
+    if re.fullmatch(r"[0-9a-f]{40}", str(revision)) is None:
+        failures.append("T4: the chart is not pinned to a full commit id")
     failures += [f"T4: {EXTRA_PATH}: {p}" for p in extra_directory_problems(ROOT / EXTRA_PATH)]
-    env = yaml.safe_load(helm["values"])["env"]
+    env = yaml.safe_load(values)["env"]
 
     allow = yaml.safe_load(ALLOWLIST.read_text())["spec"]["ipAllowList"]["sourceRange"]
     if sorted(str(env.get("TRUSTED_EDGE_CIDRS", "")).split(",")) != sorted(allow):
@@ -121,14 +180,8 @@ def main() -> int:
 
     if env.get("TRUSTED_PROXY_HOSTS") != HOST:
         failures.append(f"T2: TRUSTED_PROXY_HOSTS is not {HOST}")
-    svc = one(docs, "Service", SERVICE)
-    spec = svc["spec"]
-    if svc["metadata"].get("namespace") != NAMESPACE:
-        failures.append(f"T2: the discovery Service is not in namespace {NAMESPACE}")
-    if spec.get("clusterIP") != "None" or spec.get("selector") != SELECTOR:
-        failures.append("T2: the discovery Service is not a headless Service of the Traefik pods")
-    if spec.get("publishNotReadyAddresses") is not True:
-        failures.append("T2: the discovery Service drops Traefik pods that are not ready")
+    if one(docs, "Service", SERVICE) != DISCOVERY:
+        failures.append("T2: the discovery Service differs from the expected one")
 
     if env.get("TRUSTED_PROXY_CIDRS") != "":
         failures.append("T3: TRUSTED_PROXY_CIDRS is not set to the empty string")
