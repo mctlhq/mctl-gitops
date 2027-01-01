@@ -21,8 +21,8 @@ T4. The env read above is the one ArgoCD deploys. The admins-mctl-api
     can replace the chart's Deployment.
 
 Every comparison is exact, types included (1 is not true), and a key given
-twice is an error, so any other change fails until it is also made here,
-deliberately. Object schemas in the directory are kubeconform's job.
+twice, a merge key or a non-string key is an error, so any other change fails
+until it is also made here, deliberately. Object schemas in the directory are kubeconform's job.
 
 A failed render is a failure, not a skip.
 
@@ -124,10 +124,19 @@ SHAPES = {
 
 
 class StrictLoader(yaml.SafeLoader):
-    """SafeLoader keeps the last of two equal keys; this one refuses them."""
+    """Refuses mappings this loader could read differently from the deployer.
+
+    SafeLoader keeps the last of two equal keys, a merge key ("<<") brings in
+    values that a second merge or a later key silently overrides, and a key
+    that is not a string (1, true) can turn into the same name as a string
+    key. Nothing the test reads needs any of these.
+    """
 
     def construct_mapping(self, node, deep=False):
-        keys = [k.value for k, _ in node.value if k.tag != "tag:yaml.org,2002:merge"]
+        for k, _ in node.value:
+            if k.tag != "tag:yaml.org,2002:str" or k.value == "<<":
+                raise SystemExit(f"FAIL a merge key or a non-string key at {k.start_mark}")
+        keys = [k.value for k, _ in node.value]
         if len(keys) != len(set(keys)):
             raise SystemExit(f"FAIL a key is given twice in the mapping at {node.start_mark}")
         return super().construct_mapping(node, deep)
