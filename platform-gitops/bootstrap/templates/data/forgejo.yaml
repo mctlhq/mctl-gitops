@@ -29,11 +29,19 @@ spec:
     # over OCI (public registry, so no repository credentials are needed).
     - repoURL: code.forgejo.org/forgejo-helm
       chart: forgejo
-      # Chart 17.1.7 ships Forgejo 15.0.9 (the LTS line).
+      # The LTS line is 15.x. Chart 17.1.7 ships Forgejo 15.0.9, so image.tag
+      # below overrides it with a newer patch release.
       targetRevision: 17.1.7
       helm:
         values: |
           replicaCount: 1
+
+          # Security release of the LTS line, ahead of the chart's appVersion.
+          # The chart appends -rootless itself. Drop the override once the chart
+          # ships this version or newer, or it would hold Forgejo back. Keep it
+          # in step with backup.yaml and restore-drill.yaml.
+          image:
+            tag: "15.0.15"
 
           # The nodes run SELinux (openSUSE MicroOS) and every pod gets its own
           # random MCS level, relabelling a volume to it on mount. The backup
