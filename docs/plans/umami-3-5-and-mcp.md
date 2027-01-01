@@ -4,9 +4,9 @@ Status: step 1 is #3635. Step 2 (MCP) is prepared in a pull request of its own
 on top of it; how to turn it on is `docs/runbooks/umami-mcp.md`. Spike with the security conditions: #3041. Heatmaps (#3042) are
 out of scope.
 
-Two steps, not one pull request: the upgrade is rolled back by a revert, while
-MCP adds a credential, a Cloudflare Access application and a new way to read
-visitor data. #3041 asks for the same split ("isolated release, not coupled
+Two steps, not one pull request: the upgrade is rolled back by the image
+tag, while MCP adds a credential, a Cloudflare Access application and a new way
+to read visitor data. #3041 asks for the same split ("isolated release, not coupled
 production change"). MCP also wants 3.5: 3.5 corrects event filters in the MCP
 tools and closes path tricks around the routes an API key must not reach.
 
@@ -52,10 +52,14 @@ After the sync:
 Page views can rise slightly on single-page sites: the 3.5 tracker also counts
 Back and Forward.
 
-**Rollback:** revert the pull request. The three extra tables stay and do not
-disturb 3.4.0, so no database restore is needed. A restore from the `shared-pg`
-backup (`docs/runbooks/restore.md`) is only for damaged data, and goes through
-a separate cluster because the archive covers every database in `shared-pg`.
+**Rollback:** do not revert the whole pull request. Put the 3.4.0 tag and digest
+back in `values.yaml` and `.github/deploy-signal.yaml`, and keep the retention
+change: anyone could have sent an error to the public `/api/send` while 3.5.1 was
+up, and only the new retention SQL deletes those rows. The tables exist by then,
+so it keeps passing on 3.4.0, and they do not disturb 3.4.0 itself. No database
+restore is needed. A restore from the `shared-pg` backup
+(`docs/runbooks/restore.md`) is only for damaged data, and goes through a
+separate cluster because the archive covers every database in `shared-pg`.
 
 ## Step 2: how an MCP client reaches Umami
 
