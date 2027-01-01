@@ -69,8 +69,8 @@ spec:
               # Egress is listed in networkpolicy.yaml.
               newVersionCheck:
                 enabled: false
-              # Sign in with the MCTL account (ZITADEL) or with the Immich
-              # password. Passkeys, on by default upstream, stay off. With a
+              # Sign in with the MCTL account (ZITADEL) only. Password sign-in
+              # and passkeys, both on by default upstream, stay off. With a
               # config file the admin pages cannot change any of this.
               # Client id and secret are not here: they come from the
               # environment of the server (below).
@@ -92,7 +92,7 @@ spec:
                 mobileOverrideEnabled: true
                 mobileRedirectUri: https://photos.mctl.ai/api/oauth/mobile-redirect
               passwordLogin:
-                enabled: true
+                enabled: false
               # Days between deleting a user and erasing their files.
               user:
                 deleteDelay: 30
