@@ -304,10 +304,14 @@ that tenant this includes the developer accounts. Accepted as is (2026-10-04).
 
 ## Upgrades
 
-Bump `targetRevision` (chart) in `bootstrap/templates/data/forgejo.yaml` and the
-image tag in `data/forgejo/backup.yaml` together. Read the Forgejo release notes
-for DB migrations first; Forgejo migrates the schema on start, and a downgrade
-after that needs the DB backup.
+The Forgejo version is set in `bootstrap/templates/data/forgejo.yaml`: by the
+chart (`targetRevision`), or by `image.tag` when it is ahead of the chart's
+appVersion. Change it together with the `-rootless` image tags in
+`data/forgejo/backup.yaml` and `data/forgejo/restore-drill.yaml`. A chart bump
+with a leftover `image.tag` keeps the old version: remove the override then.
+
+Read the Forgejo release notes for DB migrations first; Forgejo migrates the
+schema on start, and a downgrade after that needs the DB backup.
 
 ## Later phases (not deployed)
 

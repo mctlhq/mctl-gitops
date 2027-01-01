@@ -212,7 +212,7 @@ spec:
                   cpu: 500m
                   memory: 512Mi
             - name: restore
-              image: code.forgejo.org/forgejo/forgejo:15.0.9-rootless
+              image: code.forgejo.org/forgejo/forgejo:15.0.15-rootless
               command: ["sh", "/scripts/restore.sh"]
               volumeMounts:
                 - name: scripts

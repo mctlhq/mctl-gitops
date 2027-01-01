@@ -75,7 +75,7 @@ spec:
                 sizeLimit: 12Gi
           initContainers:
             - name: archive
-              image: code.forgejo.org/forgejo/forgejo:15.0.9-rootless
+              image: code.forgejo.org/forgejo/forgejo:15.0.15-rootless
               command:
                 - /bin/sh
                 - -c
