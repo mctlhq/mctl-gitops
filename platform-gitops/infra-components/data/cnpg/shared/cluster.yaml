@@ -22,13 +22,20 @@ spec:
   instances: 2
 
   # Pinned so ArgoCD does not report OutOfSync against the operator default.
-  # The bare 17.x tag is the legacy "system" image (Debian bullseye, which
-  # still bundles barman-cloud; since the switch to the Barman Cloud Plugin
-  # below nothing uses it, the plugin's sidecar brings its own); its digest equals
-  # 17.11-system-bullseye. Staying on bullseye keeps glibc, and with it
-  # index collation, unchanged across minor bumps. The operator rolls the
-  # standby first, then switches over (primaryUpdateMethod below).
-  imageName: ghcr.io/cloudnative-pg/postgresql:17.11@sha256:70664ebcfa1100361b5bdc28bbf06fdbe08db2dc4ad7bd14de33c5e05fe8ea8e
+  # The "standard" image on Debian trixie. It ships no barman-cloud; the Barman
+  # Cloud Plugin's sidecar brings its own. The move from the bullseye "system"
+  # image changes glibc, which is safe here only while every database and
+  # indexed column stays on the C/POSIX collation: check that before any later
+  # distribution change. The operator rolls the standby first, then switches
+  # over (primaryUpdateMethod below).
+  #
+  # 17.11 to 17.12 needs no index rebuild before the switchover. The bpchar
+  # de-duplication fix (CVE-2026-16240) puts only bpchar without a length limit
+  # at risk; char(n) is explicitly not at risk in the release notes, and on
+  # 2027-01-01 all 136 bpchar btree index columns here were char(n). pg_amcheck
+  # still flags the metapage of such indexes until REINDEX INDEX CONCURRENTLY,
+  # which is an operator step after the roll, not a data repair.
+  imageName: ghcr.io/cloudnative-pg/postgresql:17.12-standard-trixie@sha256:7952707d4da68ed4ae7d2cc4e2d6f773536aac128409c09f55f4a1108b084ba1
 
   # WAL archiving and base backups go through the Barman Cloud Plugin
   # (#2014), to the R2 object store defined in postgres-backup.yaml (path,
