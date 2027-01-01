@@ -20,8 +20,9 @@ T4. The env read above is the one ArgoCD deploys. The admins-mctl-api
     directory holds exactly the expected files and objects, so nothing there
     can replace the chart's Deployment.
 
-Every comparison is exact, so any other change fails until it is also made
-here, deliberately. Object schemas in the directory are kubeconform's job.
+Every comparison is exact, types included (1 is not true), and a key given
+twice is an error, so any other change fails until it is also made here,
+deliberately. Object schemas in the directory are kubeconform's job.
 
 A failed render is a failure, not a skip.
 
@@ -29,6 +30,7 @@ Run: python3 tests/test_mctl_api_client_ip.py   (needs helm)
 """
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 import sys
@@ -121,12 +123,31 @@ SHAPES = {
 }
 
 
+class StrictLoader(yaml.SafeLoader):
+    """SafeLoader keeps the last of two equal keys; this one refuses them."""
+
+    def construct_mapping(self, node, deep=False):
+        keys = [k.value for k, _ in node.value if k.tag != "tag:yaml.org,2002:merge"]
+        if len(keys) != len(set(keys)):
+            raise SystemExit(f"FAIL a key is given twice in the mapping at {node.start_mark}")
+        return super().construct_mapping(node, deep)
+
+
+def load_all(text: str) -> list:
+    return list(yaml.load_all(text, Loader=StrictLoader))
+
+
+def same(a, b) -> bool:
+    """Equality that keeps types apart: Python's == takes 1 for True."""
+    return json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)
+
+
 def render() -> list[dict]:
     out = subprocess.run(["helm", "template", "t", str(CHART), "-f", str(CHART / "values.yaml")],
                          capture_output=True, text=True)
     if out.returncode != 0:
         raise SystemExit(f"FAIL helm template: {out.stderr[-500:]}")
-    return [d for d in yaml.safe_load_all(out.stdout) if d]
+    return [d for d in load_all(out.stdout) if d]
 
 
 def one(docs: list[dict], kind: str, name: str) -> dict:
@@ -144,7 +165,7 @@ def extra_directory_problems(directory: Path) -> list[str]:
     problems = []
     for name, objects in EXTRA_OBJECTS.items():
         # Only an empty document is skipped: `[]` or `0` are not.
-        docs = [d for d in yaml.safe_load_all((directory / name).read_text()) if d is not None]
+        docs = [d for d in load_all((directory / name).read_text()) if d is not None]
         if len(docs) != len(objects):
             problems.append(f"{name} holds {len(docs)} documents, expected {len(objects)}")
             continue
@@ -167,20 +188,21 @@ def main() -> int:
     chart = app["spec"]["sources"][0]
     values = chart["helm"].pop("values")
     revision = chart.pop("targetRevision")
-    if app != APPLICATION:
+    if not same(app, APPLICATION):
         failures.append("T4: admins-mctl-api differs from the expected Application")
-    if re.fullmatch(r"[0-9a-f]{40}", str(revision)) is None:
+    if not isinstance(revision, str) or re.fullmatch(r"[0-9a-f]{40}", revision) is None:
         failures.append("T4: the chart is not pinned to a full commit id")
     failures += [f"T4: {EXTRA_PATH}: {p}" for p in extra_directory_problems(ROOT / EXTRA_PATH)]
-    env = yaml.safe_load(values)["env"]
+    env = load_all(values)[0]["env"]
 
     allow = yaml.safe_load(ALLOWLIST.read_text())["spec"]["ipAllowList"]["sourceRange"]
-    if sorted(str(env.get("TRUSTED_EDGE_CIDRS", "")).split(",")) != sorted(allow):
+    edge = env.get("TRUSTED_EDGE_CIDRS")
+    if not isinstance(edge, str) or sorted(edge.split(",")) != sorted(allow):
         failures.append("T1: TRUSTED_EDGE_CIDRS differs from the origin allowlist")
 
     if env.get("TRUSTED_PROXY_HOSTS") != HOST:
         failures.append(f"T2: TRUSTED_PROXY_HOSTS is not {HOST}")
-    if one(docs, "Service", SERVICE) != DISCOVERY:
+    if not same(one(docs, "Service", SERVICE), DISCOVERY):
         failures.append("T2: the discovery Service differs from the expected one")
 
     if env.get("TRUSTED_PROXY_CIDRS") != "":
