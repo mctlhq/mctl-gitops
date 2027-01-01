@@ -4,7 +4,7 @@
 # and the other reasons are in docs/runbooks/photos-pilot.md.
 # Prune=false,Delete=false: only a deliberate delete removes the volume.
 # With the 10Gi database claim and the 1Gi share claim this makes 51Gi of the
-# 60Gi that quota.yaml admits.
+# 70Gi that quota.yaml admits.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
