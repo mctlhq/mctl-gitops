@@ -424,8 +424,8 @@ its own.
 
 The owner chose password sign-in for the test stage on 2026-12-24 and meant
 MCTL sign-in (OIDC, see "MCTL sign-in") to come before real photos. Real photos
-were loaded first. MCTL sign-in is now on with registration off, and password
-sign-in stays on.
+were loaded first. MCTL sign-in is now the only sign-in (see "MCTL
+sign-in").
 
 **Before switching on**
 
@@ -477,7 +477,11 @@ e-mail equals the ZITADEL e-mail and is not linked yet; with neither, Immich
 creates an account (`autoRegister: true`) with a quota of 20 GiB. So a person
 who already has an account under another e-mail links it first ("Link to
 OAuth") and only then uses the button, or gets a second, empty account.
-Password sign-in stays on.
+Password sign-in is off (owner, 2027-01-01): MCTL sign-in is the only way in
+for a browser or the app. API keys and existing sessions keep working. An
+account that was never linked cannot sign in. If MCTL sign-in is down, or an
+account must be linked again, set `passwordLogin.enabled` back to `true` in
+`platform-gitops/bootstrap/templates/data/photos.yaml` through a PR.
 
 **The verified e-mail gate.** Immich does not check `email_verified`, and a
 ZITADEL user can change their own e-mail without verifying it. ZITADEL must
@@ -506,7 +510,8 @@ until zitadel-iac has run. A rotated client secret needs a restart of the
 server through Git (`mctl.ai/restarted-at`).
 
 **Link every existing account first**, before any other person gets the grant,
-so that the gate is not the only protection. Sign in with the password, open
+so that the gate is not the only protection. This needs password sign-in, so
+switch it on for the time of linking. Sign in with the password, open
 the user settings and use "Link to OAuth", one private window per account. The
 e-mail addresses need not match. An account an administrator creates later is
 unlinked until its first MCTL sign-in, and only the gate protects it until
