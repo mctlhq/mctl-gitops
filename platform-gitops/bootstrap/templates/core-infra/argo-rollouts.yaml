@@ -22,17 +22,11 @@ spec:
             limits:
               cpu: 250m
               memory: 256Mi
+        # The dashboard has no authentication and exposes mutating Rollout
+        # operations (CVE-2026-82277). Do not re-enable it without an
+        # authenticated, network-restricted path in front of it.
         dashboard:
-          enabled: true
-          resources:
-            requests:
-              cpu: 25m
-              memory: 32Mi
-            limits:
-              cpu: 100m
-              memory: 128Mi
-          service:
-            type: ClusterIP
+          enabled: false
   destination:
     server: {{ .Values.spec.destination.server }}
     namespace: argo-rollouts
