@@ -1,8 +1,6 @@
 name: Auto Review and Merge
 
 on:
-  pull_request:
-    types: [opened, synchronize]
   pull_request_review:
     types: [submitted]
 
@@ -12,24 +10,6 @@ on:
 permissions: {}
 
 jobs:
-  request-review:
-    runs-on: ubuntu-latest
-    # `gh pr edit --add-reviewer` is the only write.
-    permissions:
-      contents: read
-      pull-requests: write
-    if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'claude/')
-    steps:
-      - name: Request Copilot review
-        run: |
-          gh pr edit "$PR" \
-            --add-reviewer copilot \
-            --repo "$REPO"
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
-
   auto-merge:
     runs-on: ubuntu-latest
     # Reads the PR and its file list through the API; merges nothing.
