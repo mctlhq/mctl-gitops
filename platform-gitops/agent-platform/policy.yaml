@@ -45,6 +45,10 @@ spec:
       category: network
     - name: Write
       category: write
+    # The incident responder's in-process filing tool (mctl-agents#1257): the
+    # only thing it can write, and only a needs-triage proposal.
+    - name: mcp__triage__file_triage_proposal
+      category: write
     - name: Edit
       category: write
     - name: Bash
