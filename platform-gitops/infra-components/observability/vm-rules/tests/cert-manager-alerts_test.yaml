@@ -7,6 +7,77 @@ rule_files:
 evaluation_interval: 1m
 tests:
 - interval: 1m
+  name: a scrape failing half the time does not restart the certificate holds
+  input_series:
+  - series: up{job="cert-manager",instance="i",namespace="cert-manager"}
+    values: 1 1 1 1 1 1 1 1 1 1 0 0 0 0 0 0 0 0 0 0 1 1 1 1 1 1 1 1 1 1 0 0 0
+      0 0 0 0 0 0 0 1 1 1 1 1 1 1 1 1 1 0 0 0 0 0 0 0 0 0 0 1 1 1 1 1 1 1 1 1
+      1 0 0 0 0 0 0 0 0 0 0 1 1 1 1 1 1 1 1 1 1 0 0 0 0 0 0 0 0 0 0 1 1 1 1 1
+      1 1 1 1 1 0 0 0 0 0 0 0 0 0 0
+  - series: certmanager_certificate_ready_status{job="cert-manager",instance="i",namespace="labs",name="web-tls",issuer_kind="ClusterIssuer",issuer_name="le",condition="False"}
+    values: 1 1 1 1 1 1 1 1 1 stale _ _ _ _ _ _ _ _ _ _ 1 1 1 1 1 1 1 1 1 stale
+      _ _ _ _ _ _ _ _ _ _ 1 1 1 1 1 1 1 1 1 stale _ _ _ _ _ _ _ _ _ _ 1 1 1 1
+      1 1 1 1 1 stale _ _ _ _ _ _ _ _ _ _ 1 1 1 1 1 1 1 1 1 stale _ _ _ _ _ _
+      _ _ _ _ 1 1 1 1 1 1 1 1 1 stale _ _ _ _ _ _ _ _ _ _
+  - series: certmanager_certificate_expiration_timestamp_seconds{job="cert-manager",instance="i",namespace="labs",name="web-tls",issuer_kind="ClusterIssuer",issuer_name="le"}
+    values: 1123200 1123200 1123200 1123200 1123200 1123200 1123200 1123200 1123200
+      stale _ _ _ _ _ _ _ _ _ _ 1123200 1123200 1123200 1123200 1123200 1123200
+      1123200 1123200 1123200 stale _ _ _ _ _ _ _ _ _ _ 1123200 1123200 1123200
+      1123200 1123200 1123200 1123200 1123200 1123200 stale _ _ _ _ _ _ _ _ _
+      _ 1123200 1123200 1123200 1123200 1123200 1123200 1123200 1123200 1123200
+      stale _ _ _ _ _ _ _ _ _ _ 1123200 1123200 1123200 1123200 1123200 1123200
+      1123200 1123200 1123200 stale _ _ _ _ _ _ _ _ _ _ 1123200 1123200 1123200
+      1123200 1123200 1123200 1123200 1123200 1123200 stale _ _ _ _ _ _ _ _ _
+      _
+  alert_rule_test:
+  - eval_time: 75m
+    alertname: CertManagerCertificateNotReady
+    exp_alerts:
+    - exp_labels:
+        job: cert-manager
+        namespace: labs
+        name: web-tls
+        severity: warning
+      exp_annotations:
+        summary: Certificate labs/web-tls is not Ready
+        description: Ready has been False or Unknown for 30 minutes. Check `kubectl
+          describe certificate -n labs web-tls` and its CertificateRequest, Order
+          and Challenge objects.
+  - eval_time: 75m
+    alertname: CertManagerCertificateExpiringSoon
+    exp_alerts:
+    - exp_labels:
+        job: cert-manager
+        namespace: labs
+        name: web-tls
+        severity: warning
+      exp_annotations:
+        summary: Certificate labs/web-tls expires in under 14 days
+        description: cert-manager should have renewed it by now. Check `kubectl
+          describe certificate -n labs web-tls`, its issuer and the controller
+          logs.
+- interval: 1m
+  name: alternating between failed scrapes and answers without certificate metrics
+  input_series:
+  - series: up{job="cert-manager",instance="i",namespace="cert-manager"}
+    values: 1 1 1 1 1 1 1 1 1 1 0 0 0 0 0 0 0 0 0 0 1 1 1 1 1 1 1 1 1 1 0 0 0
+      0 0 0 0 0 0 0 1 1 1 1 1 1 1 1 1 1 0 0 0 0 0 0 0 0 0 0 1 1 1 1 1 1 1 1 1
+      1 0 0 0 0 0 0 0 0 0 0 1 1 1 1 1 1 1 1 1 1 0 0 0 0 0 0 0 0 0 0 1 1 1 1 1
+      1 1 1 1 1 0 0 0 0 0 0 0 0 0 0
+  alert_rule_test:
+  - eval_time: 45m
+    alertname: CertManagerCertificateMetricsAbsent
+    exp_alerts:
+    - exp_labels:
+        job: cert-manager
+        severity: warning
+      exp_annotations:
+        summary: No cert-manager certificate metrics
+        description: certmanager_certificate_ready_status or certmanager_certificate_expiration_timestamp_seconds
+          is missing, so the Certificate alerts cannot fire. If CertManagerMetricsDown
+          is not firing too, compare the metric names of the running version with
+          vm-rules/cert-manager-alerts.yaml.
+- interval: 1m
   name: 'healthy: every certificate has both metrics'
   input_series:
   - series: up{job="cert-manager",instance="i",namespace="cert-manager"}
@@ -102,11 +173,11 @@ tests:
         job: cert-manager
         severity: warning
       exp_annotations:
-        summary: cert-manager exposes no certificate metrics
-        description: The cert-manager controller answers its scrape, but certmanager_certificate_ready_status
-          or certmanager_certificate_expiration_timestamp_seconds is missing,
-          so the Certificate alerts cannot fire. Compare the metric names of the
-          running version with vm-rules/cert-manager-alerts.yaml.
+        summary: No cert-manager certificate metrics
+        description: certmanager_certificate_ready_status or certmanager_certificate_expiration_timestamp_seconds
+          is missing, so the Certificate alerts cannot fire. If CertManagerMetricsDown
+          is not firing too, compare the metric names of the running version with
+          vm-rules/cert-manager-alerts.yaml.
 - interval: 1m
   name: controller replaced every 10m with every scrape failing still fires
   input_series:
@@ -284,7 +355,7 @@ tests:
     alertname: CertManagerCertificateExpiringSoon
     exp_alerts: []
 - interval: 1m
-  name: target missing from discovery fires MetricsDown alone
+  name: target missing from discovery raises both metrics alerts
   input_series: []
   alert_rule_test:
   - eval_time: 10m
@@ -304,9 +375,18 @@ tests:
           in the monitoring namespace.
   - eval_time: 20m
     alertname: CertManagerCertificateMetricsAbsent
-    exp_alerts: []
+    exp_alerts:
+    - exp_labels:
+        job: cert-manager
+        severity: warning
+      exp_annotations:
+        summary: No cert-manager certificate metrics
+        description: certmanager_certificate_ready_status or certmanager_certificate_expiration_timestamp_seconds
+          is missing, so the Certificate alerts cannot fire. If CertManagerMetricsDown
+          is not firing too, compare the metric names of the running version with
+          vm-rules/cert-manager-alerts.yaml.
 - interval: 1m
-  name: failing scrape fires MetricsDown alone
+  name: failing scrape raises both metrics alerts
   input_series:
   - series: up{job="cert-manager",instance="i",namespace="cert-manager"}
     values: '0x120'
@@ -325,7 +405,16 @@ tests:
           in the monitoring namespace.
   - eval_time: 20m
     alertname: CertManagerCertificateMetricsAbsent
-    exp_alerts: []
+    exp_alerts:
+    - exp_labels:
+        job: cert-manager
+        severity: warning
+      exp_annotations:
+        summary: No cert-manager certificate metrics
+        description: certmanager_certificate_ready_status or certmanager_certificate_expiration_timestamp_seconds
+          is missing, so the Certificate alerts cannot fire. If CertManagerMetricsDown
+          is not firing too, compare the metric names of the running version with
+          vm-rules/cert-manager-alerts.yaml.
 - interval: 1m
   name: scrape up without certificate metrics
   input_series:
@@ -342,11 +431,11 @@ tests:
         job: cert-manager
         severity: warning
       exp_annotations:
-        summary: cert-manager exposes no certificate metrics
-        description: The cert-manager controller answers its scrape, but certmanager_certificate_ready_status
-          or certmanager_certificate_expiration_timestamp_seconds is missing,
-          so the Certificate alerts cannot fire. Compare the metric names of the
-          running version with vm-rules/cert-manager-alerts.yaml.
+        summary: No cert-manager certificate metrics
+        description: certmanager_certificate_ready_status or certmanager_certificate_expiration_timestamp_seconds
+          is missing, so the Certificate alerts cannot fire. If CertManagerMetricsDown
+          is not firing too, compare the metric names of the running version with
+          vm-rules/cert-manager-alerts.yaml.
   - eval_time: 20m
     alertname: CertManagerMetricsDown
     exp_alerts: []
@@ -369,11 +458,11 @@ tests:
         job: cert-manager
         severity: warning
       exp_annotations:
-        summary: cert-manager exposes no certificate metrics
-        description: The cert-manager controller answers its scrape, but certmanager_certificate_ready_status
-          or certmanager_certificate_expiration_timestamp_seconds is missing,
-          so the Certificate alerts cannot fire. Compare the metric names of the
-          running version with vm-rules/cert-manager-alerts.yaml.
+        summary: No cert-manager certificate metrics
+        description: certmanager_certificate_ready_status or certmanager_certificate_expiration_timestamp_seconds
+          is missing, so the Certificate alerts cannot fire. If CertManagerMetricsDown
+          is not firing too, compare the metric names of the running version with
+          vm-rules/cert-manager-alerts.yaml.
 - interval: 1m
   name: only the ready metric missing
   input_series:
@@ -389,11 +478,11 @@ tests:
         job: cert-manager
         severity: warning
       exp_annotations:
-        summary: cert-manager exposes no certificate metrics
-        description: The cert-manager controller answers its scrape, but certmanager_certificate_ready_status
-          or certmanager_certificate_expiration_timestamp_seconds is missing,
-          so the Certificate alerts cannot fire. Compare the metric names of the
-          running version with vm-rules/cert-manager-alerts.yaml.
+        summary: No cert-manager certificate metrics
+        description: certmanager_certificate_ready_status or certmanager_certificate_expiration_timestamp_seconds
+          is missing, so the Certificate alerts cannot fire. If CertManagerMetricsDown
+          is not firing too, compare the metric names of the running version with
+          vm-rules/cert-manager-alerts.yaml.
 - interval: 1m
   name: False turning Unknown does not restart the hold
   input_series:
