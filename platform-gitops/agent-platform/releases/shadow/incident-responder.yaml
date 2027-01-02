@@ -23,15 +23,15 @@ spec:
     repo: mctlhq/mctl-agents
     path: agents/_manifests/incident-responder/agent.yaml
     # A real commit, unlike the placeholder the older bindings carry:
-    # mctlhq/mctl-agents main when contentHash was computed. Nothing verifies
+    # the mctlhq/mctl-agents commit contentHash was computed at. Nothing verifies
     # it; contentHash is the pin.
-    gitSha: "bd93190b0a35a5401b93a274760f19c961ea3dea"
+    gitSha: "c26618b857716145e658d84dd82f08574afa3dc4"
     # sha256 of the exact bytes of `path` at gitSha, as mctl-agents'
     # resolver.definition_content_hash computes it. Editing that agent.yaml
     # requires re-pinning this value first, or the release that carries the
     # edit is refused promotion (mctl-agents
     # docs/runbooks/agent-yaml-binding-repin.md).
-    contentHash: "sha256:7e31a9de9d3707e41dbb5a81245e40bb411d10edb716ee5b31db32efc4923cd2"
+    contentHash: "sha256:9d52f6b6a9cff4577e66c07e1476f0641245ab703c9e5384d3539d7846c7070c"
   bindingSource: compatibility-fixture
   promotable: false
   registryLifecycle:
@@ -41,9 +41,14 @@ spec:
     name: incident-responder
     # As in the older bindings, a label that names no bytes: contentHash
     # above is what pins the definition.
-    version: "1"
+    version: "2"
     profileCompatibility: ">=1.0.0 <2.0.0"
   profile:
     name: incident-responder-default
-    version: "1.0.0"
-  bindingRevision: 1
+    version: "1.1.0"
+  bindingRevision: 2
+  previousBindingRevision: 1
+  history:
+    - bindingRevision: 1
+      definition: {name: incident-responder, version: "1"}
+      profile: {name: incident-responder-default, version: "1.0.0"}
