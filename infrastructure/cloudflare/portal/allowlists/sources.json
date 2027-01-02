@@ -29,13 +29,6 @@
       "sha": "83ed6ee90027d89cd7bc0792897fe688c45836c1",
       "vendored_at": "2026-09-25T12:36:43Z"
     },
-    "seerrsense": {
-      "repo": "mctlhq/seerrsense",
-      "path": "docs/portal-allowlist.json",
-      "ref": "main",
-      "sha": "554d2ee22f04260343abf093d0c83207f390ce6d",
-      "vendored_at": "2026-09-25T12:34:20Z"
-    },
     "tg": {
       "repo": "mctlhq/mctl-telegram",
       "path": "docs/portal-allowlist.json",

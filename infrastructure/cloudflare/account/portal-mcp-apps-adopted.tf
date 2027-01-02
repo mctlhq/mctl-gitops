@@ -1,9 +1,10 @@
-# The three portal member applications that predate portal-mcp-apps.tf:
-# `tg`, `seerrsense` and `api`. Each is the third object of a portal member
+# The portal member applications that predate portal-mcp-apps.tf: `tg` and
+# `api`, and until 2027-01-01 `seerrsense`, removed when that service was
+# stopped. Each is the third object of a portal member
 # (see the header of portal-mcp-apps.tf) -- an Access application of type
 # `mcp` whose destination is the server via the portal at mcp.mctl.ai.
 #
-# All three were created by hand in the dashboard on 2026-09-10 and stayed
+# They were created by hand in the dashboard on 2026-09-10 and stayed
 # unmanaged, so a dashboard edit to them was invisible to cloudflare-drift.
 # They are adopted here under mctlhq/mctl-gitops#1416 (refs #1092), import
 # only: every field below is the live value, read on 2026-09-27 from
@@ -27,8 +28,8 @@
 #
 # Policies. Each application has one policy of its own, "Phase 0 pilot users"
 # (allow; include the two pilot users; no exclude, no require), plus the
-# shared ZITADEL policy at precedence 2 (portal-zitadel.tf). All three
-# are app-scoped (`reusable: false`) and are
+# shared ZITADEL policy at precedence 2 (portal-zitadel.tf). The pilot
+# policies are app-scoped (`reusable: false`) and are
 # absent from GET /accounts/{account_id}/access/policies, so there is no
 # standalone cloudflare_zero_trust_access_policy to import: each is referenced
 # by its id, as mcp_portal references 5f0102c7-... in portal-app.tf. Writing
@@ -44,10 +45,6 @@ locals {
     tg = {
       app_id    = "3a41c8db-a877-46af-bd3d-752fab0117a5"
       policy_id = "d8cf354f-7f2d-4111-a19c-8585ff1b77fb"
-    }
-    seerrsense = {
-      app_id    = "7a3689c6-cb60-48c0-a28b-63b84a2ee560"
-      policy_id = "5fe6ee32-db08-4f36-ab93-532058a61ec3"
     }
     api = {
       app_id    = "a6f30a66-f0eb-4241-84e8-b5c80be81abd"
@@ -80,43 +77,6 @@ resource "cloudflare_zero_trust_access_application" "portal_member_tg" {
   policies = [
     {
       id         = local.adopted_member_apps.tg.policy_id
-      precedence = 1
-    },
-    {
-      id         = cloudflare_zero_trust_access_policy.zitadel_access_role.id
-      precedence = 2
-    },
-  ]
-
-  lifecycle {
-    ignore_changes = [enable_binding_cookie, options_preflight_bypass]
-  }
-}
-
-import {
-  to = cloudflare_zero_trust_access_application.portal_member_seerrsense
-  id = "accounts/${var.account_id}/${local.adopted_member_apps.seerrsense.app_id}"
-}
-
-resource "cloudflare_zero_trust_access_application" "portal_member_seerrsense" {
-  account_id = var.account_id
-  name       = "MCP server: seerrsense (via portal mcp.mctl.ai)"
-  type       = "mcp"
-
-  destinations = [
-    {
-      type          = "via_mcp_server_portal"
-      mcp_server_id = "seerrsense"
-    },
-  ]
-
-  auto_redirect_to_identity = false
-
-  session_duration = "24h"
-
-  policies = [
-    {
-      id         = local.adopted_member_apps.seerrsense.policy_id
       precedence = 1
     },
     {

@@ -7,8 +7,8 @@ IdPs and Zero Trust gateway/device settings are not held yet, see below), and ev
 **What it holds.** The root was empty until `projects.mctl.ai` landed in
 `projects-mcp.tf`, an Access application created here rather than imported.
 It now also holds the MCP portal's own application (`portal-app.tf`, adopted)
-and all six portal member applications: `projects`, `alice` and `coolify`
-created in `portal-mcp-apps.tf`, and `tg`, `seerrsense` and `api` adopted in
+and the portal member applications: `projects`, `alice` and `coolify`
+created in `portal-mcp-apps.tf`, and `tg` and `api` adopted in
 `portal-mcp-apps-adopted.tf` (#1416). `zitadel-idp.tf` (#1500) declares the
 first identity provider here, ZITADEL as a public PKCE client with no
 secret, offered only by a throwaway test application
@@ -157,8 +157,8 @@ Imports arrive with:
   root's credential to `MCP Portals`. The portal object itself was imported
   into `../portal/` in #1370 (plan `1 to import, 0 to change`, apply run
   36117508212), and its tool allowlists are vendored into that root rather
-  than applied from three other repositories. The three sibling `mcp` Access
-  applications (`api`, `tg`, `seerrsense`) are adopted here, in
+  than applied from three other repositories. The sibling `mcp` Access
+  applications (`api`, `tg`) are adopted here, in
   `portal-mcp-apps-adopted.tf`, under `#1416`.
 
 Access user sessions for every application in this root — including the

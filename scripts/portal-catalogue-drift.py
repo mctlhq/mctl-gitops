@@ -107,7 +107,6 @@ RAW = "https://raw.githubusercontent.com"
 OWNERS = {
     "tg": "mctlhq/mctl-telegram",
     "api": "mctlhq/mctl-api",
-    "seerrsense": "mctlhq/seerrsense",
     "projects": "mctlhq/projects-mcp",
     "alice": "mctlhq/mctl-alice",
     "coolify": "mctlhq/mctl-coolify-mcp",

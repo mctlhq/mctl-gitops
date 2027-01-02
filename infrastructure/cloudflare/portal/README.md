@@ -38,7 +38,6 @@ exists to stand in for it (#1382).
 | `cloudflare_zero_trust_access_ai_controls_mcp_portal.mcp` (`mcp-portal.tf`) | `hostname`, `name`, `description`, `secure_web_gateway`, `code_mode`, `servers[]` (`server_id`, `default_disabled`, `on_behalf`, `updated_prompts`, `updated_tools` built from `allowlists/`) | none | none | the synced catalogue `tools`, unreadable in provider 5.24 |
 | `cloudflare_zero_trust_access_ai_controls_mcp_server.tg` (`mcp-servers.tf`) | `account_id`, `id`, `name`, `hostname`, `auth_type = "oauth"`, `description`, `secure_web_gateway`, `is_shared_oauth_callback_enabled` | `updated_tools`, `updated_prompts` (single-writer rule, `mcp-portal.tf` writes the mapping) | `interactive-secret-bootstrap` — the first upstream OAuth login completed once from the dashboard ("Authenticate server"), which mints the admin credential used for every later sync and is never committed (see note below) | `status`, `last_synced`, `last_successful_sync`, `authentication_status`, `tools` |
 | `cloudflare_zero_trust_access_ai_controls_mcp_server.api` (`mcp-servers.tf`) | `account_id`, `id`, `name`, `hostname`, `auth_type = "oauth"`, `description`, `secure_web_gateway`, `is_shared_oauth_callback_enabled` | `updated_tools`, `updated_prompts` (single-writer rule, `mcp-portal.tf` writes the mapping) | `interactive-secret-bootstrap` — the first upstream OAuth login completed once from the dashboard ("Authenticate server"), which mints the admin credential used for every later sync and is never committed (see note below) | `status`, `last_synced`, `last_successful_sync`, `authentication_status`, `tools` |
-| `cloudflare_zero_trust_access_ai_controls_mcp_server.seerrsense` (`mcp-servers.tf`) | `account_id`, `id`, `name`, `hostname`, `auth_type = "oauth"`, `description`, `secure_web_gateway`, `is_shared_oauth_callback_enabled` | `updated_tools`, `updated_prompts` (single-writer rule, `mcp-portal.tf` writes the mapping) | `interactive-secret-bootstrap` — the first upstream OAuth login completed once from the dashboard ("Authenticate server"), which mints the admin credential used for every later sync and is never committed (see note below) | `status`, `last_synced`, `last_successful_sync`, `authentication_status`, `tools` |
 | `cloudflare_zero_trust_access_ai_controls_mcp_server.projects` (`mcp-servers.tf`) | `account_id`, `id`, `name`, `hostname`, `auth_type = "oauth"`, `description`, `secure_web_gateway`, `is_shared_oauth_callback_enabled` | `updated_tools`, `updated_prompts` (single-writer rule, `mcp-portal.tf` writes the mapping) | `interactive-secret-bootstrap` — the first upstream OAuth login completed once from the dashboard ("Authenticate server"), which mints the admin credential used for every later sync and is never committed (see note below) | `status`, `last_synced`, `last_successful_sync`, `authentication_status`, `tools` |
 | `cloudflare_zero_trust_access_ai_controls_mcp_server.alice` (`mcp-servers.tf`) | `account_id`, `id`, `name`, `hostname`, `auth_type = "oauth"`, `description`, `secure_web_gateway`, `is_shared_oauth_callback_enabled` | `updated_tools`, `updated_prompts` (single-writer rule, `mcp-portal.tf` writes the mapping) | `interactive-secret-bootstrap` — the first upstream OAuth login completed once from the dashboard ("Authenticate server"), which mints the admin credential used for every later sync and is never committed (see note below) | `status`, `last_synced`, `last_successful_sync`, `authentication_status`, `tools` |
 | `cloudflare_zero_trust_access_ai_controls_mcp_server.coolify` (`mcp-servers.tf`) | `account_id`, `id`, `name`, `hostname`, `auth_type = "oauth"`, `description`, `secure_web_gateway`, `is_shared_oauth_callback_enabled` | `updated_tools`, `updated_prompts` (single-writer rule, `mcp-portal.tf` writes the mapping) | `interactive-secret-bootstrap` — the first upstream OAuth login completed once from the dashboard ("Authenticate server"), which mints the admin credential used for every later sync and is never committed (see note below) | `status`, `last_synced`, `last_successful_sync`, `authentication_status`, `tools` |
@@ -46,7 +45,7 @@ exists to stand in for it (#1382).
 | `cloudflare_zero_trust_access_application.mcp_portal` (`../account/portal-app.tf`) | `name`, `type = "mcp_portal"`, `domain`, `destinations`, `allowed_idps`, `auto_redirect_to_identity`, `cors_headers`, `session_duration = "8760h"`, `enable_binding_cookie`, `http_only_cookie_attribute`, `options_preflight_bypass`; deliberately **not** managing `oauth_configuration` (turning on Access managed OAuth here would replace the portal's own authorization server under every connected client) or the policy body (`policies` references an existing policy by id only) | none | none | Access user sessions |
 | `cloudflare_zero_trust_access_application.portal_member_{projects,alice,coolify}` (`../account/portal-mcp-apps.tf`) | `name`, `type = "mcp"`, `destinations` (`via_mcp_server_portal` + `mcp_server_id`), `session_duration`, inline `policies` | none | none | Access user sessions |
 | `cloudflare_zero_trust_access_application.portal_member_streamline` (`../account/portal-mcp-apps.tf`) | `name`, `type = "mcp"`, `destinations` (`via_mcp_server_portal` + `mcp_server_id`), `session_duration`, inline `policies` that admit the owner of the server only (`CF_PORTAL_HOME_OWNER_EMAILS`, ZITADEL logins) | none | none | Access user sessions |
-| `cloudflare_zero_trust_access_application.portal_member_{tg,seerrsense,api}` (`../account/portal-mcp-apps-adopted.tf`) | adopted import-only under #1416 (refs #1092), every field at its live value: `name`, `type = "mcp"`, `destinations` (`via_mcp_server_portal` + `mcp_server_id`), `auto_redirect_to_identity`, `session_duration = "24h"` (dashboard default, deliberately not harmonised), `policies` referencing each app-scoped policy by id | `enable_binding_cookie`, `options_preflight_bypass` (the provider refuses both on `type = "mcp"`; the live `false` would otherwise plan `false -> null`) | none | Access user sessions |
+| `cloudflare_zero_trust_access_application.portal_member_{tg,api}` (`../account/portal-mcp-apps-adopted.tf`) | adopted import-only under #1416 (refs #1092), every field at its live value: `name`, `type = "mcp"`, `destinations` (`via_mcp_server_portal` + `mcp_server_id`), `auto_redirect_to_identity`, `session_duration = "24h"` (dashboard default, deliberately not harmonised), `policies` referencing each app-scoped policy by id | `enable_binding_cookie`, `options_preflight_bypass` (the provider refuses both on `type = "mcp"`; the live `false` would otherwise plan `false -> null`) | none | Access user sessions |
 
 Note on the write-only manual-mode fields: `auth_credentials` and
 `client_secret` are write-only historical manual-mode fields — no server
@@ -273,11 +272,11 @@ separate decision for a `docs/portal-allowlist.json` in
 silently aborting `portal-auth-credentials-drift.py`'s whole nightly scan
 before this server was even the subject.
 
-`seerrsense` moved to automatic (DCR) mode on 2026-09-25 and is adopted in
-`mcp-servers.tf`; the resource's comment has the measured API sequence, since
-the provider cannot clear a manual registration (`auth_credentials` is
-write-only). `api` and `tg` followed on 2026-09-26, once each admitted the
-portal's exact callbacks at its `/register` (mctlhq/mctl-api#400,
+`seerrsense` moved to automatic (DCR) mode on 2026-09-25 and left the portal on
+2027-01-01, when the service was stopped. The comment above `api` in
+`mcp-servers.tf` has the API sequence measured on it, since the provider cannot
+clear a manual registration (`auth_credentials` is write-only). `api` and `tg`
+followed on 2026-09-26, once each admitted the portal's exact callbacks at its `/register` (mctlhq/mctl-api#400,
 mctlhq/mctl-telegram#691). `api` is adopted here for the first time; `tg`
 loses the write-only `auth_credentials` it carried, which an apply would
 otherwise have written back, returning it to manual mode. Both are on
@@ -642,7 +641,7 @@ and serializes against other applies but knows nothing about this procedure.
 Do not run it while an apply of this root is in flight, and say in the channel
 that the window is open.
 
-Step 5 is the same for every server, `seerrsense` included. Until #1370 it
+Step 5 is the same for every server. Until #1370 it
 was a hand-written read-modify-write `PUT` on `portals/mcp`, which sent
 every server's mapping back and so silently reverted any allowlist applied
 between the read and the write. That race is gone: `mcp-portal.tf` is the

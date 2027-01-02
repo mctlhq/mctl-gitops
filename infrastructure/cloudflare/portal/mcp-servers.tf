@@ -26,7 +26,7 @@
 # the API refuses the PUT (400 7001 "Expected string, received null"; the
 # apply of #1402). #1403 forgot it with a `removed { destroy = false }` block,
 # and this import reads it from the API, which returns no auth_credentials --
-# so `tg` is in state as DCR, the same as `seerrsense` and `api`.
+# so `tg` is in state as DCR, the same as `api`.
 #
 # The lesson for the next server that changes mode: moving a resource from
 # manual to DCR is forget + import, not an edit.
@@ -195,12 +195,12 @@ resource "cloudflare_zero_trust_access_ai_controls_mcp_server" "coolify" {
   }
 }
 
-# The seventh resource, and an adoption: `seerrsense` was created by hand in
-# the dashboard on 2026-09-10 in manual mode, and moved to automatic (DCR)
-# mode on 2026-09-25 (mctlhq/mctl-gitops#1363). The move was done against the
-# API, not by Terraform, because the provider cannot express it:
-# `auth_credentials` is write-only, so leaving it out of a resource never
-# clears a manual registration that already exists. The measured sequence:
+# `tg` (top of this file) and `api` moved from manual to automatic (DCR) mode
+# on 2026-09-26 (mctlhq/mctl-gitops#1363). The move was done against the API,
+# not by Terraform, because the provider cannot express it: `auth_credentials`
+# is write-only, so leaving it out of a resource never clears a manual
+# registration that already exists. The sequence, first measured on `seerrsense`
+# (a member until 2027-01-01, when it was stopped and taken off the portal):
 #
 #   1. PUT {auth_type: "bearer", auth_credentials: "<dummy>"}, which clears the
 #      stored manual registration (auth_config_summary becomes null);
@@ -208,46 +208,10 @@ resource "cloudflare_zero_trust_access_ai_controls_mcp_server" "coolify" {
 #      A PUT carrying auth_type alone answers 7000 "D1_ERROR: near WHERE";
 #      with name and description it succeeds, and the dashboard then shows
 #      the server as "Automatic (recommended)";
-#   3. "Authenticate server" in the dashboard. Cloudflare registers itself
-#      at https://seerrsense.mctl.ai/register, which admits only the two
-#      portal callbacks in SEERRSENSE_DCR_REDIRECT_URIS (mctlhq/seerrsense#74),
-#      and the owner address signs in and consents.
+#   3. "Authenticate server" in the dashboard. Cloudflare registers itself at
+#      the upstream's /register, and the owner address signs in and consents.
 #
-# Afterwards: status ready, authentication_status connected, last_synced
-# moved from 2026-09-13 to 2026-09-25 23:13 on its own, and the portal
-# mapping (five tools, all enabled) survived untouched. From here the
-# catalogue is synced by Cloudflare, so a new seerrsense tool reaches the
-# portal without a re-snapshot.
-#
-# No auth_credentials and no client_secret, as for projects/alice/coolify:
-# supplying either is what opts a server INTO manual mode.
-import {
-  to = cloudflare_zero_trust_access_ai_controls_mcp_server.seerrsense
-  id = "${var.account_id}/seerrsense"
-}
-
-resource "cloudflare_zero_trust_access_ai_controls_mcp_server" "seerrsense" {
-  account_id = var.account_id
-  id         = "seerrsense"
-  name       = "seerrsense (seerrsense.mctl.ai)"
-  hostname   = "https://seerrsense.mctl.ai/mcp"
-  auth_type  = "oauth"
-
-  description = "Second upstream of the private aggregate portal. Registered by DCR (portal-restricted, mctlhq/seerrsense#74). Refs mctlhq/.github#35, #137, mctlhq/mctl-gitops#1363."
-
-  secure_web_gateway               = false
-  is_shared_oauth_callback_enabled = false
-
-  lifecycle {
-    # Same reasoning as projects above: mcp-portal.tf writes the mapping, from
-    # allowlists/seerrsense.json (vendored from mctlhq/seerrsense).
-    ignore_changes = [updated_tools, updated_prompts]
-  }
-}
-
-# `tg` (top of this file) and `api` moved from manual to automatic (DCR) mode
-# on 2026-09-26 by the same three-step sequence as `seerrsense` above, once
-# each upstream admitted the portal's exact callbacks at its /register:
+# Each upstream first had to admit the portal's exact callbacks at its /register:
 #
 #   - api: registrations persisted in Postgres (mctlhq/mctl-api#400, 4.54.0),
 #     with the two callbacks added to OAUTH_ALLOWED_REDIRECT_URIS;
