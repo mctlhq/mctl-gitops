@@ -99,6 +99,13 @@ surfaces:
     governed: false
     boundary: no-model-session
     reason: run_usage_collector reads the usage ledger; no model and no MCTL_TOKEN
+  - id: owner-queue
+    kind: cwft
+    path: argo-workflows/cluster-templates/cwft-mctl-agents-owner-queue.yaml
+    template: owner-queue
+    governed: false
+    boundary: no-model-session
+    reason: run_owner_queue reads agents-state and GitHub GraphQL and sends one Telegram message; no model and no MCTL_TOKEN (mctlhq/mctl-agents#907)
   - id: scout
     kind: cwft
     path: argo-workflows/cluster-templates/cwft-mctl-agents-scout.yaml
