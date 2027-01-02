@@ -4,10 +4,10 @@ The checks read the real `helm template` render of the bootstrap chart: the
 env the admins-mctl-api Application hands to the chart, and the discovery
 Service as ArgoCD would apply it.
 
-T1. TRUSTED_EDGE_CIDRS equals the ranges of the Cloudflare origin allowlist
-    (which cloudflare-origin-allowlist.yml keeps equal to Cloudflare's list),
-    and every entry is a public CIDR no wider than an edge range: two lists
-    that agree on nothing usable, or on everything, do not pass.
+T1. The Cloudflare origin allowlist is, as a whole document, the expected
+    Middleware with Cloudflare's ranges as listed here, and TRUSTED_EDGE_CIDRS
+    holds exactly the same ranges. (cloudflare-origin-allowlist.yml compares
+    the allowlist with Cloudflare's published list.)
 T2. TRUSTED_PROXY_HOSTS is exactly the discovery Service's name, and that
     Service is, as a whole document, the expected one: a headless Service of
     the Traefik pods in namespace traefik that also lists pods not yet ready,
@@ -32,7 +32,6 @@ Run: python3 tests/test_mctl_api_client_ip.py   (needs helm)
 """
 from __future__ import annotations
 
-import ipaddress
 import json
 import re
 import subprocess
@@ -126,28 +125,26 @@ SHAPES = {
 }
 
 
-# An edge range is never wider than this, and never reaches into these: a
-# peer trusted as the edge chooses the recorded client IP.
-MIN_PREFIX = {4: 12, 6: 29}
-NOT_EDGE = [ipaddress.ip_network(n) for n in (
-    "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8",
-    "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16", "224.0.0.0/3")]
-PUBLIC_V6 = ipaddress.ip_network("2000::/3")
-
-
-def edge_range(entry: str) -> bool:
-    """Whether entry is a public CIDR with a prefix length and no host bits."""
-    if re.fullmatch(r"[0-9a-fA-F.:]+/[0-9]{1,3}", entry) is None:
-        return False
-    try:
-        net = ipaddress.ip_network(entry)
-    except ValueError:
-        return False
-    if net.prefixlen < MIN_PREFIX[net.version]:
-        return False
-    if net.version == 6:
-        return net.subnet_of(PUBLIC_V6)
-    return not any(net.overlaps(n) for n in NOT_EDGE)
+# Cloudflare's ranges, pinned: a peer trusted as the edge chooses the recorded
+# client IP, so no other range may appear on either side. When Cloudflare
+# changes its list, change it here too.
+CLOUDFLARE = [
+    "173.245.48.0/20", "103.21.244.0/22", "103.22.200.0/22", "103.31.4.0/22", "141.101.64.0/18",
+    "108.162.192.0/18", "190.93.240.0/20", "188.114.96.0/20", "197.234.240.0/22", "198.41.128.0/17",
+    "162.158.0.0/15", "104.16.0.0/13", "104.24.0.0/14", "172.64.0.0/13", "131.0.72.0/22",
+    "2400:cb00::/32", "2606:4700::/32", "2803:f800::/32", "2405:b500::/32", "2405:8100::/32",
+    "2a06:98c0::/29", "2c0f:f248::/32",
+]
+# The whole origin Middleware. Any other field (ipStrategy would make Traefik
+# match on X-Forwarded-For) fails.
+MIDDLEWARE = {
+    "apiVersion": "traefik.io/v1alpha1",
+    "kind": "Middleware",
+    "metadata": {"name": "cloudflare-origin", "namespace": "traefik",
+                 "labels": {"app.kubernetes.io/part-of": "mctl-platform",
+                            "mctl.me/component": "origin-allowlist"}},
+    "spec": {"ipAllowList": {"sourceRange": CLOUDFLARE}},
+}
 
 
 class StrictLoader(yaml.SafeLoader):
@@ -239,19 +236,11 @@ def main() -> int:
     allowed = [d for d in load_all(ALLOWLIST.read_text()) if d is not None]
     if len(allowed) != 1:
         raise SystemExit(f"FAIL T1: the allowlist holds {len(allowed)} documents, expected 1")
-    # The object Traefik's entrypoint refers to, not just any allowlist.
-    middleware = allowed[0]
-    identity = (middleware.get("apiVersion"), middleware.get("kind"),
-                middleware.get("metadata", {}).get("name"), middleware.get("metadata", {}).get("namespace"))
-    if identity != ("traefik.io/v1alpha1", "Middleware", "cloudflare-origin", "traefik"):
-        raise SystemExit(f"FAIL T1: the allowlist file holds {identity}, not the origin Middleware")
-    allow = middleware["spec"]["ipAllowList"]["sourceRange"]
+    if not same(allowed[0], MIDDLEWARE):
+        failures.append("T1: the origin allowlist Middleware differs from the expected one")
     edge = env.get("TRUSTED_EDGE_CIDRS")
-    if (not isinstance(edge, str) or not isinstance(allow, list)
-            or sorted(edge.split(",")) != sorted(allow)):
-        failures.append("T1: TRUSTED_EDGE_CIDRS differs from the origin allowlist")
-    elif not all(edge_range(e) for e in edge.split(",")):
-        failures.append("T1: TRUSTED_EDGE_CIDRS holds an entry that is not a public edge range")
+    if not isinstance(edge, str) or sorted(edge.split(",")) != sorted(CLOUDFLARE):
+        failures.append("T1: TRUSTED_EDGE_CIDRS differs from Cloudflare's ranges")
 
     if env.get("TRUSTED_PROXY_HOSTS") != HOST:
         failures.append(f"T2: TRUSTED_PROXY_HOSTS is not {HOST}")
