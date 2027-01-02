@@ -238,13 +238,12 @@ tests:
         job: cert-manager
         namespace: labs
         name: web-tls
-        condition: 'False'
         severity: warning
       exp_annotations:
         summary: Certificate labs/web-tls is not Ready
-        description: Ready has been False for 30 minutes. Check `kubectl describe
-          certificate -n labs web-tls` and its CertificateRequest, Order and Challenge
-          objects.
+        description: Ready has been False or Unknown for 30 minutes. Check `kubectl
+          describe certificate -n labs web-tls` and its CertificateRequest, Order
+          and Challenge objects.
   - eval_time: 75m
     alertname: CertManagerCertificateExpiringSoon
     exp_alerts:
@@ -252,14 +251,12 @@ tests:
         job: cert-manager
         namespace: labs
         name: web-tls
-        issuer_kind: ClusterIssuer
-        issuer_name: le
         severity: warning
       exp_annotations:
         summary: Certificate labs/web-tls expires in under 14 days
         description: cert-manager should have renewed it by now. Check `kubectl
-          describe certificate -n labs web-tls`, the ClusterIssuer le and the
-          controller logs.
+          describe certificate -n labs web-tls`, its issuer and the controller
+          logs.
 - interval: 1m
   name: 'healthy: scraped, Ready, 60 days left -- nothing fires'
   input_series:
@@ -398,6 +395,33 @@ tests:
           so the Certificate alerts cannot fire. Compare the metric names of the
           running version with vm-rules/cert-manager-alerts.yaml.
 - interval: 1m
+  name: False turning Unknown does not restart the hold
+  input_series:
+  - series: up{job="cert-manager",instance="i",namespace="cert-manager"}
+    values: 1x120
+  - series: certmanager_certificate_expiration_timestamp_seconds{job="cert-manager",instance="i",namespace="labs",name="web-tls",issuer_kind="ClusterIssuer",issuer_name="le"}
+    values: 5184000x120
+  - series: certmanager_certificate_ready_status{job="cert-manager",instance="i",namespace="labs",name="web-tls",issuer_kind="ClusterIssuer",issuer_name="le",condition="True"}
+    values: '0x120'
+  - series: certmanager_certificate_ready_status{job="cert-manager",instance="i",namespace="labs",name="web-tls",issuer_kind="ClusterIssuer",issuer_name="le",condition="False"}
+    values: 1x24 0x95
+  - series: certmanager_certificate_ready_status{job="cert-manager",instance="i",namespace="labs",name="web-tls",issuer_kind="ClusterIssuer",issuer_name="le",condition="Unknown"}
+    values: 0x24 1x95
+  alert_rule_test:
+  - eval_time: 40m
+    alertname: CertManagerCertificateNotReady
+    exp_alerts:
+    - exp_labels:
+        job: cert-manager
+        namespace: labs
+        name: web-tls
+        severity: warning
+      exp_annotations:
+        summary: Certificate labs/web-tls is not Ready
+        description: Ready has been False or Unknown for 30 minutes. Check `kubectl
+          describe certificate -n labs web-tls` and its CertificateRequest, Order
+          and Challenge objects.
+- interval: 1m
   name: Ready=False fires after 30m
   input_series:
   - series: up{job="cert-manager",instance="i",namespace="cert-manager"}
@@ -421,13 +445,12 @@ tests:
         job: cert-manager
         namespace: labs
         name: web-tls
-        condition: 'False'
         severity: warning
       exp_annotations:
         summary: Certificate labs/web-tls is not Ready
-        description: Ready has been False for 30 minutes. Check `kubectl describe
-          certificate -n labs web-tls` and its CertificateRequest, Order and Challenge
-          objects.
+        description: Ready has been False or Unknown for 30 minutes. Check `kubectl
+          describe certificate -n labs web-tls` and its CertificateRequest, Order
+          and Challenge objects.
   - eval_time: 2h
     alertname: CertManagerCertificateExpiringSoon
     exp_alerts: []
@@ -452,13 +475,12 @@ tests:
         job: cert-manager
         namespace: labs
         name: web-tls
-        condition: Unknown
         severity: warning
       exp_annotations:
         summary: Certificate labs/web-tls is not Ready
-        description: Ready has been Unknown for 30 minutes. Check `kubectl describe
-          certificate -n labs web-tls` and its CertificateRequest, Order and Challenge
-          objects.
+        description: Ready has been False or Unknown for 30 minutes. Check `kubectl
+          describe certificate -n labs web-tls` and its CertificateRequest, Order
+          and Challenge objects.
 - interval: 1m
   name: 13 days left fires
   input_series:
@@ -483,14 +505,12 @@ tests:
         job: cert-manager
         namespace: labs
         name: web-tls
-        issuer_kind: ClusterIssuer
-        issuer_name: le
         severity: warning
       exp_annotations:
         summary: Certificate labs/web-tls expires in under 14 days
         description: cert-manager should have renewed it by now. Check `kubectl
-          describe certificate -n labs web-tls`, the ClusterIssuer le and the
-          controller logs.
+          describe certificate -n labs web-tls`, its issuer and the controller
+          logs.
   - eval_time: 2h
     alertname: CertManagerCertificateNotReady
     exp_alerts: []
@@ -532,14 +552,12 @@ tests:
         job: cert-manager
         namespace: labs
         name: web-tls
-        issuer_kind: ClusterIssuer
-        issuer_name: le
         severity: warning
       exp_annotations:
         summary: Certificate labs/web-tls expires in under 14 days
         description: cert-manager should have renewed it by now. Check `kubectl
-          describe certificate -n labs web-tls`, the ClusterIssuer le and the
-          controller logs.
+          describe certificate -n labs web-tls`, its issuer and the controller
+          logs.
 - interval: 1m
   name: never issued (expiry 0) is left to NotReady
   input_series:
@@ -564,10 +582,9 @@ tests:
         job: cert-manager
         namespace: labs
         name: web-tls
-        condition: 'False'
         severity: warning
       exp_annotations:
         summary: Certificate labs/web-tls is not Ready
-        description: Ready has been False for 30 minutes. Check `kubectl describe
-          certificate -n labs web-tls` and its CertificateRequest, Order and Challenge
-          objects.
+        description: Ready has been False or Unknown for 30 minutes. Check `kubectl
+          describe certificate -n labs web-tls` and its CertificateRequest, Order
+          and Challenge objects.

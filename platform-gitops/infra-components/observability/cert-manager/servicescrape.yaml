@@ -10,6 +10,10 @@
 # `name` of the Certificate; without it the target's own namespace
 # (cert-manager) wins and the alerts would name the wrong object.
 #
+# `port` is the Service port name. The installed chart (v1.21.4) names it
+# http-metrics, as read from the live Service on 2027-01-02; older charts used
+# tcp-prometheus-servicemonitor. A rename shows up as CertManagerMetricsDown.
+#
 # The job label is the Service's name, "cert-manager". The cainjector and
 # webhook Services differ in name and component labels and are not selected.
 apiVersion: operator.victoriametrics.com/v1beta1

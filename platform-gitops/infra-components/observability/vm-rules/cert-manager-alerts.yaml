@@ -103,10 +103,11 @@ spec:
           # An HTTP-01 or DNS-01 issuance takes minutes; 30m is a stuck one.
           # Unknown counts: it is not a Ready certificate.
           #
-          # Aggregated so that replacing the controller pod, which changes the
-          # series' pod and instance labels, does not restart the hold.
+          # One series per Certificate, so that the hold restarts neither when
+          # the controller pod is replaced (new pod and instance labels) nor
+          # when Ready moves between False and Unknown (the condition label).
           expr: >-
-            max by (job, namespace, name, condition) (
+            max by (job, namespace, name) (
               certmanager_certificate_ready_status{job="cert-manager",condition!="True"}
             ) == 1
           for: 30m
@@ -115,7 +116,7 @@ spec:
           annotations:
             summary: "Certificate {{ $labels.namespace }}/{{ $labels.name }} is not Ready"
             description: >-
-              Ready has been {{ $labels.condition }} for 30 minutes. Check
+              Ready has been False or Unknown for 30 minutes. Check
               `kubectl describe certificate -n {{ $labels.namespace }} {{ $labels.name }}`
               and its CertificateRequest, Order and Challenge objects.
 
@@ -133,9 +134,10 @@ spec:
           # "> 0" leaves out a certificate that was never issued, which
           # reports 0 and belongs to CertManagerCertificateNotReady.
           #
-          # Aggregated for the same reason as in that rule.
+          # One series per Certificate for the same reason as in that rule; a
+          # change of issuer does not restart the hold either.
           expr: >-
-            min by (job, namespace, name, issuer_kind, issuer_name) (
+            min by (job, namespace, name) (
               certmanager_certificate_expiration_timestamp_seconds{job="cert-manager"} > 0
             )
             - time() < 14 * 86400
@@ -147,5 +149,4 @@ spec:
             description: >-
               cert-manager should have renewed it by now. Check
               `kubectl describe certificate -n {{ $labels.namespace }} {{ $labels.name }}`,
-              the {{ $labels.issuer_kind }} {{ $labels.issuer_name }} and the
-              controller logs.
+              its issuer and the controller logs.
