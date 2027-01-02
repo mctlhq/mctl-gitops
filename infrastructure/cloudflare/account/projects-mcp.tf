@@ -140,6 +140,12 @@ resource "cloudflare_zero_trust_access_application" "projects_mcp" {
         # stopped appearing for end users.
         "https://dash.cloudflare.com/${var.account_id}/one/access-controls/ai-controls/mcp-server/oauth-callback/projects",
 
+        # The callback Cloudflare uses since 2026-12-15 for that same admin
+        # login, as in grafana-mcp.tf; the dashboard URI above is its fallback.
+        # It is shared by all Cloudflare accounts, so it does not prove the
+        # client is our portal.
+        "https://oauth-callbacks.cloudflareaccess.com/cdn-cgi/access/outbound-oauth-callback",
+
         # The MCP portal's own callback. The dashboard URI above is the ADMIN's
         # one-time login, which is what produces the credential the capability
         # sync runs with; this one is every END USER's authorization, and it is
