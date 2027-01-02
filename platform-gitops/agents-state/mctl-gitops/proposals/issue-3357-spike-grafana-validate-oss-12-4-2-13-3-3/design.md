@@ -22,7 +22,7 @@ blob `3084dc0939fd0fe6ddf1b05989e1a7e9a507ea94`, the blob the issue cites.
   ExternalSecret in `infra-components/data/cnpg/shared/secrets.yaml` (~line 880)
   syncs from Vault `platform/grafana/database`.
   The comment says a rolling update runs the old and new pod side by side
-  (lines 447-451). That is fine on 12.x but dangerous across a schema migration.
+  (lines 447-451). That overlap is unsafe for a major schema migration; even a Recreate deployment alone cannot fence backup/restore against Argo selfHeal.
 - Auth: `disable_login_form: true`, `oauth_auto_login: true`, the
   `__Host-grafana_session` cookie, and `auth.basic.enabled: true` for the
   grafana-iac Job only. `auth.generic_oauth` points at ZITADEL `auth.mctl.ai`
@@ -112,10 +112,7 @@ blob `3084dc0939fd0fe6ddf1b05989e1a7e9a507ea94`, the blob the issue cites.
 Deployed state checked:
 - `mctl_list_services(team=admins)`: complete=true, 8 catalogue services. The
   `monitoring` Application and Grafana are **not** listed, because they are a
-  platform Application in project `default`, not a tenant service. Live Grafana
-  image/digest, effective plugin version, Synced/Healthy status and pod
-  resources were therefore **not observed** in this run. They are recorded as
-  UNKNOWN, not as absent.
+  platform Application in project `default`, not a tenant service. The Investigator did not observe them. Subsequent independent read-only ArgoCD inspection on 2026-12-12 confirmed monitoring Healthy/Synced, chart 0.72.5, GitOps revision `6b233fb9626f890dcedf77e3a63d6f34c9494359` and Healthy pod `monitoring-grafana-689cbc77d4-4vn8b` declaring `docker.io/grafana/grafana:12.4.2`. Image digest, effective plugin version, UI inventory, resource usage and backup/WAL health remain UNKNOWN.
 - `$MCTL_GITOPS_ROOT` (`/workdir/mctl-gitops/platform-gitops`): Grafana is not
   a tenant service under `services/`, so nothing deployed-state-specific was
   found there. The clone's `bootstrap/templates/observability/monitoring.yaml`
@@ -159,13 +156,11 @@ No file under `platform-gitops/` changes.
      | Grafana Alertmanager API changes | UNKNOWN | platform alerting is VMAlert/VMAlertmanager; UI alert rules unknown |
      | RBAC tightening (annotations, global ds roles) | UNKNOWN | OSS basic roles plus folder ACL; verify |
      | Rolling update during migration | FAIL | default strategy overlaps the pods; needs Recreate or scale-to-zero |
-     | Backup: daily base + WAL PITR, 14d | PASS | `scheduled-backup.yaml`, `object-store.yaml` |
+     | Backup configuration: daily base + WAL PITR, 14d | PASS (configuration only) | `scheduled-backup.yaml`, `object-store.yaml`; execution and restore success remain UNKNOWN |
      | Backup: client-side encryption | UNKNOWN | not configured; R2 at-rest only |
      | Last successful backup | UNKNOWN | not observed |
 
-   - **Recommendation**: `GO_REHEARSAL`. This authorizes only the isolated
-     rehearsal below. Production stays gated on the rehearsal's PASS plus a
-     separate review. Candidate: **13.3.3**, not 13.4.0. 13.4.0 is a fresh
+   - **Recommendation**: evidence-derived `GO_REHEARSAL | AMEND | DEFER`, not a default GO. Security/support, chart render, plugin inventory, backup and resource/isolation prerequisites must be recorded; unresolved blocking prerequisites yield AMEND or DEFER. GO_REHEARSAL is advisory and requires separate owner approval before execution. Production stays gated on rehearsal PASS and separate review. Candidate: **13.3.3**, not 13.4.0, subject to fresh advisory review. 13.4.0 is a fresh
      `.0` minor, and 13.3.3 is the latest patch of an established minor that
      satisfies the plugin's `>=13.2`. If the advisory review finds an open
      high or critical CVE in 13.3.3, the doc switches the candidate to the
@@ -185,10 +180,7 @@ No file under `platform-gitops/` changes.
      A protected restore of the real `grafana` DB happens only with explicit
      separate authorization, through the `docs/runbooks/restore.md` drill path
      (`shared-pg-drill`) and `pg_dump -d grafana` from the drill cluster.
-   - Identity: `auth.generic_oauth` is disabled, or pointed at a separate
-     throwaway OIDC issuer (for example dex in the namespace). The ZITADEL
-     `Grafana` project or client is not touched. Admin uses basic auth on a
-     port-forward.
+   - Identity: use a separate throwaway OIDC issuer/client reproducing the production claim mapping, strict admin-only role, PKCE, redirect and logout contract. OAuth-disabled mode is diagnostic only and cannot pass SSO. Basic-auth operator access is separately controlled via port-forward. Do not touch production ZITADEL; a subsequent explicitly authorized real-integration validation is a distinct gate.
    - No alert delivery: no contact points, `unified_alerting` notifications to
      a null receiver, no Alertmanager or Telegram secrets.
    - Datasources: VM, Loki and Tempo parity uses either read-only port-forwards
@@ -214,8 +206,7 @@ No file under `platform-gitops/` changes.
         a basic-auth login form is not offered.
      10. Rollback drill: restore the dump into a fresh DB, start 12.4.2, and
          rerun step 3. It must equal the baseline.
-     11. Negative rollback drill: show and record what 12.4.2 on the migrated
-         DB does, to document why it is forbidden.
+     11. Negative rollback drill: only on a second disposable clone of the migrated synthetic DB, with no route or credentials to the baseline, production or protected recovery DB. Record behavior; do not treat a successful start as safe downgrade evidence.
      12. Tear down.
 
 3. `docs/runbooks/grafana-13-upgrade.md`: the production runbook for the later
@@ -226,29 +217,24 @@ No file under `platform-gitops/` changes.
      - the dump encrypted with age to a key the owner holds, stored in R2
        under a versioned key
      - a restore test of that dump on a disposable DB before cutover
-   - RPO: 0 for Grafana state, because writers are stopped before the dump.
-     PITR from the WAL archive is the fallback.
-   - RTO target: 30 minutes. Restore the dump into a new database
-     `grafana_restore`, then a reviewed PR switches `grafana.ini.database.name`,
-     or drop/recreate per runbook.
+   - RPO 0 is a target conditional on a proven maintenance fence and zero active Grafana/IaC/other writer sessions before the checkpoint; verify no writer can reconnect. PITR fallback restores into a separate CNPG cluster and extracts only Grafana; never rewind, replace or restore live shared-pg as a whole. Rehearse selective restore, ownership/grants and schema/data validation.
+   - RTO target: 30 minutes, unproven until timed rehearsal. Restore into a dedicated Grafana recovery database with least privilege, then use a reviewed config switch under the fence. No destructive shared-cluster operations.
    - Cutover order:
      1. Announce the window.
-     2. Scale Grafana to 0, stopping writers. Alerts keep flowing because
-        evaluation is VMAlert/VMAlertmanager, not Grafana. Dashboard
-        visibility is lost only for the window.
-     3. Take the backup checkpoint and verify it.
-     4. Enqueue the upgrade PR.
-     5. Argo CD syncs.
-     6. Watch the migration logs.
+     2. Establish the separately reviewed declarative maintenance fence: identify parent app-of-apps ownership and automated/selfHeal controllers, hold Grafana replica reconciliation and grafana-iac PostSync/CronJob writers, block other DB writers, verify zero writer sessions. Prove the fence survives reconciliation and attempted reconnect. VMAlert/VMAlertmanager path remains unchanged; Grafana-managed alert delivery must be inventoried and explicitly accounted for.
+     3. Take the backup checkpoint, verify selective restoration and record evidence.
+     4. Enqueue the reviewed upgrade PR with the fence still effective; validate resulting desired/live state and explicitly permit only the new candidate to migrate once.
+     5. Argo CD syncs only under the rehearsed migration/reconciliation sequence; no old pod or IaC writer may reconnect.
+     6. Watch migration logs; keep unrelated writers fenced until migration and schema verification pass.
      7. Run the smoke checklist: SSO login, the strict-role refusal,
         dashboards present in the correct folders, the Internal folder ACL,
         one query per datasource, grafana-iac Job succeeded with a no-op plan.
-     8. Exit the window.
+     8. Release the fence in the documented reverse-safe order after smoke checks; restore ordinary reconciliation/IaC jobs and verify steady state. If any gate fails, keep the fence and execute rollback.
    - Rollback:
-     1. Scale to 0.
-     2. Restore the pre-upgrade DB.
-     3. Merge a revert PR restoring 12.4.2.
-     4. Start Grafana.
+     1. Establish or retain the same verified reconciliation/writer fence, stop candidate pods and confirm zero active writers.
+     2. Restore only Grafana state to the approved recovery database; validate permissions, schema and data, keep all writers stopped.
+     3. Reconcile reviewed revert configuration to 12.4.2 and the restored DB while fenced. Prove no automatic new or old pod can start prematurely.
+     4. Explicitly permit the old version to start against restored schema only; smoke test, then restore other writers and normal reconciliation.
 
      Never revert the image alone onto a migrated DB.
 
@@ -256,23 +242,14 @@ No file under `platform-gitops/` changes.
    touches only the `grafana:` block of `monitoring.yaml`:
    - `image.tag: "13.3.3@sha256:<index digest>"`, or `image.sha` if the
      subchart supports it, whichever the render proves.
-   - The VM plugin pinned as `victoriametrics-metrics-datasource <version>`, in
-     both `env.GF_INSTALL_PLUGINS` and `plugins`. If the rehearsal shows that
-     13.x no longer honours `GF_INSTALL_PLUGINS`, the PR moves to the
-     mechanism it proves (for example `GF_PLUGINS_PREINSTALL_SYNC`).
+   - Pin the VM plugin version and verified artifact/signature or digest via exactly one supported installation mechanism proven by chart render and rehearsal; remove duplicate install paths. Prove repeatable offline startup from pre-staged/pinned artifacts with no mutable startup download.
    - `deploymentStrategy: {type: Recreate}`, to remove the overlap described
      in lines 447-451.
    - Any toggle the rehearsal proves necessary.
 
    The PR does **not** change the chart version, VM, Loki or Tempo. Auto-sync
    gate: the `monitoring` Application is in project `default`, which the sync
-   window tooling excludes. So the PR stays draft with a "do not enqueue
-   before checkpoint" note until the backup checkpoint is recorded on it. It
-   is enqueued only by the owner inside the window, after independent review.
-   The optional alternative is a separately reviewed PR that temporarily
-   removes `syncPolicy.automated` from `monitoring`. It is listed under
-   Alternatives, not chosen. The Recreate strategy change can land first as
-   its own no-op-on-12.4.2 PR to shrink the upgrade diff.
+   window tooling excludes. Therefore a draft/owner enqueue and manual scale-to-zero are insufficient. Design a separately reviewed declarative fence (including parent ownership, child auto-sync/selfHeal, workload replicas and IaC writers), demonstrate forced reconciliation cannot defeat it, and require a recorded verified checkpoint before owner enqueue. Exact fence mechanism and restore order are rehearsal deliverables, not pre-approved changes. The Recreate strategy may be a separate reviewed prerequisite; it is not the maintenance fence.
 
 5. `docs/spikes/3357-claudestats-plugin-poc.md`: the separate PoC plan, used
    only after the 13.x compatibility proof.
@@ -307,10 +284,7 @@ No file under `platform-gitops/` changes.
   Upstream guidance is to upgrade to the latest patch, and 13.1-13.3 list no
   technical notes. The rehearsal records whether the direct 12.4.2 -> 13.3.3
   migration completes. A stepwise path is added only if it fails.
-- **Temporarily disable auto-sync on `monitoring` for the cutover.** Not
-  chosen: it widens the change to Application spec and needs a restore PR.
-  The draft-hold plus scale-to-zero gate gives the same protection with fewer
-  moving parts. It stays available if the owner prefers it.
+- **Temporarily disable auto-sync on `monitoring` for the cutover.** Evaluate as one component of the declarative fence, with parent reconciliation and workload/IaC writer controls. Manual scaling or draft-hold alone is rejected. Exact approach requires proof and separate review.
 
 ## Platform impact
 
@@ -318,8 +292,7 @@ No file under `platform-gitops/` changes.
   no cluster mutation, no cost.
 - Later production upgrade:
   - The schema migration is one-way and handled by restoring the dump.
-  - There is a Grafana outage for the window. Alerting is unaffected because
-    evaluation and delivery are VMAlert/VMAlertmanager.
+  - There is a Grafana outage for the window. VMAlert/VMAlertmanager remains unchanged; Grafana-managed alerting status is UNKNOWN and must be inventoried before claiming continuity.
   - The Recreate strategy removes zero-downtime rollouts for Grafana. That is
     acceptable for an admin-only tool.
   - Pinning the plugin removes an unreviewed startup download and dependence
@@ -329,8 +302,7 @@ No file under `platform-gitops/` changes.
   - Plugin React 19 breakage -> pin a version proven in the rehearsal.
     Repo dashboards do not reference the plugin type, so falling back to the
     core Prometheus type is possible.
-  - Live state not observed -> the operator fills the evidence block before
-    any GO.
+  - Partial live ArgoCD evidence is recorded; operator fills the remaining unknowns before the relevant GO.
   - shared-pg connection limit (10): Recreate means a single pod.
     `max_open_conn: 4` is unchanged.
 - Boundaries kept:
