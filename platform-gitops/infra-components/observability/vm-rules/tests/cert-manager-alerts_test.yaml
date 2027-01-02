@@ -7,6 +7,260 @@ rule_files:
 evaluation_interval: 1m
 tests:
 - interval: 1m
+  name: 'healthy: every certificate has both metrics'
+  input_series:
+  - series: up{job="cert-manager",instance="i",namespace="cert-manager"}
+    values: 1x120
+  - series: certmanager_certificate_ready_status{job="cert-manager",instance="i",namespace="labs",name="a-tls",issuer_kind="ClusterIssuer",issuer_name="le",condition="True"}
+    values: 1x120
+  - series: certmanager_certificate_expiration_timestamp_seconds{job="cert-manager",instance="i",namespace="labs",name="a-tls",issuer_kind="ClusterIssuer",issuer_name="le"}
+    values: 5184000x120
+  - series: certmanager_certificate_ready_status{job="cert-manager",instance="i",namespace="labs",name="b-tls",issuer_kind="ClusterIssuer",issuer_name="le",condition="True"}
+    values: 1x120
+  - series: certmanager_certificate_expiration_timestamp_seconds{job="cert-manager",instance="i",namespace="labs",name="b-tls",issuer_kind="ClusterIssuer",issuer_name="le"}
+    values: 5184000x120
+  alert_rule_test:
+  - eval_time: 2h
+    alertname: CertManagerCertificateMetricsIncomplete
+    exp_alerts: []
+  - eval_time: 2h
+    alertname: CertManagerCertificateMetricsAbsent
+    exp_alerts: []
+- interval: 1m
+  name: one certificate without expiry is not hidden by another
+  input_series:
+  - series: up{job="cert-manager",instance="i",namespace="cert-manager"}
+    values: 1x120
+  - series: certmanager_certificate_ready_status{job="cert-manager",instance="i",namespace="labs",name="a-tls",issuer_kind="ClusterIssuer",issuer_name="le",condition="True"}
+    values: 1x120
+  - series: certmanager_certificate_expiration_timestamp_seconds{job="cert-manager",instance="i",namespace="labs",name="a-tls",issuer_kind="ClusterIssuer",issuer_name="le"}
+    values: 5184000x120
+  - series: certmanager_certificate_ready_status{job="cert-manager",instance="i",namespace="labs",name="b-tls",issuer_kind="ClusterIssuer",issuer_name="le",condition="True"}
+    values: 1x120
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: CertManagerCertificateMetricsIncomplete
+    exp_alerts:
+    - exp_labels:
+        job: cert-manager
+        namespace: labs
+        name: b-tls
+        severity: warning
+      exp_annotations:
+        summary: Certificate labs/b-tls is missing metrics
+        description: Only one of certmanager_certificate_ready_status and certmanager_certificate_expiration_timestamp_seconds
+          is exported for this Certificate, so one of its alerts cannot fire.
+          Check the controller logs.
+  - eval_time: 20m
+    alertname: CertManagerCertificateMetricsAbsent
+    exp_alerts: []
+- interval: 1m
+  name: one certificate without ready is not hidden by another
+  input_series:
+  - series: up{job="cert-manager",instance="i",namespace="cert-manager"}
+    values: 1x120
+  - series: certmanager_certificate_ready_status{job="cert-manager",instance="i",namespace="labs",name="a-tls",issuer_kind="ClusterIssuer",issuer_name="le",condition="True"}
+    values: 1x120
+  - series: certmanager_certificate_expiration_timestamp_seconds{job="cert-manager",instance="i",namespace="labs",name="a-tls",issuer_kind="ClusterIssuer",issuer_name="le"}
+    values: 5184000x120
+  - series: certmanager_certificate_expiration_timestamp_seconds{job="cert-manager",instance="i",namespace="labs",name="b-tls",issuer_kind="ClusterIssuer",issuer_name="le"}
+    values: 5184000x120
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: CertManagerCertificateMetricsIncomplete
+    exp_alerts:
+    - exp_labels:
+        job: cert-manager
+        namespace: labs
+        name: b-tls
+        severity: warning
+      exp_annotations:
+        summary: Certificate labs/b-tls is missing metrics
+        description: Only one of certmanager_certificate_ready_status and certmanager_certificate_expiration_timestamp_seconds
+          is exported for this Certificate, so one of its alerts cannot fire.
+          Check the controller logs.
+  - eval_time: 20m
+    alertname: CertManagerCertificateMetricsAbsent
+    exp_alerts: []
+- interval: 1m
+  name: a metric missing altogether raises one alert, not one per certificate
+  input_series:
+  - series: up{job="cert-manager",instance="i",namespace="cert-manager"}
+    values: 1x120
+  - series: certmanager_certificate_ready_status{job="cert-manager",instance="i",namespace="labs",name="a-tls",issuer_kind="ClusterIssuer",issuer_name="le",condition="True"}
+    values: 1x120
+  - series: certmanager_certificate_ready_status{job="cert-manager",instance="i",namespace="labs",name="b-tls",issuer_kind="ClusterIssuer",issuer_name="le",condition="True"}
+    values: 1x120
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: CertManagerCertificateMetricsIncomplete
+    exp_alerts: []
+  - eval_time: 20m
+    alertname: CertManagerCertificateMetricsAbsent
+    exp_alerts:
+    - exp_labels:
+        job: cert-manager
+        severity: warning
+      exp_annotations:
+        summary: cert-manager exposes no certificate metrics
+        description: The cert-manager controller answers its scrape, but certmanager_certificate_ready_status
+          or certmanager_certificate_expiration_timestamp_seconds is missing,
+          so the Certificate alerts cannot fire. Compare the metric names of the
+          running version with vm-rules/cert-manager-alerts.yaml.
+- interval: 1m
+  name: controller replaced every 10m with every scrape failing still fires
+  input_series:
+  - series: up{job="cert-manager",instance="i0",namespace="cert-manager"}
+    values: 0 0 0 0 0 0 0 0 0 0 stale
+  - series: up{job="cert-manager",instance="i1",namespace="cert-manager"}
+    values: _ _ _ _ _ _ _ _ _ _ 0 0 0 0 0 0 0 0 0 0 stale
+  - series: up{job="cert-manager",instance="i2",namespace="cert-manager"}
+    values: _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 0 0 0 0 0 0 0 0 0 0 stale
+  - series: up{job="cert-manager",instance="i3",namespace="cert-manager"}
+    values: _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 0 0 0
+      0 0 0 0 0 0 0 stale
+  - series: up{job="cert-manager",instance="i4",namespace="cert-manager"}
+    values: _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+      _ _ _ _ _ _ _ 0 0 0 0 0 0 0 0 0 0 stale
+  - series: up{job="cert-manager",instance="i5",namespace="cert-manager"}
+    values: _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+      _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 0 0 0 0 0 0 0 0 0 0 stale
+  alert_rule_test:
+  - eval_time: 45m
+    alertname: CertManagerMetricsDown
+    exp_alerts:
+    - exp_labels:
+        job: cert-manager
+        severity: warning
+      exp_annotations:
+        summary: cert-manager metrics are not being collected
+        description: vmagent has had no successful scrape of the cert-manager
+          controller for 15 minutes, so the state of the Certificates is unknown.
+          Check `kubectl get pods -n cert-manager` and the VMServiceScrape cert-manager
+          in the monitoring namespace.
+- interval: 1m
+  name: controller replaced every 10m does not restart the certificate holds
+  input_series:
+  - series: up{job="cert-manager",instance="i0",namespace="cert-manager"}
+    values: 1 1 1 1 1 1 1 1 1 1 stale
+  - series: up{job="cert-manager",instance="i1",namespace="cert-manager"}
+    values: _ _ _ _ _ _ _ _ _ _ 1 1 1 1 1 1 1 1 1 1 stale
+  - series: up{job="cert-manager",instance="i2",namespace="cert-manager"}
+    values: _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 1 1 1 1 1 1 1 1 1 1 stale
+  - series: up{job="cert-manager",instance="i3",namespace="cert-manager"}
+    values: _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 1 1 1
+      1 1 1 1 1 1 1 stale
+  - series: up{job="cert-manager",instance="i4",namespace="cert-manager"}
+    values: _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+      _ _ _ _ _ _ _ 1 1 1 1 1 1 1 1 1 1 stale
+  - series: up{job="cert-manager",instance="i5",namespace="cert-manager"}
+    values: _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+      _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 1 1 1 1 1 1 1 1 1 1 stale
+  - series: up{job="cert-manager",instance="i6",namespace="cert-manager"}
+    values: _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+      _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 1 1 1 1 1 1 1 1 1
+      1 stale
+  - series: up{job="cert-manager",instance="i7",namespace="cert-manager"}
+    values: _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+      _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+      _ 1 1 1 1 1 1 1 1 1 1 stale
+  - series: up{job="cert-manager",instance="i8",namespace="cert-manager"}
+    values: _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+      _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+      _ _ _ _ _ _ _ _ _ _ _ 1 1 1 1 1 1 1 1 1 1 stale
+  - series: certmanager_certificate_ready_status{job="cert-manager",instance="i0",namespace="labs",name="web-tls",issuer_kind="ClusterIssuer",issuer_name="le",condition="False"}
+    values: 1 1 1 1 1 1 1 1 1 1 stale
+  - series: certmanager_certificate_ready_status{job="cert-manager",instance="i1",namespace="labs",name="web-tls",issuer_kind="ClusterIssuer",issuer_name="le",condition="False"}
+    values: _ _ _ _ _ _ _ _ _ _ 1 1 1 1 1 1 1 1 1 1 stale
+  - series: certmanager_certificate_ready_status{job="cert-manager",instance="i2",namespace="labs",name="web-tls",issuer_kind="ClusterIssuer",issuer_name="le",condition="False"}
+    values: _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 1 1 1 1 1 1 1 1 1 1 stale
+  - series: certmanager_certificate_ready_status{job="cert-manager",instance="i3",namespace="labs",name="web-tls",issuer_kind="ClusterIssuer",issuer_name="le",condition="False"}
+    values: _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 1 1 1
+      1 1 1 1 1 1 1 stale
+  - series: certmanager_certificate_ready_status{job="cert-manager",instance="i4",namespace="labs",name="web-tls",issuer_kind="ClusterIssuer",issuer_name="le",condition="False"}
+    values: _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+      _ _ _ _ _ _ _ 1 1 1 1 1 1 1 1 1 1 stale
+  - series: certmanager_certificate_ready_status{job="cert-manager",instance="i5",namespace="labs",name="web-tls",issuer_kind="ClusterIssuer",issuer_name="le",condition="False"}
+    values: _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+      _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 1 1 1 1 1 1 1 1 1 1 stale
+  - series: certmanager_certificate_ready_status{job="cert-manager",instance="i6",namespace="labs",name="web-tls",issuer_kind="ClusterIssuer",issuer_name="le",condition="False"}
+    values: _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+      _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 1 1 1 1 1 1 1 1 1
+      1 stale
+  - series: certmanager_certificate_ready_status{job="cert-manager",instance="i7",namespace="labs",name="web-tls",issuer_kind="ClusterIssuer",issuer_name="le",condition="False"}
+    values: _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+      _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+      _ 1 1 1 1 1 1 1 1 1 1 stale
+  - series: certmanager_certificate_ready_status{job="cert-manager",instance="i8",namespace="labs",name="web-tls",issuer_kind="ClusterIssuer",issuer_name="le",condition="False"}
+    values: _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+      _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+      _ _ _ _ _ _ _ _ _ _ _ 1 1 1 1 1 1 1 1 1 1 stale
+  - series: certmanager_certificate_expiration_timestamp_seconds{job="cert-manager",instance="i0",namespace="labs",name="web-tls",issuer_kind="ClusterIssuer",issuer_name="le"}
+    values: 1123200 1123200 1123200 1123200 1123200 1123200 1123200 1123200 1123200
+      1123200 stale
+  - series: certmanager_certificate_expiration_timestamp_seconds{job="cert-manager",instance="i1",namespace="labs",name="web-tls",issuer_kind="ClusterIssuer",issuer_name="le"}
+    values: _ _ _ _ _ _ _ _ _ _ 1123200 1123200 1123200 1123200 1123200 1123200
+      1123200 1123200 1123200 1123200 stale
+  - series: certmanager_certificate_expiration_timestamp_seconds{job="cert-manager",instance="i2",namespace="labs",name="web-tls",issuer_kind="ClusterIssuer",issuer_name="le"}
+    values: _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 1123200 1123200 1123200 1123200
+      1123200 1123200 1123200 1123200 1123200 1123200 stale
+  - series: certmanager_certificate_expiration_timestamp_seconds{job="cert-manager",instance="i3",namespace="labs",name="web-tls",issuer_kind="ClusterIssuer",issuer_name="le"}
+    values: _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 1123200
+      1123200 1123200 1123200 1123200 1123200 1123200 1123200 1123200 1123200
+      stale
+  - series: certmanager_certificate_expiration_timestamp_seconds{job="cert-manager",instance="i4",namespace="labs",name="web-tls",issuer_kind="ClusterIssuer",issuer_name="le"}
+    values: _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+      _ _ _ _ _ _ _ 1123200 1123200 1123200 1123200 1123200 1123200 1123200 1123200
+      1123200 1123200 stale
+  - series: certmanager_certificate_expiration_timestamp_seconds{job="cert-manager",instance="i5",namespace="labs",name="web-tls",issuer_kind="ClusterIssuer",issuer_name="le"}
+    values: _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+      _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 1123200 1123200 1123200 1123200 1123200
+      1123200 1123200 1123200 1123200 1123200 stale
+  - series: certmanager_certificate_expiration_timestamp_seconds{job="cert-manager",instance="i6",namespace="labs",name="web-tls",issuer_kind="ClusterIssuer",issuer_name="le"}
+    values: _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+      _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 1123200 1123200 1123200
+      1123200 1123200 1123200 1123200 1123200 1123200 1123200 stale
+  - series: certmanager_certificate_expiration_timestamp_seconds{job="cert-manager",instance="i7",namespace="labs",name="web-tls",issuer_kind="ClusterIssuer",issuer_name="le"}
+    values: _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+      _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+      _ 1123200 1123200 1123200 1123200 1123200 1123200 1123200 1123200 1123200
+      1123200 stale
+  - series: certmanager_certificate_expiration_timestamp_seconds{job="cert-manager",instance="i8",namespace="labs",name="web-tls",issuer_kind="ClusterIssuer",issuer_name="le"}
+    values: _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+      _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+      _ _ _ _ _ _ _ _ _ _ _ 1123200 1123200 1123200 1123200 1123200 1123200 1123200
+      1123200 1123200 1123200 stale
+  alert_rule_test:
+  - eval_time: 75m
+    alertname: CertManagerCertificateNotReady
+    exp_alerts:
+    - exp_labels:
+        job: cert-manager
+        namespace: labs
+        name: web-tls
+        condition: 'False'
+        severity: warning
+      exp_annotations:
+        summary: Certificate labs/web-tls is not Ready
+        description: Ready has been False for 30 minutes. Check `kubectl describe
+          certificate -n labs web-tls` and its CertificateRequest, Order and Challenge
+          objects.
+  - eval_time: 75m
+    alertname: CertManagerCertificateExpiringSoon
+    exp_alerts:
+    - exp_labels:
+        job: cert-manager
+        namespace: labs
+        name: web-tls
+        issuer_kind: ClusterIssuer
+        issuer_name: le
+        severity: warning
+      exp_annotations:
+        summary: Certificate labs/web-tls expires in under 14 days
+        description: cert-manager should have renewed it by now. Check `kubectl
+          describe certificate -n labs web-tls`, the ClusterIssuer le and the
+          controller logs.
+- interval: 1m
   name: 'healthy: scraped, Ready, 60 days left -- nothing fires'
   input_series:
   - series: up{job="cert-manager",instance="i",namespace="cert-manager"}
@@ -65,8 +319,6 @@ tests:
     exp_alerts:
     - exp_labels:
         job: cert-manager
-        instance: i
-        namespace: cert-manager
         severity: warning
       exp_annotations:
         summary: cert-manager metrics are not being collected
@@ -167,11 +419,8 @@ tests:
     exp_alerts:
     - exp_labels:
         job: cert-manager
-        instance: i
         namespace: labs
         name: web-tls
-        issuer_kind: ClusterIssuer
-        issuer_name: le
         condition: 'False'
         severity: warning
       exp_annotations:
@@ -201,11 +450,8 @@ tests:
     exp_alerts:
     - exp_labels:
         job: cert-manager
-        instance: i
         namespace: labs
         name: web-tls
-        issuer_kind: ClusterIssuer
-        issuer_name: le
         condition: Unknown
         severity: warning
       exp_annotations:
@@ -235,7 +481,6 @@ tests:
     exp_alerts:
     - exp_labels:
         job: cert-manager
-        instance: i
         namespace: labs
         name: web-tls
         issuer_kind: ClusterIssuer
@@ -285,7 +530,6 @@ tests:
     exp_alerts:
     - exp_labels:
         job: cert-manager
-        instance: i
         namespace: labs
         name: web-tls
         issuer_kind: ClusterIssuer
@@ -318,11 +562,8 @@ tests:
     exp_alerts:
     - exp_labels:
         job: cert-manager
-        instance: i
         namespace: labs
         name: web-tls
-        issuer_kind: ClusterIssuer
-        issuer_name: le
         condition: 'False'
         severity: warning
       exp_annotations:
