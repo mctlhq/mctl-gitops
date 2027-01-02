@@ -9,8 +9,9 @@ spec:
   project: platform
   sources:
     # Official Temporal Helm chart — pinned to 1.2.0 (server appVersion 1.31.0,
-    # released 2026-04-29). Chart 1.x removed the bundled Cassandra/MySQL/PG/ES
-    # sub-charts; persistence is now declared inline under
+    # released 2026-04-29); the server and admin-tools images are pinned to
+    # 1.31.7 below, ahead of the chart default. Chart 1.x removed the bundled
+    # Cassandra/MySQL/PG/ES sub-charts; persistence is now declared inline under
     # server.config.persistence.datastores. We point both default + visibility
     # stores at the platform shared-pg cluster. The Web UI lives in a separate
     # base-service release (bootstrap/templates/data/temporal-web.yaml) so we
@@ -21,6 +22,10 @@ spec:
       helm:
         values: |
           server:
+            # Chart 1.2.0 defaults to 1.31.0. Keep in step with
+            # admintools.image.tag and tenant-namespace-job.yaml.
+            image:
+              tag: "1.31.7"
             replicaCount: 1
             config:
               persistence:
@@ -133,7 +138,7 @@ spec:
             enabled: true
             image:
               repository: temporalio/admin-tools
-              tag: "1.31.0"
+              tag: "1.31.7"
             resources:
               requests:
                 cpu: 50m
