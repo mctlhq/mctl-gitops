@@ -203,7 +203,15 @@ env:
   # oauth-callbacks.cloudflareaccess.com one has no record, so it keeps the
   # #1414 default (membership scopes stripped). Rollback: drop the entry; this
   # also cuts off the refreshes of tokens issued to that client_id.
-  OAUTH_CIMD_ALLOWED_HOSTS: "agentspodium.com/oauth/mcp/clients/standard-hermes-4f9957/,antigravity.google,chatgpt.com,claude.ai,mcp.mctl.ai/oauth/client-metadata/,vscode.dev,www.town.com"
+  # config-production.agw.ai.cfdata.org: the `tg` upstream's ADMIN registration
+  # on the same portal (Cloudflare's CIMD document, refused on 2027-01-02).
+  # Path-scoped to this account's `tg` server. It stays: a refresh re-resolves
+  # the document. Its only redirect_uri is the callback every Cloudflare account
+  # shares, so it gets a catalogue-only grant (mctl-telegram 0.178.0, #1786):
+  # OAUTH_CIMD_CATALOGUE_CLIENT_ID below, admins only, lists tools, calls none.
+  # Rollback: drop the entry and that variable.
+  OAUTH_CIMD_ALLOWED_HOSTS: "agentspodium.com/oauth/mcp/clients/standard-hermes-4f9957/,antigravity.google,chatgpt.com,claude.ai,config-production.agw.ai.cfdata.org/oauth/client-metadata/6a09f637d20e1f66a8e9d45ebe778058/78387050/tg/,mcp.mctl.ai/oauth/client-metadata/,vscode.dev,www.town.com"
+  OAUTH_CIMD_CATALOGUE_CLIENT_ID: "https://config-production.agw.ai.cfdata.org/oauth/client-metadata/6a09f637d20e1f66a8e9d45ebe778058/78387050/tg/shared"
   # Client tool profiles (mctl-telegram 0.87.0, docs/design/core-profiles.md,
   # runbook "Client tool profiles"): a token minted for a listed client sees
   # only that profile's tools, re-resolved at every refresh. Town is bound by
@@ -241,10 +249,9 @@ env:
   # pinned DCR client (tgdcr_*, from OAUTH_DCR_REDIRECT_URIS below; still the
   # one on the portal on 2026-12-26). Sign-ins from the portal also arrive with
   # its CIMD client_id (mcp.mctl.ai in OAUTH_CIMD_ALLOWED_HOSTS; Cloudflare
-  # added CIMD on 2026-12-15). Do not re-register `tg` in CIMD mode as it
-  # stands: admin authorization would then use Cloudflare's shared callback,
-  # which has no record here, so it would get no admin scopes. The one
-  # preregistered client is the PA's: a
+  # added CIMD on 2026-12-15). In CIMD mode the admin registration is the
+  # catalogue-only client above: it holds no admin scope and can call nothing;
+  # users' calls go through mcp.mctl.ai. The one preregistered client is the PA's: a
   # public PKCE client with one exact callback on the PA route, bound in
   # MCP_CLIENT_PROFILES above to core-readonly with a read-only ceiling.
   OAUTH_PREREGISTERED_CLIENTS: '[{"client_id":"pa-prod","client_name":"Personal Assistant","redirect_uris":["https://tg.mctl.ai/pa/oauth/callback/tg"]}]'
