@@ -1,5 +1,5 @@
 status: implemented
-updated_at: '2027-01-02T01:04:46Z'
+updated_at: '2027-01-02T01:21:56Z'
 updated_by: mctl-agents[bot]
 execution:
   context_id: ex-8c10e1e9740ff1ea
@@ -47,3 +47,6 @@ completion:
       required_total: 4
       optional_total: 2
   primary_observed: true
+ci_blockers_head: 12862e33af9887eafa81f17a1c38c90f742bb4db
+ci_blockers:
+- Codex PR review / codex-review / review
