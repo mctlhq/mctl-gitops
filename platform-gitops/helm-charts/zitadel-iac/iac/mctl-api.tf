@@ -328,7 +328,7 @@ resource "zitadel_application_oidc" "mctl_api_deploy_approval" {
 # The aud check is why this is a client of its own and not a redirect on
 # mctl-api-deploy-approval: a token issued for any other page is refused.
 # Same shape as mctl-api-deploy-approval otherwise: client secret plus PKCE,
-# three redirects, opaque (BEARER) access token. Do not switch it to JWT. Not in
+# four redirects, opaque (BEARER) access token. Do not switch it to JWT. Not in
 # ZITADEL_HOOK_CLAIM_CLIENT_IDS (customers.tf).
 #
 # The second redirect is the release-window page (mctl-api S2, sync-window
@@ -338,7 +338,13 @@ resource "zitadel_application_oidc" "mctl_api_deploy_approval" {
 # pages stay apart on the mctl-api side by their own callback path, cookie and
 # flow kinds, not by a second client.
 #
-# The third redirect is the access decision page (mctl-api 4.176.0): an owner
+# The third redirect is the cloudflare-apply page (mctl-api#1251): the same
+# client and the same fresh sign-in with a second factor, for a portal
+# allowlist change. SELF_URL is https://api.mctl.ai (the only mctl-api
+# environment that has the release-window callback). The page stays apart
+# from the others by its own callback path, cookie and flow kinds.
+#
+# The fourth redirect is the access decision page (mctl-api 4.176.0): an owner
 # approves, rejects or revokes one access request there, again behind a fresh
 # sign-in with a second factor. mctl-api mounts that page only with this
 # client's config, so it shares the client, the deciders and the required
@@ -355,6 +361,7 @@ resource "zitadel_application_oidc" "mctl_api_release_approval" {
   redirect_uris = [
     "https://api.mctl.ai/release/approvals/callback",
     "https://api.mctl.ai/release/window-approvals/callback",
+    "https://api.mctl.ai/release/cloudflare-apply-approvals/callback",
     "https://api.mctl.ai/glovo/access-approvals/callback",
   ]
   access_token_type           = "OIDC_TOKEN_TYPE_BEARER"
