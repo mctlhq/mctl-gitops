@@ -292,6 +292,10 @@ CASES: list[tuple[str, dict[str, str], list[str]]] = [
      {"alertname": "MctlAgentMetricsAbsent", "severity": "warning",
       "mctl_agent_self": "true"},
      ["telegram", "mctl-agent-paged"]),
+    ("expiring cert-manager certificate pages the operator only",
+     {"alertname": "CertManagerCertificateExpiringSoon",
+      "severity": "warning", "namespace": "labs"},
+     ["telegram"]),
     # RedLoop alerts are DAST stop conditions (docs/runbooks/redloop-gate4-roe.md).
     # They must reach the operator and must NOT reach mctl-agent, which would
     # try to remediate the very target under test. Both directions are
