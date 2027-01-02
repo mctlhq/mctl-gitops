@@ -314,8 +314,7 @@ tests:
   # snapshot is, from when its read began; the server refuses every worker
   # token once it is above 15. The background refresher keeps it under 10
   # on a healthy store, and it is computed at each scrape, so it climbs
-  # through an outage with no traffic at all (workers that exit on 401 and
-  # crash-loop send almost none). Samples every 30s, as the prod scrape.
+  # through an outage with no traffic at all. Samples every 30s, as the prod scrape.
 
   # Store fails at 2m: the age climbs 30s per scrape. Above 15 from the 2m
   # evaluation, so pending from there and firing once the 5m hold has run.
@@ -337,7 +336,7 @@ tests:
               job: mctl-telegram
             exp_annotations:
               summary: "mctl-telegram cannot refresh the worker-token revocation list; worker tokens are refused"
-              description: "The worker-token revocation snapshot reached 6m 30s in the last minute and has been past its 15-second bound for five minutes. Past the bound every worker, pool, Local Bridge and job token is refused with 401, so agent workers are stopped. The store is the cause (shared-pg down, unreachable or hung): check the database, not the bound."
+              description: "The worker-token revocation snapshot reached 6m 30s in the last minute and has been past its 15-second bound for five minutes. Past the bound every worker, pool, Local Bridge and job token is refused as unverifiable (503, retryable), so agents do no work. The store is the cause (shared-pg down, unreachable or hung): check the database, not the bound."
               runbook_url: "https://github.com/mctlhq/mctl-telegram/blob/main/docs/runbook.md#mctlworkertokenrevocationrefreshfailing"
 
   # A pod started into the outage has no snapshot: it reports its own age
@@ -361,7 +360,7 @@ tests:
               job: mctl-telegram
             exp_annotations:
               summary: "mctl-telegram cannot refresh the worker-token revocation list; worker tokens are refused"
-              description: "The worker-token revocation snapshot reached 6m 1s in the last minute and has been past its 15-second bound for five minutes. Past the bound every worker, pool, Local Bridge and job token is refused with 401, so agent workers are stopped. The store is the cause (shared-pg down, unreachable or hung): check the database, not the bound."
+              description: "The worker-token revocation snapshot reached 6m 1s in the last minute and has been past its 15-second bound for five minutes. Past the bound every worker, pool, Local Bridge and job token is refused as unverifiable (503, retryable), so agents do no work. The store is the cause (shared-pg down, unreachable or hung): check the database, not the bound."
               runbook_url: "https://github.com/mctlhq/mctl-telegram/blob/main/docs/runbook.md#mctlworkertokenrevocationrefreshfailing"
 
   # Pod a goes stale at 1m and is replaced at 3.5m by pod b, which cannot
@@ -387,7 +386,7 @@ tests:
               job: mctl-telegram
             exp_annotations:
               summary: "mctl-telegram cannot refresh the worker-token revocation list; worker tokens are refused"
-              description: "The worker-token revocation snapshot reached 3m 31s in the last minute and has been past its 15-second bound for five minutes. Past the bound every worker, pool, Local Bridge and job token is refused with 401, so agent workers are stopped. The store is the cause (shared-pg down, unreachable or hung): check the database, not the bound."
+              description: "The worker-token revocation snapshot reached 3m 31s in the last minute and has been past its 15-second bound for five minutes. Past the bound every worker, pool, Local Bridge and job token is refused as unverifiable (503, retryable), so agents do no work. The store is the cause (shared-pg down, unreachable or hung): check the database, not the bound."
               runbook_url: "https://github.com/mctlhq/mctl-telegram/blob/main/docs/runbook.md#mctlworkertokenrevocationrefreshfailing"
 
   # Every other scrape lands on a fresh snapshot. An instant sample would
@@ -407,7 +406,7 @@ tests:
               job: mctl-telegram
             exp_annotations:
               summary: "mctl-telegram cannot refresh the worker-token revocation list; worker tokens are refused"
-              description: "The worker-token revocation snapshot reached 20s in the last minute and has been past its 15-second bound for five minutes. Past the bound every worker, pool, Local Bridge and job token is refused with 401, so agent workers are stopped. The store is the cause (shared-pg down, unreachable or hung): check the database, not the bound."
+              description: "The worker-token revocation snapshot reached 20s in the last minute and has been past its 15-second bound for five minutes. Past the bound every worker, pool, Local Bridge and job token is refused as unverifiable (503, retryable), so agents do no work. The store is the cause (shared-pg down, unreachable or hung): check the database, not the bound."
               runbook_url: "https://github.com/mctlhq/mctl-telegram/blob/main/docs/runbook.md#mctlworkertokenrevocationrefreshfailing"
 
   # The server refuses at age > 15s, so 15 has refused nothing yet. Pins the
@@ -441,7 +440,7 @@ tests:
               job: mctl-telegram
             exp_annotations:
               summary: "mctl-telegram cannot refresh the worker-token revocation list; worker tokens are refused"
-              description: "The worker-token revocation snapshot reached 16s in the last minute and has been past its 15-second bound for five minutes. Past the bound every worker, pool, Local Bridge and job token is refused with 401, so agent workers are stopped. The store is the cause (shared-pg down, unreachable or hung): check the database, not the bound."
+              description: "The worker-token revocation snapshot reached 16s in the last minute and has been past its 15-second bound for five minutes. Past the bound every worker, pool, Local Bridge and job token is refused as unverifiable (503, retryable), so agents do no work. The store is the cause (shared-pg down, unreachable or hung): check the database, not the bound."
               runbook_url: "https://github.com/mctlhq/mctl-telegram/blob/main/docs/runbook.md#mctlworkertokenrevocationrefreshfailing"
 
   # A shared-pg failover: two stale scrapes, then healthy. The [1m] window
@@ -486,7 +485,7 @@ tests:
               job: mctl-telegram
             exp_annotations:
               summary: "mctl-telegram cannot refresh the worker-token revocation list; worker tokens are refused"
-              description: "The worker-token revocation snapshot reached 16s in the last minute and has been past its 15-second bound for five minutes. Past the bound every worker, pool, Local Bridge and job token is refused with 401, so agent workers are stopped. The store is the cause (shared-pg down, unreachable or hung): check the database, not the bound."
+              description: "The worker-token revocation snapshot reached 16s in the last minute and has been past its 15-second bound for five minutes. Past the bound every worker, pool, Local Bridge and job token is refused as unverifiable (503, retryable), so agents do no work. The store is the cause (shared-pg down, unreachable or hung): check the database, not the bound."
               runbook_url: "https://github.com/mctlhq/mctl-telegram/blob/main/docs/runbook.md#mctlworkertokenrevocationrefreshfailing"
 
   # Interval 5s plus a read deadline of 5s keeps the age at or under 10.
