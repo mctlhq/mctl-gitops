@@ -18,10 +18,13 @@ metadata:
     app.kubernetes.io/part-of: mctl-platform
 spec:
   groups:
-    # The certificate rules read last_over_time(...[15m]): a scrape that drops
-    # out for less than the CertManagerMetricsDown hold must not restart their
-    # holds, or a flapping target would keep all of them quiet. The same keeps
-    # a replaced pod's series for up to 15 minutes.
+    # A scrape gap must not restart the holds of the certificate rules, or a
+    # flapping target would keep all of them quiet. So while no certificate
+    # metric is there at all, NotReady and ExpiringSoon carry the last state
+    # observed in the past 20 minutes. Current data always wins: a recovered or
+    # deleted Certificate is not held over from a replaced pod's series. 20m is
+    # longer than the CertManagerMetricsDown hold plus a scrape, so an outage
+    # long enough to drop the history has already alerted.
     - name: cert-manager.certificates
       rules:
         - alert: CertManagerMetricsDown
@@ -79,19 +82,19 @@ spec:
           # certificate; missing altogether is the alert above, once.
           expr: >-
             (
-              group by (job, namespace, name) (last_over_time(certmanager_certificate_ready_status{job="cert-manager"}[15m]))
+              group by (job, namespace, name) (last_over_time(certmanager_certificate_ready_status{job="cert-manager"}[20m]))
               unless on (namespace, name)
-              last_over_time(certmanager_certificate_expiration_timestamp_seconds{job="cert-manager"}[15m])
+              last_over_time(certmanager_certificate_expiration_timestamp_seconds{job="cert-manager"}[20m])
               and on (job)
-              group by (job) (last_over_time(certmanager_certificate_expiration_timestamp_seconds{job="cert-manager"}[15m]))
+              group by (job) (last_over_time(certmanager_certificate_expiration_timestamp_seconds{job="cert-manager"}[20m]))
             )
             or
             (
-              group by (job, namespace, name) (last_over_time(certmanager_certificate_expiration_timestamp_seconds{job="cert-manager"}[15m]))
+              group by (job, namespace, name) (last_over_time(certmanager_certificate_expiration_timestamp_seconds{job="cert-manager"}[20m]))
               unless on (namespace, name)
-              last_over_time(certmanager_certificate_ready_status{job="cert-manager"}[15m])
+              last_over_time(certmanager_certificate_ready_status{job="cert-manager"}[20m])
               and on (job)
-              group by (job) (last_over_time(certmanager_certificate_ready_status{job="cert-manager"}[15m]))
+              group by (job) (last_over_time(certmanager_certificate_ready_status{job="cert-manager"}[20m]))
             )
           for: 15m
           labels:
@@ -112,8 +115,16 @@ spec:
           # the controller pod is replaced (new pod and instance labels) nor
           # when Ready moves between False and Unknown (the condition label).
           expr: >-
-            max by (job, namespace, name) (
-              last_over_time(certmanager_certificate_ready_status{job="cert-manager",condition!="True"}[15m])
+            (
+              max by (job, namespace, name) (certmanager_certificate_ready_status{job="cert-manager",condition!="True"})
+              or
+              (
+                last_over_time(
+                  max by (job, namespace, name) (certmanager_certificate_ready_status{job="cert-manager",condition!="True"})[20m:1m]
+                )
+                unless on (job)
+                group by (job) (certmanager_certificate_ready_status{job="cert-manager"})
+              )
             ) == 1
           for: 30m
           labels:
@@ -142,8 +153,18 @@ spec:
           # One series per Certificate for the same reason as in that rule; a
           # change of issuer does not restart the hold either.
           expr: >-
-            min by (job, namespace, name) (
-              last_over_time(certmanager_certificate_expiration_timestamp_seconds{job="cert-manager"}[15m]) > 0
+            (
+              (
+              min by (job, namespace, name) (certmanager_certificate_expiration_timestamp_seconds{job="cert-manager"})
+              or
+              (
+                last_over_time(
+                  min by (job, namespace, name) (certmanager_certificate_expiration_timestamp_seconds{job="cert-manager"})[20m:1m]
+                )
+                unless on (job)
+                group by (job) (certmanager_certificate_expiration_timestamp_seconds{job="cert-manager"})
+              )
+              ) > 0
             )
             - time() < 14 * 86400
           for: 1h

@@ -78,6 +78,79 @@ tests:
           is not firing too, compare the metric names of the running version with
           vm-rules/cert-manager-alerts.yaml.
 - interval: 1m
+  name: a replaced pod reporting recovery is not overruled by the old pod
+  input_series:
+  - series: up{job="cert-manager",instance="i",namespace="cert-manager"}
+    values: 1x120
+  - series: certmanager_certificate_ready_status{job="cert-manager",instance="i0",namespace="labs",name="web-tls",condition="False"}
+    values: 1x24 stale
+  - series: certmanager_certificate_ready_status{job="cert-manager",instance="i1",namespace="labs",name="web-tls",condition="False"}
+    values: _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 0 0 0 0 0 0 0 0
+      0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+      0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+      0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+  - series: certmanager_certificate_expiration_timestamp_seconds{job="cert-manager",instance="i0",namespace="labs",name="web-tls"}
+    values: 1123200x49 stale
+  - series: certmanager_certificate_expiration_timestamp_seconds{job="cert-manager",instance="i1",namespace="labs",name="web-tls"}
+    values: _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+      _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 5184000 5184000 5184000 5184000 5184000
+      5184000 5184000 5184000 5184000 5184000 5184000 5184000 5184000 5184000
+      5184000 5184000 5184000 5184000 5184000 5184000 5184000 5184000 5184000
+      5184000 5184000 5184000 5184000 5184000 5184000 5184000 5184000 5184000
+      5184000 5184000 5184000 5184000 5184000 5184000 5184000 5184000 5184000
+      5184000 5184000 5184000 5184000 5184000 5184000 5184000 5184000 5184000
+      5184000 5184000 5184000 5184000 5184000 5184000 5184000 5184000 5184000
+      5184000 5184000 5184000 5184000 5184000 5184000 5184000 5184000 5184000
+      5184000 5184000 5184000
+  alert_rule_test:
+  - eval_time: 35m
+    alertname: CertManagerCertificateNotReady
+    exp_alerts: []
+  - eval_time: 50m
+    alertname: CertManagerCertificateNotReady
+    exp_alerts: []
+  - eval_time: 62m
+    alertname: CertManagerCertificateExpiringSoon
+    exp_alerts: []
+  - eval_time: 90m
+    alertname: CertManagerCertificateExpiringSoon
+    exp_alerts: []
+- interval: 1m
+  name: a deleted certificate is not held while others report
+  input_series:
+  - series: up{job="cert-manager",instance="i",namespace="cert-manager"}
+    values: 1x120
+  - series: certmanager_certificate_ready_status{job="cert-manager",instance="i",namespace="labs",name="a-tls",issuer_kind="ClusterIssuer",issuer_name="le",condition="True"}
+    values: 1x120
+  - series: certmanager_certificate_expiration_timestamp_seconds{job="cert-manager",instance="i",namespace="labs",name="a-tls",issuer_kind="ClusterIssuer",issuer_name="le"}
+    values: 5184000x120
+  - series: certmanager_certificate_ready_status{job="cert-manager",instance="i",namespace="labs",name="web-tls",issuer_kind="ClusterIssuer",issuer_name="le",condition="False"}
+    values: 1x24 stale
+  - series: certmanager_certificate_expiration_timestamp_seconds{job="cert-manager",instance="i",namespace="labs",name="web-tls",issuer_kind="ClusterIssuer",issuer_name="le"}
+    values: 1123200x24 stale
+  alert_rule_test:
+  - eval_time: 35m
+    alertname: CertManagerCertificateNotReady
+    exp_alerts: []
+  - eval_time: 70m
+    alertname: CertManagerCertificateExpiringSoon
+    exp_alerts: []
+- interval: 1m
+  name: a certificate deleted after 50 minutes is not held either
+  input_series:
+  - series: up{job="cert-manager",instance="i",namespace="cert-manager"}
+    values: 1x120
+  - series: certmanager_certificate_ready_status{job="cert-manager",instance="i",namespace="labs",name="a-tls",issuer_kind="ClusterIssuer",issuer_name="le",condition="True"}
+    values: 1x120
+  - series: certmanager_certificate_expiration_timestamp_seconds{job="cert-manager",instance="i",namespace="labs",name="a-tls",issuer_kind="ClusterIssuer",issuer_name="le"}
+    values: 5184000x120
+  - series: certmanager_certificate_expiration_timestamp_seconds{job="cert-manager",instance="i",namespace="labs",name="web-tls",issuer_kind="ClusterIssuer",issuer_name="le"}
+    values: 1123200x49 stale
+  alert_rule_test:
+  - eval_time: 62m
+    alertname: CertManagerCertificateExpiringSoon
+    exp_alerts: []
+- interval: 1m
   name: 'healthy: every certificate has both metrics'
   input_series:
   - series: up{job="cert-manager",instance="i",namespace="cert-manager"}
