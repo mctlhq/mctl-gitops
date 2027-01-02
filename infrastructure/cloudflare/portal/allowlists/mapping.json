@@ -316,6 +316,10 @@
         {
           "name": "start_series_download",
           "enabled": true
+        },
+        {
+          "name": "add_magnet",
+          "enabled": true
         }
       ]
     }

@@ -304,8 +304,8 @@
       "recorded": "2026-12-23"
     },
     "streamline": {
-      "tools_total": 16,
-      "tools_enabled": 16,
+      "tools_total": 17,
+      "tools_enabled": 17,
       "enabled_tools": [
         "add_movie_to_library",
         "add_series_to_library",
@@ -322,11 +322,12 @@
         "search_series_releases",
         "search_series_titles",
         "start_movie_download",
-        "start_series_download"
+        "start_series_download",
+        "add_magnet"
       ],
       "prompts_total": 0,
       "prompts_enabled": 0,
-      "recorded": "2026-12-27"
+      "recorded": "2027-01-02"
     }
   }
 }

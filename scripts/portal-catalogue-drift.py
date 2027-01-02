@@ -595,8 +595,8 @@ KNOWN_STALE = {
     ("streamline", "closed-input-schemas"): {
         "until": "2027-03-31",
         # Deliberate upstream: mashkovd/streamline-mcp-ext refuses an unknown
-        # argument of any tool (all 16, measured on the first sync,
-        # 2026-12-27). A new argument needs a release there and a re-sync.
+        # argument of any tool (16 measured on the first sync,
+        # 2026-12-27; add_magnet of 0.6.0 is closed too). A new argument needs a release there and a re-sync.
         "tools": ["add_movie_to_library", "add_series_to_library",
                   "cancel_download", "control_download",
                   "download_alternatives", "download_queue",
@@ -604,7 +604,8 @@ KNOWN_STALE = {
                   "get_series_details", "replace_download",
                   "search_movie_releases", "search_movie_titles",
                   "search_series_releases", "search_series_titles",
-                  "start_movie_download", "start_series_download"],
+                  "start_movie_download", "start_series_download",
+                  "add_magnet"],
         "why": "closed on purpose upstream: the extension refuses unknown "
                "arguments",
     },
