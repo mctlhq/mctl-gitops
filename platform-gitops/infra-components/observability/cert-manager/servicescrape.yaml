@@ -1,0 +1,30 @@
+# Scrape of the cert-manager controller, the source of certmanager_certificate_*
+# for vm-rules/cert-manager-alerts.yaml. The controller pod carries
+# prometheus.io/scrape annotations, but vmagent does not read those.
+#
+# This is the only scrape: vmagent runs selectAllByDefault: true, so enabling
+# the chart's own ServiceMonitor as well would double every series
+# (see pushgateway/servicescrape.yaml).
+#
+# honorLabels is required. The certificate metrics carry `namespace` and
+# `name` of the Certificate; without it the target's own namespace
+# (cert-manager) wins and the alerts would name the wrong object.
+#
+# The job label is the Service's name, "cert-manager". The cainjector and
+# webhook Services differ in name and component labels and are not selected.
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMServiceScrape
+metadata:
+  name: cert-manager
+  namespace: monitoring
+spec:
+  namespaceSelector:
+    matchNames:
+      - cert-manager
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: cert-manager
+      app.kubernetes.io/component: controller
+  endpoints:
+    - port: http-metrics
+      honorLabels: true

@@ -888,6 +888,13 @@ spec:
                   - receiver: telegram
                     matchers:
                       - alertname =~ "R2Ops.*"
+                  # cert-manager Certificates (vm-rules/cert-manager-alerts.yaml).
+                  # Telegram only, no ticket: a stuck issuer, ACME challenge or
+                  # controller is an operator's to fix. Prefix match so the
+                  # next certificate alert is not agent-only by default.
+                  - receiver: telegram
+                    matchers:
+                      - alertname =~ "CertManager.*"
                   # The lifecycle ownership rollout (ADR-010 §12,
                   # mctlhq/.github#57). Telegram only, no ticket, and the
                   # routing is load-bearing rather than a preference:
@@ -1493,6 +1500,10 @@ spec:
     - repoURL: https://github.com/mctlhq/mctl-gitops.git
       targetRevision: main
       path: platform-gitops/infra-components/observability/pushgateway
+
+    - repoURL: https://github.com/mctlhq/mctl-gitops.git
+      targetRevision: main
+      path: platform-gitops/infra-components/observability/cert-manager
 
     # blackbox-exporter and the VMProbe objects that use it. This is the only
     # component here that watches the platform from OUTSIDE its own ingress:
