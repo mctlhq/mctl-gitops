@@ -76,6 +76,10 @@ services:
   # mcp-grafana release notes for new tools.
   - path: platform-gitops/services/labs/grafana-mcp/values.yaml
     pinned_to: "distroless-v1.40.2"
+  # Envoy alone (the JWT gate in front of Umami's own /mcp), moved by hand together
+  # with the one in grafana-mcp.
+  - path: platform-gitops/services/admins/umami-mcp/values.yaml
+    pinned_to: "distroless-v1.40.2"
   # Private source repo mctlhq/mctl-mcp-runtime publishes no GitHub releases
   # (verified 2026-12-15); images are built per commit and the tag is moved by
   # hand.

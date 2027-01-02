@@ -1,0 +1,245 @@
+# Service: umami-mcp
+# Team: admins
+# Chart: base-service
+#
+# The gate in front of Umami's own MCP endpoint (/mcp, MCP_ENABLED in
+# ../umami/values.yaml), so that web analytics can be read through the private
+# portal (mcp.mctl.ai) without a browser session. Runbook: docs/runbooks/umami-mcp.md.
+#
+# One Envoy and nothing else: Umami already speaks MCP, but it accepts only an
+# account API key, and its public host is behind Backstage forward-auth, which an
+# MCP client cannot pass. This Envoy
+#   - verifies Cf-Access-Jwt-Assertion (the Access team's keys, its issuer and this
+#     application's AUD) and refuses everything else with 401;
+#   - lets only /mcp through, never /api;
+#   - replaces Authorization with the key of a view-only Umami user, so the key
+#     never leaves the cluster and the client never sees it.
+#
+# Same shape as labs/grafana-mcp. Cloudflare Access is the OAuth authorization
+# server in front (infrastructure/cloudflare/account/umami-mcp.tf). Which tools are
+# visible is decided in the portal's allowlist.
+image:
+  repository: envoyproxy/envoy
+  # The same pinned image labs/grafana-mcp runs.
+  tag: "distroless-v1.40.2"
+  digest: sha256:09ca6f2140a61ad8df11779a4a30d52b48433d444466328494f9188c9c35eded
+args:
+  - -c
+  - /etc/envoy/envoy.yaml
+  - --log-level
+  - warn
+service:
+  port: 8080
+backstage:
+  kubernetesId: umami-mcp
+replicaCount: 1
+resources:
+  requests:
+    cpu: 10m
+    memory: 48Mi
+  limits:
+    cpu: 200m
+    memory: 128Mi
+# The distroless envoy image runs as nonroot (65532); runAsNonRoot needs the number.
+containerSecurityContext:
+  runAsNonRoot: true
+  readOnlyRootFilesystem: true
+  runAsUser: 65532
+  runAsGroup: 65532
+extraVolumeMounts:
+  - name: envoy-config
+    mountPath: /etc/envoy/envoy.yaml
+    subPath: envoy.yaml
+    readOnly: true
+extraVolumes:
+  - name: envoy-config
+    configMap:
+      name: umami-mcp-envoy
+# UMAMI_API_KEY, from Vault secret/data/teams/admins/umami-mcp. It belongs to a
+# view-only Umami user and is created in the Umami UI (docs/runbooks/umami-mcp.md).
+# Envoy reads it when it loads its configuration, so a rotated key needs a restart.
+externalSecret:
+  targetSecret: umami-mcp-secrets
+  data:
+    - secretKey: UMAMI_API_KEY
+      remoteKey: teams/admins/umami-mcp
+      property: UMAMI_API_KEY
+envFrom:
+  - secretRef:
+      name: umami-mcp-secrets
+# Envoy answers /healthz itself. Umami is deliberately not part of it: an Umami
+# outage must not restart this pod, and Umami has probes of its own.
+probes:
+  startup:
+    path: /healthz
+    port: http
+    initialDelaySeconds: 3
+    periodSeconds: 5
+    failureThreshold: 24
+  readiness:
+    path: /healthz
+    port: http
+    initialDelaySeconds: 3
+    periodSeconds: 5
+  liveness:
+    path: /healthz
+    port: http
+    initialDelaySeconds: 30
+    periodSeconds: 15
+ingress:
+  enabled: true
+  # umami-mcp.mctl.ai is what the Access application secures. The generated admins-
+  # name is deliberately NOT here: it is not covered by the Access application. The
+  # envoy would still refuse it, but there is no reason to offer it.
+  hosts:
+    - umami-mcp.mctl.ai
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+  tls:
+    - secretName: umami-mcp-tls
+      hosts:
+        - umami-mcp.mctl.ai
+configMaps:
+  umami-mcp-envoy:
+    envoy.yaml: |
+      # No admin listener: nothing in this pod needs it, and it would be a second
+      # unauthenticated port.
+      static_resources:
+        listeners:
+          - name: public
+            address:
+              socket_address: { address: 0.0.0.0, port_value: 8080 }
+            filter_chains:
+              - filters:
+                  - name: envoy.filters.network.http_connection_manager
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                      stat_prefix: public
+                      # Streamable HTTP can hold a response open.
+                      stream_idle_timeout: 3600s
+                      request_timeout: 0s
+                      # When, what, how it ended. No header is logged, so neither the
+                      # assertion nor the key can reach Loki. Probes are left out.
+                      access_log:
+                        - name: envoy.access_loggers.stdout
+                          filter:
+                            header_filter:
+                              header:
+                                name: ":path"
+                                string_match: { exact: /healthz }
+                                invert_match: true
+                          typed_config:
+                            "@type": type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog
+                            log_format:
+                              text_format_source:
+                                inline_string: "%START_TIME% %REQ(:METHOD)% %RESPONSE_CODE% %RESPONSE_CODE_DETAILS% %DURATION%ms\n"
+                      route_config:
+                        name: local
+                        virtual_hosts:
+                          - name: mcp
+                            domains: ["*"]
+                            routes:
+                              - match: { path: /healthz }
+                                direct_response: { status: 200 }
+                              - match: { path: /mcp }
+                                route:
+                                  cluster: umami
+                                  timeout: 0s
+                                request_headers_to_add:
+                                  - header:
+                                      key: authorization
+                                      value: "Bearer %ENVIRONMENT(UMAMI_API_KEY)%"
+                                    append_action: OVERWRITE_IF_EXISTS_OR_ADD
+                                # The other ways a caller could present an identity.
+                                request_headers_to_remove:
+                                  - cookie
+                                  - x-umami-api-key
+                                # Umami itself has no request limit.
+                                typed_per_filter_config:
+                                  envoy.filters.http.local_ratelimit:
+                                    "@type": type.googleapis.com/envoy.extensions.filters.http.local_ratelimit.v3.LocalRateLimit
+                                    stat_prefix: mcp
+                                    token_bucket:
+                                      max_tokens: 120
+                                      tokens_per_fill: 120
+                                      fill_interval: 60s
+                                    filter_enabled:
+                                      default_value: { numerator: 100, denominator: HUNDRED }
+                                    filter_enforced:
+                                      default_value: { numerator: 100, denominator: HUNDRED }
+                              - match: { prefix: / }
+                                direct_response: { status: 404 }
+                      http_filters:
+                        - name: envoy.filters.http.jwt_authn
+                          typed_config:
+                            "@type": type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.JwtAuthentication
+                            providers:
+                              cloudflare_access:
+                                issuer: https://mbank.cloudflareaccess.com
+                                # The AUD tag of the Access application umami_mcp
+                                # (terraform output umami_mcp_aud). An identifier, not a
+                                # secret. Until the placeholder is replaced, and if the
+                                # application is ever recreated, every request gets 401.
+                                audiences:
+                                  - "SET-AFTER-APPLY-terraform-output-umami_mcp_aud"
+                                from_headers:
+                                  - name: cf-access-jwt-assertion
+                                forward: false
+                                remote_jwks:
+                                  http_uri:
+                                    uri: https://mbank.cloudflareaccess.com/cdn-cgi/access/certs
+                                    cluster: cloudflare_access_jwks
+                                    timeout: 5s
+                                  cache_duration: 600s
+                                  async_fetch:
+                                    fast_listener: false
+                                  retry_policy:
+                                    num_retries: 3
+                            rules:
+                              - match: { path: /healthz }
+                              - match: { prefix: / }
+                                requires: { provider_name: cloudflare_access }
+                        # No bucket here, so no limit: the /mcp route sets its own.
+                        - name: envoy.filters.http.local_ratelimit
+                          typed_config:
+                            "@type": type.googleapis.com/envoy.extensions.filters.http.local_ratelimit.v3.LocalRateLimit
+                            stat_prefix: none
+                        - name: envoy.filters.http.router
+                          typed_config:
+                            "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+        clusters:
+          - name: umami
+            type: STRICT_DNS
+            dns_lookup_family: V4_ONLY
+            connect_timeout: 5s
+            load_assignment:
+              cluster_name: umami
+              endpoints:
+                - lb_endpoints:
+                    - endpoint:
+                        address:
+                          socket_address:
+                            address: admins-umami-base-service.admins.svc.cluster.local
+                            port_value: 3000
+          - name: cloudflare_access_jwks
+            type: LOGICAL_DNS
+            dns_lookup_family: V4_ONLY
+            connect_timeout: 5s
+            load_assignment:
+              cluster_name: cloudflare_access_jwks
+              endpoints:
+                - lb_endpoints:
+                    - endpoint:
+                        address:
+                          socket_address: { address: mbank.cloudflareaccess.com, port_value: 443 }
+            transport_socket:
+              name: envoy.transport_sockets.tls
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+                sni: mbank.cloudflareaccess.com
+                common_tls_context:
+                  validation_context:
+                    trusted_ca: { filename: /etc/ssl/certs/ca-certificates.crt }
+                    match_typed_subject_alt_names:
+                      - san_type: DNS
+                        matcher: { exact: mbank.cloudflareaccess.com }

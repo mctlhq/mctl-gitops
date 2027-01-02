@@ -1,0 +1,33 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: umami-mcp
+  namespace: admins
+  description: "Gate for the read-only MCP endpoint of Umami, used by the private portal (mcp.mctl.ai)"
+  annotations:
+    backstage.io/kubernetes-label-selector: app.kubernetes.io/instance=admins-umami-mcp
+    backstage.io/kubernetes-id: umami-mcp
+    backstage.io/kubernetes-namespace: admins
+    argocd/app-name: admins-umami-mcp
+    github.com/source-repo: umami-software/umami
+    # Deploys are deliberate: the envoy image is pinned by digest and moves by hand.
+    mctl.me/auto-deploy: "false"
+  links:
+    - url: https://ops.mctl.ai/applications/argocd/admins-umami-mcp
+      title: ArgoCD
+      icon: dashboard
+    - url: https://github.com/umami-software/umami
+      title: Source Repository
+      icon: github
+    # Behind Cloudflare Access (ZITADEL), reached through the portal.
+    - url: https://umami-mcp.mctl.ai
+      title: Service URL
+      icon: web
+  labels:
+    team: admins
+    env: apps
+spec:
+  type: service
+  lifecycle: production
+  owner: group:default/admins
+  system: system:default/team-admins
