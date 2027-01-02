@@ -47,6 +47,24 @@ Provision a new team workspace on the mctl.ai platform — creates a Kubernetes 
    - `LimitRange` — default per-container resource limits
 4. **ArgoCD RBAC** — team members get access to their namespace's ArgoCD applications automatically via OIDC groups
 
+## Team members
+
+Membership is managed in Git, not in the portal. The source of truth is the
+`tenant.members` list in `platform-gitops/tenants/{name}/values.yaml`: each
+entry has a `userId` (GitHub login), a `principalId` and a `role` (`owner`,
+`developer` or `viewer`).
+
+To add a member or to change a role, open a pull request to `mctl-gitops` that
+edits that list. After the pull request is merged the portal picks the change
+up on its next sync. The portal cannot add a member or change a role, so every
+added member and every role goes through review.
+
+Removing a member is not synced yet. Deleting an entry from the list does not
+remove the member from the portal: the sync only adds members and updates
+roles, so the person keeps their portal access. After the pull request that
+deletes the entry is merged, ask a platform admin to remove the member on the
+Team Members card as well. Only platform admins see that control. Removal sync is tracked in mctlhq/mctl-portal#193.
+
 ## Notes
 
 - Backstage catalog refreshes the tenant entity within ~5 minutes after ArgoCD sync
