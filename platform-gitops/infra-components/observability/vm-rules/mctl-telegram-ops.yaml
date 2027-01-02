@@ -347,18 +347,18 @@ spec:
         # closed. Once its last good snapshot is older than 15s
         # (localjwt.MaxRevocationSnapshotAge), every token that goes through
         # that one shared cache (worker, pool, Local Bridge, agent job and PA
-        # job tokens) is refused with 401. A shared-pg outage longer than
-        # that therefore stops every agent worker. The bound is a promise to
-        # the owner; the response to this alert is restoring the database,
+        # job tokens) is refused as unverifiable: 503 with Retry-After from
+        # mctl-telegram 0.177.1 (#1779), 401 before it. A shared-pg outage
+        # longer than that therefore stops all agent work. The bound is a
+        # promise to the owner; the response to this alert is restoring the database,
         # never loosening it.
         #
         # Why the snapshot age and not the failure counter. Request traffic
-        # cannot carry this alert: an agent worker exits on its first 401
-        # (no credential reload, so retrying is pointless) and comes back
-        # only through CrashLoopBackOff, up to five minutes apart, and the PA
-        # worker stops. One or two crash-looping workers leave a 30-minute
-        # outage with almost no requests, so any rule on request-driven
-        # refresh failures stays silent. mctl-telegram#1360 adds a background
+        # cannot carry this alert: it depends on how refused clients behave.
+        # Before 0.177.1 an agent worker exited on its first 401 and came
+        # back only through CrashLoopBackOff, so a 30-minute outage had
+        # almost no requests and any rule on request-driven refresh failures
+        # stayed silent. mctl-telegram#1360 adds a background
         # refresher (every 5s, each read bounded by a 5s deadline) and exports
         # mctl_worker_token_revocation_snapshot_age_seconds, computed at
         # scrape time from when the served snapshot's read began, the same
@@ -412,8 +412,8 @@ spec:
               The worker-token revocation snapshot reached {{ $value | humanizeDuration }}
               in the last minute and has been past its 15-second bound for five
               minutes. Past the bound every worker, pool, Local Bridge and job
-              token is refused with 401, so agent workers are stopped. The store
-              is the cause (shared-pg down, unreachable or hung): check the
+              token is refused as unverifiable (503, retryable), so agents do no
+              work. The store is the cause (shared-pg down, unreachable or hung): check the
               database, not the bound.
             runbook_url: "https://github.com/mctlhq/mctl-telegram/blob/main/docs/runbook.md#mctlworkertokenrevocationrefreshfailing"
 
