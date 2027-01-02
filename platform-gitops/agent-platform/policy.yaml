@@ -109,9 +109,8 @@ spec:
     # (mctl-agents#470). Names only, like every entry here; each records
     # what the agent already does and grants nothing.
     #
-    # incident-response: diagnose an incident, write a proposal that is
-    # already `accepted`, resolve the incident. scoped-proposal-authoring
-    # would understate it: that policy drafts for a human to accept.
+    # incident-response: diagnose an incident and file a proposal that waits
+    # for human triage.
     - incident-response
     # digest-authoring: read every agent's proposals, write the weekly
     # digest. It authors no proposal, so the investigator's name does not fit.
