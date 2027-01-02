@@ -184,8 +184,9 @@ def render() -> list[dict]:
     return [d for d in load_all(out.stdout) if d is not None]
 
 
-def one(docs: list[dict], kind: str, name: str) -> dict:
-    found = [d for d in docs if d["kind"] == kind and d["metadata"]["name"] == name]
+def one(docs: list[dict], kind: str, namespace: str, name: str) -> dict:
+    found = [d for d in docs if d["kind"] == kind and d["metadata"]["name"] == name
+             and d["metadata"].get("namespace") == namespace]
     if len(found) != 1:
         raise SystemExit(f"FAIL {kind} {name}: rendered {len(found)} times")
     return found[0]
@@ -218,13 +219,15 @@ def extra_directory_problems(directory: Path) -> list[str]:
 def main() -> int:
     failures = []
     docs = render()
-    app = one(docs, "Application", "admins-mctl-api")
+    app = one(docs, "Application", "argocd", "admins-mctl-api")
     chart = app["spec"]["sources"][0]
     values = chart["helm"].pop("values")
     revision = chart.pop("targetRevision")
     if not same(app, APPLICATION):
         failures.append("T4: admins-mctl-api differs from the expected Application")
-    if not isinstance(revision, str) or re.fullmatch(r"[0-9a-f]{40}", revision) is None:
+    # All zeros is git's null object id. Whether a commit exists is not checked.
+    if (not isinstance(revision, str) or re.fullmatch(r"[0-9a-f]{40}", revision) is None
+            or revision == "0" * 40):
         failures.append("T4: the chart is not pinned to a full commit id")
     failures += [f"T4: {EXTRA_PATH}: {p}" for p in extra_directory_problems(ROOT / EXTRA_PATH)]
     # Exactly one document: a later one can be merged over the first.
@@ -244,7 +247,7 @@ def main() -> int:
 
     if env.get("TRUSTED_PROXY_HOSTS") != HOST:
         failures.append(f"T2: TRUSTED_PROXY_HOSTS is not {HOST}")
-    if not same(one(docs, "Service", SERVICE), DISCOVERY):
+    if not same(one(docs, "Service", NAMESPACE, SERVICE), DISCOVERY):
         failures.append("T2: the discovery Service differs from the expected one")
 
     if env.get("TRUSTED_PROXY_CIDRS") != "":
